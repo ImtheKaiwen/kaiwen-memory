@@ -32,3 +32,9 @@ Capture is opt-in per workspace/client; raw retention 30 days proposed and confi
 ## Verification and disclosure
 
 Tests cover access denial, graph scope traversal, permission changes, cache leakage, malicious input, secret fixtures, import paths, log redaction, erase and restoration. No external red team or audit has been completed. At-rest full disk encryption is recommended; application encryption is an evaluated later capability, not a current guarantee. Follow root SECURITY for reporting.
+
+## Evidence from M0-C (proposed amendments, pending maintainer acceptance)
+
+- **Same-user limit:** the clients, their hooks, the Kaiwen daemon and a compromised agent run as the same OS user and can read the same files; per-client credential files do not separate them. Kaiwen is not a sandbox against same-user code.
+- **Providers see delivered memory:** local storage does not prevent an external AI provider from receiving whatever is injected into its client. `local_only` data is withheld from external destinations by default and needs an explicit sharing policy; users must be shown what leaves the machine.
+- Transcript ingestion applies a path policy, redaction before storage and durable quarantine; redaction is pattern-based and imperfect. Open: hook-to-daemon authentication, symlink handling, per-client transcript formats.

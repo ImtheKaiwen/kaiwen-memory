@@ -36,3 +36,10 @@ Receipt stores authorized selected revision IDs, ranked candidate reasons (bound
 ## Budget and evaluation
 
 Use client tokenizer if supported and licensed; otherwise conservative estimator plus byte cap and label estimate. Benchmark whole-group greedy against relevance-only selection, measuring dependency coverage, stale inclusion, useful answer quality, context length and latency on fixed fixtures. Inspect receipts through CLI before UI. See RETRIEVAL and TESTING-AND-BENCHMARKS.
+
+## Evidence from M0-C (proposed amendments, pending maintainer acceptance)
+
+- A delivery ledger of `(memory id, revision)` per session with context epochs suppresses duplicates; compaction completed, resume and clear start a new epoch (ADR-0015).
+- No client documents delivery confirmation: receipts may record `attempted` and `handed_to_client`, never `confirmed`, for Claude Code, Codex and Antigravity.
+- Mandatory context larger than the budget is an error, not a silent drop. `local_only` records are withheld from external destinations by default.
+- Injected text must be rendered as untrusted data with neutralised delimiters; this is a mitigation, not a guarantee.

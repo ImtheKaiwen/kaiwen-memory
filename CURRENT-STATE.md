@@ -2,7 +2,7 @@
 
 > **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
 
-**Stage:** M0 in progress; **M0-A (repository bootstrap and storage validation) is `ACCEPTED` under the revised scope** (feasibility and correctness; performance certification deferred to M7) on branch `feat/m0-a-storage-validation` (local only, not pushed). **M0-B (retrieval and index validation) is `ACCEPTED` under the revised scope (conditional on documented limitations)** (spike in `spikes/retrieval-validation/`, [report](docs/reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md); retrieval ADRs 0009-0012 Proposed; performance preliminary and partial). M0 itself is not complete. **Release:** none. **Source code:** experimental spikes only (`spikes/`); no production code.
+**Stage:** M0 in progress; **M0-A (repository bootstrap and storage validation) is `ACCEPTED` under the revised scope** (feasibility and correctness; performance certification deferred to M7) on branch `feat/m0-a-storage-validation` (local only, not pushed). **M0-B (retrieval and index validation) is `ACCEPTED` under the revised scope (conditional on documented limitations)** (spike in `spikes/retrieval-validation/`, [report](docs/reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md); retrieval ADRs 0009-0012 Proposed; performance preliminary and partial). **M0-C (agent integration validation) is `READY_FOR_REVIEW`** at contract level (see [report](docs/reports/M0-C-INTEGRATION-VALIDATION-REPORT.md); ADRs 0013-0017 Proposed; no hook capability runtime-verified). M0 itself is not complete. **Release:** none. **Source code:** experimental spikes only (`spikes/`); no production code.
 
 ## Decision ledger
 
@@ -27,6 +27,10 @@ M0-A storage spike (closure round): 27 automated tests pass, 0 ignored; workspac
 ## M0-B evidence (summary)
 
 20 retrieval tests pass. On a small hand-written, assistant-authored Turkish/English corpus (44 records, 45 queries, not native-reviewed): FTS5 default tokenization reached Recall@5 0.833 on language queries versus 1.000 with application-side Turkic mapping + ASCII fold + prefix queries; explicit dependency validity removed all stale results; graph/vector signals gave no measurable recall gain and lowered precision@5; workspace isolation held (0 leaks). Performance numbers are preliminary contention measurements from one partial run (100k and trigram not measured). Spike C (client capabilities) and maintainer acceptance remain before M0 is complete.
+
+## M0-C evidence (summary)
+
+64 integration-contract tests pass on synthetic fixtures: canonical event envelope and three client adapters, incremental transcript capture with durable acceptance, mock context delivery with ledger/delta/epochs, a cross-agent handoff rendered identically by three adapters, a dry-run configuration patcher, and four canonical skills with generated client layouts and drift detection. Local inspection: Claude Code 2.1.81, Codex desktop package 26.1120.6357.0 and Antigravity IDE 2.6.0 are present; the Codex CLI and `agy` are not installed. The one Claude Code hook smoke test attempted did not fire the hook, so **no hook capability is runtime-verified**. Antigravity lacks resume, assistant-text, compaction and session-end hooks (documented fallbacks). Not built: daemon, MCP server, installer, per-client transcript parsers.
 
 ## Next authorized work
 

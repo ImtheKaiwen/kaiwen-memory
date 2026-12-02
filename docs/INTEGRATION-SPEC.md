@@ -48,3 +48,15 @@ Rust library for exclusive embedded mode; HTTP clients for Python, TypeScript an
 ## Validation
 
 For each target run real installed client with synthetic fixtures, observe actual hook payload and output acceptance, session resume/compaction, transcript rotation, crash, MCP handshake, config rollback, no duplicate install, and permission-denied behavior. Record client version and exact capability matrix. No assumed parity across clients.
+
+## Evidence from M0-C (proposed amendments, pending maintainer acceptance)
+
+Source: [M0-C report](reports/M0-C-INTEGRATION-VALIDATION-REPORT.md). Fixture, documentation and local-inspection evidence only; **no hook capability was runtime-verified**.
+
+- **Capabilities differ per client and per surface.** Claude Code and Codex document the full lifecycle (including pre/post compaction and session end); Antigravity documents only SessionStart, PreToolUse, PostToolUse, PreInvocation, PostInvocation and Stop (no resume, assistant text, compaction or session-end hook). Keep one adapter manifest per surface with every flag false until a runtime conformance test passes (matrix and manifests are generated from one source).
+- **Envelope:** adopt a versioned canonical event (`kaiwen.event/0.1`) with nine canonical lifecycle events; the proposed envelope in this document gains `client.type/version`, `source`, `privacy` and `ingested_ts`. See ADR-0013.
+- **Identity** comes from the authenticated transport; `cwd`/`workspacePaths` are hints.
+- **Codex** skips new or changed hooks until the user trusts them; a duplicate registration runs twice; its transcript path is nullable and its format is not a stable interface.
+- **Antigravity** injects through `injectSteps`, uses camelCase payloads, a 30 s default timeout, and exposes `transcriptPath`; its skills directory `.agents/skills` is shared with Codex.
+- **Installation:** dry run, managed marker, backups, fail-closed quoting (ADR-0017). Skills from one canonical source (ADR-0016).
+- Open: runtime verification, the hook-to-daemon authentication mechanism, per-client transcript parsers.

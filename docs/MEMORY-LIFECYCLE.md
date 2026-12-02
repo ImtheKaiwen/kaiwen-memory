@@ -38,3 +38,10 @@ Proposed triggers: material decision, test outcome or milestone; pre-compaction;
 ## Retention and promotion
 
 Raw capture defaults to opt-in per workspace and limited retention (30 days proposed); sensitive tool outputs are off by default. Durable claims remain until user/policy archive or erase. Promotion requires type-specific evidence and permissions. Repetition or AI confidence alone never promotes. Changes are commits; disputed or stale records remain historical but excluded from current recall. Erasure overrides historical replay. See VERSION-CONTROL and SECURITY-AND-PRIVACY.
+
+## Evidence from M0-C (proposed amendments, pending maintainer acceptance)
+
+- Canonical lifecycle names: SESSION_STARTED, SESSION_RESUMED, USER_MESSAGE_CAPTURED, ASSISTANT_MESSAGE_CAPTURED, TOOL_RESULT_CAPTURED, CHECKPOINT_REQUESTED, CONTEXT_COMPACTION_STARTED, CONTEXT_COMPACTION_COMPLETED, SESSION_ENDED. `CHECKPOINT_REQUESTED` is policy-derived (before compaction, at session end, after material turns), never a native client event.
+- **Durable event acceptance is not a memory commit and not semantic extraction** (ADR-0008, ADR-0014): offsets advance only with the same transaction that stores the events.
+- Transcript ingestion contract validated on synthetic files: complete-record reads, partial tails, dedupe by (source, offset, line hash), truncation/replacement detection, durable quarantine, redaction before storage.
+- Clients without a native event need the documented fallbacks (for example Antigravity SESSION_ENDED inferred from Stop `fullyIdle` plus transcript quiescence).
