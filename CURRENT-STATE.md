@@ -2,7 +2,7 @@
 
 > **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
 
-**Stage:** M0 in progress; **M0-A (repository bootstrap and storage validation) is `ACCEPTED` under the revised scope** (feasibility and correctness; performance certification deferred to M7) on branch `feat/m0-a-storage-validation` (local only, not pushed). **M0-B (retrieval and index validation) is `ACCEPTED` under the revised scope (conditional on documented limitations)** (spike in `spikes/retrieval-validation/`, [report](docs/reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md); retrieval ADRs 0009-0012 Proposed; performance preliminary and partial). **M0-C (agent integration validation) is `READY_FOR_REVIEW`** at contract level (see [report](docs/reports/M0-C-INTEGRATION-VALIDATION-REPORT.md); ADRs 0013-0017 Proposed; no hook capability runtime-verified). M0 itself is not complete. **Release:** none. **Source code:** experimental spikes only (`spikes/`); no production code.
+**Stage:** **M0 is closed** (accepted under the revised architectural validation scope; see [M0-D baseline](docs/reports/M0-D-ARCHITECTURE-BASELINE.md)). M0-A, M0-B and M0-C are accepted (M0-C at contract/fixture level: no client hook runtime-verified). **M1 (production memory core)** is in progress on branch `feat/m1-production-core`. **Release:** none. **Source code:** production crates under `crates/` (M1, in progress) and experimental reference spikes under `spikes/` (production code never depends on them). No licence applied; nothing pushed.
 
 ## Decision ledger
 

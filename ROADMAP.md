@@ -21,6 +21,8 @@ Release labels are proposed; scope and gates take precedence over dates. No mile
 
 **M0-B (retrieval and index validation)** is `READY_FOR_REVIEW` ([report](docs/reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md)); its performance numbers are preliminary and deferred to M7 under the strategy below.
 
+**M0 is closed (2026-12-03)** under the revised architectural validation scope ([M0-D baseline](docs/reports/M0-D-ARCHITECTURE-BASELINE.md)); production implementation starts with M1.
+
 **M0-C (agent integration validation)** is `READY_FOR_REVIEW` at contract level ([report](docs/reports/M0-C-INTEGRATION-VALIDATION-REPORT.md)); runtime verification of hooks per client is deferred to M4 (a per-client conformance harness is a prerequisite).
 
 **Revised validation strategy (maintainer decision, 2026-12-02):** M0 spikes establish *architectural feasibility and correctness*, not production performance certification. The mandatory five-repetition benchmark requirement for M0-A is removed. Comprehensive performance repetitions, variance analysis, the cold-read investigation, idle-machine runs and larger scales (1M/10M records, 128 clients) are **deferred to M7** and tracked as open validation items; unmet performance targets do not alone block M0 spike acceptance. All current performance numbers are preliminary contention measurements (an unrelated compute-heavy workload was running). Data-integrity and security checks are never deferred.

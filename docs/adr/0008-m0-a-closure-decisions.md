@@ -1,6 +1,6 @@
 # ADR-0008: M0-A closure decisions
 
-> **Status:** Recorded per maintainer direction (M0-A final closure, 2026-12-02) · **Milestone:** M0-A
+> **Status:** Accepted (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Context
 

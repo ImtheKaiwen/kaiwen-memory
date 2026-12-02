@@ -1,10 +1,10 @@
 # ADR-0017: Installer safety: managed entries, dry run and fail-closed quoting
 
-> **Status:** Proposed · **Date:** 2026-12-03 · **Milestone:** M0-C · Maintainer review pending. Contract-level evidence only: no hook capability was runtime-verified.
+> **Status:** Accepted (contract level) (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Proposed
+Accepted (contract level). Accepted on synthetic configuration (maintainer, M0-C). The real installer and live-client behaviour are M4.
 
 ## Context
 

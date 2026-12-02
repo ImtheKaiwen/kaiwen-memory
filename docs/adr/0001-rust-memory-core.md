@@ -1,10 +1,10 @@
 # ADR-0001: Rust-based memory core
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-A · Maintainer review pending. Implementation in a spike does not make this Accepted.
+> **Status:** Accepted (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Proposed
+Accepted. Approved architecture direction (maintainer, M0-D). Production core is Rust; spikes stay reference-only.
 
 ## Context
 

@@ -1,10 +1,10 @@
 # ADR-0009: FTS5 as the lexical baseline with a workspace-scoped index
 
-> **Status:** Accepted for the baseline decision (maintainer, M0-B closure, 2026-12-03) · **Milestone:** M0-B · Performance remains preliminary.
+> **Status:** Accepted (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Accepted by the maintainer (2026-12-03) for: SQLite FTS5 with BM25 as the initial production retrieval baseline; workspace-scoped identities and authorization filtering as mandatory. Performance targets stay open validation items (M7).
+Accepted. Approved retrieval baseline (maintainer, M0-B/M0-D).
 
 ## Context
 

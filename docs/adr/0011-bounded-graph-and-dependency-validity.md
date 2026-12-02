@@ -1,10 +1,10 @@
 # ADR-0011: Bounded SQL-backed graph traversal and explicit dependency validity
 
-> **Status:** Accepted for dependency validity and bounded traversal (maintainer, M0-B closure, 2026-12-03) · **Milestone:** M0-B
+> **Status:** Accepted (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Accepted by the maintainer (2026-12-03): dependency validity filtering is **mandatory**; bounded graph traversal and dependency closure remain supported; the Knowledge Graph remains a core product feature.
+Accepted. Approved (maintainer, M0-B/M0-D): dependency validity filtering mandatory, bounded traversal and closure supported, graph expansion never unconditional. Implementation: M2.
 
 ## Context
 

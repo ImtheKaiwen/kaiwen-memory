@@ -1,10 +1,10 @@
 # ADR-0010: Application-owned Turkish text normalisation (Turkic case mapping, ASCII fold, prefix queries)
 
-> **Status:** Proposed; **experimental and configurable** (maintainer direction, M0-B closure, 2026-12-03) · **Milestone:** M0-B
+> **Status:** Experimental (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Proposed. By maintainer direction (2026-12-03) the Turkic case mapping, ASCII folding and five-character prefix matching are **experimental, configurable strategies, not a validated production language standard**.
+Experimental. Approved only as an experimental, configurable strategy (maintainer, M0-B/M0-D); not a validated production language standard. Default is off. Needs an independent evaluation corpus.
 
 ## Context
 

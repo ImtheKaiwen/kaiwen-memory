@@ -1,10 +1,10 @@
 # ADR-0016: Single-source skills with generated client packaging
 
-> **Status:** Proposed · **Date:** 2026-12-03 · **Milestone:** M0-C · Maintainer review pending. Contract-level evidence only: no hook capability was runtime-verified.
+> **Status:** Accepted (contract level) (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Proposed
+Accepted (contract level). Accepted (maintainer, M0-C): one canonical `skills/` source, generated client layouts, drift detection. Client discovery at runtime is unverified (M4).
 
 ## Context
 

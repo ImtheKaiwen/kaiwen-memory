@@ -1,10 +1,10 @@
 # ADR-0003: Single writer, multiple readers, bounded intake
 
-> **Status:** Conditionally accepted (maintainer review of M0-A, 2026-12-02) · **Milestone:** M0-A · Conditions: final performance certification deferred to M7; power-loss durability unverified; see the M0-A report section 00.
+> **Status:** Accepted (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Conditionally accepted by the maintainer after the M0-A review. Open conditions: performance targets under an explicitly defined workload (M7), power-loss durability, production authentication/permission validation.
+Accepted. Approved baseline (maintainer, M0-D): single writer / multiple readers with a bounded queue. Remaining validation: daemon ownership lock and backpressure in production (M1), p95 targets under a defined workload (M7). Durable event acceptance and committed-memory acknowledgement are separate (ADR-0008); the production durable inbox is M3.
 
 ## Context
 

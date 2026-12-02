@@ -1,6 +1,18 @@
 # M0-C agent integration validation report
 
-> **Status:** M0-C · **Date:** 2026-12-03 · **Disposition: `READY_FOR_REVIEW`** (contract level: fixtures, documentation and local inspection; **no hook capability was verified at runtime**). M0 is not complete: maintainer acceptance remains. No production integration, daemon or installer was built; no real client configuration or conversation history was read or modified.
+> **Status:** M0-C · **Date:** 2026-12-03 · **Disposition: ACCEPTED at contract level (see section 00); originally `READY_FOR_REVIEW`** (contract level: fixtures, documentation and local inspection; **no hook capability was verified at runtime**). M0 is not complete: maintainer acceptance remains. No production integration, daemon or installer was built; no real client configuration or conversation history was read or modified.
+
+## 00. M0-C closure (2026-12-03)
+
+> **M0-C disposition: ACCEPTED at the contract and fixture-validation level** (maintainer). No live client hook integration is considered verified. Sections 1-15 are history; this section wins where they differ.
+
+* **Validated (contract/fixture level):** canonical event contracts; transcript capture on synthetic fixtures; Context Delta and context epochs against a mock provider; cross-agent handoff at contract level; canonical skills and dry-run installation.
+* **Not verified:** **no client hook is runtime-verified.** The unsuccessful Claude Code hook smoke test (section 2.3: `--init-only` with an isolated config did not fire the hook; cause undetermined) **remains documented**. Real automatic capture and real context injection are **mandatory M4 acceptance gates**.
+* **Antigravity limitations** (no resume, assistant-text, compaction or session-end hook) **require explicit fallback behaviour** in every Antigravity integration.
+* **Same-OS-user isolation is not a strong security boundary** (section 11): clients, hooks, the daemon and a compromised agent share one OS user.
+* No client research or runtime experiment was repeated for this closure.
+
+---
 
 ## 1. Summary
 

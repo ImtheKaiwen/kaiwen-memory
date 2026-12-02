@@ -1,10 +1,10 @@
 # ADR-0013: Canonical event envelope and lifecycle
 
-> **Status:** Proposed · **Date:** 2026-12-03 · **Milestone:** M0-C · Maintainer review pending. Contract-level evidence only: no hook capability was runtime-verified.
+> **Status:** Accepted (contract level) (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Proposed
+Accepted (contract level). Accepted at contract and fixture level (maintainer, M0-C). Runtime verification against real clients is a mandatory M4 acceptance gate.
 
 ## Context
 

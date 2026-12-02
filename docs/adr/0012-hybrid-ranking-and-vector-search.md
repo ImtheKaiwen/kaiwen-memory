@@ -1,10 +1,10 @@
 # ADR-0012: Optional hybrid ranking (RRF) and exact vector search first
 
-> **Status:** Optional capability, ANN and extensions deferred (maintainer, M0-B closure, 2026-12-03) · **Milestone:** M0-B
+> **Status:** Accepted as optional; extensions deferred (M0-D architecture baseline, 2026-12-03) · See [M0-D baseline](../reports/M0-D-ARCHITECTURE-BASELINE.md)
 
 ## Status
 
-Accepted as **optional**, with deferrals, by the maintainer (2026-12-03): exact vector search and Reciprocal Rank Fusion are optional; ANN indexes, USearch, sqlite-vec, Vec1 and Tantivy are deferred.
+Accepted as optional; extensions deferred. Exact vectors and RRF optional; ANN, USearch, sqlite-vec, Vec1, Tantivy deferred (maintainer, M0-B/M0-D).
 
 ## Context
 
