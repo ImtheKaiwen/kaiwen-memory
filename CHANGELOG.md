@@ -12,6 +12,7 @@ The changelog records actual repository changes, not features promised by a road
 - Proposed local-first, versioned, evidence-driven memory architecture; explicit lifecycle, concurrency, dependency invalidation, context compilation and human editing designs.
 - Requirements, release gates, security policy, research backlog and benchmark plan.
 
+- M0-A closure: workspace-scoped identity `(workspace, id)` with composite keys and workspace-scoped idempotency keys (fixes the cross-workspace existence oracle; former ignored security test now passes), ADR-0008 closure decisions, ADRs 0002/0003/0005/0006/0007 conditionally accepted, M0-A accepted under the revised scope.
 - M0-A review remediation: write-phase timings, backup/restore verification at 10k and 100k records, masked cross-workspace errors (SEC-1 documented), documentation audit (`docs/reports/M0-A-DOC-AUDIT.md`), partial contention benchmark data, idle-machine benchmark scripts; revised M0 validation strategy (performance certification deferred to M7).
 - M0-A: Cargo workspace with an experimental SQLite storage spike (`spikes/storage-validation`), 21 automated tests, benchmark driver and raw results, seven Proposed ADRs (`docs/adr/`), CI workflow, doc-link check script, and `docs/reports/M0-A-STORAGE-VALIDATION-REPORT.md`.
 

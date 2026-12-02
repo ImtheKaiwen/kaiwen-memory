@@ -58,7 +58,7 @@ fn crash_before_commit_loses_nothing_acknowledged_and_retry_commits_once() {
         store
             .reader()
             .unwrap()
-            .get("mem-crash-1")
+            .get("ws-a", "mem-crash-1")
             .unwrap()
             .is_none()
     );
@@ -85,7 +85,7 @@ fn crash_after_commit_keeps_the_commit_and_retry_is_a_replay() {
         store
             .reader()
             .unwrap()
-            .get("mem-crash-2")
+            .get("ws-a", "mem-crash-2")
             .unwrap()
             .is_some()
     );
@@ -96,7 +96,7 @@ fn crash_after_commit_keeps_the_commit_and_retry_is_a_replay() {
         store
             .reader()
             .unwrap()
-            .history("mem-crash-2")
+            .history("ws-a", "mem-crash-2")
             .unwrap()
             .len(),
         1

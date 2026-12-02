@@ -1,6 +1,37 @@
 # M0-A storage validation report
 
-> **Status:** M0-A · **Date:** 2026-12-02 · **Disposition: `READY_FOR_REVIEW`** under the revised validation strategy (section 0). M0 itself is **not** complete. **Read section 0 first: it supersedes parts of sections 1-15.**
+> **Status:** M0-A · **Date:** 2026-12-02 · **Disposition: `READY_FOR_REVIEW`** under the revised validation strategy (section 0). M0 itself is **not** complete. **Read sections 00 and 0 first: they supersede parts of sections 1-15.**
+
+## 00. M0-A final closure (round 3)
+
+> **M0-A disposition: ACCEPTED under the revised scope** (architectural feasibility and correctness), by the closure gate below. Sections 0 and 1-15 are history; where they contradict this section, **this section wins**. Performance certification stays deferred to M7; power-loss durability and production security remain unvalidated.
+
+### 00.1 Workspace isolation fix (A1)
+
+* **Problem:** memory ids were global, so creating an id that exists in another workspace failed while a fresh id succeeded (an existence oracle).
+* **Solution (smallest correct):** identity is `(workspace, memory_id)`. Composite primary keys on `memories`, `memory_revisions`, `current_state`; composite foreign keys from revisions/changes/projection to `memories` and to the exact revision; every child row references `(commit_seq, workspace)` of its commit (`UNIQUE (seq, workspace)` on `commits`), so a row cannot belong to a different workspace than its commit; `operations` is keyed by `(workspace, principal, idempotency_key)`; the reader API became `get(workspace, id)` / `history(workspace, id)`; all write-path lookups are workspace-qualified (the earlier error-masking code was removed because the problem no longer exists by construction); `snapshot_check` gained a workspace-consistency invariant; the backup verifier compares workspace columns.
+* **Regression tests (all pass):** `create_collision_is_not_an_existence_oracle` (this is the formerly ignored `known_gap_create_collision_is_still_an_existence_oracle`; it was **not suppressed or deleted**: its premise (the oracle exists) became false, so it was converted into the positive assertion that the oracle is gone and the `#[ignore]` removed), `cross_workspace_probing_is_indistinguishable_from_missing_records`, `idempotency_keys_are_scoped_by_workspace_and_principal`, `database_enforces_workspace_consistency_between_related_rows`; the index-plan test now requires workspace-qualified lookups to use indexes (an unqualified `memory_id` lookup scans, which is intended).
+* **Scope of the claim:** the *storage layer* no longer leaks. The spike still has no principals/authorisation; read-path authorisation, error-code mapping, timing side channels and the table-driven production test of invariant SEC-1 (section 0.6) remain M1 work.
+
+### 00.2 Decisions recorded (A2)
+
+Recorded in [ADR-0008](../adr/0008-m0-a-closure-decisions.md) and ADR-0003/0005/0006: durable event acceptance vs committed acknowledgement are distinct and only commit acknowledgement was validated; linear history is sufficient; workspace-scoped identity required; production authentication/credentials/permissions need dedicated security validation; performance targets need a defined workload; retry exhaustion from legitimate revision conflicts is not silent data loss. ADRs 0002, 0003, 0005, 0006, 0007 are now **conditionally accepted**; 0001 and 0004 stay Proposed.
+
+### 00.3 Closure gate (A3), tree clean at the closure commit
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | **Passed** |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | **Passed** |
+| `cargo test --workspace --locked` | **Passed**: 27 passed, 0 failed, 0 ignored (22 storage + 3 crash + 2 backup) |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked` | **Passed** |
+| `bash scripts/check-doc-links.sh` | **Passed** |
+| Benchmark matrix | **Not repeated** (per instruction); the storage tests above include the backup-at-10k test, which exercises the changed schema end to end |
+| Critical correctness defects | None known |
+
+Unresolved and **not claimed**: power-loss durability; final performance certification (write p95 < 25 ms under a defined workload is open); transitive dependency audit; remote CI; the 100k backup and the benchmark data in this report were produced before the schema change (identity model) and were **not re-run**; the schema change adds a workspace column to keys and is expected to change absolute numbers slightly, which is one more reason certification belongs to M7.
+
+---
 
 ## 0. Review remediation (round 2) and revised validation strategy
 

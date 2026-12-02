@@ -166,9 +166,10 @@ fn run_phase(store: &Store, p: &Params, secs: f64, salt: u64) -> (PhaseOut, f64)
                     let mut seq = 0u64;
                     while Instant::now() < deadline {
                         if rng.below(100) < p.read_pct {
-                            let id = memory_id(pick_ids(&mut rng, &Params { batch: 1, ..*p })[0]);
+                            let idx = pick_ids(&mut rng, &Params { batch: 1, ..*p })[0];
+                            let id = memory_id(idx);
                             let t = Instant::now();
-                            let r = reader.get(&id).unwrap();
+                            let r = reader.get(workspace_for(idx), &id).unwrap();
                             let us = t.elapsed().as_micros() as u32;
                             out.reads.push(us);
                             if trace && us > 10_000 {
@@ -184,7 +185,10 @@ fn run_phase(store: &Store, p: &Params, secs: f64, salt: u64) -> (PhaseOut, f64)
                             let changes: Vec<Change> = ids
                                 .iter()
                                 .map(|i| {
-                                    let cur = reader.get(&memory_id(*i)).unwrap().unwrap();
+                                    let cur = reader
+                                        .get(workspace_for(*i), &memory_id(*i))
+                                        .unwrap()
+                                        .unwrap();
                                     Change {
                                         memory_id: memory_id(*i),
                                         expected_rev: Some(cur.rev),
@@ -441,7 +445,13 @@ fn dbonly(args: &[String]) {
                 .iter()
                 .map(|i| Change {
                     memory_id: memory_id(*i),
-                    expected_rev: Some(reader.get(&memory_id(*i)).unwrap().unwrap().rev),
+                    expected_rev: Some(
+                        reader
+                            .get(workspace_for(*i), &memory_id(*i))
+                            .unwrap()
+                            .unwrap()
+                            .rev,
+                    ),
                     content: synth_content(&mut rng),
                 })
                 .collect();
@@ -467,9 +477,10 @@ fn dbonly(args: &[String]) {
     let mut rl = Vec::new();
     let start = Instant::now();
     while start.elapsed().as_secs_f64() < secs {
-        let id = memory_id(rng.below(p.records));
+        let idx = rng.below(p.records);
+        let id = memory_id(idx);
         let t = Instant::now();
-        reader.get(&id).unwrap();
+        reader.get(workspace_for(idx), &id).unwrap();
         rl.push(t.elapsed().as_micros() as u32);
     }
     let (db_bytes, wal_bytes) = db_files(&db);
@@ -965,7 +976,10 @@ fn backup_cmd(args: &[String]) {
                             break;
                         }
                         let id = pick_ids(&mut rng, p)[0];
-                        let cur = reader.get(&memory_id(id)).unwrap().unwrap();
+                        let cur = reader
+                            .get(workspace_for(id), &memory_id(id))
+                            .unwrap()
+                            .unwrap();
                         seq += 1;
                         let req = WriteRequest {
                             principal: format!("bk{c}"),

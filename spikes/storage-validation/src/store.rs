@@ -287,9 +287,12 @@ fn apply_one(
     // 0. Idempotency: an identical earlier operation returns its stored result.
     let prior: Option<(String, String)> = c
         .prepare_cached(
-            "SELECT digest, result_json FROM operations WHERE principal = ?1 AND idempotency_key = ?2",
+            "SELECT digest, result_json FROM operations WHERE workspace = ?1 AND principal = ?2 AND idempotency_key = ?3",
         )?
-        .query_row(params![req.principal, req.idempotency_key], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            params![req.workspace, req.principal, req.idempotency_key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?;
     if let Some((d, json)) = prior {
         return if d == digest {
@@ -302,29 +305,17 @@ fn apply_one(
     // 1. Validate every expected revision BEFORE writing anything.
     let mut plans = Vec::with_capacity(req.changes.len());
     {
-        let mut sel =
-            c.prepare_cached("SELECT rev, workspace FROM current_state WHERE memory_id = ?1")?;
+        // Lookups are always (workspace, id): another workspace's record is simply not visible,
+        // so foreign and missing records are the same case by construction (SEC-1).
+        let mut sel = c.prepare_cached(
+            "SELECT rev, workspace FROM current_state WHERE workspace = ?1 AND memory_id = ?2",
+        )?;
         for ch in &req.changes {
             let cur: Option<(i64, String)> = sel
-                .query_row(params![ch.memory_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_row(params![req.workspace, ch.memory_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
                 .optional()?;
-            // Records of another workspace are indistinguishable from missing ones: no
-            // existence oracle through update/stale errors (see ADR-0005/0006 and the
-            // "production invariant" in the M0-A report).
-            let cur = cur.filter(|(_, ws)| *ws == req.workspace);
-            let foreign: bool = cur.is_none()
-                && ch.expected_rev.is_none()
-                && c.prepare_cached("SELECT 1 FROM memories WHERE memory_id = ?1")?
-                    .exists(params![ch.memory_id])?;
-            if foreign {
-                // Global id namespace in the spike: a create that collides with another
-                // workspace's id cannot succeed. Report it exactly as an empty conflict.
-                return Err(StoreError::Conflict {
-                    memory_id: ch.memory_id.clone(),
-                    expected: None,
-                    actual: None,
-                });
-            }
             let plan = match (ch.expected_rev, cur) {
                 (None, None) => Plan::Create,
                 (None, Some((actual, _))) => {
@@ -388,18 +379,27 @@ fn apply_one(
         let new_rev = match plan {
             Plan::Create => {
                 c.prepare_cached(
-                    "INSERT INTO memories(memory_id, workspace, created_commit_seq) VALUES (?1, ?2, ?3)",
+                    "INSERT INTO memories(workspace, memory_id, created_commit_seq) VALUES (?1, ?2, ?3)",
                 )?
-                .execute(params![ch.memory_id, req.workspace, seq])?;
+                .execute(params![req.workspace, ch.memory_id, seq])?;
                 1u64
             }
             Plan::Update { before } => before + 1,
         };
         c.prepare_cached(
-            "INSERT INTO memory_revisions(memory_id, rev, commit_seq, author, content, content_sha256, recorded_at_us)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO memory_revisions(workspace, memory_id, rev, commit_seq, author, content, content_sha256, recorded_at_us)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?
-        .execute(params![ch.memory_id, new_rev as i64, seq, req.author, ch.content, sha, now])?;
+        .execute(params![
+            req.workspace,
+            ch.memory_id,
+            new_rev as i64,
+            seq,
+            req.author,
+            ch.content,
+            sha,
+            now
+        ])?;
         revisions.push((ch.memory_id.clone(), new_rev));
     }
     faults.hit(FaultPoint::AfterRevisions)?;
@@ -411,10 +411,10 @@ fn apply_one(
             Plan::Update { before } => ("update", Some(*before as i64)),
         };
         c.prepare_cached(
-            "INSERT INTO commit_changes(commit_seq, memory_id, op, before_rev, after_rev)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO commit_changes(commit_seq, workspace, memory_id, op, before_rev, after_rev)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?
-        .execute(params![seq, id, op, before, *new_rev as i64])?;
+        .execute(params![seq, req.workspace, id, op, before, *new_rev as i64])?;
     }
     faults.hit(FaultPoint::AfterChanges)?;
 
@@ -432,9 +432,17 @@ fn apply_one(
             Plan::Update { .. } => c
                 .prepare_cached(
                     "UPDATE current_state SET rev = ?2, commit_seq = ?3, content = ?4, content_sha256 = ?5, updated_at_us = ?6
-                     WHERE memory_id = ?1",
+                     WHERE memory_id = ?1 AND workspace = ?7",
                 )?
-                .execute(params![ch.memory_id, *new_rev as i64, seq, ch.content, sha, now])?,
+                .execute(params![
+                    ch.memory_id,
+                    *new_rev as i64,
+                    seq,
+                    ch.content,
+                    sha,
+                    now,
+                    req.workspace
+                ])?,
         };
     }
     faults.hit(FaultPoint::AfterProjection)?;
@@ -447,10 +455,18 @@ fn apply_one(
         timing: None,
     };
     c.prepare_cached(
-        "INSERT INTO operations(principal, idempotency_key, digest, commit_seq, result_json, created_at_us)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO operations(workspace, principal, idempotency_key, digest, commit_seq, result_json, created_at_us)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?
-    .execute(params![req.principal, req.idempotency_key, digest, seq, receipt_to_json(&receipt), now])?;
+    .execute(params![
+        req.workspace,
+        req.principal,
+        req.idempotency_key,
+        digest,
+        seq,
+        receipt_to_json(&receipt),
+        now
+    ])?;
     faults.hit(FaultPoint::AfterOperation)?;
     Ok(receipt)
 }
@@ -747,14 +763,15 @@ impl Reader {
         &self.conn
     }
 
-    pub fn get(&self, memory_id: &str) -> Result<Option<MemoryView>, StoreError> {
+    /// Exact lookup by `(workspace, memory_id)`; other workspaces' records do not exist here.
+    pub fn get(&self, workspace: &str, memory_id: &str) -> Result<Option<MemoryView>, StoreError> {
         Ok(self
             .conn
             .prepare_cached(
                 "SELECT memory_id, workspace, rev, commit_seq, content, content_sha256
-                 FROM current_state WHERE memory_id = ?1",
+                 FROM current_state WHERE workspace = ?1 AND memory_id = ?2",
             )?
-            .query_row(params![memory_id], |r| {
+            .query_row(params![workspace, memory_id], |r| {
                 Ok(MemoryView {
                     memory_id: r.get(0)?,
                     workspace: r.get(1)?,
@@ -775,11 +792,11 @@ impl Reader {
     }
 
     /// `(rev, commit_seq)` of every revision of a memory, oldest first.
-    pub fn history(&self, memory_id: &str) -> Result<Vec<(u64, u64)>, StoreError> {
+    pub fn history(&self, workspace: &str, memory_id: &str) -> Result<Vec<(u64, u64)>, StoreError> {
         let mut st = self.conn.prepare_cached(
-            "SELECT rev, commit_seq FROM memory_revisions WHERE memory_id = ?1 ORDER BY rev",
+            "SELECT rev, commit_seq FROM memory_revisions WHERE workspace = ?1 AND memory_id = ?2 ORDER BY rev",
         )?;
-        let rows = st.query_map(params![memory_id], |r| {
+        let rows = st.query_map(params![workspace, memory_id], |r| {
             Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -803,23 +820,30 @@ impl Reader {
             (
                 "projection rev differs from latest revision",
                 "SELECT COUNT(*) FROM current_state cs WHERE cs.rev !=
-                   (SELECT MAX(rev) FROM memory_revisions r WHERE r.memory_id = cs.memory_id)",
+                   (SELECT MAX(rev) FROM memory_revisions r WHERE r.workspace = cs.workspace AND r.memory_id = cs.memory_id)",
             ),
             (
                 "memory without projection row",
                 "SELECT COUNT(*) FROM memories m WHERE NOT EXISTS
-                   (SELECT 1 FROM current_state cs WHERE cs.memory_id = m.memory_id)",
+                   (SELECT 1 FROM current_state cs WHERE cs.workspace = m.workspace AND cs.memory_id = m.memory_id)",
             ),
             (
                 "revision numbers not contiguous",
-                "SELECT COUNT(*) FROM (SELECT memory_id FROM memory_revisions
-                   GROUP BY memory_id HAVING COUNT(*) != MAX(rev))",
+                "SELECT COUNT(*) FROM (SELECT workspace, memory_id FROM memory_revisions
+                   GROUP BY workspace, memory_id HAVING COUNT(*) != MAX(rev))",
             ),
             (
                 "projection content/commit differs from its revision",
                 "SELECT COUNT(*) FROM current_state cs JOIN memory_revisions r
-                   ON r.memory_id = cs.memory_id AND r.rev = cs.rev
+                   ON r.workspace = cs.workspace AND r.memory_id = cs.memory_id AND r.rev = cs.rev
                    WHERE r.content_sha256 != cs.content_sha256 OR r.commit_seq != cs.commit_seq",
+            ),
+            (
+                "record whose workspace differs from its commit's workspace",
+                "SELECT (SELECT COUNT(*) FROM memory_revisions r JOIN commits c ON c.seq = r.commit_seq WHERE r.workspace != c.workspace)
+                      + (SELECT COUNT(*) FROM commit_changes x JOIN commits c ON c.seq = x.commit_seq WHERE x.workspace != c.workspace)
+                      + (SELECT COUNT(*) FROM current_state cs JOIN commits c ON c.seq = cs.commit_seq WHERE cs.workspace != c.workspace)
+                      + (SELECT COUNT(*) FROM operations o JOIN commits c ON c.seq = o.commit_seq WHERE o.workspace != c.workspace)",
             ),
             (
                 "commit without change records",

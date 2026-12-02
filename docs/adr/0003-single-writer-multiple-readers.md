@@ -1,10 +1,10 @@
 # ADR-0003: Single writer, multiple readers, bounded intake
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-A · Maintainer review pending. Implementation in a spike does not make this Accepted.
+> **Status:** Conditionally accepted (maintainer review of M0-A, 2026-12-02) · **Milestone:** M0-A · Conditions: final performance certification deferred to M7; power-loss durability unverified; see the M0-A report section 00.
 
 ## Status
 
-Proposed
+Conditionally accepted by the maintainer after the M0-A review. Open conditions: performance targets under an explicitly defined workload (M7), power-loss durability, production authentication/permission validation.
 
 ## Context
 
@@ -24,6 +24,8 @@ R-15, R-03 (see [REQUIREMENTS](../REQUIREMENTS.md)); evidence in the [M0-A repor
 ## Proposed decision
 
 One OS thread owns the only write connection. Intake is a bounded `sync_channel`; `QueueFull`/`EnqueueTimeout` mean not admitted and are retryable; `AckTimeout` means unknown outcome and is resolved by retrying the same idempotency key. The writer drains queued requests into one transaction (group commit) using one SAVEPOINT per request so a failing request rolls back alone; acknowledgements are sent only after the outer COMMIT. Optimistic concurrency: every update carries an expected revision; same-object stale writes conflict (v0.1 policy). Readers: read-only connections with `query_only`, one per client thread (pool in M1). The async adapter calls `submit` through `spawn_blocking`/oneshot so SQLite never runs on Tokio workers (the spike itself has no async runtime).
+
+Acknowledgement semantics: a **committed** acknowledgement (returned after the SQLite COMMIT) is the only semantics validated in M0-A. A separate **durable event acceptance** (hook spool / durable intake, as in CONCURRENCY.md) is a distinct level that is *not* implemented or validated here.
 
 ## Advantages and disadvantages
 

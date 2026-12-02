@@ -1,10 +1,10 @@
 # ADR-0007: Crash durability and backup strategy
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-A · Maintainer review pending. Implementation in a spike does not make this Accepted.
+> **Status:** Conditionally accepted (maintainer review of M0-A, 2026-12-02) · **Milestone:** M0-A · Conditions: final performance certification deferred to M7; power-loss durability unverified; see the M0-A report section 00.
 
 ## Status
 
-Proposed
+Conditionally accepted by the maintainer after the M0-A review. Open conditions: performance targets under an explicitly defined workload (M7), power-loss durability, production authentication/permission validation.
 
 ## Context
 

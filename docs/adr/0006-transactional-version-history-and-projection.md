@@ -1,10 +1,10 @@
 # ADR-0006: Transactional version history with current-state projection
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-A · Maintainer review pending. Implementation in a spike does not make this Accepted.
+> **Status:** Conditionally accepted (maintainer review of M0-A, 2026-12-02) · **Milestone:** M0-A · Conditions: final performance certification deferred to M7; power-loss durability unverified; see the M0-A report section 00.
 
 ## Status
 
-Proposed
+Conditionally accepted by the maintainer after the M0-A review. Open conditions: performance targets under an explicitly defined workload (M7), power-loss durability, production authentication/permission validation.
 
 ## Context
 
@@ -23,7 +23,7 @@ R-03, R-04, R-15 (see [REQUIREMENTS](../REQUIREMENTS.md)); evidence in the [M0-A
 
 ## Proposed decision
 
-Per commit, in ONE transaction: check idempotency and every expected revision; insert the commit row (parent = head, linear); insert immutable revisions; insert change records; update the projection; insert the operation record with its stored result. Database constraints enforce linear history (UNIQUE parent, CHECK parent = seq-1), contiguous revisions and immutability (triggers). Branches/merge are not implemented; the schema is a spike schema, not the production migration.
+Per commit, in ONE transaction: check idempotency and every expected revision; insert the commit row (parent = head, linear); insert immutable revisions; insert change records; update the projection; insert the operation record with its stored result. Database constraints enforce linear history (UNIQUE parent, CHECK parent = seq-1), contiguous revisions and immutability (triggers). Memory identity is **`(workspace, memory_id)`** (composite primary and foreign keys; commits carry one workspace and child rows must reference `(commit_seq, workspace)`), so identifiers are workspace-scoped. Linear history is sufficient for this milestone. Branches/merge are not implemented; the schema is a spike schema, not the production migration.
 
 ## Advantages and disadvantages
 

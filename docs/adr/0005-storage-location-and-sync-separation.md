@@ -1,10 +1,10 @@
 # ADR-0005: Storage location and separation from synchronised directories
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-A · Maintainer review pending. Implementation in a spike does not make this Accepted.
+> **Status:** Conditionally accepted (maintainer review of M0-A, 2026-12-02) · **Milestone:** M0-A · Conditions: final performance certification deferred to M7; power-loss durability unverified; see the M0-A report section 00.
 
 ## Status
 
-Proposed
+Conditionally accepted by the maintainer after the M0-A review. Open conditions: performance targets under an explicitly defined workload (M7), power-loss durability, production authentication/permission validation.
 
 ## Context
 
@@ -31,7 +31,7 @@ Default Windows vault: `%LOCALAPPDATA%\Kaiwen\Memory\` (separate subfolders for 
 
 ## Security implications
 
-Production invariant SEC-1 (found in M0-A review): objects outside a principal's scope must be indistinguishable from missing objects in every operation; identifiers are scoped by workspace or server-generated. See the M0-A report, section 0.6.
+Production invariant SEC-1: objects outside a principal's scope must be indistinguishable from missing objects in every operation. **Implemented in the spike (closure round):** identity is `(workspace, memory_id)` with composite keys and foreign keys, idempotency keys are scoped by `(workspace, principal, key)`, and every lookup is workspace-qualified. Regression tests: `cross_workspace_probing_is_indistinguishable_from_missing_records`, `create_collision_is_not_an_existence_oracle`, `idempotency_keys_are_scoped_by_workspace_and_principal`, `database_enforces_workspace_consistency_between_related_rows`.
 
 
 App-data directory ACLs are per-user by default; M1 must set restrictive permissions on credentials and the runtime descriptor. Backups hold full private memory and need the same protection.

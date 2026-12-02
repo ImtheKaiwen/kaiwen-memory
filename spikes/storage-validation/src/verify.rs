@@ -75,8 +75,8 @@ pub fn verify_backup(live: &Path, backup: &Path) -> Result<BackupVerification, S
     };
     // content really hashes to the stored digest (revisions and projection)
     for (table, key) in [
-        ("memory_revisions", "memory_id, rev"),
-        ("current_state", "memory_id"),
+        ("memory_revisions", "workspace, memory_id, rev"),
+        ("current_state", "workspace, memory_id"),
     ] {
         let mut st = b.prepare(&format!(
             "SELECT {key}, content, content_sha256 FROM {table}"
@@ -135,7 +135,7 @@ pub fn verify_backup(live: &Path, backup: &Path) -> Result<BackupVerification, S
     let pairs: &[(&str, &str, &str)] = &[
         (
             "memories",
-            "SELECT memory_id, workspace, created_commit_seq FROM {s}.memories",
+            "SELECT workspace, memory_id, created_commit_seq FROM {s}.memories",
             "created_commit_seq <= ?1",
         ),
         (
@@ -145,17 +145,17 @@ pub fn verify_backup(live: &Path, backup: &Path) -> Result<BackupVerification, S
         ),
         (
             "memory_revisions",
-            "SELECT memory_id, rev, commit_seq, author, content_sha256, recorded_at_us FROM {s}.memory_revisions",
+            "SELECT workspace, memory_id, rev, commit_seq, author, content_sha256, recorded_at_us FROM {s}.memory_revisions",
             "commit_seq <= ?1",
         ),
         (
             "commit_changes",
-            "SELECT commit_seq, memory_id, op, before_rev, after_rev FROM {s}.commit_changes",
+            "SELECT commit_seq, workspace, memory_id, op, before_rev, after_rev FROM {s}.commit_changes",
             "commit_seq <= ?1",
         ),
         (
             "operations",
-            "SELECT principal, idempotency_key, digest, commit_seq, result_json, created_at_us FROM {s}.operations",
+            "SELECT workspace, principal, idempotency_key, digest, commit_seq, result_json, created_at_us FROM {s}.operations",
             "commit_seq <= ?1",
         ),
     ];
@@ -179,7 +179,7 @@ pub fn verify_backup(live: &Path, backup: &Path) -> Result<BackupVerification, S
     }
     // projection rows the live database has NOT touched since the boundary must be identical
     let n = conn.query_row(
-        "SELECT COUNT(*) FROM main.current_state b JOIN live.current_state l USING (memory_id)
+        "SELECT COUNT(*) FROM main.current_state b JOIN live.current_state l USING (workspace, memory_id)
          WHERE l.commit_seq <= ?1
            AND (b.rev != l.rev OR b.commit_seq != l.commit_seq OR b.content_sha256 != l.content_sha256)",
         params![h],
@@ -202,27 +202,27 @@ pub fn probe_idempotency(
     sample: usize,
     v: &mut BackupVerification,
 ) -> Result<(), StoreError> {
-    let keys: Vec<(String, String)> = {
+    let keys: Vec<(String, String, String)> = {
         let r = Reader::open(restored, &StoreConfig::default())?;
         let total: i64 = r
             .connection()
             .query_row("SELECT COUNT(*) FROM operations", [], |x| x.get(0))?;
         let step = (total as usize / sample.max(1)).max(1);
         let mut st = r.connection().prepare(
-            "SELECT principal, idempotency_key FROM operations WHERE commit_seq % ?1 = 0 ORDER BY commit_seq LIMIT ?2",
+            "SELECT workspace, principal, idempotency_key FROM operations WHERE commit_seq % ?1 = 0 ORDER BY commit_seq LIMIT ?2",
         )?;
         st.query_map(params![step as i64, sample as i64], |x| {
-            Ok((x.get(0)?, x.get(1)?))
+            Ok((x.get(0)?, x.get(1)?, x.get(2)?))
         })?
         .collect::<Result<_, _>>()?
     };
     let store = Store::open(restored, StoreConfig::default())?;
-    for (principal, key) in keys {
+    for (workspace, principal, key) in keys {
         v.idempotency_probed += 1;
         let req = WriteRequest {
             principal,
             idempotency_key: key,
-            workspace: "ws-a".into(),
+            workspace,
             author: "probe".into(),
             message: "idempotency probe with a payload that cannot match".into(),
             changes: vec![Change {

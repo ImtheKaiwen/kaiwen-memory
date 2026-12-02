@@ -58,7 +58,7 @@ fn main() {
             loop {
                 let idx = i % n;
                 let id = memory_id(idx);
-                let Some(cur) = reader.get(&id).expect("read") else {
+                let Some(cur) = reader.get(workspace_for(idx), &id).expect("read") else {
                     eprintln!("missing {id}");
                     std::process::exit(3);
                 };

@@ -26,7 +26,10 @@ fn backup_of_10k_records_under_concurrent_writes_restores_exactly_to_its_boundar
                 let mut i = 0u64;
                 while !stop.load(Ordering::Relaxed) {
                     let id = (w * 2500 + (i * 7) % 2500) % 10_000;
-                    let cur = reader.get(&memory_id(id)).unwrap().unwrap();
+                    let cur = reader
+                        .get(workspace_for(id), &memory_id(id))
+                        .unwrap()
+                        .unwrap();
                     let req = WriteRequest {
                         principal: format!("w{w}"),
                         idempotency_key: format!("bk-{w}-{i}"),

@@ -94,12 +94,15 @@ fn commit_contract_creates_revision_commit_projection_and_operation() {
     assert_eq!(rc2.commit_seq, 2);
     assert_eq!(rc2.revisions, vec![(memory_id(1), 2)]);
     let r = store.reader().unwrap();
-    let cur = r.get(&memory_id(1)).unwrap().unwrap();
+    let cur = r.get(workspace_for(1), &memory_id(1)).unwrap().unwrap();
     assert_eq!(
         (cur.rev, cur.commit_seq, cur.content.as_str()),
         (2, 2, "v2")
     );
-    assert_eq!(r.history(&memory_id(1)).unwrap(), vec![(1, 1), (2, 2)]);
+    assert_eq!(
+        r.history(workspace_for(1), &memory_id(1)).unwrap(),
+        vec![(1, 1), (2, 2)]
+    );
     assert_healthy(&store);
 }
 
@@ -159,7 +162,10 @@ fn concurrent_readers_see_consistent_snapshots_during_writes() {
                 let reader = store.reader().unwrap();
                 for i in 0..150u64 {
                     let id = w * 50 + (i % 50);
-                    let cur = reader.get(&memory_id(id)).unwrap().unwrap();
+                    let cur = reader
+                        .get(workspace_for(id), &memory_id(id))
+                        .unwrap()
+                        .unwrap();
                     store
                         .write(
                             req(
@@ -223,7 +229,7 @@ fn concurrent_independent_writes_lose_no_acknowledged_operation() {
     let r = store.reader().unwrap();
     for (id, seq) in &acked {
         let m = r
-            .get(&memory_id(*id))
+            .get(workspace_for(*id), &memory_id(*id))
             .unwrap()
             .expect("acknowledged write missing");
         assert_eq!(
@@ -260,9 +266,9 @@ fn stale_update_is_rejected_and_committed_content_survives() {
         }
     );
     let r = store.reader().unwrap();
-    let cur = r.get(&memory_id(1)).unwrap().unwrap();
+    let cur = r.get(workspace_for(1), &memory_id(1)).unwrap().unwrap();
     assert_eq!((cur.rev, cur.content.as_str()), (2, "from A"));
-    assert_eq!(r.history(&memory_id(1)).unwrap().len(), 2);
+    assert_eq!(r.history(workspace_for(1), &memory_id(1)).unwrap().len(), 2);
     // Create over an existing record and update of a missing record are conflicts too.
     assert!(matches!(
         store.write(req("B", "b2", 1, None, "x"), T),
@@ -283,7 +289,7 @@ fn stale_update_is_rejected_and_committed_content_survives() {
         store.write(batch, T),
         Err(StoreError::Conflict { .. })
     ));
-    assert!(r.get(&memory_id(5)).unwrap().is_none());
+    assert!(r.get(workspace_for(5), &memory_id(5)).unwrap().is_none());
     assert_healthy(&store);
 }
 
@@ -311,7 +317,7 @@ fn racing_writers_on_one_record_exactly_one_wins_per_revision() {
         store
             .reader()
             .unwrap()
-            .get(&memory_id(1))
+            .get(workspace_for(1), &memory_id(1))
             .unwrap()
             .unwrap()
             .rev,
@@ -357,7 +363,7 @@ fn idempotency_replay_mismatch_and_principal_isolation() {
             .all(|r| r.commit_seq == receipts[0].commit_seq)
     );
     let r = store.reader().unwrap();
-    assert_eq!(r.history(&memory_id(3)).unwrap().len(), 1);
+    assert_eq!(r.history(workspace_for(3), &memory_id(3)).unwrap().len(), 1);
     assert_eq!(r.head_seq().unwrap(), 4); // k, k2, b/k, same
     assert_healthy(&store);
 }
@@ -385,9 +391,20 @@ fn every_fault_point_rolls_back_atomically() {
         assert_eq!(store.write(rq.clone(), T), Err(StoreError::Injected(point)));
         let r = store.reader().unwrap();
         assert_eq!(r.head_seq().unwrap(), 1, "{point:?}");
-        assert_eq!(r.get(&memory_id(1)).unwrap().unwrap().rev, 1, "{point:?}");
-        assert!(r.get(&memory_id(5)).unwrap().is_none(), "{point:?}");
-        assert_eq!(r.history(&memory_id(1)).unwrap().len(), 1, "{point:?}");
+        assert_eq!(
+            r.get(workspace_for(1), &memory_id(1)).unwrap().unwrap().rev,
+            1,
+            "{point:?}"
+        );
+        assert!(
+            r.get(workspace_for(5), &memory_id(5)).unwrap().is_none(),
+            "{point:?}"
+        );
+        assert_eq!(
+            r.history(workspace_for(1), &memory_id(1)).unwrap().len(),
+            1,
+            "{point:?}"
+        );
         assert_healthy(&store);
         // retry with the same key commits exactly once
         let rc = store.write(rq, T).unwrap();
@@ -473,31 +490,106 @@ fn cross_workspace_probing_is_indistinguishable_from_missing_records() {
         foreign_stale.1, None,
         "actual revision of a foreign record leaked"
     );
-    // create collision: reports an empty conflict (actual = None), never the foreign revision
-    let collide = normalise(probe(1, None, "p4").unwrap_err());
-    assert_eq!(collide, (None, None));
     // nothing changed for the owner
-    let cur = store.reader().unwrap().get(&memory_id(1)).unwrap().unwrap();
+    let cur = store
+        .reader()
+        .unwrap()
+        .get(workspace_for(1), &memory_id(1))
+        .unwrap()
+        .unwrap();
     assert_eq!((cur.rev, cur.content.as_str()), (1, "secret"));
     assert_healthy(&store);
 }
 
+/// Formerly `#[ignore]`d known gap (global id namespace made a create collision an existence
+/// oracle). With workspace-scoped identity the same id in another workspace is an unrelated
+/// record, so the attacker cannot tell a "used" id from a free one.
 #[test]
-#[ignore = "documents a KNOWN spike limitation: global id namespace; production must key by (workspace, id) or use server-generated opaque ids"]
-fn known_gap_create_collision_is_still_an_existence_oracle() {
+fn create_collision_is_not_an_existence_oracle() {
     let dir = TempDir::new().unwrap();
     let store = open(&dir);
     store
         .write(req("owner", "k1", 1, None, "secret"), T)
         .unwrap();
-    let mut other = req("attacker", "p1", 1, None, "x");
+    let attack = |id: u64, key: &str| {
+        let mut r = req("attacker", key, id, None, "attacker content");
+        r.workspace = "ws-other".into();
+        store.write(r, T)
+    };
+    let reused = attack(1, "p1").expect("id used by another workspace must still be creatable");
+    let fresh = attack(2, "p2").expect("fresh id");
+    assert_eq!(reused.revisions[0].1, 1, "independent revision chain");
+    assert_eq!(fresh.revisions[0].1, 1);
+    let r = store.reader().unwrap();
+    let own = r.get(workspace_for(1), &memory_id(1)).unwrap().unwrap();
+    assert_eq!(own.content, "secret", "owner's record untouched");
+    let mine = r.get("ws-other", &memory_id(1)).unwrap().unwrap();
+    assert_eq!(mine.content, "attacker content");
+    // histories are separate chains
+    assert_eq!(r.history(workspace_for(1), &memory_id(1)).unwrap().len(), 1);
+    assert_eq!(r.history("ws-other", &memory_id(1)).unwrap().len(), 1);
+    // a read in the wrong workspace is simply "not found"
+    assert!(r.get("ws-nowhere", &memory_id(1)).unwrap().is_none());
+    assert_healthy(&store);
+}
+
+#[test]
+fn idempotency_keys_are_scoped_by_workspace_and_principal() {
+    let dir = TempDir::new().unwrap();
+    let store = open(&dir);
+    store
+        .write(req("p", "same-key", 1, None, "ws-a payload"), T)
+        .unwrap();
+    // same principal + key in ANOTHER workspace with a different payload: independent,
+    // and in particular NOT an IdempotencyMismatch (which would reveal the key's use).
+    let mut other = req("p", "same-key", 2, None, "different payload");
     other.workspace = "ws-other".into();
-    let collide = store.write(other, T);
-    let mut fresh = req("attacker", "p2", 2, None, "x");
-    fresh.workspace = "ws-other".into();
-    let ok = store.write(fresh, T);
-    // The attacker can tell "id taken somewhere" from "id free": this must become impossible.
-    assert!(collide.is_err() && ok.is_ok());
+    assert!(store.write(other.clone(), T).is_ok());
+    // replay within the other workspace is a replay of that workspace's operation
+    assert!(store.write(other, T).unwrap().replayed);
+    // within the original workspace a different payload is still a mismatch
+    let mismatch = store.write(req("p", "same-key", 1, None, "changed"), T);
+    assert_eq!(mismatch, Err(StoreError::IdempotencyMismatch));
+    assert_healthy(&store);
+}
+
+#[test]
+fn database_enforces_workspace_consistency_between_related_rows() {
+    let dir = TempDir::new().unwrap();
+    let store = open(&dir);
+    store.write(req("p", "k1", 1, None, "v1"), T).unwrap(); // commit 1, workspace_for(1)
+    let raw = rusqlite::Connection::open(dir.path().join("m.db")).unwrap();
+    raw.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // a revision that claims another workspace than its commit must be rejected by the FK
+    let other = if workspace_for(1) == "ws-a" {
+        "ws-b"
+    } else {
+        "ws-a"
+    };
+    raw.execute(
+        "INSERT INTO memories(workspace, memory_id, created_commit_seq) VALUES (?1, 'x', 1)",
+        [other],
+    )
+    .unwrap();
+    let bad = raw.execute(
+        "INSERT INTO memory_revisions(workspace, memory_id, rev, commit_seq, author, content, content_sha256, recorded_at_us)
+         VALUES (?1, 'x', 1, 1, 'a', 'c', 'h', 0)",
+        [other],
+    );
+    assert!(
+        bad.is_err(),
+        "revision in a different workspace than its commit must be rejected"
+    );
+    // a projection row pointing at another workspace's revision must be rejected too
+    let bad = raw.execute(
+        "INSERT INTO current_state(workspace, memory_id, rev, commit_seq, content, content_sha256, updated_at_us)
+         VALUES (?1, ?2, 1, 1, 'c', 'h', 0)",
+        [other, "mem-00000001"],
+    );
+    assert!(
+        bad.is_err(),
+        "projection must reference a revision of the same workspace"
+    );
 }
 
 /// Scenario G
@@ -584,7 +676,9 @@ fn queue_saturation_gives_backpressure_and_never_drops_acknowledged_writes() {
     let r = store.reader().unwrap();
     for id in &acked {
         assert!(
-            r.get(&memory_id(*id)).unwrap().is_some(),
+            r.get(workspace_for(*id), &memory_id(*id))
+                .unwrap()
+                .is_some(),
             "acked write {id} lost"
         );
     }
@@ -617,7 +711,7 @@ fn ack_timeout_outcome_is_recoverable_by_retrying_same_key() {
         store
             .reader()
             .unwrap()
-            .history(&memory_id(1))
+            .history(workspace_for(1), &memory_id(1))
             .unwrap()
             .len(),
         1
@@ -639,7 +733,10 @@ fn online_backup_during_writes_restores_to_an_isolated_directory() {
             let mut i = 0u64;
             while !stop.load(Ordering::Relaxed) {
                 let id = i % 400;
-                let cur = reader.get(&memory_id(id)).unwrap().unwrap();
+                let cur = reader
+                    .get(workspace_for(id), &memory_id(id))
+                    .unwrap()
+                    .unwrap();
                 store
                     .write(
                         req(
@@ -683,8 +780,8 @@ fn online_backup_during_writes_restores_to_an_isolated_directory() {
     assert_eq!(rrep.memories, 400);
     // immutable history: every restored revision is identical in the live source
     for id in [0u64, 17, 399] {
-        let hist_b = rr.history(&memory_id(id)).unwrap();
-        let hist_s = sr.history(&memory_id(id)).unwrap();
+        let hist_b = rr.history(workspace_for(id), &memory_id(id)).unwrap();
+        let hist_s = sr.history(workspace_for(id), &memory_id(id)).unwrap();
         assert_eq!(
             &hist_s[..hist_b.len()],
             &hist_b[..],
@@ -699,7 +796,7 @@ fn online_backup_during_writes_restores_to_an_isolated_directory() {
     let cur = restored
         .reader()
         .unwrap()
-        .get(&memory_id(1))
+        .get(workspace_for(1), &memory_id(1))
         .unwrap()
         .unwrap();
     restored
@@ -724,7 +821,12 @@ fn checkpoint_is_blocked_by_a_long_reader_and_truncates_after() {
         })
         .unwrap();
     for i in 0..50u64 {
-        let cur = store.reader().unwrap().get(&memory_id(i)).unwrap().unwrap();
+        let cur = store
+            .reader()
+            .unwrap()
+            .get(workspace_for(i), &memory_id(i))
+            .unwrap()
+            .unwrap();
         store
             .write(req("w", &format!("c{i}"), i, Some(cur.rev), "grow"), T)
             .unwrap();
@@ -763,7 +865,8 @@ fn composite_indexes_serve_the_hot_queries() {
             .collect::<Vec<_>>()
             .join(" | ")
     };
-    let p = plan("SELECT * FROM current_state WHERE memory_id = 'mem-00000001'");
+    let p =
+        plan("SELECT * FROM current_state WHERE workspace = 'ws-b' AND memory_id = 'mem-00000001'");
     assert!(p.contains("SEARCH") && !p.contains("SCAN"), "{p}");
     let p = plan(
         "SELECT memory_id FROM current_state WHERE workspace = 'ws-a' ORDER BY commit_seq DESC LIMIT 20",
@@ -773,13 +876,15 @@ fn composite_indexes_serve_the_hot_queries() {
         "{p}"
     );
     let p = plan(
-        "SELECT commit_seq FROM commit_changes WHERE memory_id = 'mem-00000001' ORDER BY commit_seq",
+        "SELECT commit_seq FROM commit_changes WHERE workspace = 'ws-b' AND memory_id = 'mem-00000001' ORDER BY commit_seq",
     );
     assert!(
         p.contains("idx_changes_memory") || p.contains("PRIMARY KEY"),
         "{p}"
     );
-    let p = plan("SELECT rev FROM memory_revisions WHERE memory_id = 'mem-00000001' ORDER BY rev");
+    let p = plan(
+        "SELECT rev FROM memory_revisions WHERE workspace = 'ws-b' AND memory_id = 'mem-00000001' ORDER BY rev",
+    );
     assert!(p.contains("SEARCH"), "{p}");
 }
 
