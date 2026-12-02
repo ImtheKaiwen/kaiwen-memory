@@ -1,6 +1,8 @@
 //! M2 production tests: version engine, evidence registry, relations, dependency engine, impact
 //! analyzer, validity-aware retrieval, migration protection. Synthetic temporary vaults only.
 
+#![allow(clippy::bool_assert_comparison, clippy::cloned_ref_to_slice_refs)]
+
 use memory_core::deps::DependencyLimits;
 use memory_core::model::*;
 use memory_core::validity::*;
@@ -2666,5 +2668,84 @@ fn tokens_rotate_and_principals_can_be_revoked() {
     assert!(
         !db.windows(new.token.len())
             .any(|x| x == new.token.as_bytes())
+    );
+}
+
+/// Small smoke measurement (NOT a benchmark). Run with
+/// `cargo test -p memory-storage --test m2 smoke -- --ignored --nocapture`.
+#[test]
+#[ignore = "smoke measurement; prints preliminary numbers"]
+fn smoke_dependency_engine_latency() {
+    let f = fx();
+    let w = f.ws("w");
+    let pct = |v: &mut Vec<f64>, p: f64| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[((v.len() as f64 * p) as usize).min(v.len() - 1)]
+    };
+    // plain updates without dependents (baseline)
+    let base = f.mem(&w, "baseline", "v0");
+    let mut plain = Vec::new();
+    for i in 0..100 {
+        let t = std::time::Instant::now();
+        f.edit(&w, &base.id, &format!("w{i}"));
+        plain.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    // fan-out: one support with 200 dependents, then a chain of depth 12
+    let hub = f.mem(&w, "hub", "h0");
+    for i in 0..200 {
+        let d = f.mem(&w, &format!("dep{i}"), "x");
+        f.dep(&w, &d.id, &hub.id, Track::Revision);
+    }
+    let t = std::time::Instant::now();
+    let r = f
+        .svc
+        .update_memory(
+            &f.owner,
+            &w,
+            &hub.id,
+            MemoryPatch {
+                expected_revision: 1,
+                content: Some("h1".into()),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let fan_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let t = std::time::Instant::now();
+    let rep = f
+        .svc
+        .impact(
+            &f.owner,
+            &w,
+            &hub.id,
+            Proposal::Update(MemoryPatch {
+                expected_revision: 2,
+                content: Some("h2".into()),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let impact_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let mut prev = f.mem(&w, "c0", "0");
+    let root = prev.id.clone();
+    for i in 1..=12 {
+        let n = f.mem(&w, &format!("c{i}"), "x");
+        f.dep(&w, &n.id, &prev.id, Track::Revision);
+        prev = n;
+    }
+    let t = std::time::Instant::now();
+    let chain = f.edit(&w, &root, "0b");
+    let chain_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let _ = chain;
+    println!(
+        "SMOKE plain update p50={:.1}ms p95={:.1}ms | fan-out 200: {} flagged in {:.1}ms (preview {:.1}ms, {} dependents listed) | chain depth 12: {:.1}ms",
+        pct(&mut plain, 0.5),
+        pct(&mut plain, 0.95),
+        r.validity.len(),
+        fan_ms,
+        impact_ms,
+        rep.direct_dependents.len(),
+        chain_ms
     );
 }

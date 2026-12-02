@@ -387,7 +387,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 enum Failure {
     Service(ServiceError),
     /// status, body, optional Retry-After seconds
-    Raw(u16, ErrorBody, Option<u64>),
+    Raw(u16, Box<ErrorBody>, Option<u64>),
 }
 
 impl From<ServiceError> for Failure {
@@ -399,7 +399,7 @@ impl From<ServiceError> for Failure {
 type Outcome = Result<(u16, serde_json::Value), Failure>;
 
 fn raw(status: u16, code: &str, message: &str) -> Failure {
-    Failure::Raw(status, simple_error(code, message), None)
+    Failure::Raw(status, Box::new(simple_error(code, message)), None)
 }
 
 fn to_value<T: Serialize>(status: u16, v: &T) -> Outcome {
@@ -536,7 +536,10 @@ fn guard(
                     std::thread::sleep(shared.throttle.tarpit);
                     return Err(Failure::Raw(
                         429,
-                        simple_error("RATE_LIMITED", "too many failed authentication attempts"),
+                        Box::new(simple_error(
+                            "RATE_LIMITED",
+                            "too many failed authentication attempts",
+                        )),
                         Some(secs),
                     ));
                 }
@@ -693,7 +696,14 @@ fn route(
         }
         ("GET", ["v1", "workspaces", ws, "memories"]) => {
             set("/v1/workspaces/{workspace_id}/memories");
-            let q = query_params(query, &["project_id", "status", "limit", "cursor"])?;
+            let q = query_params(
+                query,
+                &["project_id", "status", "validity", "limit", "cursor"],
+            )?;
+            let validity = qget(&q, "validity")
+                .map(parse_validity_filter)
+                .transpose()?
+                .unwrap_or_default();
             let status = qget(&q, "status").map(parse_status).transpose()?;
             let limit = qget(&q, "limit")
                 .map(|v| {
@@ -701,11 +711,12 @@ fn route(
                         .map_err(|_| ServiceError::invalid("limit", "not a number"))
                 })
                 .transpose()?;
-            let page = svc.list_memories(
+            let page = svc.list_memories_filtered(
                 p,
                 ws,
                 qget(&q, "project_id"),
                 status,
+                validity,
                 limit,
                 qget(&q, "cursor"),
             )?;
@@ -731,7 +742,15 @@ fn route(
         ("POST", ["v1", "workspaces", ws, "memories", id, "archive"]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}/archive");
             let r: ArchiveMemoryRequest = parse_json(body)?;
-            let w = svc.archive_memory(p, ws, id, r.expected_revision, r.message, idem)?;
+            let w = svc.archive_memory_checked(
+                p,
+                ws,
+                id,
+                r.expected_revision,
+                r.message,
+                idem,
+                r.impact_token,
+            )?;
             to_value(200, &MemoryWriteResponse::from(&w))
         }
         ("GET", ["v1", "workspaces", ws, "memories", id, "history"]) => {
@@ -754,11 +773,18 @@ fn route(
         ("POST", ["v1", "workspaces", ws, "search"]) => {
             set("/v1/workspaces/{workspace_id}/search");
             let r: SearchRequest = parse_json(body)?;
-            let page = svc.search(
+            let validity = r
+                .validity
+                .as_deref()
+                .map(parse_validity_filter)
+                .transpose()?
+                .unwrap_or_default();
+            let page = svc.search_filtered(
                 p,
                 ws,
                 &r.query,
                 r.project_id.as_deref(),
+                validity,
                 r.limit,
                 r.cursor.as_deref(),
             )?;
@@ -776,6 +802,213 @@ fn route(
                     next_cursor: page.next_cursor,
                 },
             )
+        }
+        ("GET", ["v1", "workspaces", ws, "commits"]) => {
+            set("/v1/workspaces/{workspace_id}/commits");
+            let q = query_params(query, &["memory_id", "limit", "cursor"])?;
+            let limit = qget(&q, "limit")
+                .map(|v| {
+                    v.parse::<usize>()
+                        .map_err(|_| ServiceError::invalid("limit", "not a number"))
+                })
+                .transpose()?;
+            let page = svc.log(p, ws, qget(&q, "memory_id"), limit, qget(&q, "cursor"))?;
+            to_value(
+                200,
+                &CommitPageDto {
+                    items: page.items.iter().map(Into::into).collect(),
+                    next_cursor: page.next_cursor,
+                },
+            )
+        }
+        ("GET", ["v1", "workspaces", ws, "commits", cref]) => {
+            set("/v1/workspaces/{workspace_id}/commits/{commit_ref}");
+            no_query(query)?;
+            to_value(200, &CommitSummaryDto::from(&svc.show_commit(p, ws, cref)?))
+        }
+        ("GET", ["v1", "workspaces", ws, "commits", cref, "diff"]) => {
+            set("/v1/workspaces/{workspace_id}/commits/{commit_ref}/diff");
+            no_query(query)?;
+            to_value(200, &CommitDiffDto::from(&svc.diff_commit(p, ws, cref)?))
+        }
+        ("POST", ["v1", "workspaces", ws, "commits", cref, "revert"]) => {
+            set("/v1/workspaces/{workspace_id}/commits/{commit_ref}/revert");
+            let r: RevertCommitRequest = parse_json(body)?;
+            let c = svc.revert_commit(p, ws, cref, r.confirm, r.message, idem, r.impact_token)?;
+            to_value(200, &CommitResultDto::from(&c))
+        }
+        ("GET", ["v1", "workspaces", ws, "memories", id, "diff"]) => {
+            set("/v1/workspaces/{workspace_id}/memories/{memory_id}/diff");
+            let q = query_params(query, &["from", "to"])?;
+            let num = |k: &str| {
+                qget(&q, k)
+                    .map(|v| {
+                        v.parse::<u64>()
+                            .map_err(|_| ServiceError::invalid(k, "not a number"))
+                    })
+                    .transpose()
+            };
+            let d = svc.diff_revisions(p, ws, id, num("from")?, num("to")?)?;
+            to_value(200, &RevisionDiffDto::from(&d))
+        }
+        ("GET", ["v1", "workspaces", ws, "memories", id, "blame"]) => {
+            set("/v1/workspaces/{workspace_id}/memories/{memory_id}/blame");
+            no_query(query)?;
+            let items = svc.blame(p, ws, id)?.iter().map(Into::into).collect();
+            to_value(200, &BlameResponse { items })
+        }
+        ("POST", ["v1", "workspaces", ws, "memories", id, "revert"]) => {
+            set("/v1/workspaces/{workspace_id}/memories/{memory_id}/revert");
+            let r: RevertMemoryRequest = parse_json(body)?;
+            let w = svc.revert_memory(
+                p,
+                ws,
+                id,
+                r.to_revision,
+                r.expected_revision,
+                r.confirm,
+                r.message,
+                idem,
+                r.impact_token,
+            )?;
+            to_value(200, &MemoryWriteResponse::from(&w))
+        }
+        ("POST", ["v1", "workspaces", ws, "memories", id, "revalidate"]) => {
+            set("/v1/workspaces/{workspace_id}/memories/{memory_id}/revalidate");
+            let r: RevalidateRequest = parse_json(body)?;
+            let w = svc.revalidate_memory(p, ws, id, r.expected_revision, r.message, idem)?;
+            to_value(200, &MemoryWriteResponse::from(&w))
+        }
+        ("POST", ["v1", "workspaces", ws, "memories", id, "impact"]) => {
+            set("/v1/workspaces/{workspace_id}/memories/{memory_id}/impact");
+            let r: ImpactRequest = parse_json(body)?;
+            let rep = svc.impact(p, ws, id, r.into_proposal()?)?;
+            to_value(200, &ImpactReportDto::from(&rep))
+        }
+        ("POST", ["v1", "workspaces", ws, "tags"]) => {
+            set("/v1/workspaces/{workspace_id}/tags");
+            let r: CreateTagRequest = parse_json(body)?;
+            let t = svc.create_tag(p, ws, &r.name, r.commit.as_deref(), r.message)?;
+            to_value(201, &TagDto::from(&t))
+        }
+        ("GET", ["v1", "workspaces", ws, "tags"]) => {
+            set("/v1/workspaces/{workspace_id}/tags");
+            no_query(query)?;
+            let items = svc.list_tags(p, ws)?.iter().map(Into::into).collect();
+            to_value(200, &TagList { items })
+        }
+        ("POST", ["v1", "workspaces", ws, "memories", id, "evidence"]) => {
+            set("/v1/workspaces/{workspace_id}/memories/{memory_id}/evidence");
+            let r: EvidenceRequest = parse_json(body)?;
+            let w = svc.add_evidence(p, ws, id, r.into_core()?, idem)?;
+            to_value(
+                if w.replayed { 200 } else { 201 },
+                &EvidenceWriteResponse {
+                    evidence: (&w.value).into(),
+                    commit: w.commit.as_ref().map(Into::into),
+                    replayed: w.replayed,
+                    validity_changes: w.validity.iter().map(Into::into).collect(),
+                },
+            )
+        }
+        ("GET", ["v1", "workspaces", ws, "memories", id, "evidence"]) => {
+            set("/v1/workspaces/{workspace_id}/memories/{memory_id}/evidence");
+            let q = query_params(query, &["revision"])?;
+            let rev = qget(&q, "revision")
+                .map(|v| {
+                    v.parse::<u64>()
+                        .map_err(|_| ServiceError::invalid("revision", "not a number"))
+                })
+                .transpose()?;
+            let items = svc
+                .list_evidence(p, ws, id, rev)?
+                .iter()
+                .map(Into::into)
+                .collect();
+            to_value(200, &EvidenceList { items })
+        }
+        ("POST", ["v1", "workspaces", ws, "evidence", eid, "verify"]) => {
+            set("/v1/workspaces/{workspace_id}/evidence/{evidence_id}/verify");
+            let r: VerifyEvidenceRequest = parse_json(body)?;
+            let state = memory_core::EvidenceState::parse(&r.state).ok_or_else(|| {
+                ServiceError::invalid("state", "must be one of: verified, user_approved, rejected")
+            })?;
+            let w = svc.verify_evidence(p, ws, eid, state, r.note, idem)?;
+            to_value(
+                200,
+                &EvidenceWriteResponse {
+                    evidence: (&w.value).into(),
+                    commit: w.commit.as_ref().map(Into::into),
+                    replayed: w.replayed,
+                    validity_changes: w.validity.iter().map(Into::into).collect(),
+                },
+            )
+        }
+        ("POST", ["v1", "workspaces", ws, "relations"]) => {
+            set("/v1/workspaces/{workspace_id}/relations");
+            let r: RelationRequest = parse_json(body)?;
+            let w = svc.add_relation(p, ws, r.into_core()?, idem)?;
+            to_value(
+                if w.replayed { 200 } else { 201 },
+                &RelationWriteResponse {
+                    relation: (&w.value).into(),
+                    commit: w.commit.as_ref().map(Into::into),
+                    replayed: w.replayed,
+                    validity_changes: w.validity.iter().map(Into::into).collect(),
+                },
+            )
+        }
+        ("GET", ["v1", "workspaces", ws, "relations"]) => {
+            set("/v1/workspaces/{workspace_id}/relations");
+            let q = query_params(query, &["memory_id", "include_removed"])?;
+            let removed = match qget(&q, "include_removed") {
+                None | Some("false") => false,
+                Some("true") => true,
+                Some(_) => {
+                    return Err(ServiceError::invalid("include_removed", "true or false").into());
+                }
+            };
+            let items = svc
+                .list_relations(p, ws, qget(&q, "memory_id"), removed)?
+                .iter()
+                .map(Into::into)
+                .collect();
+            to_value(200, &RelationList { items })
+        }
+        ("DELETE", ["v1", "workspaces", ws, "relations", rid]) => {
+            set("/v1/workspaces/{workspace_id}/relations/{relation_id}");
+            no_query(query)?;
+            let w = svc.remove_relation(p, ws, rid, idem)?;
+            to_value(
+                200,
+                &RelationWriteResponse {
+                    relation: (&w.value).into(),
+                    commit: w.commit.as_ref().map(Into::into),
+                    replayed: w.replayed,
+                    validity_changes: w.validity.iter().map(Into::into).collect(),
+                },
+            )
+        }
+        ("POST", ["v1", "principals", pid, "rotate-token"]) => {
+            set("/v1/principals/{principal_id}/rotate-token");
+            let r = svc.rotate_token(p, pid)?;
+            to_value(
+                200,
+                &RotateTokenResponse {
+                    principal_id: r.principal_id,
+                    token: r.token,
+                },
+            )
+        }
+        ("POST", ["v1", "principals", pid, "revoke"]) => {
+            set("/v1/principals/{principal_id}/revoke");
+            svc.revoke_principal(p, pid)?;
+            to_value(200, &Ack { ok: true })
+        }
+        ("GET", ["v1", "me"]) => {
+            set("/v1/me");
+            no_query(query)?;
+            to_value(200, &PrincipalDto::from(p))
         }
         ("POST", ["v1", "principals"]) => {
             set("/v1/principals");
@@ -819,10 +1052,31 @@ fn route(
             set("(unmatched)");
             let known = matches!(
                 segs,
-                ["v1", "status" | "workspaces" | "principals"]
+                ["v1", "status" | "workspaces" | "principals" | "me"]
                     | ["v1", "workspaces", _, "projects" | "memories" | "search"]
                     | ["v1", "workspaces", _, "memories", _]
-                    | ["v1", "workspaces", _, "memories", _, "archive" | "history"]
+                    | [
+                        "v1",
+                        "workspaces",
+                        _,
+                        "memories",
+                        _,
+                        "archive"
+                            | "history"
+                            | "diff"
+                            | "blame"
+                            | "revert"
+                            | "revalidate"
+                            | "impact"
+                            | "evidence"
+                    ]
+                    | ["v1", "workspaces", _, "commits"]
+                    | ["v1", "workspaces", _, "commits", _]
+                    | ["v1", "workspaces", _, "commits", _, "diff" | "revert"]
+                    | ["v1", "workspaces", _, "tags" | "relations"]
+                    | ["v1", "workspaces", _, "relations", _]
+                    | ["v1", "workspaces", _, "evidence", _, "verify"]
+                    | ["v1", "principals", _, "rotate-token" | "revoke"]
                     | ["v1", "workspaces", _, "grants", _]
                     | ["v1", "admin", "backup" | "shutdown"]
             );

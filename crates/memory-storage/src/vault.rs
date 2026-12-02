@@ -211,9 +211,35 @@ fn write_secret_file(path: &Path, secret: &str) -> Result<(), StoreError> {
     let mut f = o
         .open(path)
         .map_err(|e| StoreError::Internal(format!("cannot create {}: {e}", path.display())))?;
-    f.write_all(secret.as_bytes())
+    let written = f
+        .write_all(secret.as_bytes())
         .and_then(|_| f.sync_all())
-        .map_err(|e| StoreError::Internal(e.to_string()))
+        .map_err(|e| StoreError::Internal(e.to_string()));
+    drop(f);
+    // fail closed: a credential file whose permissions cannot be restricted is removed again
+    if let Err(e) = written.and_then(|()| crate::acl::protect(path, false)) {
+        let _ = std::fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Create a secret file exclusively (never overwrites) with restricted permissions.
+pub fn write_new_secret(path: &Path, secret: &str) -> Result<(), StoreError> {
+    write_secret_file(path, secret)
+}
+
+/// Replace an existing secret file atomically (write a sibling, restrict it, rename over).
+pub fn replace_secret(path: &Path, secret: &str) -> Result<(), StoreError> {
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".new");
+    let tmp = PathBuf::from(tmp);
+    let _ = std::fs::remove_file(&tmp);
+    write_secret_file(&tmp, secret)?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        StoreError::Internal(format!("cannot replace {}: {e}", path.display()))
+    })
 }
 
 /// Create a new vault: directories, database, migrations, owner principal and credential file.
@@ -236,6 +262,8 @@ pub fn init_vault(dir: &Path, opts: &InitOptions) -> Result<Initialized, StoreEr
         std::fs::create_dir_all(&d)
             .map_err(|e| StoreError::Internal(format!("cannot create {}: {e}", d.display())))?;
     }
+    // the credentials directory is restricted BEFORE any secret is written into it
+    crate::acl::protect(&paths.credentials(), true)?;
     let mut conn = Connection::open(paths.db()).map_err(db_err)?;
     apply_pragmas(&conn, Duration::from_secs(5), false)?;
     migrate::apply(&mut conn)?;
@@ -484,6 +512,7 @@ pub fn restore_vault(
     ] {
         std::fs::create_dir_all(&d).map_err(|e| StoreError::Internal(e.to_string()))?;
     }
+    crate::acl::protect(&paths.credentials(), true)?;
     std::fs::copy(backup, paths.db())
         .map_err(|e| StoreError::Internal(format!("copy failed: {e}")))?;
     let mut conn = Connection::open(paths.db()).map_err(db_err)?;
@@ -735,6 +764,24 @@ pub fn diagnose(dir: &Path) -> Vec<Check> {
             "credentials/owner.token missing: the CLI cannot authenticate",
         )
     });
+    if paths.credentials().is_dir() {
+        let a = crate::acl::check(&paths.credentials());
+        let t = if paths.owner_token().is_file() {
+            Some(crate::acl::check(&paths.owner_token()))
+        } else {
+            None
+        };
+        let ok = a.restricted && t.as_ref().is_none_or(|t| t.restricted);
+        out.push(check(
+            "credential permissions",
+            if ok { Pass } else { Warn },
+            format!(
+                "directory: {}; token file: {}. This limits access to other OS accounts only: a process running as your own user can always read the token",
+                a.detail,
+                t.map_or("absent".to_string(), |t| t.detail)
+            ),
+        ));
+    }
     out.push(if lock_is_held(&paths) {
         check(
             "daemon ownership",

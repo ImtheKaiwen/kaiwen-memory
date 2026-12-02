@@ -7,6 +7,7 @@
 //! * Reads use a small pool of read-only connections (WAL snapshots).
 //! * All SQL lives in this crate; callers speak only the `Store` port.
 
+pub mod acl;
 pub mod config;
 pub mod migrate;
 mod read;
@@ -18,7 +19,8 @@ pub use config::{DaemonSettings, SearchSettings, VaultConfig};
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, Restored, VaultPaths, acquire_daemon_lock,
     backup_database, check_location, default_data_dir, diagnose, init_vault, lock_is_held,
-    manifest_path, rebuild_index, restore_vault, upgrade_schema, verify_backup,
+    manifest_path, rebuild_index, replace_secret, restore_vault, upgrade_schema, verify_backup,
+    write_new_secret,
 };
 pub use write::{Fault, Faults};
 

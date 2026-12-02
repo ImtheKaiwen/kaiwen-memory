@@ -1,0 +1,564 @@
+//! Migration protection tests: an existing (M1) vault is backed up and verified before any
+//! migration, a failed migration is rolled back and recoverable, applied migrations are immutable,
+//! and backup/restore carry the M2 state. Small synthetic vaults only.
+
+use memory_core::model::*;
+use memory_core::validity::*;
+use memory_core::{Limits, MemoryPatch, MemoryService, NewMemory, RelationInput, Track};
+use memory_storage::migrate::{self, MIGRATIONS};
+use memory_storage::{
+    InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, init_vault, restore_vault,
+    upgrade_schema, verify_backup,
+};
+use rusqlite::Connection;
+use std::path::Path;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+fn fixture() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/m1-vault")
+}
+
+/// A copy of the real M1 vault (schema version 1, created by the M1 build with invented data).
+fn m1_vault() -> (TempDir, String, serde_json::Value) {
+    let d = TempDir::new().unwrap();
+    let f = fixture();
+    std::fs::copy(f.join("vault.db.fixture"), d.path().join("vault.db")).unwrap();
+    std::fs::copy(f.join("config.json"), d.path().join("config.json")).unwrap();
+    let token = std::fs::read_to_string(f.join("owner.token"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let ids: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(f.join("ids.json")).unwrap()).unwrap();
+    (d, token, ids)
+}
+
+fn version(dir: &Path) -> u32 {
+    migrate::current_version(&Connection::open(dir.join("vault.db")).unwrap()).unwrap()
+}
+
+fn open(
+    dir: &Path,
+) -> Result<(Arc<SqliteStore>, MemoryService<SqliteStore>), memory_core::StoreError> {
+    let cfg = VaultConfig::load(&dir.join("config.json")).unwrap();
+    let store = Arc::new(SqliteStore::open(StoreOptions::new(dir, &cfg).unwrap())?);
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
+    Ok((store, svc))
+}
+
+fn backups(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(VaultPaths::new(dir).backups())
+        .map(|r| {
+            r.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "kwbackup"))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[test]
+fn an_m1_vault_is_backed_up_verified_and_migrated_with_all_data_intact() {
+    let (d, token, ids) = m1_vault();
+    assert_eq!(version(d.path()), 1, "the fixture really is an M1 vault");
+    let (ws, decision, archived) = (
+        ids["workspace"].as_str().unwrap(),
+        ids["decision"].as_str().unwrap(),
+        ids["archived"].as_str().unwrap(),
+    );
+    let (store, svc) = open(d.path()).unwrap();
+    assert_eq!(version(d.path()), migrate::latest());
+    // a verified pre-migration backup exists
+    let b = backups(d.path());
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert!(
+        b[0].file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("pre-migration-v1-to-v3-")
+    );
+    let bc = Connection::open(&b[0]).unwrap();
+    assert_eq!(
+        migrate::current_version(&bc).unwrap(),
+        1,
+        "the backup holds the OLD schema"
+    );
+    // all M1 data survives, tokens still work, the new schema is usable
+    let owner = svc.authenticate(&token).unwrap();
+    let m = svc.get_memory(&owner, ws, decision).unwrap();
+    assert_eq!(
+        (m.rev, m.body.content.as_str(), m.validity),
+        (2, "WAL, FULL sync, one writer", Validity::Current)
+    );
+    assert_eq!(svc.history(&owner, ws, decision, true).unwrap().len(), 2);
+    assert_eq!(
+        svc.get_memory(&owner, ws, archived).unwrap().body.status,
+        Status::Archived
+    );
+    assert_eq!(
+        svc.search(&owner, ws, "codec", None, None, None)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(
+        svc.log(&owner, ws, None, None, None).unwrap().items.len(),
+        5,
+        "M1 commits are visible to the version engine"
+    );
+    let old_ops = svc.log(&owner, ws, Some(decision), None, None).unwrap();
+    assert_eq!(old_ops.items.len(), 2);
+    let new = svc
+        .create_memory(
+            &owner,
+            ws,
+            NewMemory {
+                title: "after upgrade".into(),
+                content: "x".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value;
+    let rel = svc
+        .add_relation(
+            &owner,
+            ws,
+            RelationInput {
+                kind: RelationKind::DependsOn,
+                src: new.id.clone(),
+                dst: decision.into(),
+                track: Track::Revision,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(rel.value.bound_rev, Some(2));
+    svc.update_memory(
+        &owner,
+        ws,
+        decision,
+        MemoryPatch {
+            expected_revision: 2,
+            content: Some("changed".into()),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        svc.get_memory(&owner, ws, &new.id).unwrap().validity,
+        Validity::NeedsReview
+    );
+    drop(svc);
+    store.close();
+    drop(store);
+    // idempotent: reopening neither migrates nor backs up again
+    open(d.path()).unwrap();
+    assert_eq!(backups(d.path()).len(), 1);
+    // the backup is restorable: a real restore opens, holds the M1 data and works
+    let target = TempDir::new().unwrap();
+    let restored = restore_vault(&b[0], target.path(), &InitOptions::default()).unwrap();
+    assert!(restored.owner_token.starts_with("kwn_"));
+    let (_s, svc2) = open(target.path()).unwrap();
+    let o2 = svc2.authenticate(&restored.owner_token).unwrap();
+    assert_eq!(
+        svc2.get_memory(&o2, ws, decision).unwrap().body.content,
+        "WAL, FULL sync, one writer",
+        "the backup predates the post-upgrade edit"
+    );
+    assert_eq!(svc2.history(&o2, ws, decision, false).unwrap().len(), 2);
+}
+
+#[test]
+fn a_failed_migration_is_rolled_back_in_full_and_recoverable() {
+    let (d, _token, _) = m1_vault();
+    let paths = VaultPaths::new(d.path());
+    let mut conn = Connection::open(paths.db()).unwrap();
+    let mut broken = MIGRATIONS[..2].to_vec();
+    broken.push((
+        3,
+        "broken",
+        "CREATE TABLE leftover(x INTEGER); INSERT INTO table_that_does_not_exist VALUES (1);",
+    ));
+    let err = upgrade_schema(&paths, &mut conn, &broken)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("rolled back") && err.contains("kwbackup") && err.contains("migration 3"),
+        "{err}"
+    );
+    // all-or-nothing: neither the good migration 2 nor the partial migration 3 is visible
+    assert_eq!(migrate::current_version(&conn).unwrap(), 1);
+    let has = |t: &str| -> bool {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = ?1)",
+            [t],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert!(!has("leftover") && !has("relations"));
+    let cols: Vec<String> = conn
+        .prepare("PRAGMA table_info(principals)")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(1))
+        .unwrap()
+        .map(|x| x.unwrap())
+        .collect();
+    assert!(!cols.contains(&"disabled_at_us".to_string()), "{cols:?}");
+    // the backup taken first is intact and verifiable against the untouched vault
+    let b = backups(d.path());
+    assert_eq!(b.len(), 1);
+    let counts: Vec<(String, i64)> = [
+        "principals",
+        "workspaces",
+        "grants",
+        "projects",
+        "commits",
+        "memories",
+        "memory_revisions",
+        "commit_changes",
+        "current_state",
+        "operations",
+    ]
+    .iter()
+    .map(|t| {
+        (
+            t.to_string(),
+            conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                .unwrap(),
+        )
+    })
+    .collect();
+    verify_backup(&b[0], 1, &counts).unwrap();
+    drop(conn);
+    // recoverable: the vault still opens with the real migrations
+    open(d.path()).unwrap();
+    assert_eq!(version(d.path()), migrate::latest());
+}
+
+#[test]
+fn migration_refuses_to_run_without_a_verified_backup() {
+    // the backup directory cannot be created: nothing may be migrated
+    let (d, _t, _) = m1_vault();
+    std::fs::write(d.path().join("backups"), "not a directory").unwrap();
+    let err = open(d.path()).err().expect("must refuse").to_string();
+    assert!(
+        err.contains("refusing to migrate") && err.contains("unchanged"),
+        "{err}"
+    );
+    assert_eq!(version(d.path()), 1);
+    // a backup that does not match the vault is rejected by verification
+    let (d2, _t2, _) = m1_vault();
+    let paths = VaultPaths::new(d2.path());
+    let c = Connection::open(paths.db()).unwrap();
+    let wrong_counts = vec![("memories".to_string(), 999i64)];
+    let bk = d2.path().join("b.kwbackup");
+    memory_storage::backup_database(&paths.db(), &bk, std::time::Duration::from_secs(2)).unwrap();
+    assert!(verify_backup(&bk, 1, &wrong_counts).is_err());
+    assert!(verify_backup(&bk, 2, &[]).is_err(), "wrong schema version");
+    let mut bytes = std::fs::read(&bk).unwrap();
+    let mid = bytes.len() / 2;
+    bytes[mid] ^= 0xff;
+    std::fs::write(&bk, bytes).unwrap();
+    assert!(
+        verify_backup(&bk, 1, &[])
+            .unwrap_err()
+            .to_string()
+            .contains("checksum")
+    );
+    drop(c);
+}
+
+#[test]
+fn applied_migrations_are_immutable_and_never_silently_rewritten() {
+    let (d, _t, _) = m1_vault();
+    open(d.path()).unwrap();
+    // 1. a recorded checksum that no longer matches the shipped migration is refused
+    let c = Connection::open(d.path().join("vault.db")).unwrap();
+    let original: String = c
+        .query_row(
+            "SELECT checksum FROM schema_migrations WHERE version = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    c.execute(
+        "UPDATE schema_migrations SET checksum = 'tampered' WHERE version = 1",
+        [],
+    )
+    .unwrap();
+    drop(c);
+    let err = open(d.path()).err().expect("must refuse").to_string();
+    assert!(err.contains("checksum"), "{err}");
+    let c = Connection::open(d.path().join("vault.db")).unwrap();
+    c.execute(
+        "UPDATE schema_migrations SET checksum = ?1 WHERE version = 1",
+        [&original],
+    )
+    .unwrap();
+    drop(c);
+    open(d.path()).unwrap();
+    // 2. a shipped migration whose text was edited after release is refused on an existing vault
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    let mut edited = MIGRATIONS.to_vec();
+    edited[0] = (
+        1,
+        "initial",
+        "CREATE TABLE meta(key TEXT PRIMARY KEY); -- edited after release",
+    );
+    let err = migrate::apply_with(&mut conn, &edited)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("checksum"), "{err}");
+    // 3. line endings do not change the checksum (Windows checkouts)
+    let crlf: Vec<migrate::Migration> = MIGRATIONS
+        .iter()
+        .map(|m| {
+            (
+                m.0,
+                m.1,
+                Box::leak(m.2.replace('\n', "\r\n").into_boxed_str()) as &'static str,
+            )
+        })
+        .collect();
+    assert_eq!(
+        migrate::apply_with(&mut conn, &crlf).unwrap(),
+        migrate::latest()
+    );
+    // 4. a vault from a newer build is refused, never downgraded
+    conn.execute(
+        "INSERT INTO schema_migrations VALUES (99, 'future', 'x', 0)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let err = open(d.path()).err().expect("must refuse").to_string();
+    assert!(err.contains("newer"), "{err}");
+}
+
+#[test]
+fn backup_and_restore_carry_the_m2_state_and_its_invariants() {
+    let dir = TempDir::new().unwrap();
+    let cfg = VaultConfig::default();
+    let init = init_vault(
+        dir.path(),
+        &InitOptions {
+            config: cfg.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (store, svc) = open(dir.path()).unwrap();
+    let owner = svc.authenticate(&init.owner_token).unwrap();
+    let ws = svc.create_workspace(&owner, "w").unwrap().id;
+    let mk = |t: &str, c: &str| {
+        svc.create_memory(
+            &owner,
+            &ws,
+            NewMemory {
+                title: t.into(),
+                content: c.into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+    };
+    let (s, d, x) = (
+        mk("support", "v1 zebra"),
+        mk("dependent", "needs zebra"),
+        mk("other", "unrelated zebra"),
+    );
+    svc.add_relation(
+        &owner,
+        &ws,
+        RelationInput {
+            kind: RelationKind::DependsOn,
+            src: d.id.clone(),
+            dst: s.id.clone(),
+            track: Track::Revision,
+        },
+        None,
+    )
+    .unwrap();
+    svc.add_relation(
+        &owner,
+        &ws,
+        RelationInput {
+            kind: RelationKind::Contradicts,
+            src: x.id.clone(),
+            dst: s.id.clone(),
+            track: Track::Revision,
+        },
+        None,
+    )
+    .unwrap();
+    let e = svc
+        .add_evidence(
+            &owner,
+            &ws,
+            &s.id,
+            memory_core::EvidenceInput {
+                revision: None,
+                kind: EvidenceKind::TestResult,
+                reference: "run-1".into(),
+                digest_sha256: None,
+                content: None,
+                note: None,
+            },
+            None,
+        )
+        .unwrap()
+        .value;
+    svc.verify_evidence(&owner, &ws, &e.id, EvidenceState::Verified, None, None)
+        .unwrap();
+    svc.update_memory(
+        &owner,
+        &ws,
+        &s.id,
+        MemoryPatch {
+            expected_revision: 1,
+            content: Some("v2 zebra".into()),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    svc.create_tag(&owner, &ws, "release-1", None, None)
+        .unwrap();
+    let backup = dir.path().join("snap.kwbackup");
+    svc.backup(&owner, &backup).unwrap();
+    let live_log = svc.log(&owner, &ws, None, None, None).unwrap().items.len();
+    drop(svc);
+    store.close();
+    drop(store);
+    let target = TempDir::new().unwrap();
+    let r = restore_vault(&backup, target.path(), &InitOptions::default()).unwrap();
+    let (_s2, svc2) = open(target.path()).unwrap();
+    let o2 = svc2.authenticate(&r.owner_token).unwrap();
+    assert_eq!(
+        svc2.log(&o2, &ws, None, None, None).unwrap().items.len(),
+        live_log
+    );
+    assert_eq!(
+        svc2.get_memory(&o2, &ws, &d.id).unwrap().validity,
+        Validity::NeedsReview
+    );
+    assert_eq!(
+        svc2.get_memory(&o2, &ws, &s.id).unwrap().validity,
+        Validity::Disputed
+    );
+    assert_eq!(
+        svc2.list_evidence(&o2, &ws, &s.id, Some(1)).unwrap()[0].state,
+        EvidenceState::Verified
+    );
+    assert_eq!(
+        svc2.list_relations(&o2, &ws, Some(&s.id), false)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(svc2.list_tags(&o2, &ws).unwrap().len(), 1);
+    // the default recall hides the stale and disputed records after the restore too
+    assert!(
+        svc2.search(&o2, &ws, "zebra", None, None, None)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert_eq!(
+        svc2.search_filtered(&o2, &ws, "zebra", None, ValidityFilter::Any, None, None)
+            .unwrap()
+            .items
+            .len(),
+        3
+    );
+    let c = Connection::open(target.path().join("vault.db")).unwrap();
+    let fk: i64 = c
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(fk, 0);
+    let integrity: String = c
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+}
+
+// ----------------------------------------------------------------------------- credential permissions
+
+#[test]
+fn credential_files_get_a_restricted_acl_and_doctor_verifies_it() {
+    let d = TempDir::new().unwrap();
+    let init = init_vault(d.path(), &InitOptions::default()).unwrap();
+    let st = memory_storage::acl::check(&init.token_path);
+    assert!(st.restricted, "{}", st.detail);
+    let dir = memory_storage::acl::check(&VaultPaths::new(d.path()).credentials());
+    assert!(dir.restricted, "{}", dir.detail);
+    let report = memory_storage::diagnose(d.path());
+    let c = report
+        .iter()
+        .find(|c| c.name == "credential permissions")
+        .expect("doctor checks credential permissions");
+    assert_eq!(c.status, memory_storage::CheckStatus::Pass, "{}", c.detail);
+    assert!(
+        c.detail.contains("your own user"),
+        "the limit is stated, not hidden: {}",
+        c.detail
+    );
+    assert!(!c.detail.contains(&init.owner_token));
+    // a secret replaced by rotation keeps the restriction
+    memory_storage::replace_secret(&init.token_path, "kwn_replacement").unwrap();
+    assert!(memory_storage::acl::check(&init.token_path).restricted);
+    assert_eq!(
+        std::fs::read_to_string(&init.token_path).unwrap(),
+        "kwn_replacement"
+    );
+    assert!(!init.token_path.with_extension("token.new").exists());
+    // never overwrites with the exclusive writer
+    assert!(memory_storage::write_new_secret(&init.token_path, "x").is_err());
+    // a deliberately broad ACL is reported (Windows: grant Everyone; Unix: chmod 644)
+    #[cfg(windows)]
+    {
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let o = std::process::Command::new(format!(r"{sys}\System32\icacls.exe"))
+            .arg(&init.token_path)
+            .args(["/grant", "Everyone:R"])
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let broad = memory_storage::acl::check(&init.token_path);
+        assert!(
+            !broad.restricted && broad.detail.contains("Everyone"),
+            "{}",
+            broad.detail
+        );
+        let report = memory_storage::diagnose(d.path());
+        assert_eq!(
+            report
+                .iter()
+                .find(|c| c.name == "credential permissions")
+                .unwrap()
+                .status,
+            memory_storage::CheckStatus::Warn
+        );
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&init.token_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!memory_storage::acl::check(&init.token_path).restricted);
+    }
+}

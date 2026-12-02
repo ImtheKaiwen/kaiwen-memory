@@ -749,8 +749,9 @@ impl<S: Store> MemoryService<S> {
         Ok(Page { items, next_cursor })
     }
 
-    /// The result of building a new revision body: the body and the evidence references that must
-    /// be registered for the NEW revision.
+    /// Shared by update/archive/revert/revalidate: one atomic commit for one memory. `build`
+    /// returns the new body and the evidence references to register for the NEW revision.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn mutate_with(
         &self,
         p: &Principal,

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kaiwen Memory local API",
-    "description": "Local-only, loopback HTTP API of the Kaiwen Memory daemon. All routes except /v1/health require a bearer token. Mutations are atomic commits; retries are safe with Idempotency-Key; updates require expected_revision.",
+    "description": "Local-only, loopback HTTP API of the Kaiwen Memory daemon. All routes except /v1/health require a bearer token. Mutations are atomic commits; retries are safe with Idempotency-Key; updates require expected_revision. Version control, evidence, typed relations and a dependency engine (needs_review validity) are part of v1.",
     "license": {
       "name": ""
     },
@@ -155,6 +155,42 @@
         ]
       }
     },
+    "/v1/me": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The authenticated principal (id, name, kind, administrator flag).",
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/principals": {
       "post": {
         "tags": [
@@ -215,6 +251,140 @@
           },
           "409": {
             "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/principals/{principal_id}/revoke": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Disable a principal (administrator); its history stays.",
+        "operationId": "revoke_principal",
+        "parameters": [
+          {
+            "name": "principal_id",
+            "in": "path",
+            "description": "Principal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ack"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/principals/{principal_id}/rotate-token": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Replace a principal token; the old one stops working immediately (the principal itself or an administrator).",
+        "operationId": "rotate_token",
+        "parameters": [
+          {
+            "name": "principal_id",
+            "in": "path",
+            "description": "Principal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotateTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
             "content": {
               "application/json": {
                 "schema": {
@@ -387,6 +557,549 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/commits": {
+      "get": {
+        "tags": [
+          "version"
+        ],
+        "summary": "Commit log, newest first (optionally only commits touching one memory).",
+        "operationId": "list_commits",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "query",
+            "description": "Restrict to one memory",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1-200, default 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from next_cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitPageDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/commits/{commit_ref}": {
+      "get": {
+        "tags": [
+          "version"
+        ],
+        "summary": "Inspect one commit: memory changes and evidence/relation/validity events. The reference is a sequence number, commit id, tag or head.",
+        "operationId": "show_commit",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit_ref",
+            "in": "path",
+            "description": "Commit sequence number, commit id, tag name or head",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitSummaryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/commits/{commit_ref}/diff": {
+      "get": {
+        "tags": [
+          "version"
+        ],
+        "summary": "Structured field-level diff of every memory changed by a commit.",
+        "operationId": "diff_commit",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit_ref",
+            "in": "path",
+            "description": "Commit sequence number, commit id, tag name or head",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitDiffDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/commits/{commit_ref}/revert": {
+      "post": {
+        "tags": [
+          "version"
+        ],
+        "summary": "Undo the memory changes of a commit as a NEW commit; REVERT_CONFLICT (nothing applied) if any affected memory changed later. Supports Idempotency-Key.",
+        "operationId": "revert_commit",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit_ref",
+            "in": "path",
+            "description": "Commit sequence number, commit id, tag name or head",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertCommitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Write queue full: retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timed out, outcome unknown: retry with the same Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/evidence/{evidence_id}/verify": {
+      "post": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "Verify, approve or reject evidence. Only a user principal with the verify permission; an agent never can. Supports Idempotency-Key.",
+        "operationId": "verify_evidence",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "description": "Evidence id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceWriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Write queue full: retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timed out, outcome unknown: retry with the same Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/grants/{principal_id}": {
       "put": {
         "tags": [
@@ -513,6 +1226,15 @@
             "name": "status",
             "in": "query",
             "description": "active (default) or archived",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "validity",
+            "in": "query",
+            "description": "current (default), needs_review, disputed, superseded or any",
             "required": false,
             "schema": {
               "type": "string"
@@ -697,7 +1419,7 @@
             }
           },
           "422": {
-            "description": "Idempotency key reused with a different request",
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -919,7 +1641,7 @@
             }
           },
           "422": {
-            "description": "Idempotency key reused with a different request",
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -1067,7 +1789,414 @@
             }
           },
           "422": {
-            "description": "Idempotency key reused with a different request",
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Write queue full: retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timed out, outcome unknown: retry with the same Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/memories/{memory_id}/blame": {
+      "get": {
+        "tags": [
+          "version"
+        ],
+        "summary": "Field-level provenance: which revision, commit and author gave each field its current value.",
+        "operationId": "blame",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlameResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/memories/{memory_id}/diff": {
+      "get": {
+        "tags": [
+          "version"
+        ],
+        "summary": "Structured diff between two revisions of a memory (default: previous to latest).",
+        "operationId": "diff_revisions",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "From revision (default: previous)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "To revision (default: latest)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDiffDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/memories/{memory_id}/evidence": {
+      "get": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "List evidence of a memory (optionally of one revision).",
+        "operationId": "list_evidence",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "description": "Only evidence of this revision",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "Attach evidence to a revision of a memory. A reference or digest proves nothing by itself; only an authorised verifier can verify it. Supports Idempotency-Key.",
+        "operationId": "add_evidence",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceWriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -1163,6 +2292,388 @@
           },
           "404": {
             "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/memories/{memory_id}/impact": {
+      "post": {
+        "tags": [
+          "dependency"
+        ],
+        "summary": "Read-only impact preview of an update, archive, revert or revalidate: affected dependents, proposed validity changes, evidence, conflicts, limits and a state token for the later write.",
+        "operationId": "impact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImpactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpactReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/memories/{memory_id}/revalidate": {
+      "post": {
+        "tags": [
+          "dependency"
+        ],
+        "summary": "Confirm that a needs_review memory is still correct: new revision, review marks cleared, dependencies rebound; refused while a support is not valid. Supports Idempotency-Key.",
+        "operationId": "revalidate_memory",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevalidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryWriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Write queue full: retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timed out, outcome unknown: retry with the same Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/memories/{memory_id}/revert": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Restore an earlier revision as a NEW revision (never rewrites history; verification does not come back by itself). Supports Idempotency-Key.",
+        "operationId": "revert_memory",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertMemoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryWriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Write queue full: retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timed out, outcome unknown: retry with the same Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1321,6 +2832,366 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/relations": {
+      "get": {
+        "tags": [
+          "relations"
+        ],
+        "summary": "List relations of a workspace or of one memory.",
+        "operationId": "list_relations",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "query",
+            "description": "Restrict to one memory",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_removed",
+            "in": "query",
+            "description": "Include removed relations (history)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "relations"
+        ],
+        "summary": "Create a typed relation (related_to, depends_on, derived_from, supports, contradicts, supersedes). Only depends_on and derived_from propagate invalidation. Supports Idempotency-Key.",
+        "operationId": "add_relation",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationWriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Write queue full: retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timed out, outcome unknown: retry with the same Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/relations/{relation_id}": {
+      "delete": {
+        "tags": [
+          "relations"
+        ],
+        "summary": "Remove a relation (recorded as a commit; never erased). Supports Idempotency-Key.",
+        "operationId": "remove_relation",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "relation_id",
+            "in": "path",
+            "description": "Relation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationWriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency key reused with a different request, or the dependency limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Write queue full: retry with backoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timed out, outcome unknown: retry with the same Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/search": {
       "post": {
         "tags": [
@@ -1397,6 +3268,158 @@
           }
         ]
       }
+    },
+    "/v1/workspaces/{workspace_id}/tags": {
+      "get": {
+        "tags": [
+          "version"
+        ],
+        "summary": "List tags.",
+        "operationId": "list_tags",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "version"
+        ],
+        "summary": "Create an immutable named reference to a commit (checkpoint).",
+        "operationId": "create_tag",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTagRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1422,6 +3445,12 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "impact_token": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "message": {
             "type": [
@@ -1472,6 +3501,150 @@
           }
         }
       },
+      "BlameDto": {
+        "type": "object",
+        "required": [
+          "field",
+          "revision",
+          "commit_id",
+          "commit_seq",
+          "author",
+          "at",
+          "message"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "commit_id": {
+            "type": "string"
+          },
+          "commit_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Revision in which the field took its current value.",
+            "minimum": 0
+          },
+          "value": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "BlameResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlameDto"
+            }
+          }
+        }
+      },
+      "BodyDiffDto": {
+        "type": "object",
+        "required": [
+          "fields",
+          "content_lines_omitted",
+          "semantic"
+        ],
+        "properties": {
+          "content_lines": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LineOpDto"
+            }
+          },
+          "content_lines_omitted": {
+            "type": "boolean"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChangeDto"
+            }
+          },
+          "semantic": {
+            "type": "boolean",
+            "description": "A field that changes the meaning of the memory changed (drives dependency invalidation)."
+          }
+        }
+      },
+      "CommitChangeDto": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "op",
+          "after_revision",
+          "title"
+        ],
+        "properties": {
+          "after_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "before_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "description": "`create`, `update`, `archive`, `revalidate`, `revert`."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CommitDiffDto": {
+        "type": "object",
+        "required": [
+          "commit",
+          "memories"
+        ],
+        "properties": {
+          "commit": {
+            "$ref": "#/components/schemas/CommitSummaryDto"
+          },
+          "memories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDiffDto"
+            }
+          }
+        }
+      },
       "CommitDto": {
         "type": "object",
         "required": [
@@ -1509,6 +3682,106 @@
           },
           "workspace_id": {
             "type": "string"
+          }
+        }
+      },
+      "CommitEventDto": {
+        "type": "object",
+        "required": [
+          "kind",
+          "ref_id",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "object"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`evidence_added`, `evidence_state`, `relation_added`, `relation_removed`,\n`validity_marked`, `validity_cleared`."
+          },
+          "memory_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CommitPageDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CommitResultDto": {
+        "type": "object",
+        "required": [
+          "commit",
+          "memories",
+          "validity_changes",
+          "replayed"
+        ],
+        "properties": {
+          "commit": {
+            "$ref": "#/components/schemas/CommitDto"
+          },
+          "memories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDto"
+            }
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "validity_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidityChangeDto"
+            }
+          }
+        }
+      },
+      "CommitSummaryDto": {
+        "type": "object",
+        "required": [
+          "commit",
+          "changes",
+          "events"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitChangeDto"
+            }
+          },
+          "commit": {
+            "$ref": "#/components/schemas/CommitDto"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitEventDto"
+            }
           }
         }
       },
@@ -1620,6 +3893,31 @@
         },
         "additionalProperties": false
       },
+      "CreateTagRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Commit sequence number, commit id, tag or `head` (default)."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateWorkspaceRequest": {
         "type": "object",
         "required": [
@@ -1678,6 +3976,13 @@
             ],
             "description": "Present for `INVALID_ARGUMENT`."
           },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Present for structured refusals (`REVERT_CONFLICT`, `SUPPORT_NOT_VALID`, `RELATION_CYCLE`):\nthe offending objects."
+          },
           "message": {
             "type": "string"
           }
@@ -1705,6 +4010,255 @@
           }
         },
         "additionalProperties": false
+      },
+      "EvidenceList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRecordDto"
+            }
+          }
+        }
+      },
+      "EvidenceRecordDto": {
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "id",
+          "memory_id",
+          "revision",
+          "kind",
+          "reference",
+          "source_kind",
+          "author",
+          "created_at",
+          "commit_id",
+          "state"
+        ],
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "commit_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "digest_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`user_decision`, `agent_assertion`, `tool_result`, `test_result`, `file_content`,\n`git_commit`, `external_source`."
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision this evidence is bound to.",
+            "minimum": 0
+          },
+          "source_kind": {
+            "type": "string",
+            "description": "Who supplied the reference: `user` or `agent`."
+          },
+          "state": {
+            "type": "string",
+            "description": "`asserted`, `integrity_checked`, `verified`, `user_approved`, `rejected`."
+          },
+          "state_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who set the state (verifier or approver)."
+          },
+          "state_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        }
+      },
+      "EvidenceRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "reference"
+        ],
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional bytes (not stored): hashed and compared with the digest; a match records the\nevidence as `integrity_checked`, which proves equality of bytes and nothing more."
+          },
+          "digest_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference": {
+            "type": "string"
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Revision to bind to (default: current).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "EvidenceSummaryDto": {
+        "type": "object",
+        "required": [
+          "total",
+          "asserted",
+          "integrity_checked",
+          "verified",
+          "user_approved",
+          "rejected",
+          "tool_verified"
+        ],
+        "properties": {
+          "asserted": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "integrity_checked": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tool_verified": {
+            "type": "boolean",
+            "description": "Derived: a verified tool/test result is bound to the CURRENT revision."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "user_approved": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "verified": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "EvidenceWriteResponse": {
+        "type": "object",
+        "required": [
+          "evidence",
+          "replayed",
+          "validity_changes"
+        ],
+        "properties": {
+          "commit": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CommitDto"
+              }
+            ]
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/EvidenceRecordDto"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "validity_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidityChangeDto"
+            }
+          }
+        }
+      },
+      "FieldChangeDto": {
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "properties": {
+          "after": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "before": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "string"
+          }
+        }
       },
       "HealthDto": {
         "type": "object",
@@ -1745,6 +4299,321 @@
           }
         }
       },
+      "ImpactNodeDto": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "title",
+          "depth",
+          "reason",
+          "path",
+          "current_validity",
+          "already_marked",
+          "protected"
+        ],
+        "properties": {
+          "already_marked": {
+            "type": "boolean"
+          },
+          "current_validity": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "protected": {
+            "type": "boolean",
+            "description": "Carries user authority or is confirmed: it will be flagged for review, never rewritten."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ImpactReportDto": {
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "memory_id",
+          "proposal",
+          "current_revision",
+          "semantic",
+          "direct_dependents",
+          "transitive_dependents",
+          "proposed_validity_changes",
+          "evidence",
+          "unaffected_support",
+          "unaffected_edges",
+          "conflicts",
+          "warnings",
+          "truncated",
+          "state_token"
+        ],
+        "properties": {
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "current_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "diff": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BodyDiffDto"
+              }
+            ]
+          },
+          "direct_dependents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactNodeDto"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRecordDto"
+            }
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "proposal": {
+            "type": "string"
+          },
+          "proposed_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "proposed_validity_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidityChangeDto"
+            }
+          },
+          "semantic": {
+            "type": "boolean"
+          },
+          "state_token": {
+            "type": "string",
+            "description": "Pass as `impact_token` when writing; a changed dependency closure makes the write fail\nwith STALE_PREVIEW."
+          },
+          "transitive_dependents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactNodeDto"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The traversal limit was reached: the real change would be refused."
+          },
+          "unaffected_edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnaffectedEdgeDto"
+            }
+          },
+          "unaffected_support": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnaffectedSupportDto"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ImpactRequest": {
+        "type": "object",
+        "required": [
+          "proposal"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `revert_commit`: the commit reference."
+          },
+          "confirm": {
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The revision the change would be based on (all proposals except `revert_commit`).",
+            "minimum": 0
+          },
+          "proposal": {
+            "type": "string",
+            "description": "`update`, `archive`, `revert`, `revalidate` or `revert_commit`."
+          },
+          "to_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For `revert`.",
+            "minimum": 0
+          },
+          "update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImpactUpdateFields",
+                "description": "For `update`: the fields to change (same shape as a PATCH, without expected_revision)."
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImpactUpdateFields": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "importance": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pinned": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verification": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LineOpDto": {
+        "type": "object",
+        "required": [
+          "op",
+          "text"
+        ],
+        "properties": {
+          "op": {
+            "type": "string",
+            "description": "`equal`, `add` or `remove`."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "MemoryDiffDto": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "op",
+          "after_revision",
+          "diff"
+        ],
+        "properties": {
+          "after_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "before_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "diff": {
+            "$ref": "#/components/schemas/BodyDiffDto"
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string"
+          }
+        }
+      },
       "MemoryDto": {
         "type": "object",
         "required": [
@@ -1764,7 +4633,8 @@
           "created_at",
           "updated_at",
           "commit_id",
-          "content_sha256"
+          "content_sha256",
+          "validity"
         ],
         "properties": {
           "author": {
@@ -1787,6 +4657,10 @@
             "items": {
               "$ref": "#/components/schemas/EvidenceDto"
             }
+          },
+          "evidence_summary": {
+            "$ref": "#/components/schemas/EvidenceSummaryDto",
+            "description": "Evidence bound to the current revision."
           },
           "id": {
             "type": "string"
@@ -1840,6 +4714,17 @@
               "null"
             ]
           },
+          "validity": {
+            "type": "string",
+            "description": "Derived validity: `current`, `needs_review`, `disputed` or `superseded`. Independent of\n`status` (lifecycle) and `verification` (trust)."
+          },
+          "validity_marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidityMarkDto"
+            },
+            "description": "Active validity marks explaining a non-current validity."
+          },
           "verification": {
             "type": "string",
             "description": "`unverified`, `user_confirmed`, `tool_verified` (reserved)."
@@ -1892,6 +4777,13 @@
           "replayed": {
             "type": "boolean",
             "description": "True when this is the stored result of an earlier request with the same idempotency key."
+          },
+          "validity_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidityChangeDto"
+            },
+            "description": "Validity transitions the dependency engine made in the same commit."
           }
         }
       },
@@ -1972,6 +4864,256 @@
             "items": {
               "$ref": "#/components/schemas/ProjectDto"
             }
+          }
+        }
+      },
+      "RelationDto": {
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "id",
+          "kind",
+          "src",
+          "dst",
+          "created_by",
+          "created_at",
+          "created_commit_id"
+        ],
+        "properties": {
+          "bound_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Revision of `dst` a dependency is bound to; null = identity-level.",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_commit_id": {
+            "type": "string"
+          },
+          "dst": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`related_to`, `depends_on`, `derived_from`, `supports`, `contradicts`, `supersedes`."
+          },
+          "removed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removed_commit_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "src": {
+            "type": "string",
+            "description": "`src KIND dst`: \"src depends_on dst\" means src needs dst."
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        }
+      },
+      "RelationList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelationDto"
+            }
+          }
+        }
+      },
+      "RelationRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "src",
+          "dst"
+        ],
+        "properties": {
+          "dst": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "src": {
+            "type": "string",
+            "description": "\"src KIND dst\": for `depends_on`, src needs dst."
+          },
+          "track": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Dependencies only: `revision` (default, bound to dst's current revision) or `identity`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RelationWriteResponse": {
+        "type": "object",
+        "required": [
+          "relation",
+          "replayed",
+          "validity_changes"
+        ],
+        "properties": {
+          "commit": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CommitDto"
+              }
+            ]
+          },
+          "relation": {
+            "$ref": "#/components/schemas/RelationDto"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "validity_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidityChangeDto"
+            }
+          }
+        }
+      },
+      "RevalidateRequest": {
+        "type": "object",
+        "required": [
+          "expected_revision"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevertCommitRequest": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "impact_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevertMemoryRequest": {
+        "type": "object",
+        "required": [
+          "to_revision",
+          "expected_revision"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "description": "Re-confirm the restored memory (needs the verify permission). Default: the result is unverified."
+          },
+          "expected_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Required: the current revision this request is based on.",
+            "minimum": 0
+          },
+          "impact_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision whose content is restored as a NEW revision.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevisionDiffDto": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "to_revision",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "$ref": "#/components/schemas/BodyDiffDto"
+          },
+          "from_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "to_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -2069,6 +5211,22 @@
           }
         }
       },
+      "RotateTokenResponse": {
+        "type": "object",
+        "required": [
+          "principal_id",
+          "token"
+        ],
+        "properties": {
+          "principal_id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown exactly once; the previous token stopped working immediately."
+          }
+        }
+      },
       "SearchHitDto": {
         "type": "object",
         "required": [
@@ -2133,6 +5291,13 @@
           },
           "query": {
             "type": "string"
+          },
+          "validity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`current` (default: valid, current records only), `needs_review`, `disputed`,\n`superseded` or `any`."
           }
         },
         "additionalProperties": false
@@ -2218,6 +5383,86 @@
           }
         }
       },
+      "TagDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "commit_id",
+          "commit_seq",
+          "created_by",
+          "created_at",
+          "message"
+        ],
+        "properties": {
+          "commit_id": {
+            "type": "string"
+          },
+          "commit_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TagList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagDto"
+            }
+          }
+        }
+      },
+      "UnaffectedEdgeDto": {
+        "type": "object",
+        "required": [
+          "support",
+          "dependent"
+        ],
+        "properties": {
+          "dependent": {
+            "type": "string"
+          },
+          "support": {
+            "type": "string"
+          }
+        }
+      },
+      "UnaffectedSupportDto": {
+        "type": "object",
+        "required": [
+          "dependent",
+          "supports"
+        ],
+        "properties": {
+          "dependent": {
+            "type": "string"
+          },
+          "supports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "UpdateMemoryRequest": {
         "type": "object",
         "required": [
@@ -2244,6 +5489,13 @@
             "format": "int64",
             "description": "Required: the revision this change is based on (no blind overwrite).",
             "minimum": 0
+          },
+          "impact_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`state_token` of an impact preview; the write fails with STALE_PREVIEW if the closure moved."
           },
           "importance": {
             "type": [
@@ -2295,6 +5547,124 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ValidityChangeDto": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "from",
+          "to",
+          "reason",
+          "depth",
+          "path"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "from": {
+            "type": "string"
+          },
+          "mark_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
+      "ValidityMarkDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "reason",
+          "depth",
+          "path",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`needs_review`, `disputed` or `superseded`."
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "type": "string"
+          },
+          "relation_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger_memory_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "VerifyEvidenceRequest": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`verified` (or `user_approved` for user_decision evidence) or `rejected`."
           }
         },
         "additionalProperties": false
@@ -2357,6 +5727,18 @@
     },
     {
       "name": "system"
+    },
+    {
+      "name": "version"
+    },
+    {
+      "name": "evidence"
+    },
+    {
+      "name": "relations"
+    },
+    {
+      "name": "dependency"
     }
   ]
 }

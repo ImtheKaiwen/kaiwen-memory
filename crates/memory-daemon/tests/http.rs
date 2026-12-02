@@ -1191,7 +1191,7 @@ fn graceful_stop_completes_in_flight_writes_and_never_loses_an_acknowledged_one(
             })
         })
         .collect();
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(500)); // writes take 300 ms each: some are still in flight
     let handle = f.daemon.as_ref().unwrap().stop_handle();
     handle.stop(); // what the Ctrl+C handler does
     f.daemon.take().unwrap().wait();

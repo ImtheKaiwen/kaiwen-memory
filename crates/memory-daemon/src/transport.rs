@@ -213,11 +213,8 @@ pub fn read_request(s: &mut TcpStream, lim: &TransportLimits) -> Result<HttpRequ
         ),
         _ => return Err(ReadError::Malformed("duplicate Content-Length")),
     };
-    let len = match declared {
-        // no Content-Length and no Transfer-Encoding (rejected above) means no body (RFC 9112)
-        None => 0,
-        Some(n) => n,
-    };
+    // no Content-Length and no Transfer-Encoding (rejected above) means no body (RFC 9112)
+    let len = declared.unwrap_or_default();
     if len > lim.max_body_bytes {
         return Err(ReadError::BodyTooLarge);
     }

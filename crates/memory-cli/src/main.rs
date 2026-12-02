@@ -11,6 +11,7 @@
 
 mod args;
 mod detach;
+mod m2;
 
 use args::{Parsed, UsageError, parse};
 use memory_core::ids::{is_valid_id, new_id};
@@ -241,7 +242,7 @@ fn s(v: &Value) -> &str {
 
 fn memory_human(m: &Value) -> String {
     format!(
-        "{}  (revision {}, {} / {}, importance {}{})\nverification: {} (asserted by {})\ntitle: {}\n\n{}",
+        "{}  (revision {}, {} / {}, importance {}{})\nverification: {} (asserted by {}); validity: {}{}\nevidence on this revision: {} (verified {}, user-approved {}, integrity-checked {}, asserted {}, rejected {}){}\ntitle: {}\n\n{}",
         s(&m["id"]),
         m["revision"],
         s(&m["kind"]),
@@ -250,6 +251,29 @@ fn memory_human(m: &Value) -> String {
         if m["pinned"] == true { ", pinned" } else { "" },
         s(&m["verification"]),
         s(&m["source_kind"]),
+        s(&m["validity"]),
+        m["validity_marks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|k| format!(
+                " [{}: {} via {}]",
+                s(&k["kind"]),
+                s(&k["reason"]),
+                k["trigger_memory_id"].as_str().unwrap_or("-")
+            ))
+            .collect::<String>(),
+        m["evidence_summary"]["total"],
+        m["evidence_summary"]["verified"],
+        m["evidence_summary"]["user_approved"],
+        m["evidence_summary"]["integrity_checked"],
+        m["evidence_summary"]["asserted"],
+        m["evidence_summary"]["rejected"],
+        if m["evidence_summary"]["tool_verified"] == true {
+            "; tool-verified"
+        } else {
+            ""
+        },
         safe(s(&m["title"])),
         safe(s(&m["content"]))
     )
@@ -267,7 +291,20 @@ fn write_human(r: &Value, verb: &str) -> String {
         } else {
             ""
         }
-    )
+    ) + &r["validity_changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| {
+            format!(
+                "\n  review: {} {} -> {} ({})",
+                s(&v["memory_id"]),
+                s(&v["from"]),
+                s(&v["to"]),
+                s(&v["reason"])
+            )
+        })
+        .collect::<String>()
 }
 
 fn lines(v: &Value, f: impl Fn(&Value) -> String) -> String {
@@ -379,7 +416,9 @@ fn cmd_start(ctx: &Ctx, a: &[String]) -> R {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    detach::make_std_handles_non_inheritable();
+    if let Err(e) = detach::make_std_handles_non_inheritable() {
+        eprintln!("warning: {e}; the daemon may keep this terminal's output open");
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| err1(format!("cannot start the daemon: {e}")))?;
@@ -614,9 +653,12 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
 }
 
 fn cmd_principal(ctx: &Ctx, a: &[String]) -> R {
+    if a.first().map(String::as_str) == Some("revoke") {
+        return m2::principal_revoke(ctx, &a[1..]);
+    }
     if a.first().map(String::as_str) != Some("create") {
         return Err(UsageError(
-            "principal create <name> --kind user|agent [--admin] [--token-out FILE]".into(),
+            "principal create <name> --kind user|agent [--admin] [--token-out FILE] | principal revoke <id>".into(),
         )
         .into());
     }
@@ -830,6 +872,7 @@ fn cmd_list(ctx: &Ctx, a: &[String]) -> R {
             ("workspace", true),
             ("project", true),
             ("archived", false),
+            ("validity", true),
             ("limit", true),
             ("cursor", true),
         ]),
@@ -837,6 +880,9 @@ fn cmd_list(ctx: &Ctx, a: &[String]) -> R {
     p.exactly(0, "no positional arguments")?;
     let ws = id_arg(p.require("workspace")?, "--workspace")?;
     let mut q = Vec::new();
+    if let Some(v) = p.get("validity") {
+        q.push(format!("validity={}", urlenc(v)));
+    }
     if let Some(v) = p.get("project") {
         q.push(format!("project_id={}", urlenc(v)));
     }
@@ -895,6 +941,7 @@ fn cmd_update(ctx: &Ctx, a: &[String]) -> R {
             ("unpin", false),
             ("message", true),
             ("idempotency-key", true),
+            ("impact-token", true),
             ("confirmed", false),
         ]),
     )?;
@@ -924,6 +971,9 @@ fn cmd_update(ctx: &Ctx, a: &[String]) -> R {
     if p.flag("confirmed") {
         body["verification"] = json!("user_confirmed");
     }
+    if let Some(t) = p.get("impact-token") {
+        body["impact_token"] = json!(t);
+    }
     let r = ctx.api(
         "PATCH",
         &format!("/v1/workspaces/{ws}/memories/{id}"),
@@ -942,6 +992,7 @@ fn cmd_archive(ctx: &Ctx, a: &[String]) -> R {
             ("expected-revision", true),
             ("message", true),
             ("idempotency-key", true),
+            ("impact-token", true),
         ]),
     )?;
     let id = id_arg(&p.exactly(1, "a memory id")?[0], "memory id")?.to_string();
@@ -952,6 +1003,9 @@ fn cmd_archive(ctx: &Ctx, a: &[String]) -> R {
     let mut body = json!({"expected_revision": rev});
     if let Some(m) = p.get("message") {
         body["message"] = json!(m);
+    }
+    if let Some(t) = p.get("impact-token") {
+        body["impact_token"] = json!(t);
     }
     let r = ctx.api(
         "POST",
@@ -969,6 +1023,7 @@ fn cmd_recall(ctx: &Ctx, a: &[String]) -> R {
         &spec(&[
             ("workspace", true),
             ("project", true),
+            ("validity", true),
             ("limit", true),
             ("cursor", true),
         ]),
@@ -983,6 +1038,9 @@ fn cmd_recall(ctx: &Ctx, a: &[String]) -> R {
     }
     if let Some(n) = p.num::<usize>("limit")? {
         body["limit"] = json!(n);
+    }
+    if let Some(v) = p.get("validity") {
+        body["validity"] = json!(v);
     }
     if let Some(c) = p.get("cursor") {
         body["cursor"] = json!(c);
@@ -1075,6 +1133,15 @@ Memory:     remember --workspace W --title T [--content C | --content-file F | -
             archive <id> --workspace W --expected-revision N
             recall <query...> --workspace W [--project P] [--limit N]
             history <id> --workspace W [--content]
+Versions:   log --workspace W [--memory ID] | show <commit> | diff <id>|--commit REF | blame <id>
+            revert <id> --to N --expected-revision R | revert --commit REF   (always a NEW commit)
+            tag create <name> [--commit REF] | tag list
+Evidence:   evidence add <id> --kind K --reference R | evidence list <id> | evidence verify <ev> --state S
+Relations:  relation add --kind K --from ID --to ID [--track revision|identity] | list | remove <rel>
+Validity:   impact <id> --proposal update|archive|revert|revalidate|revert_commit ...  (read-only preview)
+            revalidate <id> --expected-revision N     (--impact-token T on update/archive/revert)
+            list/recall accept --validity current|needs_review|disputed|superseded|any
+Tokens:     token rotate [--principal ID] [--token-out FILE] | principal revoke <id>
 
 Global:     --dir <path>   --json   --token-file <path>
 Environment: KAIWEN_MEMORY_DIR, KAIWEN_MEMORY_TOKEN
@@ -1140,6 +1207,17 @@ fn run() -> R {
         "archive" => cmd_archive(&ctx, rest),
         "recall" => cmd_recall(&ctx, rest),
         "history" => cmd_history(&ctx, rest),
+        "log" => m2::cmd_log(&ctx, rest),
+        "show" => m2::cmd_show(&ctx, rest),
+        "diff" => m2::cmd_diff(&ctx, rest),
+        "blame" => m2::cmd_blame(&ctx, rest),
+        "revert" => m2::cmd_revert(&ctx, rest),
+        "revalidate" => m2::cmd_revalidate(&ctx, rest),
+        "tag" => m2::cmd_tag(&ctx, rest),
+        "evidence" => m2::cmd_evidence(&ctx, rest),
+        "relation" => m2::cmd_relation(&ctx, rest),
+        "impact" => m2::cmd_impact(&ctx, rest),
+        "token" => m2::cmd_token(&ctx, rest),
         other => Err(UsageError(format!(
             "unknown command {other:?}; run `kaiwen-memory help`"
         ))

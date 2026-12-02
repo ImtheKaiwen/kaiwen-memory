@@ -10,7 +10,9 @@ use memory_core::{BackupInfo, MemoryPatch, NewMemory, PrincipalCreated, ServiceE
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
+pub mod m2;
 pub mod openapi;
+pub use m2::*;
 pub use openapi::ApiDoc;
 
 pub const API_VERSION: &str = "v1";
@@ -39,6 +41,10 @@ pub struct ErrorDetail {
     /// Present for `INVALID_ARGUMENT`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Present for structured refusals (`REVERT_CONFLICT`, `SUPPORT_NOT_VALID`, `RELATION_CYCLE`):
+    /// the offending objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
 }
 
 /// HTTP status for a service error.
@@ -51,6 +57,11 @@ pub fn http_status(e: &ServiceError) -> u16 {
         ServiceError::Conflict { .. } | ServiceError::AlreadyExists(_) => 409,
         ServiceError::IdempotencyMismatch => 422,
         ServiceError::PayloadTooLarge(_) => 413,
+        ServiceError::Blocked {
+            code: "DEPENDENCY_LIMIT_EXCEEDED",
+            ..
+        } => 422,
+        ServiceError::Blocked { .. } => 409,
         ServiceError::QueueFull => 503,
         ServiceError::Timeout => 504,
         ServiceError::Internal(_) => 500,
@@ -65,6 +76,7 @@ pub fn error_body(e: &ServiceError) -> ErrorBody {
         expected_revision: None,
         current_revision: None,
         field: None,
+        items: Vec::new(),
     };
     match e {
         ServiceError::Conflict {
@@ -74,6 +86,7 @@ pub fn error_body(e: &ServiceError) -> ErrorBody {
             d.current_revision = Some(*actual);
         }
         ServiceError::InvalidArgument { field, .. } => d.field = Some(field.clone()),
+        ServiceError::Blocked { items, .. } => d.items = items.clone(),
         _ => {}
     }
     ErrorBody { error: d }
@@ -87,6 +100,7 @@ pub fn simple_error(code: &str, message: &str) -> ErrorBody {
             expected_revision: None,
             current_revision: None,
             field: None,
+            items: Vec::new(),
         },
     }
 }
@@ -170,7 +184,9 @@ pub struct CreateMemoryRequest {
     pub message: Option<String>,
 }
 
-fn double_option<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+pub(crate) fn double_option<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(d).map(Some)
 }
 
@@ -202,6 +218,9 @@ pub struct UpdateMemoryRequest {
     pub valid_to: Option<Option<String>>,
     #[serde(default)]
     pub message: Option<String>,
+    /// `state_token` of an impact preview; the write fails with STALE_PREVIEW if the closure moved.
+    #[serde(default)]
+    pub impact_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -210,6 +229,8 @@ pub struct ArchiveMemoryRequest {
     pub expected_revision: u64,
     #[serde(default)]
     pub message: Option<String>,
+    #[serde(default)]
+    pub impact_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -222,6 +243,10 @@ pub struct SearchRequest {
     pub limit: Option<usize>,
     #[serde(default)]
     pub cursor: Option<String>,
+    /// `current` (default: valid, current records only), `needs_review`, `disputed`,
+    /// `superseded` or `any`.
+    #[serde(default)]
+    pub validity: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -233,7 +258,7 @@ pub struct BackupRequest {
 
 // ----------------------------------------------------------------------------- responses
 
-fn ts(us: i64) -> String {
+pub(crate) fn ts(us: i64) -> String {
     rfc3339_from_us(us)
 }
 
@@ -338,6 +363,15 @@ pub struct MemoryDto {
     pub updated_at: String,
     pub commit_id: String,
     pub content_sha256: String,
+    /// Derived validity: `current`, `needs_review`, `disputed` or `superseded`. Independent of
+    /// `status` (lifecycle) and `verification` (trust).
+    pub validity: String,
+    /// Active validity marks explaining a non-current validity.
+    #[serde(default)]
+    pub validity_marks: Vec<ValidityMarkDto>,
+    /// Evidence bound to the current revision.
+    #[serde(default)]
+    pub evidence_summary: EvidenceSummaryDto,
 }
 
 fn evidence_dto(e: &Evidence) -> EvidenceDto {
@@ -371,6 +405,9 @@ impl From<&MemoryRecord> for MemoryDto {
             updated_at: ts(r.updated_at_us),
             commit_id: r.commit_id.clone(),
             content_sha256: r.content_sha256.clone(),
+            validity: r.validity.as_str().into(),
+            validity_marks: r.marks.iter().map(Into::into).collect(),
+            evidence_summary: (&r.evidence_summary).into(),
         }
     }
 }
@@ -407,6 +444,9 @@ pub struct MemoryWriteResponse {
     pub commit: Option<CommitDto>,
     /// True when this is the stored result of an earlier request with the same idempotency key.
     pub replayed: bool,
+    /// Validity transitions the dependency engine made in the same commit.
+    #[serde(default)]
+    pub validity_changes: Vec<ValidityChangeDto>,
 }
 
 impl From<&Written<MemoryRecord>> for MemoryWriteResponse {
@@ -415,6 +455,7 @@ impl From<&Written<MemoryRecord>> for MemoryWriteResponse {
             memory: (&w.value).into(),
             commit: w.commit.as_ref().map(Into::into),
             replayed: w.replayed,
+            validity_changes: w.validity.iter().map(Into::into).collect(),
         }
     }
 }
@@ -677,8 +718,18 @@ impl UpdateMemoryRequest {
             valid_from: self.valid_from,
             valid_to: self.valid_to,
             message: self.message,
+            impact_token: self.impact_token,
         })
     }
+}
+
+pub fn parse_validity_filter(v: &str) -> Result<memory_core::ValidityFilter, ServiceError> {
+    memory_core::ValidityFilter::parse(v).ok_or_else(|| {
+        ServiceError::invalid(
+            "validity",
+            "must be one of: current, needs_review, disputed, superseded, any",
+        )
+    })
 }
 
 impl SetGrantRequest {
