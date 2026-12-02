@@ -1,0 +1,109 @@
+{
+  "manifest_version": "kaiwen.adapter-manifest/0.1",
+  "surface": "Codex CLI",
+  "docs_accessed": "2026-12-02 (UTC)",
+  "capabilities": [
+    {
+      "capability": "Session startup",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionStart",
+      "usable": false
+    },
+    {
+      "capability": "Session resume",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionStart source=resume",
+      "usable": false
+    },
+    {
+      "capability": "User prompt submission",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "UserPromptSubmit (prompt)",
+      "usable": false
+    },
+    {
+      "capability": "Assistant response completion",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "Stop (last_assistant_message)",
+      "usable": false
+    },
+    {
+      "capability": "Tool execution results",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "PostToolUse (tool_response)",
+      "usable": false
+    },
+    {
+      "capability": "Pre-compaction",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "PreCompact",
+      "usable": false
+    },
+    {
+      "capability": "Post-compaction",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "PostCompact; SessionStart source=compact",
+      "usable": false
+    },
+    {
+      "capability": "Session shutdown",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionEnd (1 s default, max 3 s)",
+      "usable": false
+    },
+    {
+      "capability": "Transcript access",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "transcript_path (nullable; format not a stable interface)",
+      "usable": false
+    },
+    {
+      "capability": "Context injection",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "additionalContext / stdout (additionalContextLimit configurable)",
+      "usable": false
+    },
+    {
+      "capability": "Automatic skill discovery",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": ".agents/skills (cwd up to repo root) and user/admin/system scopes",
+      "usable": false
+    },
+    {
+      "capability": "MCP registration",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "config.toml [mcp_servers], `codex mcp add`",
+      "usable": false
+    },
+    {
+      "capability": "Background hook execution",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "async: true",
+      "usable": false
+    },
+    {
+      "capability": "Hook timeouts",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "600 s default; SessionEnd/Interrupt 1 s (max 3 s)",
+      "usable": false
+    },
+    {
+      "capability": "Configuration locations",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "$CODEX_HOME|~/.codex/hooks.json and config.toml, .codex/ (trusted projects), %ProgramData%\\OpenAI\\Codex",
+      "usable": false
+    },
+    {
+      "capability": "Plugin packaging",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "plugins can bundle hooks (manifest not inspected)",
+      "usable": false
+    },
+    {
+      "capability": "Windows compatibility",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "command_windows override, %ProgramData% system path",
+      "usable": false
+    }
+  ]
+}

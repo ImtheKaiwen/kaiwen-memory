@@ -1,0 +1,109 @@
+{
+  "manifest_version": "kaiwen.adapter-manifest/0.1",
+  "surface": "Antigravity IDE",
+  "docs_accessed": "2026-12-02 (UTC)",
+  "capabilities": [
+    {
+      "capability": "Session startup",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionStart",
+      "usable": false
+    },
+    {
+      "capability": "Session resume",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "User prompt submission",
+      "status": "UNSUPPORTED",
+      "note": "same",
+      "usable": false
+    },
+    {
+      "capability": "Assistant response completion",
+      "status": "UNSUPPORTED",
+      "note": "same",
+      "usable": false
+    },
+    {
+      "capability": "Tool execution results",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "same",
+      "usable": false
+    },
+    {
+      "capability": "Pre-compaction",
+      "status": "UNSUPPORTED",
+      "note": "no compaction hook",
+      "usable": false
+    },
+    {
+      "capability": "Post-compaction",
+      "status": "UNSUPPORTED",
+      "note": "no compaction hook",
+      "usable": false
+    },
+    {
+      "capability": "Session shutdown",
+      "status": "UNSUPPORTED",
+      "note": "same",
+      "usable": false
+    },
+    {
+      "capability": "Transcript access",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "same",
+      "usable": false
+    },
+    {
+      "capability": "Context injection",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "same",
+      "usable": false
+    },
+    {
+      "capability": "Automatic skill discovery",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": ".agents/skills, ~/.gemini/config/skills",
+      "usable": false
+    },
+    {
+      "capability": "MCP registration",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Background hook execution",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Hook timeouts",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "30 s default",
+      "usable": false
+    },
+    {
+      "capability": "Configuration locations",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "same",
+      "usable": false
+    },
+    {
+      "capability": "Plugin packaging",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Windows compatibility",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "manifest_version": "kaiwen.adapter-manifest/0.1",
+  "surface": "Antigravity App",
+  "docs_accessed": "2026-12-02 (UTC)",
+  "capabilities": [
+    {
+      "capability": "Session startup",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionStart (new conversation)",
+      "usable": false
+    },
+    {
+      "capability": "Session resume",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "User prompt submission",
+      "status": "UNSUPPORTED",
+      "note": "no dedicated event; PreInvocation.lastUserInput is derived",
+      "usable": false
+    },
+    {
+      "capability": "Assistant response completion",
+      "status": "UNSUPPORTED",
+      "note": "Stop signals loop end only, no text",
+      "usable": false
+    },
+    {
+      "capability": "Tool execution results",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "PostToolUse (call + error, no output body)",
+      "usable": false
+    },
+    {
+      "capability": "Pre-compaction",
+      "status": "UNSUPPORTED",
+      "note": "no compaction hook",
+      "usable": false
+    },
+    {
+      "capability": "Post-compaction",
+      "status": "UNSUPPORTED",
+      "note": "no compaction hook",
+      "usable": false
+    },
+    {
+      "capability": "Session shutdown",
+      "status": "UNSUPPORTED",
+      "note": "no SessionEnd; Stop is per execution",
+      "usable": false
+    },
+    {
+      "capability": "Transcript access",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "transcriptPath (transcript.jsonl)",
+      "usable": false
+    },
+    {
+      "capability": "Context injection",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "injectSteps (SessionStart, PreInvocation, PostInvocation)",
+      "usable": false
+    },
+    {
+      "capability": "Automatic skill discovery",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": ".agents/skills, ~/.gemini/config/skills",
+      "usable": false
+    },
+    {
+      "capability": "MCP registration",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Background hook execution",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Hook timeouts",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "30 s default",
+      "usable": false
+    },
+    {
+      "capability": "Configuration locations",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": ".agents/hooks.json, ~/.gemini/config/hooks.json",
+      "usable": false
+    },
+    {
+      "capability": "Plugin packaging",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "plugin.json (schema not inspected)",
+      "usable": false
+    },
+    {
+      "capability": "Windows compatibility",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    }
+  ]
+}

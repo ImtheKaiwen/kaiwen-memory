@@ -1,0 +1,109 @@
+{
+  "manifest_version": "kaiwen.adapter-manifest/0.1",
+  "surface": "Claude desktop (Code tab)",
+  "docs_accessed": "2026-12-02 (UTC)",
+  "capabilities": [
+    {
+      "capability": "Session startup",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Session resume",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "User prompt submission",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Assistant response completion",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Tool execution results",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Pre-compaction",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Post-compaction",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Session shutdown",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Transcript access",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Context injection",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Automatic skill discovery",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "MCP registration",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Background hook execution",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Hook timeouts",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Configuration locations",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Plugin packaging",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    },
+    {
+      "capability": "Windows compatibility",
+      "status": "UNKNOWN",
+      "note": "",
+      "usable": false
+    }
+  ]
+}

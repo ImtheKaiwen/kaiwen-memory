@@ -1,0 +1,109 @@
+{
+  "manifest_version": "kaiwen.adapter-manifest/0.1",
+  "surface": "Claude Code CLI",
+  "docs_accessed": "2026-12-02 (UTC)",
+  "capabilities": [
+    {
+      "capability": "Session startup",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionStart",
+      "usable": false
+    },
+    {
+      "capability": "Session resume",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionStart source=resume",
+      "usable": false
+    },
+    {
+      "capability": "User prompt submission",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "UserPromptSubmit (prompt)",
+      "usable": false
+    },
+    {
+      "capability": "Assistant response completion",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "Stop (last_assistant_message)",
+      "usable": false
+    },
+    {
+      "capability": "Tool execution results",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "PostToolUse / PostToolUseFailure",
+      "usable": false
+    },
+    {
+      "capability": "Pre-compaction",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "PreCompact",
+      "usable": false
+    },
+    {
+      "capability": "Post-compaction",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "PostCompact; SessionStart source=compact",
+      "usable": false
+    },
+    {
+      "capability": "Session shutdown",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "SessionEnd (about 1.5 s budget)",
+      "usable": false
+    },
+    {
+      "capability": "Transcript access",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "transcript_path (written asynchronously, may lag)",
+      "usable": false
+    },
+    {
+      "capability": "Context injection",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "additionalContext (10,000 character cap)",
+      "usable": false
+    },
+    {
+      "capability": "Automatic skill discovery",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": ".claude/skills, ~/.claude/skills",
+      "usable": false
+    },
+    {
+      "capability": "MCP registration",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": ".mcp.json, `claude mcp add`",
+      "usable": false
+    },
+    {
+      "capability": "Background hook execution",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "async: true",
+      "usable": false
+    },
+    {
+      "capability": "Hook timeouts",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "600 s default; 30 s for UserPromptSubmit; SessionEnd 1.5 s",
+      "usable": false
+    },
+    {
+      "capability": "Configuration locations",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "~/.claude/settings.json, .claude/settings(.local).json, plugin hooks/hooks.json",
+      "usable": false
+    },
+    {
+      "capability": "Plugin packaging",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": ".claude-plugin/plugin.json + hooks/hooks.json, skills/, .mcp.json",
+      "usable": false
+    },
+    {
+      "capability": "Windows compatibility",
+      "status": "VERIFIED_DOCUMENTATION",
+      "note": "docs show powershell.exe hook commands; CLI runs here, hooks not runtime-verified",
+      "usable": false
+    }
+  ]
+}
