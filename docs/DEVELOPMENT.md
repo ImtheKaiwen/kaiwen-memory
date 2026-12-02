@@ -4,14 +4,14 @@
 
 ## Workspace evolution
 
-Start with `crates/memory-core`, `memory-daemon`, `memory-cli`, tests and SQL migrations. Add `memory-mcp`, contracts, adapters and skills as implemented. Later add SDKs and `apps/web`, `apps/desktop`; shared React components and generated typed clients. Avoid empty crate proliferation. See ARCHITECTURE for planned layout. Rust toolchain/MSRV and exact dependency versions are M0 decisions; pin lockfiles for applications and release builds.
+M1 implemented `crates/memory-core`, `memory-storage`, `memory-protocol`, `memory-daemon`, `memory-cli`, tests and SQL migrations (see the [M1 guide](M1-GUIDE.md)). Add `memory-mcp`, contracts, adapters and skills as implemented. Later add SDKs and `apps/web`, `apps/desktop`; shared React components and generated typed clients. Avoid empty crate proliferation. See ARCHITECTURE for planned layout. Rust toolchain/MSRV and exact dependency versions are M0 decisions; pin lockfiles for applications and release builds.
 
 ## Single source of truth
 
 | Concern | Canonical source |
 |---|---|
 | DB schema | migrations |
-| HTTP API | contracts/openapi.yaml |
+| HTTP API | `contracts/openapi.json`, generated from `memory-protocol` (`cargo run -p memory-protocol --bin gen-openapi`; a test fails on drift) |
 | Events | contracts/events schemas |
 | Domain behavior | application service + tests |
 | MCP schemas | derived/shared DTOs with contract tests |

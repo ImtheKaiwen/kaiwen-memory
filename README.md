@@ -1,12 +1,12 @@
 # Kaiwen Memory
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M0 closed; M1 production memory core `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
 **Local-first, version-controlled knowledge infrastructure for AI agents.**
 
 Kaiwen Memory is designed to let people retain ownership of persistent memory across coding agents and AI providers. A single local memory engine captures permitted conversation events, stores structured knowledge with provenance, tracks revisions and dependencies, and delivers relevant context within an explicit budget. Humans can inspect, edit, correct, export and erase their own knowledge.
 
-**Project status:** documentation-only M0 baseline. No executable, package, installer, working integration or performance result is included in this repository scaffold. Examples describe intended interfaces, not commands available today.
+**Project status:** the M1 production core is implemented on branch `feat/m1-production-core`: a local vault (SQLite), a loopback daemon and the `kaiwen-memory` CLI for workspaces, projects and versioned memories with full-text recall, history, backup and restore. It is built from source only (no installer, package or release). Agent integrations (hooks, MCP), automatic capture, the Context Compiler, dependencies, branches, vectors, UI and SDKs are **not implemented yet**; the design documents and `INSTALL.md` still describe those as intended interfaces.
 
 ## Why this exists
 
@@ -32,9 +32,21 @@ A model-free core is required; optional local embedding inference is a separate 
 
 ## Getting started
 
+Build and try the M1 core (any platform with a Rust toolchain; Windows-first; see the [M1 guide](docs/M1-GUIDE.md) for everything below):
+
+```powershell
+cargo build --release -p memory-cli
+.\target\release\kaiwen-memory.exe init
+.\target\release\kaiwen-memory.exe start
+.\target\release\kaiwen-memory.exe workspace create "Project Alpha"
+```
+
+The vault lives in `%LOCALAPPDATA%\Kaiwen\Memory\` (never inside the repository). Security limits, notably that same-OS-user isolation is not a strong boundary, are listed in the guide.
+
 - Read [Product vision](docs/PRODUCT-VISION.md) and [Requirements](docs/REQUIREMENTS.md).
 - Read [Architecture](docs/ARCHITECTURE.md) and [Roadmap](ROADMAP.md) before implementing.
-- For future installation, see [INSTALL](INSTALL.md). Do not execute the illustrative commands before a verified release exists.
+- For the planned installation experience, see [INSTALL](INSTALL.md) (illustrative; only the M1 commands above exist).
+- M1 reference: [M1 guide](docs/M1-GUIDE.md), [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md), [OpenAPI contract](contracts/openapi.json).
 - For coding agents, read [AGENTS](AGENTS.md) and [Development](docs/DEVELOPMENT.md).
 
 ## Design index

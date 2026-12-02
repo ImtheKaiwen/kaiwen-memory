@@ -921,3 +921,54 @@ fn a_full_write_queue_returns_503_and_loses_no_acknowledged_write() {
         "exactly the acknowledged writes exist"
     );
 }
+
+/// Small smoke measurement (NOT a benchmark): sequential HTTP round trips on a synthetic vault
+/// with `synchronous=FULL`. Run with `cargo test -p memory-daemon --test http smoke -- --ignored --nocapture`.
+#[test]
+#[ignore = "smoke measurement; prints preliminary numbers"]
+fn smoke_latency_of_sequential_writes_and_searches() {
+    let f = fx();
+    let ws = f.workspace("smoke");
+    let base = format!("/v1/workspaces/{ws}/memories");
+    let pct = |v: &mut Vec<f64>, p: f64| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[((v.len() as f64 * p) as usize).min(v.len() - 1)]
+    };
+    let (mut w, mut s) = (Vec::new(), Vec::new());
+    let t0 = std::time::Instant::now();
+    for i in 0..300 {
+        let t = std::time::Instant::now();
+        f.ok(
+            &f.owner,
+            "POST",
+            &base,
+            Some(mem(
+                &format!("note {i}"),
+                &format!("smoke alpha beta gamma {i} lorem ipsum"),
+            )),
+            201,
+        );
+        w.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let write_secs = t0.elapsed().as_secs_f64();
+    for i in 0..300 {
+        let t = std::time::Instant::now();
+        f.ok(
+            &f.owner,
+            "POST",
+            &format!("/v1/workspaces/{ws}/search"),
+            Some(json!({"query": format!("gamma {i}"), "limit": 10})),
+            200,
+        );
+        s.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    println!(
+        "SMOKE writes: n=300 p50={:.1}ms p95={:.1}ms p99={:.1}ms ({:.0}/s) | searches: n=300 p50={:.1}ms p95={:.1}ms",
+        pct(&mut w, 0.5),
+        pct(&mut w, 0.95),
+        pct(&mut w, 0.99),
+        300.0 / write_secs,
+        pct(&mut s, 0.5),
+        pct(&mut s, 0.95)
+    );
+}

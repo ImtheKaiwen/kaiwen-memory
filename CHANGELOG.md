@@ -1,12 +1,15 @@
 # Changelog
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M1 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
-## [Unreleased] — 2026-12-02
+## [Unreleased] — 2026-12-03
 
 ### Added
+
+- M1 production memory core (branch `feat/m1-production-core`): crates `memory-core` (domain model, application service, storage port), `memory-storage` (SQLite vault, checksummed migration `0001_initial`, dedicated writer with bounded queue, read pool, FTS5/BM25, online backup, restore, doctor, reindex), `memory-protocol` (v1 DTOs, error mapping, generated `contracts/openapi.json` with drift test), `memory-daemon` (loopback-only authenticated HTTP daemon, structured logs without secrets, graceful shutdown), `memory-cli` (`kaiwen-memory`: init, start, stop, status, doctor, serve, workspace, project, remember, get, list, update, archive, recall, history, principal, grant, backup, restore, reindex). 72 production tests (184 workspace-wide), a real-binary end-to-end test with a daemon restart, [M1 guide](docs/M1-GUIDE.md), [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md). New dependencies: `tiny_http`, `utoipa` (+ `utoipa-gen`), `tempfile` (dev). One scoped `unsafe` module (two Win32 calls, `memory-cli/src/detach.rs`) so the detached daemon does not inherit a caller's captured stdout pipe.
+- DEVELOPMENT.md: the canonical HTTP contract is the generated `contracts/openapi.json`.
 
 - Initial M0 documentation baseline: eight root documents and sixteen design documents.
 - Proposed local-first, versioned, evidence-driven memory architecture; explicit lifecycle, concurrency, dependency invalidation, context compilation and human editing designs.
@@ -22,7 +25,7 @@ The changelog records actual repository changes, not features promised by a road
 
 ### Not implemented
 
-- No production crate, database migrations, daemon, SDK, CLI, MCP server, installer, integration hooks, skills, UI or release assets. The spike is not a stable API.
+- Dependency Engine, diff/revert/branches, Context Compiler and receipts, transcript capture and event inbox, hook adapters, MCP server, client installation, vectors, advanced graph, UI, SDKs, cloud sync, permanent erasure, installer and release assets. The spikes are not a stable API.
 - No client compatibility tests or security audit results. Benchmarks are single-run measurements from one machine (see the M0-A report for limits).
 
 ## Release convention

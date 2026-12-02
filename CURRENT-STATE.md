@@ -1,8 +1,8 @@
 # Current state
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M1 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
-**Stage:** **M0 is closed** (accepted under the revised architectural validation scope; see [M0-D baseline](docs/reports/M0-D-ARCHITECTURE-BASELINE.md)). M0-A, M0-B and M0-C are accepted (M0-C at contract/fixture level: no client hook runtime-verified). **M1 (production memory core)** is in progress on branch `feat/m1-production-core`. **Release:** none. **Source code:** production crates under `crates/` (M1, in progress) and experimental reference spikes under `spikes/` (production code never depends on them). No licence applied; nothing pushed.
+**Stage:** **M0 is closed** (accepted under the revised architectural validation scope; see [M0-D baseline](docs/reports/M0-D-ARCHITECTURE-BASELINE.md)). **M1 (production memory core) is `READY_FOR_REVIEW`** on local branch `feat/m1-production-core` ([report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md), [guide](docs/M1-GUIDE.md)). **Release:** none. **Source code:** production crates under `crates/` (`memory-core`, `memory-storage`, `memory-protocol`, `memory-daemon`, `memory-cli`) and experimental reference spikes under `spikes/` (production never depends on them). No licence applied; nothing pushed, merged or published.
 
 ## Decision ledger
 
@@ -20,7 +20,11 @@
 | License, package names, API version, supported OS/client versions | Open |
 | Cloud integrations, sync, hosted memory | Deferred |
 
-## Evidence available
+## M1 capabilities and evidence
+
+Working today (built from source): `kaiwen-memory init|start|stop|status|doctor|serve`, `workspace`, `project`, `remember`, `get`, `list`, `update`, `archive`, `recall`, `history`, `principal create`, `grant`, `backup`, `restore`, `reindex`; a loopback-only authenticated HTTP API (17 operations, generated `contracts/openapi.json`); a SQLite vault with versioned migrations, linear per-workspace commits, immutable revisions, idempotent writes, expected-revision updates, FTS5 recall, online backup and restore into a new vault. 184 tests pass (72 production, 112 spike), including a real-binary end-to-end flow with a daemon restart; fmt, clippy `-D warnings`, rustdoc `-D warnings` and `cargo audit --no-fetch` are clean locally. Smoke only (preliminary): sequential HTTP create p50 5.2 ms / p95 7.1 ms with `synchronous=FULL`. **Not implemented:** Dependency Engine, diff/revert/branches, Context Compiler/receipts, transcript capture and the durable event inbox, hook adapters, MCP, client installation, vectors, advanced graph, UI, SDKs, cloud sync, permanent erasure. **Unverified:** Linux/macOS and remote CI (nothing pushed), power loss, 1M+ records, performance targets. Known limits (same-OS-user isolation, no HTTP read timeouts, no token rotation) are in the [guide](docs/M1-GUIDE.md).
+
+## Evidence available (M0 research phase)
 
 M0-A storage spike (closure round): 27 automated tests pass, 0 ignored; workspace-scoped identity fixed the cross-workspace existence leak (backup/benchmark data predate that schema change and were not re-run): correctness, concurrency, crash by process kill, backup/restore. Backup/restore verified at 10k and 100k records under concurrent writes (restore equals live restricted to the snapshot boundary). Zero lost, duplicate, partial or stale-overwrite outcomes in every benchmark run. **Performance numbers are preliminary contention measurements** (an unrelated compute-heavy job ran in the background); the **single-write p95 < 25 ms target under 8/32 closed-loop clients is an open validation item**; repetitions, variance and the cold-read investigation are deferred to M7 by maintainer decision. Power-loss durability, 1M+ records, Linux/macOS, remote CI and transitive dependency auditing are unverified. The repository now lives at `C:\work\kaiwen-memory`. Details and limits: [M0-A report](docs/reports/M0-A-STORAGE-VALIDATION-REPORT.md). Otherwise the documentation set is the delivered artifact. Public references are listed in [RESEARCH](docs/RESEARCH.md). No upstream implementation was executed and no client/version compatibility is certified. A local git repository was initialised for M0-A; nothing was pushed or published, and no licence is applied.
 
@@ -34,7 +38,7 @@ M0-A storage spike (closure round): 27 automated tests pass, 0 ignored; workspac
 
 ## Next authorized work
 
-Maintainer review of M0-A and the proposed ADRs; resolve open license and naming questions; then M0 spikes B and C from [ROADMAP](ROADMAP.md). Do not claim M0 complete until accepted decisions, evidence and remaining risks are recorded.
+Maintainer review of M1. M2 (version engine basics, evidence and dependency relations v1, migration safety) starts only after M1 acceptance; the recommended scope is in section 12 of the [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md). Licence selection (recommendation: Apache-2.0) and any push, merge or publication remain maintainer decisions.
 
 ## Reporting template
 

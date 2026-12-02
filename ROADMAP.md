@@ -1,13 +1,13 @@
 # Roadmap and release gates
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M0 closed; M1 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
-Release labels are proposed; scope and gates take precedence over dates. No milestone is completed yet.
+Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is `READY_FOR_REVIEW` ([report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md)); no other milestone is started.
 
 | Milestone | Target | Deliverable | Gate |
 |---|---|---|---|
 | M0 | design | 24 docs, ADR proposals, three spikes | maintainer review; known blockers recorded |
-| M1 | v0.1 | Rust core, SQLite migrations, daemon, CLI, FTS5 | atomic CRUD, revision history, isolation |
+| M1 | v0.1 | Rust core, SQLite migrations, daemon, CLI, FTS5 (`READY_FOR_REVIEW`) | atomic CRUD, revision history, isolation (tested; see report) |
 | M2 | v0.1 | evidence, dependencies v1, version commits/diff/revert | invalidation safety, no lost updates |
 | M3 | v0.1 | event capture, checkpoint, context compiler/receipts | recovery, stale filtering, budget tests |
 | M4 | v0.1 | Claude Code and Codex adapters, MCP, skills, installer/doctor | real handoff, reversible config, backup restore |

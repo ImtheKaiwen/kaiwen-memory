@@ -2,7 +2,7 @@
 
 > **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
 
-> No installation is available yet. This document specifies the intended installation experience. Do not ask an agent to download or execute an unverified binary or run the examples today.
+> No installer or release is available. The M1 core can be built from source (see the [M1 guide](docs/M1-GUIDE.md)); every command below that is not part of that guide (for example `connect`) is not implemented. This document specifies the intended installation experience. Do not ask an agent to download or execute an unverified binary or run the examples today.
 
 ## Distribution strategy
 
