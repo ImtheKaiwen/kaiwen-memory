@@ -1,0 +1,235 @@
+{
+  "meta": {
+    "build": "release",
+    "contention_note": "preliminary: an unrelated compute-heavy workload may have been running",
+    "git_sha": "bb645f24ac280d45a230e39cc26e15570da3111d",
+    "one_run_per_configuration": true,
+    "sqlite_version": "3.54.1",
+    "status": "STOPPED by the 10-minute budget before variant 3 at 10k; 100k scenario SKIPPED (budget)",
+    "synchronous": "FULL (file DBs, WAL)",
+    "total_secs": 796
+  },
+  "runs": [
+    {
+      "build_secs": 68.89,
+      "db_file_mb": 38.5,
+      "explain_query_plan": {
+        "adjacency_in": "SEARCH edges USING COVERING INDEX idx_edges_in (workspace=? AND dst=?)",
+        "adjacency_out": "SEARCH edges USING PRIMARY KEY (workspace=? AND src=?)",
+        "exact_id": "SEARCH mem USING INDEX sqlite_autoindex_mem_1 (workspace=? AND id=?)",
+        "fts_scoped_bm25": "SCAN fts VIRTUAL TABLE INDEX 0:M3 | SEARCH m USING INTEGER PRIMARY KEY (rowid=?) | USE TEMP B-TREE FOR ORDER BY",
+        "metadata_list": "SEARCH mem USING INDEX idx_mem_scope (workspace=? AND status=?)",
+        "recursive_cte": "CO-ROUTINE walk | SETUP | SCAN CONSTANT ROW | RECURSIVE STEP | SEARCH e USING COVERING INDEX idx_edges_in (workspace=?) | SCAN w | SCAN walk | USE TEMP B-TREE FOR GROUP BY"
+      },
+      "fts_index_bytes": 8589312,
+      "incremental_us": {
+        "insert_record": {
+          "n": 200,
+          "p50_us": 12042.5,
+          "p95_us": 22201.8,
+          "p99_us": 34126.8
+        },
+        "invalidate_dependents_bfs": {
+          "n": 100,
+          "p50_us": 50.5,
+          "p95_us": 886.3,
+          "p99_us": 11235.7
+        },
+        "update_record_with_fts_and_vector": {
+          "n": 200,
+          "p50_us": 16666.7,
+          "p95_us": 32671.7,
+          "p99_us": 54202.4
+        }
+      },
+      "mem": {
+        "peak_working_set_mb": 29,
+        "working_set_mb": 25
+      },
+      "mem_end": {
+        "peak_working_set_mb": 33,
+        "working_set_mb": 26
+      },
+      "query_latency_us": {
+        "exact_id_lookup": {
+          "n": 200,
+          "p50_us": 18.4,
+          "p95_us": 62.1,
+          "p99_us": 434.0
+        },
+        "exact_vector_scan_top10_one_workspace": {
+          "n": 200,
+          "p50_us": 1553.7,
+          "p95_us": 4154.2,
+          "p99_us": 12612.2
+        },
+        "exact_vector_scan_vectors": 2500,
+        "fts_bm25_top10_scoped": {
+          "n": 200,
+          "p50_us": 21478.3,
+          "p95_us": 33743.7,
+          "p99_us": 38053.2
+        },
+        "fts_bm25_top10_scoped_status_filter": {
+          "n": 200,
+          "p50_us": 21624.0,
+          "p95_us": 42140.3,
+          "p99_us": 62281.9
+        },
+        "graph_bfs_depth2_max50": {
+          "n": 200,
+          "p50_us": 103.4,
+          "p95_us": 331.3,
+          "p99_us": 508.5
+        },
+        "graph_recursive_cte_depth2": {
+          "n": 200,
+          "p50_us": 1626.0,
+          "p95_us": 3793.0,
+          "p99_us": 5612.4
+        },
+        "hybrid_D_end_to_end_top10": {
+          "n": 100,
+          "p50_us": 39019.2,
+          "p95_us": 23204985.6,
+          "p99_us": 26122927.3
+        },
+        "metadata_list_current_top20": {
+          "n": 200,
+          "p50_us": 31.0,
+          "p95_us": 127.1,
+          "p99_us": 278.2
+        }
+      },
+      "records": 10000,
+      "records_edges_vectors_and_their_indexes_bytes": 29650944,
+      "variant": "V1 unicode61 (SQLite default)",
+      "vector_load_ms": 165.0,
+      "vector_matrix_mb": 15
+    },
+    {
+      "build_secs": 2.22,
+      "db_file_mb": 38.5,
+      "explain_query_plan": {
+        "adjacency_in": "SEARCH edges USING COVERING INDEX idx_edges_in (workspace=? AND dst=?)",
+        "adjacency_out": "SEARCH edges USING PRIMARY KEY (workspace=? AND src=?)",
+        "exact_id": "SEARCH mem USING INDEX sqlite_autoindex_mem_1 (workspace=? AND id=?)",
+        "fts_scoped_bm25": "SCAN fts VIRTUAL TABLE INDEX 0:M3 | SEARCH m USING INTEGER PRIMARY KEY (rowid=?) | USE TEMP B-TREE FOR ORDER BY",
+        "metadata_list": "SEARCH mem USING INDEX idx_mem_scope (workspace=? AND status=?)",
+        "recursive_cte": "CO-ROUTINE walk | SETUP | SCAN CONSTANT ROW | RECURSIVE STEP | SEARCH e USING COVERING INDEX idx_edges_in (workspace=?) | SCAN w | SCAN walk | USE TEMP B-TREE FOR GROUP BY"
+      },
+      "fts_index_bytes": 8585216,
+      "incremental_us": {
+        "insert_record": {
+          "n": 200,
+          "p50_us": 11141.3,
+          "p95_us": 75617.2,
+          "p99_us": 160056.6
+        },
+        "invalidate_dependents_bfs": {
+          "n": 100,
+          "p50_us": 61.4,
+          "p95_us": 9379.1,
+          "p99_us": 55577.4
+        },
+        "update_record_with_fts_and_vector": {
+          "n": 200,
+          "p50_us": 24969.6,
+          "p95_us": 115855.4,
+          "p99_us": 153936.9
+        }
+      },
+      "mem": {
+        "peak_working_set_mb": 33,
+        "working_set_mb": 26
+      },
+      "mem_end": {
+        "peak_working_set_mb": 34,
+        "working_set_mb": 26
+      },
+      "query_latency_us": {
+        "exact_id_lookup": {
+          "n": 200,
+          "p50_us": 16.3,
+          "p95_us": 31.5,
+          "p99_us": 108.1
+        },
+        "exact_vector_scan_top10_one_workspace": {
+          "n": 200,
+          "p50_us": 1613.0,
+          "p95_us": 5157.1,
+          "p99_us": 13065.0
+        },
+        "exact_vector_scan_vectors": 2500,
+        "fts_bm25_top10_scoped": {
+          "n": 200,
+          "p50_us": 20476.0,
+          "p95_us": 44584.1,
+          "p99_us": 51072.7
+        },
+        "fts_bm25_top10_scoped_status_filter": {
+          "n": 200,
+          "p50_us": 23740.3,
+          "p95_us": 15159063.3,
+          "p99_us": 20781879.9
+        },
+        "graph_bfs_depth2_max50": {
+          "n": 200,
+          "p50_us": 113.9,
+          "p95_us": 509.9,
+          "p99_us": 3697.2
+        },
+        "graph_recursive_cte_depth2": {
+          "n": 200,
+          "p50_us": 1788.0,
+          "p95_us": 6036.2,
+          "p99_us": 9989.7
+        },
+        "hybrid_D_end_to_end_top10": {
+          "n": 100,
+          "p50_us": 24248.5,
+          "p95_us": 39189.1,
+          "p99_us": 41469.5
+        },
+        "metadata_list_current_top20": {
+          "n": 200,
+          "p50_us": 31.0,
+          "p95_us": 43.0,
+          "p99_us": 241.6
+        }
+      },
+      "records": 10000,
+      "records_edges_vectors_and_their_indexes_bytes": 29650944,
+      "variant": "V5 unicode61 + Turkic case mapping",
+      "vector_load_ms": 129.0,
+      "vector_matrix_mb": 15
+    },
+    {
+      "build_secs": 234.6,
+      "db_file_mb": 38.1,
+      "explain_query_plan": {
+        "adjacency_in": "SEARCH edges USING COVERING INDEX idx_edges_in (workspace=? AND dst=?)",
+        "adjacency_out": "SEARCH edges USING PRIMARY KEY (workspace=? AND src=?)",
+        "exact_id": "SEARCH mem USING INDEX sqlite_autoindex_mem_1 (workspace=? AND id=?)",
+        "fts_scoped_bm25": "SCAN fts VIRTUAL TABLE INDEX 0:M3 | SEARCH m USING INTEGER PRIMARY KEY (rowid=?) | USE TEMP B-TREE FOR ORDER BY",
+        "metadata_list": "SEARCH mem USING INDEX idx_mem_scope (workspace=? AND status=?)",
+        "recursive_cte": "CO-ROUTINE walk | SETUP | SCAN CONSTANT ROW | RECURSIVE STEP | SEARCH e USING COVERING INDEX idx_edges_in (workspace=?) | SCAN w | SCAN walk | USE TEMP B-TREE FOR GROUP BY"
+      },
+      "fts_index_bytes": 8175616,
+      "mem": {
+        "peak_working_set_mb": 34,
+        "working_set_mb": 26
+      },
+      "mem_end": {
+        "peak_working_set_mb": 34,
+        "working_set_mb": 26
+      },
+      "query_latency_us": {},
+      "records": 10000,
+      "records_edges_vectors_and_their_indexes_bytes": 29650944,
+      "variant": "V6 unicode61 + Turkic ASCII-fold",
+      "vector_load_ms": 284.0,
+      "vector_matrix_mb": 15
+    }
+  ]
+}

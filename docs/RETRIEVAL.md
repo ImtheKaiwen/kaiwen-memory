@@ -33,3 +33,15 @@ Candidates: sqlite-vec exact, SQLite Vec1 ANN if supported and mature, USearch H
 ## Runtime controls
 
 Prepared statements; short read transactions; keyset pagination; incremental indexing; bounded worker pool; content hashes; per-scope cache keyed by snapshot, branch, policy, algorithm and query. Invalidate using relevant revisions; a permission change invalidates any affected receipt/cache. Use singleflight for duplicate expensive work if justified. Limit traversal depth (initial two for similarity expansion), node count, time and response size; dependency safety checks are separate from similarity expansion. Benchmark before adopting ANN, roaring bitmap, Bloom filters, CSR, LSM or external databases.
+
+## Evidence from M0-B (proposed amendments, pending maintainer acceptance)
+
+Source: [M0-B report](reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md). No decision above was changed; these are evidence-based proposals.
+
+- **FTS5 default tokenization is not sufficient for Turkish.** Plan application-owned normalisation (Turkic case mapping, ASCII fold, prefix queries for inflection) with original text preserved; do not rely on the English Porter stemmer. See ADR-0010.
+- **Workspace filtering inside the FTS match** (a `scope` column) rather than only after it. See ADR-0009.
+- **Explicit dependency validity** removed all stale results in the labelled cases without graph or vectors; graph expansion for recall showed no measured gain and lowered precision, so keep expansion off by default and use closure only for required supports. See ADR-0011.
+- **Planner hazards:** maintain statistics (`ANALYZE`/`PRAGMA optimize`); recursive CTEs chose a poor plan without them; the reverse-edge index must be covering.
+- **Vectors:** exact search first with a similarity threshold, optional provider interface, RRF only with two or more independent signals. See ADR-0012.
+- Open: real Turkish morphology, real embeddings, 100k+ measurements, repeated idle-machine runs (deferred to M7).
+

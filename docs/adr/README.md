@@ -12,5 +12,9 @@ ADRs 0002, 0003, 0005, 0006 and 0007 are **conditionally accepted** by the maint
 | [0006](0006-transactional-version-history-and-projection.md) | Transactional version history with current-state projection | Conditionally accepted |
 | [0007](0007-crash-durability-and-backup.md) | Crash durability and backup strategy | Conditionally accepted |
 | [0008](0008-m0-a-closure-decisions.md) | M0-A closure decisions | Recorded |
+| [0009](0009-fts5-lexical-baseline-with-workspace-scoped-index.md) | FTS5 as the lexical baseline with a workspace-scoped index | Proposed |
+| [0010](0010-turkish-text-normalisation.md) | Application-owned Turkish text normalisation (Turkic case mapping, ASCII fold, prefix queries) | Proposed |
+| [0011](0011-bounded-graph-and-dependency-validity.md) | Bounded SQL-backed graph traversal and explicit dependency validity | Proposed |
+| [0012](0012-hybrid-ranking-and-vector-search.md) | Optional hybrid ranking (RRF) and exact vector search first | Proposed |
 
 The licence recommendation is in the M0-A report (needs a maintainer decision; no licence is applied).

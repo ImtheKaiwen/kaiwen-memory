@@ -1,0 +1,2042 @@
+{
+  "corpus": {
+    "memories": 44,
+    "queries": 45
+  },
+  "variants": [
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.867,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.802,
+        "queries": 30,
+        "recall@10": 0.833,
+        "recall@5": 0.833,
+        "stale_rate": 0.0
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.667,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.667,
+          "queries": 6,
+          "recall@10": 0.667,
+          "recall@5": 0.667,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.6,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.6,
+          "queries": 5,
+          "recall@10": 0.4,
+          "recall@5": 0.4,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.522,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.833,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.857,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.728,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.22
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.421
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.881,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.742,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.169
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.889,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.371
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.761,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.543,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.875,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.685,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.155
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.861,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.339,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.288
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.609,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.354,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V1 unicode61 (SQLite default)"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.867,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.802,
+        "queries": 30,
+        "recall@10": 0.833,
+        "recall@5": 0.833,
+        "stale_rate": 0.0
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.667,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.667,
+          "queries": 6,
+          "recall@10": 0.667,
+          "recall@5": 0.667,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.6,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.6,
+          "queries": 5,
+          "recall@10": 0.4,
+          "recall@5": 0.4,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.522,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.833,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.857,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.728,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.22
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.421
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.881,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.742,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.169
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.889,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.371
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.761,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.543,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.875,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.685,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.155
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.861,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.339,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.288
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.609,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.354,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V2 unicode61 remove_diacritics 2"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.867,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.776,
+        "queries": 30,
+        "recall@10": 0.833,
+        "recall@5": 0.833,
+        "stale_rate": 0.045
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.667,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.667,
+          "queries": 6,
+          "recall@10": 0.667,
+          "recall@5": 0.667,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.6,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.6,
+          "queries": 5,
+          "recall@10": 0.4,
+          "recall@5": 0.4,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.522,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.567,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.222
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.857,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.696,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.239
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.393,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.405
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.881,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.71,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.176
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.889,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.393,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.342
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.725,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.459,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.875,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.654,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.168
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.861,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.283,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.278
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.578,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.298,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V3 porter unicode61 (English stemmer)"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.85,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.761,
+        "queries": 30,
+        "recall@10": 0.817,
+        "recall@5": 0.817,
+        "stale_rate": 0.0
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.5,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.5,
+          "queries": 6,
+          "recall@10": 0.5,
+          "recall@5": 0.5,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.7,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.7,
+          "queries": 5,
+          "recall@10": 0.8,
+          "recall@5": 0.8,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.667,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.95,
+          "queries": 5,
+          "recall@10": 0.7,
+          "recall@5": 0.7,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.467,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.833,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.794,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.675,
+            "queries": 45,
+            "recall@10": 0.845,
+            "recall@5": 0.845,
+            "stale_rate": 0.211
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.759,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.439,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.436
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.685,
+            "queries": 45,
+            "recall@10": 0.845,
+            "recall@5": 0.845,
+            "stale_rate": 0.155
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.439,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.371
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.857,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.7,
+            "queries": 45,
+            "recall@10": 0.845,
+            "recall@5": 0.845,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.944,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.511,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.82,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.627,
+            "queries": 45,
+            "recall@10": 0.845,
+            "recall@5": 0.845,
+            "stale_rate": 0.151
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.772,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.333,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.302
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.869,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.546,
+            "queries": 45,
+            "recall@10": 0.845,
+            "recall@5": 0.845,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.348,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V4 trigram"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.767,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.702,
+        "queries": 30,
+        "recall@10": 0.733,
+        "recall@5": 0.733,
+        "stale_rate": 0.0
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.5,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.5,
+          "queries": 6,
+          "recall@10": 0.5,
+          "recall@5": 0.5,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.6,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.6,
+          "queries": 5,
+          "recall@10": 0.6,
+          "recall@5": 0.6,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.6,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.6,
+          "queries": 5,
+          "recall@10": 0.4,
+          "recall@5": 0.4,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.522,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.833,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.786,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.656,
+            "queries": 45,
+            "recall@10": 0.81,
+            "recall@5": 0.81,
+            "stale_rate": 0.228
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.421
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.81,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.67,
+            "queries": 45,
+            "recall@10": 0.81,
+            "recall@5": 0.81,
+            "stale_rate": 0.176
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.889,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.371
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.689,
+            "queries": 45,
+            "recall@10": 0.81,
+            "recall@5": 0.81,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.543,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.804,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.614,
+            "queries": 45,
+            "recall@10": 0.81,
+            "recall@5": 0.81,
+            "stale_rate": 0.16
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.861,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.339,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.288
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.609,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.354,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V5 unicode61 + Turkic case mapping"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.933,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.869,
+        "queries": 30,
+        "recall@10": 0.9,
+        "recall@5": 0.9,
+        "stale_rate": 0.0
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 6,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.6,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.6,
+          "queries": 5,
+          "recall@10": 0.4,
+          "recall@5": 0.4,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.522,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.833,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.905,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.775,
+            "queries": 45,
+            "recall@10": 0.929,
+            "recall@5": 0.929,
+            "stale_rate": 0.214
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.421
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.929,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.789,
+            "queries": 45,
+            "recall@10": 0.929,
+            "recall@5": 0.929,
+            "stale_rate": 0.165
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.889,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.454,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.371
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 0.952,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.808,
+            "queries": 45,
+            "recall@10": 0.929,
+            "recall@5": 0.929,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.333,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.543,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.923,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.733,
+            "queries": 45,
+            "recall@10": 0.929,
+            "recall@5": 0.929,
+            "stale_rate": 0.152
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.861,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.339,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.288
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.952,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.657,
+            "queries": 45,
+            "recall@10": 0.929,
+            "recall@5": 0.929,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.354,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V6 unicode61 + Turkic ASCII-fold"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 1.0,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.85,
+        "queries": 30,
+        "recall@10": 1.0,
+        "recall@5": 1.0,
+        "stale_rate": 0.031
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 6,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.4,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.82,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.433,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.567,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.222
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.952,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.76,
+            "queries": 45,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.193
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.378,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.395
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.976,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.76,
+            "queries": 45,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.14
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.889,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.378,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.333
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.775,
+            "queries": 45,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.444,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.97,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.708,
+            "queries": 45,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.136
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.861,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.278,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.259
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.988,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.633,
+            "queries": 45,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.293,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V7 = V6 + prefix-5 queries"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.983,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.888,
+        "queries": 30,
+        "recall@10": 0.95,
+        "recall@5": 0.95,
+        "stale_rate": 0.0
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 6,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.9,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.9,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.5,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.95,
+          "queries": 5,
+          "recall@10": 0.7,
+          "recall@5": 0.7,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.467,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.833,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.913,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.79,
+            "queries": 45,
+            "recall@10": 0.964,
+            "recall@5": 0.964,
+            "stale_rate": 0.198
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.759,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.433,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.436
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.952,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.799,
+            "queries": 45,
+            "recall@10": 0.964,
+            "recall@5": 0.964,
+            "stale_rate": 0.144
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.433,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.371
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.976,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.814,
+            "queries": 45,
+            "recall@10": 0.964,
+            "recall@5": 0.964,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.944,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.506,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.939,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.743,
+            "queries": 45,
+            "recall@10": 0.964,
+            "recall@5": 0.964,
+            "stale_rate": 0.143
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.772,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.333,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.302
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.988,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.665,
+            "queries": 45,
+            "recall@10": 0.964,
+            "recall@5": 0.964,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.348,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V8 trigram + Turkic ASCII-fold"
+    },
+    {
+      "language_B": {
+        "dependency_coverage": 0.0,
+        "isolation_violations": 0,
+        "mrr": 0.833,
+        "no_answer_queries_returning_results": 0,
+        "precision@5": 0.683,
+        "queries": 30,
+        "recall@10": 0.833,
+        "recall@5": 0.833,
+        "stale_rate": 0.033
+      },
+      "language_B_by_category": {
+        "case": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.5,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.5,
+          "queries": 6,
+          "recall@10": 0.5,
+          "recall@5": 0.5,
+          "stale_rate": 0.0
+        },
+        "diacritics": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 0.6,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.6,
+          "queries": 5,
+          "recall@10": 0.6,
+          "recall@5": 0.6,
+          "stale_rate": 0.0
+        },
+        "duplicate": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.4,
+          "queries": 1,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "identifier": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "inflection": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.82,
+          "queries": 5,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "mixed": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.433,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "phrase": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 1.0,
+          "queries": 2,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.0
+        },
+        "technical": {
+          "dependency_coverage": 0.0,
+          "isolation_violations": 0,
+          "mrr": 1.0,
+          "no_answer_queries_returning_results": 0,
+          "precision@5": 0.567,
+          "queries": 3,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "stale_rate": 0.222
+        }
+      },
+      "strategies": {
+        "A bm25": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.64,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.202
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.833,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.378,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.395
+          }
+        },
+        "B bm25+filters": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.857,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.64,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.147
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.889,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.378,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.333
+          }
+        },
+        "B+V ablation: bm25+filters+dependency validity only": {
+          "all_queries": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 0.881,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.656,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 0.667,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.444,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        },
+        "C bm25+filters+graph": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.851,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.589,
+            "queries": 45,
+            "recall@10": 0.881,
+            "recall@5": 0.881,
+            "stale_rate": 0.142
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.861,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.278,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.259
+          }
+        },
+        "D hybrid rrf+dependency constraints": {
+          "all_queries": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 0.94,
+            "no_answer_queries_returning_results": 2,
+            "precision@5": 0.585,
+            "queries": 45,
+            "recall@10": 0.952,
+            "recall@5": 0.952,
+            "stale_rate": 0.0
+          },
+          "dependency_historical_cycle_negative": {
+            "dependency_coverage": 1.0,
+            "isolation_violations": 0,
+            "mrr": 1.0,
+            "no_answer_queries_returning_results": 1,
+            "precision@5": 0.293,
+            "queries": 10,
+            "recall@10": 1.0,
+            "recall@5": 1.0,
+            "stale_rate": 0.0
+          }
+        }
+      },
+      "variant": "V9 = V5 + prefix-5 queries"
+    }
+  ]
+}

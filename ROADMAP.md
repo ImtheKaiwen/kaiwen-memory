@@ -19,6 +19,8 @@ Release labels are proposed; scope and gates take precedence over dates. No mile
 
 **Status note (2026-12-02):** Spike A is implemented as M0-A and is `READY_FOR_REVIEW` (see [report](docs/reports/M0-A-STORAGE-VALIDATION-REPORT.md)); spikes B and C and maintainer acceptance remain.
 
+**M0-B (retrieval and index validation)** is `READY_FOR_REVIEW` ([report](docs/reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md)); its performance numbers are preliminary and deferred to M7 under the strategy below.
+
 **Revised validation strategy (maintainer decision, 2026-12-02):** M0 spikes establish *architectural feasibility and correctness*, not production performance certification. The mandatory five-repetition benchmark requirement for M0-A is removed. Comprehensive performance repetitions, variance analysis, the cold-read investigation, idle-machine runs and larger scales (1M/10M records, 128 clients) are **deferred to M7** and tracked as open validation items; unmet performance targets do not alone block M0 spike acceptance. All current performance numbers are preliminary contention measurements (an unrelated compute-heavy workload was running). Data-integrity and security checks are never deferred.
 
 Spike A: Rust + SQLite WAL concurrency/durability with multiple clients and bounded transactions. Spike B: FTS5 baseline, graph expansion, exact vector and ANN candidates. Spike C: actual installed Claude Code/Codex/Antigravity capabilities, transcripts, resume and compaction. Record versions, machine, dataset, commands and failures. Select dependencies and write ADRs only after evidence. Confirm license and release identity.
