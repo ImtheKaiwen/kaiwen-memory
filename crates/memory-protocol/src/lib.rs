@@ -1,1 +1,850 @@
-// stub
+//! Kaiwen Memory v1 wire protocol: request/response DTOs, error mapping and the OpenAPI contract.
+//!
+//! The Rust types in this crate are the single source of truth. `contracts/openapi.json` is
+//! GENERATED from them (`cargo run -p memory-protocol --bin gen-openapi`) and a test fails when the
+//! checked-in file drifts. The crate has no storage or HTTP-server dependency.
+
+use memory_core::model::*;
+use memory_core::time::rfc3339_from_us;
+use memory_core::{BackupInfo, MemoryPatch, NewMemory, PrincipalCreated, ServiceError, Written};
+use serde::{Deserialize, Deserializer, Serialize};
+use utoipa::{OpenApi, ToSchema};
+
+pub mod openapi;
+pub use openapi::ApiDoc;
+
+pub const API_VERSION: &str = "v1";
+/// Name of the idempotency header.
+pub const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
+
+// ----------------------------------------------------------------------------- errors
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ErrorBody {
+    pub error: ErrorDetail,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ErrorDetail {
+    /// `INVALID_ARGUMENT`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`,
+    /// `ALREADY_EXISTS`, `IDEMPOTENCY_MISMATCH`, `QUEUE_FULL`, `TIMEOUT`, `PAYLOAD_TOO_LARGE`,
+    /// `METHOD_NOT_ALLOWED`, `INTERNAL`.
+    pub code: String,
+    pub message: String,
+    /// Present for `CONFLICT`: the revision the client expected and the current one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_revision: Option<u64>,
+    /// Present for `INVALID_ARGUMENT`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+/// HTTP status for a service error.
+pub fn http_status(e: &ServiceError) -> u16 {
+    match e {
+        ServiceError::InvalidArgument { .. } => 400,
+        ServiceError::Unauthenticated => 401,
+        ServiceError::Forbidden(_) => 403,
+        ServiceError::NotFound => 404,
+        ServiceError::Conflict { .. } | ServiceError::AlreadyExists(_) => 409,
+        ServiceError::IdempotencyMismatch => 422,
+        ServiceError::PayloadTooLarge(_) => 413,
+        ServiceError::QueueFull => 503,
+        ServiceError::Timeout => 504,
+        ServiceError::Internal(_) => 500,
+    }
+}
+
+/// Wire form of a service error. Internal details are never exposed.
+pub fn error_body(e: &ServiceError) -> ErrorBody {
+    let mut d = ErrorDetail {
+        code: e.code().into(),
+        message: e.to_string(),
+        expected_revision: None,
+        current_revision: None,
+        field: None,
+    };
+    match e {
+        ServiceError::Conflict {
+            expected, actual, ..
+        } => {
+            d.expected_revision = Some(*expected);
+            d.current_revision = Some(*actual);
+        }
+        ServiceError::InvalidArgument { field, .. } => d.field = Some(field.clone()),
+        _ => {}
+    }
+    ErrorBody { error: d }
+}
+
+pub fn simple_error(code: &str, message: &str) -> ErrorBody {
+    ErrorBody {
+        error: ErrorDetail {
+            code: code.into(),
+            message: message.into(),
+            expected_revision: None,
+            current_revision: None,
+            field: None,
+        },
+    }
+}
+
+// ----------------------------------------------------------------------------- requests
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateWorkspaceRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateProjectRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePrincipalRequest {
+    pub name: String,
+    /// `user` or `agent`.
+    pub kind: String,
+    #[serde(default)]
+    pub is_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetGrantRequest {
+    #[serde(default)]
+    pub read: bool,
+    #[serde(default)]
+    pub write: bool,
+    #[serde(default)]
+    pub verify: bool,
+    #[serde(default)]
+    pub admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceDto {
+    /// `user_decision`, `transcript`, `file_hash`, `git_commit`, `test_artifact`, `url`, `other`.
+    pub kind: String,
+    pub reference: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateMemoryRequest {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// `decision`, `preference`, `observation`, `proposal`, `verified_result`, `note`,
+    /// `reference`. Default: `note` for users, `observation` for agents.
+    #[serde(default)]
+    pub kind: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub content: String,
+    /// 0-100, default 50. Importance is a retrieval hint, not trust.
+    #[serde(default)]
+    pub importance: Option<u8>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    /// `unverified` (default) or `user_confirmed` (users with the verify permission only).
+    #[serde(default)]
+    pub verification: Option<String>,
+    #[serde(default)]
+    pub evidence: Vec<EvidenceDto>,
+    /// RFC 3339 UTC.
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    #[serde(default)]
+    pub valid_to: Option<String>,
+    /// Commit message.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+fn double_option<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateMemoryRequest {
+    /// Required: the revision this change is based on (no blind overwrite).
+    pub expected_revision: u64,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub importance: Option<u8>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub verification: Option<String>,
+    #[serde(default)]
+    pub evidence: Option<Vec<EvidenceDto>>,
+    /// Absent: unchanged. `null`: clear. String: set.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub valid_from: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub valid_to: Option<Option<String>>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveMemoryRequest {
+    pub expected_revision: u64,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchRequest {
+    pub query: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupRequest {
+    /// Destination file path on the daemon's machine. Must not exist.
+    pub path: String,
+}
+
+// ----------------------------------------------------------------------------- responses
+
+fn ts(us: i64) -> String {
+    rfc3339_from_us(us)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WorkspaceDto {
+    pub id: String,
+    pub name: String,
+    pub created_by: String,
+    pub created_at: String,
+}
+
+impl From<&Workspace> for WorkspaceDto {
+    fn from(w: &Workspace) -> Self {
+        Self {
+            id: w.id.clone(),
+            name: w.name.clone(),
+            created_by: w.created_by.clone(),
+            created_at: ts(w.created_at_us),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectDto {
+    pub workspace_id: String,
+    pub id: String,
+    pub name: String,
+    pub created_by: String,
+    pub created_at: String,
+}
+
+impl From<&Project> for ProjectDto {
+    fn from(p: &Project) -> Self {
+        Self {
+            workspace_id: p.workspace_id.clone(),
+            id: p.id.clone(),
+            name: p.name.clone(),
+            created_by: p.created_by.clone(),
+            created_at: ts(p.created_at_us),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PrincipalDto {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub is_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PrincipalCreatedDto {
+    pub principal: PrincipalDto,
+    /// Shown exactly once; only a hash is stored.
+    pub token: String,
+}
+
+impl From<&Principal> for PrincipalDto {
+    fn from(p: &Principal) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            kind: p.kind.as_str().into(),
+            is_admin: p.is_admin,
+        }
+    }
+}
+
+impl From<&PrincipalCreated> for PrincipalCreatedDto {
+    fn from(c: &PrincipalCreated) -> Self {
+        Self {
+            principal: (&c.principal).into(),
+            token: c.token.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MemoryDto {
+    pub workspace_id: String,
+    pub id: String,
+    /// Current revision number, starting at 1.
+    pub revision: u64,
+    pub project_id: Option<String>,
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    /// `active` or `archived`.
+    pub status: String,
+    pub importance: u8,
+    pub pinned: bool,
+    /// `unverified`, `user_confirmed`, `tool_verified` (reserved).
+    pub verification: String,
+    /// Who asserted this: `user` or `agent`.
+    pub source_kind: String,
+    pub evidence: Vec<EvidenceDto>,
+    pub valid_from: Option<String>,
+    pub valid_to: Option<String>,
+    pub author: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub commit_id: String,
+    pub content_sha256: String,
+}
+
+fn evidence_dto(e: &Evidence) -> EvidenceDto {
+    EvidenceDto {
+        kind: e.kind.clone(),
+        reference: e.reference.clone(),
+        note: e.note.clone(),
+    }
+}
+
+impl From<&MemoryRecord> for MemoryDto {
+    fn from(r: &MemoryRecord) -> Self {
+        Self {
+            workspace_id: r.workspace_id.clone(),
+            id: r.id.clone(),
+            revision: r.rev,
+            project_id: r.body.project_id.clone(),
+            kind: r.body.kind.as_str().into(),
+            title: r.body.title.clone(),
+            content: r.body.content.clone(),
+            status: r.body.status.as_str().into(),
+            importance: r.body.importance,
+            pinned: r.body.pinned,
+            verification: r.body.verification.as_str().into(),
+            source_kind: r.body.source_kind.as_str().into(),
+            evidence: r.body.evidence.iter().map(evidence_dto).collect(),
+            valid_from: r.body.valid_from.clone(),
+            valid_to: r.body.valid_to.clone(),
+            author: r.author.clone(),
+            created_at: ts(r.created_at_us),
+            updated_at: ts(r.updated_at_us),
+            commit_id: r.commit_id.clone(),
+            content_sha256: r.content_sha256.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CommitDto {
+    pub commit_id: String,
+    pub workspace_id: String,
+    /// Per-workspace linear sequence number.
+    pub seq: u64,
+    pub parent_commit_id: Option<String>,
+    pub author: String,
+    pub message: String,
+    pub created_at: String,
+}
+
+impl From<&CommitInfo> for CommitDto {
+    fn from(c: &CommitInfo) -> Self {
+        Self {
+            commit_id: c.commit_id.clone(),
+            workspace_id: c.workspace_id.clone(),
+            seq: c.seq,
+            parent_commit_id: c.parent_commit_id.clone(),
+            author: c.author.clone(),
+            message: c.message.clone(),
+            created_at: ts(c.created_at_us),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MemoryWriteResponse {
+    pub memory: MemoryDto,
+    pub commit: Option<CommitDto>,
+    /// True when this is the stored result of an earlier request with the same idempotency key.
+    pub replayed: bool,
+}
+
+impl From<&Written<MemoryRecord>> for MemoryWriteResponse {
+    fn from(w: &Written<MemoryRecord>) -> Self {
+        Self {
+            memory: (&w.value).into(),
+            commit: w.commit.as_ref().map(Into::into),
+            replayed: w.replayed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WorkspaceList {
+    pub items: Vec<WorkspaceDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProjectList {
+    pub items: Vec<ProjectDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MemoryPageDto {
+    pub items: Vec<MemoryDto>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SearchHitDto {
+    pub memory: MemoryDto,
+    /// BM25 relevance, higher is more relevant. Relevance is NOT trust: see `verification`.
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SearchPageDto {
+    pub items: Vec<SearchHitDto>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RevisionDto {
+    pub revision: u64,
+    /// `create`, `update` or `archive`.
+    pub op: String,
+    pub before_revision: Option<u64>,
+    pub commit: CommitDto,
+    pub project_id: Option<String>,
+    pub kind: String,
+    pub title: String,
+    /// Empty unless `include_content=true`.
+    pub content: String,
+    pub status: String,
+    pub importance: u8,
+    pub pinned: bool,
+    pub verification: String,
+    pub source_kind: String,
+    pub evidence: Vec<EvidenceDto>,
+    pub valid_from: Option<String>,
+    pub valid_to: Option<String>,
+    pub content_sha256: String,
+}
+
+impl From<&RevisionEntry> for RevisionDto {
+    fn from(e: &RevisionEntry) -> Self {
+        Self {
+            revision: e.rev,
+            op: e.op.as_str().into(),
+            before_revision: e.before_rev,
+            commit: (&e.commit).into(),
+            project_id: e.body.project_id.clone(),
+            kind: e.body.kind.as_str().into(),
+            title: e.body.title.clone(),
+            content: e.body.content.clone(),
+            status: e.body.status.as_str().into(),
+            importance: e.body.importance,
+            pinned: e.body.pinned,
+            verification: e.body.verification.as_str().into(),
+            source_kind: e.body.source_kind.as_str().into(),
+            evidence: e.body.evidence.iter().map(evidence_dto).collect(),
+            valid_from: e.body.valid_from.clone(),
+            valid_to: e.body.valid_to.clone(),
+            content_sha256: e.content_sha256.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HistoryResponse {
+    pub items: Vec<RevisionDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HealthDto {
+    pub status: String,
+    pub version: String,
+    pub api_version: String,
+    pub schema_version: u32,
+}
+
+impl From<&Health> for HealthDto {
+    fn from(h: &Health) -> Self {
+        Self {
+            status: h.status.clone(),
+            version: h.version.clone(),
+            api_version: API_VERSION.into(),
+            schema_version: h.schema_version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorageStatusDto {
+    pub schema_version: u32,
+    pub journal_mode: String,
+    pub synchronous: String,
+    pub foreign_keys: bool,
+    pub integrity: String,
+    pub database_bytes: u64,
+    pub wal_bytes: u64,
+    pub workspaces: u64,
+    pub memories: u64,
+    pub commits: u64,
+    pub normalization: String,
+}
+
+impl From<&StorageStatus> for StorageStatusDto {
+    fn from(s: &StorageStatus) -> Self {
+        Self {
+            schema_version: s.schema_version,
+            journal_mode: s.journal_mode.clone(),
+            synchronous: s.synchronous.clone(),
+            foreign_keys: s.foreign_keys,
+            integrity: s.integrity.clone(),
+            database_bytes: s.database_bytes,
+            wal_bytes: s.wal_bytes,
+            workspaces: s.workspaces,
+            memories: s.memories,
+            commits: s.commits,
+            normalization: s.normalization.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BackupResponse {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub schema_version: u32,
+}
+
+impl BackupResponse {
+    pub fn new(path: &str, i: &BackupInfo) -> Self {
+        Self {
+            path: path.into(),
+            bytes: i.bytes,
+            sha256: i.sha256.clone(),
+            schema_version: i.schema_version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Ack {
+    pub ok: bool,
+}
+
+// ----------------------------------------------------------------------------- conversions
+
+fn parse<T>(
+    field: &str,
+    v: &str,
+    f: fn(&str) -> Option<T>,
+    allowed: &[&str],
+) -> Result<T, ServiceError> {
+    f(v).ok_or_else(|| {
+        ServiceError::invalid(field, &format!("must be one of: {}", allowed.join(", ")))
+    })
+}
+
+fn names<T: Copy>(all: &[T], s: fn(T) -> &'static str) -> Vec<&'static str> {
+    all.iter().map(|x| s(*x)).collect()
+}
+
+pub fn parse_kind(v: &str) -> Result<MemoryKind, ServiceError> {
+    parse(
+        "kind",
+        v,
+        MemoryKind::parse,
+        &names(MemoryKind::ALL, MemoryKind::as_str),
+    )
+}
+
+pub fn parse_status(v: &str) -> Result<Status, ServiceError> {
+    parse(
+        "status",
+        v,
+        Status::parse,
+        &names(Status::ALL, Status::as_str),
+    )
+}
+
+pub fn parse_verification(v: &str) -> Result<Verification, ServiceError> {
+    parse(
+        "verification",
+        v,
+        Verification::parse,
+        &names(Verification::ALL, Verification::as_str),
+    )
+}
+
+pub fn parse_principal_kind(v: &str) -> Result<PrincipalKind, ServiceError> {
+    parse(
+        "kind",
+        v,
+        PrincipalKind::parse,
+        &names(PrincipalKind::ALL, PrincipalKind::as_str),
+    )
+}
+
+fn evidence_in(e: &EvidenceDto) -> Evidence {
+    Evidence {
+        kind: e.kind.clone(),
+        reference: e.reference.clone(),
+        note: e.note.clone(),
+    }
+}
+
+impl CreateMemoryRequest {
+    pub fn into_core(self) -> Result<NewMemory, ServiceError> {
+        Ok(NewMemory {
+            project_id: self.project_id,
+            kind: self.kind.as_deref().map(parse_kind).transpose()?,
+            title: self.title,
+            content: self.content,
+            importance: self.importance,
+            pinned: self.pinned,
+            verification: self
+                .verification
+                .as_deref()
+                .map(parse_verification)
+                .transpose()?,
+            evidence: self.evidence.iter().map(evidence_in).collect(),
+            valid_from: self.valid_from,
+            valid_to: self.valid_to,
+            message: self.message,
+        })
+    }
+}
+
+impl UpdateMemoryRequest {
+    pub fn into_core(self) -> Result<MemoryPatch, ServiceError> {
+        Ok(MemoryPatch {
+            expected_revision: self.expected_revision,
+            kind: self.kind.as_deref().map(parse_kind).transpose()?,
+            title: self.title,
+            content: self.content,
+            importance: self.importance,
+            pinned: self.pinned,
+            verification: self
+                .verification
+                .as_deref()
+                .map(parse_verification)
+                .transpose()?,
+            evidence: self.evidence.map(|v| v.iter().map(evidence_in).collect()),
+            valid_from: self.valid_from,
+            valid_to: self.valid_to,
+            message: self.message,
+        })
+    }
+}
+
+impl SetGrantRequest {
+    pub fn into_core(self) -> Grant {
+        Grant {
+            read: self.read,
+            write: self.write,
+            verify: self.verify,
+            admin: self.admin,
+        }
+    }
+}
+
+/// The generated OpenAPI document as pretty JSON (stable, newline terminated).
+pub fn openapi_json() -> String {
+    let mut s = ApiDoc::openapi()
+        .to_pretty_json()
+        .expect("OpenAPI serialisation cannot fail");
+    s.push('\n');
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_map_to_stable_codes_and_statuses_without_leaking_internals() {
+        let cases = [
+            (
+                ServiceError::invalid("title", "empty"),
+                400,
+                "INVALID_ARGUMENT",
+            ),
+            (ServiceError::Unauthenticated, 401, "UNAUTHENTICATED"),
+            (ServiceError::Forbidden("x".into()), 403, "FORBIDDEN"),
+            (ServiceError::NotFound, 404, "NOT_FOUND"),
+            (
+                ServiceError::Conflict {
+                    memory_id: "m".into(),
+                    expected: 1,
+                    actual: 2,
+                },
+                409,
+                "CONFLICT",
+            ),
+            (
+                ServiceError::AlreadyExists("x".into()),
+                409,
+                "ALREADY_EXISTS",
+            ),
+            (
+                ServiceError::IdempotencyMismatch,
+                422,
+                "IDEMPOTENCY_MISMATCH",
+            ),
+            (
+                ServiceError::PayloadTooLarge("x".into()),
+                413,
+                "PAYLOAD_TOO_LARGE",
+            ),
+            (ServiceError::QueueFull, 503, "QUEUE_FULL"),
+            (ServiceError::Timeout, 504, "TIMEOUT"),
+            (
+                ServiceError::Internal("SECRET path C:\\x".into()),
+                500,
+                "INTERNAL",
+            ),
+        ];
+        for (e, status, code) in cases {
+            assert_eq!(http_status(&e), status);
+            let b = error_body(&e);
+            assert_eq!(b.error.code, code);
+            assert!(!b.error.message.contains("SECRET"));
+        }
+        let c = error_body(&ServiceError::Conflict {
+            memory_id: "m".into(),
+            expected: 3,
+            actual: 5,
+        });
+        assert_eq!(
+            (c.error.expected_revision, c.error.current_revision),
+            (Some(3), Some(5))
+        );
+    }
+
+    #[test]
+    fn requests_reject_unknown_fields_and_bad_enums() {
+        assert!(
+            serde_json::from_str::<CreateMemoryRequest>(r#"{"title":"t","admin":true}"#).is_err()
+        );
+        let ok: CreateMemoryRequest =
+            serde_json::from_str(r#"{"title":"t","kind":"decision"}"#).unwrap();
+        assert_eq!(ok.into_core().unwrap().kind, Some(MemoryKind::Decision));
+        let bad: CreateMemoryRequest =
+            serde_json::from_str(r#"{"title":"t","kind":"god"}"#).unwrap();
+        assert!(
+            matches!(bad.into_core(), Err(ServiceError::InvalidArgument { field, .. }) if field == "kind")
+        );
+    }
+
+    #[test]
+    fn update_distinguishes_absent_null_and_value() {
+        let u: UpdateMemoryRequest = serde_json::from_str(r#"{"expected_revision":1}"#).unwrap();
+        assert_eq!(u.valid_from, None);
+        let u: UpdateMemoryRequest = serde_json::from_str(
+            r#"{"expected_revision":1,"valid_from":null,"valid_to":"2026-01-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(u.valid_from, Some(None));
+        assert_eq!(u.valid_to, Some(Some("2026-01-01T00:00:00Z".into())));
+    }
+
+    #[test]
+    fn checked_in_openapi_contract_matches_the_code() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/openapi.json");
+        let on_disk = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| {
+                panic!(
+                    "{} missing: run `cargo run -p memory-protocol --bin gen-openapi`",
+                    path.display()
+                )
+            })
+            .replace("\r\n", "\n");
+        assert_eq!(
+            on_disk,
+            openapi_json(),
+            "contracts/openapi.json is stale: run `cargo run -p memory-protocol --bin gen-openapi`"
+        );
+    }
+
+    #[test]
+    fn contract_declares_every_route_auth_and_error_shape() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json()).unwrap();
+        let paths = doc["paths"].as_object().unwrap();
+        for p in [
+            "/v1/health",
+            "/v1/status",
+            "/v1/workspaces",
+            "/v1/workspaces/{workspace_id}/projects",
+            "/v1/workspaces/{workspace_id}/memories",
+            "/v1/workspaces/{workspace_id}/memories/{memory_id}",
+            "/v1/workspaces/{workspace_id}/memories/{memory_id}/archive",
+            "/v1/workspaces/{workspace_id}/memories/{memory_id}/history",
+            "/v1/workspaces/{workspace_id}/search",
+            "/v1/principals",
+            "/v1/workspaces/{workspace_id}/grants/{principal_id}",
+            "/v1/admin/backup",
+            "/v1/admin/shutdown",
+        ] {
+            assert!(paths.contains_key(p), "{p} missing from the contract");
+        }
+        assert_eq!(
+            doc["components"]["securitySchemes"]["bearer"]["scheme"],
+            "bearer"
+        );
+        assert!(doc["components"]["schemas"]["ErrorBody"].is_object());
+        assert_eq!(
+            paths["/v1/health"]["get"]["security"],
+            serde_json::json!([{}]),
+            "health is the only unauthenticated route"
+        );
+        assert_eq!(
+            paths["/v1/status"]["get"]["security"],
+            serde_json::json!([{"bearer": []}])
+        );
+    }
+}
