@@ -202,16 +202,16 @@ All Proposed: [0013](../adr/0013-canonical-event-envelope-and-lifecycle.md) cano
 
 ## 15. Test results and commits
 
-Local commits on branch  (nothing pushed; no remote configured):
+Local commits on branch `feat/m0-a-storage-validation` (nothing pushed; no remote configured):
 
 | Commit | Content |
 |---|---|
-|  | M0-B closure: maintainer retrieval decisions, workspace-isolation backup/restore regression (a first closure commit  failed clippy ; fixed here) |
-|  | M0-C integration spike (library, fixtures, tests, canonical ) |
-|  |  tool and generated adapter manifests (code tested below) |
+| `489a732` | M0-B closure: maintainer retrieval decisions and the workspace-isolation backup/restore regression (the first closure commit `d8c5548` failed clippy `int_plus_one`; fixed in this commit) |
+| `5e51952` | M0-C integration spike (library, fixtures, tests, canonical `skills/`) |
+| `5378bb0` | `render_matrix` tool and generated adapter manifests (**this is the tested code commit**) |
 | next (documentation) | this report, ADRs 0013-0017, evidence appendices, CURRENT-STATE, CHANGELOG, ROADMAP |
 
-Final checks on a tree whose tracked source equals  (only documentation edits uncommitted), `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1`, Windows, debug profile:
+Final checks on a tree whose tracked source equals `5378bb0` (only documentation edits uncommitted), `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1`, Windows, debug profile:
 
 | Command | Result |
 |---|---|
