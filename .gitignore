@@ -1,0 +1,44 @@
+# Build artifacts
+/target/
+**/*.rs.bk
+
+# Databases, WAL/SHM, backups: never commit live or private memory data
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
+*-wal
+*-shm
+*.bak
+*.backup
+/vault/
+/backups/
+
+# Local configuration, credentials, secrets
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+secrets*
+/config.local.*
+*.local.toml
+.claude/settings.local.json
+
+# Benchmark scratch data (results worth keeping go in docs/reports/data/)
+/bench-scratch/
+/scratch/
+
+# Private memory / real transcripts
+/transcripts/
+/private/
+*.jsonl.private
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

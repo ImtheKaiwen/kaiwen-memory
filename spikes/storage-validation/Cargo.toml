@@ -1,0 +1,29 @@
+[package]
+name = "kaiwen-storage-spike"
+version = "0.0.0"
+description = "M0-A experimental SQLite storage validation. Spike code, not production."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "kaiwen_storage_spike"
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+
+[[bin]]
+name = "crash-child"
+path = "src/bin/crash_child.rs"
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
