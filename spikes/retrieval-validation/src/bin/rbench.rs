@@ -6,7 +6,7 @@
 //!
 //! Databases for perf live under the OS temp dir. One run per configuration, small query samples.
 
-use kaiwen_retrieval_spike::db::Mem;
+use kaiwen_retrieval_spike::db::{Mem, WalkOpts};
 use kaiwen_retrieval_spike::vector::{ExactIndex, hash_vector};
 use kaiwen_retrieval_spike::{
     CORPUS_JSON, Corpus, Db, Edge, Engine, Mode, Strategy, VARIANTS, evaluate,
@@ -365,11 +365,13 @@ fn run_scale(
                         db.bfs(
                             w,
                             std::slice::from_ref(i),
-                            &["related_to", "depends_on"],
-                            true,
-                            true,
-                            2,
-                            50,
+                            &WalkOpts {
+                                kinds: &["related_to", "depends_on"],
+                                outgoing: true,
+                                incoming: true,
+                                max_depth: 2,
+                                max_nodes: 50,
+                            },
                         )
                         .unwrap()
                     })

@@ -1,6 +1,6 @@
 //! Retrieval strategies A-D, Reciprocal Rank Fusion, corpus loading and evaluation metrics.
 
-use crate::db::{Db, Edge, Mem, R};
+use crate::db::{Db, Edge, Mem, R, WalkOpts};
 use crate::vector::{ExactIndex, hash_vector};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -131,7 +131,17 @@ impl<'a> Engine<'a> {
                     .map(|x| x.0)
                     .collect();
                 let seeds: Vec<String> = base.iter().take(3).cloned().collect();
-                let walk = self.db.bfs(ws, &seeds, &GRAPH_KINDS, true, true, 2, 20)?;
+                let walk = self.db.bfs(
+                    ws,
+                    &seeds,
+                    &WalkOpts {
+                        kinds: &GRAPH_KINDS,
+                        outgoing: true,
+                        incoming: true,
+                        max_depth: 2,
+                        max_nodes: 20,
+                    },
+                )?;
                 let mut score: HashMap<String, f64> = HashMap::new();
                 for (i, id) in base.iter().enumerate() {
                     *score.entry(id.clone()).or_insert(0.0) += 1.0 / (1.0 + i as f64);
@@ -178,7 +188,17 @@ impl<'a> Engine<'a> {
             .collect();
         let seeds: Vec<String> = lexical.iter().take(5).cloned().collect();
         let mut graph: Vec<String> = Vec::new();
-        for (id, _d, _s) in self.db.bfs(ws, &seeds, &GRAPH_KINDS, true, true, 2, 30)? {
+        for (id, _d, _s) in self.db.bfs(
+            ws,
+            &seeds,
+            &WalkOpts {
+                kinds: &GRAPH_KINDS,
+                outgoing: true,
+                incoming: true,
+                max_depth: 2,
+                max_nodes: 30,
+            },
+        )? {
             if self.passes(ws, &id, mode)? {
                 graph.push(id);
             }
@@ -216,11 +236,13 @@ impl<'a> Engine<'a> {
             for (s, _d, _w) in self.db.bfs(
                 ws,
                 std::slice::from_ref(id),
-                &["depends_on"],
-                true,
-                false,
-                4,
-                20,
+                &WalkOpts {
+                    kinds: &["depends_on"],
+                    outgoing: true,
+                    incoming: false,
+                    max_depth: 4,
+                    max_nodes: 20,
+                },
             )? {
                 if self.passes(ws, &s, Mode::Current)? && have.insert(s.clone()) {
                     hits.push(Hit {

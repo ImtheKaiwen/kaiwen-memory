@@ -10,7 +10,7 @@ pub mod search;
 pub mod text;
 pub mod vector;
 
-pub use db::{Db, Edge, Invalidation, Mem, VARIANTS, Variant};
+pub use db::{Db, Edge, Invalidation, Mem, VARIANTS, Variant, WalkOpts};
 pub use search::{Corpus, Engine, Hit, Metrics, Mode, Query, Strategy, evaluate, rrf};
 
 /// The hand-labelled Turkish/English corpus (synthetic).

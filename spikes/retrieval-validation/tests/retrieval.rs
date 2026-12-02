@@ -1,6 +1,7 @@
 //! M0-B correctness tests. Facts asserted about tokenizers were first MEASURED on the labelled
 //! corpus (see the M0-B report); the tests pin them so regressions are visible.
 
+use kaiwen_retrieval_spike::db::WalkOpts;
 use kaiwen_retrieval_spike::text::{Norm, QMode, Tok, build_fts_query};
 use kaiwen_retrieval_spike::vector::{DIM, ExactIndex, from_blob, hash_vector, to_blob};
 use kaiwen_retrieval_spike::{
@@ -478,16 +479,46 @@ fn bounded_graph_traversal_cycles_depth_and_node_limits() {
     let (db, _) = loaded(6);
     // cycle: terminates, returns the other node once
     let w = db
-        .bfs("wsaa", &["c1".into()], &["depends_on"], true, false, 50, 50)
+        .bfs(
+            "wsaa",
+            &["c1".into()],
+            &WalkOpts {
+                kinds: &["depends_on"],
+                outgoing: true,
+                incoming: false,
+                max_depth: 50,
+                max_nodes: 50,
+            },
+        )
         .unwrap();
     assert_eq!(w.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["c2"]);
     // depth bound
     let d1 = db
-        .bfs("wsaa", &["b1".into()], &["depends_on"], true, false, 1, 50)
+        .bfs(
+            "wsaa",
+            &["b1".into()],
+            &WalkOpts {
+                kinds: &["depends_on"],
+                outgoing: true,
+                incoming: false,
+                max_depth: 1,
+                max_nodes: 50,
+            },
+        )
         .unwrap();
     assert_eq!(d1.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["t1"]);
     let d2 = db
-        .bfs("wsaa", &["b1".into()], &["depends_on"], true, false, 2, 50)
+        .bfs(
+            "wsaa",
+            &["b1".into()],
+            &WalkOpts {
+                kinds: &["depends_on"],
+                outgoing: true,
+                incoming: false,
+                max_depth: 2,
+                max_nodes: 50,
+            },
+        )
         .unwrap();
     assert_eq!(
         d2.iter().map(|x| x.0.as_str()).collect::<HashSet<_>>(),
@@ -495,7 +526,17 @@ fn bounded_graph_traversal_cycles_depth_and_node_limits() {
     );
     // node bound
     let n1 = db
-        .bfs("wsaa", &["b1".into()], &["depends_on"], true, false, 5, 1)
+        .bfs(
+            "wsaa",
+            &["b1".into()],
+            &WalkOpts {
+                kinds: &["depends_on"],
+                outgoing: true,
+                incoming: false,
+                max_depth: 5,
+                max_nodes: 1,
+            },
+        )
         .unwrap();
     assert_eq!(n1.len(), 1);
     // recursive CTE agrees with BFS and also terminates on the cycle
@@ -513,11 +554,13 @@ fn bounded_graph_traversal_cycles_depth_and_node_limits() {
         db.bfs(
             "wsbb",
             &["d2".into()],
-            &["related_to", "depends_on", "supports"],
-            true,
-            true,
-            3,
-            50
+            &WalkOpts {
+                kinds: &["related_to", "depends_on", "supports"],
+                outgoing: true,
+                incoming: true,
+                max_depth: 3,
+                max_nodes: 50
+            }
         )
         .unwrap()
         .is_empty()

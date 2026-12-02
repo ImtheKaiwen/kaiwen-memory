@@ -317,16 +317,9 @@ impl Db {
     /// Bounded weighted BFS from `seeds`: stops at `max_depth` and `max_nodes` visited nodes,
     /// never revisits a node (cycle safe). Score decays with depth: weight * 0.5^(depth-1).
     /// Returns reached nodes (excluding seeds), best score first, deterministic.
-    pub fn bfs(
-        &self,
-        ws: &str,
-        seeds: &[String],
-        kinds: &[&str],
-        outgoing: bool,
-        incoming: bool,
-        max_depth: usize,
-        max_nodes: usize,
-    ) -> R<Vec<(String, usize, f64)>> {
+    pub fn bfs(&self, ws: &str, seeds: &[String], o: &WalkOpts) -> R<Vec<(String, usize, f64)>> {
+        let (kinds, outgoing, incoming, max_depth, max_nodes) =
+            (o.kinds, o.outgoing, o.incoming, o.max_depth, o.max_nodes);
         let mut seen: HashSet<String> = seeds.iter().cloned().collect();
         let mut q: VecDeque<(String, usize, f64)> =
             seeds.iter().map(|s| (s.clone(), 0, 1.0)).collect();
@@ -520,6 +513,16 @@ impl Db {
         let rows = st.query_map(p, |r| r.get::<_, String>(3))?;
         Ok(rows.collect::<R<Vec<_>>>()?.join(" | "))
     }
+}
+
+/// Bounds and direction of a graph walk.
+#[derive(Clone, Copy, Debug)]
+pub struct WalkOpts<'a> {
+    pub kinds: &'a [&'a str],
+    pub outgoing: bool,
+    pub incoming: bool,
+    pub max_depth: usize,
+    pub max_nodes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
