@@ -1,0 +1,81 @@
+{
+  "backup_bytes": 31379456,
+  "backup_secs": 5.9470706,
+  "live_wal_bytes_after": 7115272,
+  "mem": {
+    "peak_working_set_bytes": 17711104,
+    "working_set_bytes": 11579392
+  },
+  "meta": {
+    "arch": "x86_64",
+    "build": "release",
+    "cpu_id": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "extra": {
+      "clients": 8
+    },
+    "git_sha": "03b2b96bf4f73324e9e1b33e6bee1f68714bc043",
+    "hot_ids": 100,
+    "logical_cpus": 12,
+    "os": "windows",
+    "seed": 12648430,
+    "sqlite_version": "3.54.1",
+    "synchronous": "FULL",
+    "unix_time": 1796226498
+  },
+  "records": 10000,
+  "verify": {
+    "backup_counts": {
+      "commit_changes": 10021,
+      "commits": 61,
+      "current_state": 10000,
+      "memories": 10000,
+      "operations": 61,
+      "revisions": 10021
+    },
+    "commits_after_boundary_not_in_backup": 219,
+    "idempotency_keys_enforced_after_restore": 61,
+    "idempotency_keys_probed": 61,
+    "live_counts_restricted_to_boundary": {
+      "commit_changes": 10021,
+      "commits": 61,
+      "current_state": 10000,
+      "memories": 10000,
+      "operations": 61,
+      "revisions": 10021
+    },
+    "live_head_when_verified": 280,
+    "ok": true,
+    "problems": [],
+    "records_whose_projection_moved_after_boundary": 215,
+    "revisions_after_boundary_not_in_backup": 219,
+    "snapshot_boundary_head_commit": 61,
+    "verify_secs": 0.2996099
+  },
+  "write_latency_during_backup": {
+    "max_us": 1766519,
+    "mean_us": 342789.0,
+    "n": 153,
+    "p50_us": 91515,
+    "p95_us": 1696493,
+    "p99_us": 1766353,
+    "per_sec": 25.7
+  },
+  "write_latency_post_backup": {
+    "max_us": 1889680,
+    "mean_us": 278919.0,
+    "n": 60,
+    "p50_us": 29964,
+    "p95_us": 1139568,
+    "p99_us": 1889680,
+    "per_sec": 20.0
+  },
+  "write_latency_pre_backup": {
+    "max_us": 2744269,
+    "mean_us": 376225.0,
+    "n": 27,
+    "p50_us": 89970,
+    "p95_us": 2744264,
+    "p99_us": 2744269,
+    "per_sec": 9.0
+  }
+}

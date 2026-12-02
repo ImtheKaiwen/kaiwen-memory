@@ -1,0 +1,81 @@
+{
+  "backup_bytes": 320188416,
+  "backup_secs": 2.1152787,
+  "live_wal_bytes_after": 78300632,
+  "mem": {
+    "peak_working_set_bytes": 19619840,
+    "working_set_bytes": 12709888
+  },
+  "meta": {
+    "arch": "x86_64",
+    "build": "release",
+    "cpu_id": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "extra": {
+      "clients": 8
+    },
+    "git_sha": "03b2b96bf4f73324e9e1b33e6bee1f68714bc043",
+    "hot_ids": 100,
+    "logical_cpus": 12,
+    "os": "windows",
+    "seed": 12648430,
+    "sqlite_version": "3.54.1",
+    "synchronous": "FULL",
+    "unix_time": 1796226556
+  },
+  "records": 100000,
+  "verify": {
+    "backup_counts": {
+      "commit_changes": 102185,
+      "commits": 2585,
+      "current_state": 100000,
+      "memories": 100000,
+      "operations": 2585,
+      "revisions": 102185
+    },
+    "commits_after_boundary_not_in_backup": 4154,
+    "idempotency_keys_enforced_after_restore": 200,
+    "idempotency_keys_probed": 200,
+    "live_counts_restricted_to_boundary": {
+      "commit_changes": 102185,
+      "commits": 2585,
+      "current_state": 100000,
+      "memories": 100000,
+      "operations": 2585,
+      "revisions": 102185
+    },
+    "live_head_when_verified": 6739,
+    "ok": true,
+    "problems": [],
+    "records_whose_projection_moved_after_boundary": 3985,
+    "revisions_after_boundary_not_in_backup": 4154,
+    "snapshot_boundary_head_commit": 2585,
+    "verify_secs": 4.5236043
+  },
+  "write_latency_during_backup": {
+    "max_us": 137732,
+    "mean_us": 9652.0,
+    "n": 1816,
+    "p50_us": 8877,
+    "p95_us": 12031,
+    "p99_us": 14930,
+    "per_sec": 858.5
+  },
+  "write_latency_post_backup": {
+    "max_us": 33616,
+    "mean_us": 9715.0,
+    "n": 2342,
+    "p50_us": 7814,
+    "p95_us": 28807,
+    "p99_us": 31687,
+    "per_sec": 780.7
+  },
+  "write_latency_pre_backup": {
+    "max_us": 105862,
+    "mean_us": 10778.0,
+    "n": 2181,
+    "p50_us": 8408,
+    "p95_us": 30698,
+    "p99_us": 33622,
+    "per_sec": 727.0
+  }
+}

@@ -727,14 +727,24 @@ fn repeat(args: &[String]) {
     let out_dir = PathBuf::from(flag(args, "--out").unwrap_or_else(|| "docs/reports/data".into()));
     let scratch = scratch_dir();
     std::fs::create_dir_all(&out_dir).unwrap();
-    let sizes = [10_000u64, 100_000];
+    // --narrow: only the 100k / 8 and 32 client cells (reduced scope agreed with the maintainer)
+    let narrow = args.iter().any(|a| a == "--narrow");
+    let sizes: Vec<u64> = if narrow {
+        vec![100_000]
+    } else {
+        vec![10_000, 100_000]
+    };
     let bases: Vec<(u64, PathBuf)> = sizes
         .iter()
         .map(|n| (*n, make_base(&scratch, *n)))
         .collect();
     let mut specs: Vec<(u64, u64, u64, u64, u64)> = Vec::new(); // records, clients, read_pct, batch, group_max
     for (n, _) in &bases {
-        for c in [1u64, 8, 32] {
+        for c in if narrow {
+            vec![8u64, 32]
+        } else {
+            vec![1u64, 8, 32]
+        } {
             for rp in [90u64, 50] {
                 for batch in [1u64, 10] {
                     specs.push((*n, c, rp, batch, 32));
@@ -746,6 +756,7 @@ fn repeat(args: &[String]) {
     let mut cells = Vec::new();
     let mut dbonly = Vec::new();
     let t0 = Instant::now();
+    let file = out_dir.join("m0-a-bench-repeat.json");
     for rep in 0..reps {
         for (n, base) in &bases {
             for batch in [1u64, 10] {
@@ -803,11 +814,17 @@ fn repeat(args: &[String]) {
             .map(String::from)
             .to_vec();
             cells.push(spawn_cell(&a));
+            // write after every cell so a stopped run never loses finished results
+            let partial = json!({"meta": meta(json!({"reps": reps, "narrow": narrow, "complete": false, "cells_done": cells.len()})), "cells": cells, "db_only": dbonly});
+            std::fs::write(
+                out_dir.join("m0-a-bench-repeat.partial.json"),
+                serde_json::to_string(&partial).unwrap(),
+            )
+            .unwrap();
         }
     }
-    let doc = json!({"meta": meta(json!({"reps": reps, "warm_ms": 5000, "warmup_ms": 1000, "total_secs": t0.elapsed().as_secs(),
+    let doc = json!({"meta": meta(json!({"reps": reps, "narrow": narrow, "complete": true, "warm_ms": 5000, "warmup_ms": 1000, "total_secs": t0.elapsed().as_secs(),
         "note": "warm phase only; each run = fresh process + fresh DB copy; OS cache not dropped"})), "cells": cells, "db_only": dbonly});
-    let file = out_dir.join("m0-a-bench-repeat.json");
     std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
     eprintln!("wrote {}", file.display());
     let _ = std::fs::remove_dir_all(&scratch);
