@@ -1,0 +1,95 @@
+[
+ {
+  "session_id": "cc-sess-1",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionStart",
+  "source": "startup",
+  "model": "synthetic-model"
+ },
+ {
+  "session_id": "cc-sess-1",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionStart",
+  "source": "resume"
+ },
+ {
+  "session_id": "cc-sess-1",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionStart",
+  "source": "compact"
+ },
+ {
+  "session_id": "cc-sess-1",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionStart",
+  "source": "clear"
+ },
+ {
+  "session_id": "cc-sess-1",
+  "prompt_id": "p-0001",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "İstanbul ofisindeki veritabanı kararını hatırla: ışık, çağrı, şifre değil."
+ },
+ {
+  "session_id": "cc-sess-1",
+  "prompt_id": "p-0001",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "cargo test"
+  },
+  "tool_response": {
+   "stdout": "test result: ok",
+   "exit_code": 0
+  },
+  "tool_use_id": "toolu_synthetic_1"
+ },
+ {
+  "session_id": "cc-sess-1",
+  "prompt_id": "p-0001",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "Tamamlandı: testler geçti."
+ },
+ {
+  "session_id": "cc-sess-1",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "PreCompact",
+  "trigger": "manual",
+  "custom_instructions": null
+ },
+ {
+  "session_id": "cc-sess-1",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "PostCompact",
+  "trigger": "manual"
+ },
+ {
+  "session_id": "cc-sess-1",
+  "transcript_path": "<synthetic>",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionEnd",
+  "reason": "prompt_input_exit"
+ },
+ {
+  "session_id": "cc-sess-1",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "ls"
+  },
+  "tool_use_id": "toolu_synthetic_2"
+ }
+]

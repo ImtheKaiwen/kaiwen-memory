@@ -1,0 +1,93 @@
+[
+ {
+  "session_id": "cx-sess-1",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionStart",
+  "model": "synthetic",
+  "permission_mode": "default",
+  "source": "startup"
+ },
+ {
+  "session_id": "cx-sess-1",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionStart",
+  "model": "synthetic",
+  "permission_mode": "default",
+  "source": "resume"
+ },
+ {
+  "session_id": "cx-sess-1",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionStart",
+  "model": "synthetic",
+  "permission_mode": "default",
+  "source": "compact"
+ },
+ {
+  "session_id": "cx-sess-1",
+  "turn_id": "t-0001",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "synthetic",
+  "permission_mode": "default",
+  "prompt": "Önceki kararı özetle: tek yazıcı, çoklu okuyucu."
+ },
+ {
+  "session_id": "cx-sess-1",
+  "turn_id": "t-0001",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "cargo test"
+  },
+  "tool_response": "test result: ok",
+  "tool_use_id": "call_synthetic_1"
+ },
+ {
+  "session_id": "cx-sess-1",
+  "turn_id": "t-0001",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Done: the writer owns the connection."
+ },
+ {
+  "session_id": "cx-sess-1",
+  "turn_id": "t-0002",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "PreCompact",
+  "trigger": "auto"
+ },
+ {
+  "session_id": "cx-sess-1",
+  "turn_id": "t-0002",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "PostCompact",
+  "trigger": "auto"
+ },
+ {
+  "session_id": "cx-sess-1",
+  "transcript_path": null,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "hook_event_name": "SessionEnd",
+  "reason": "other"
+ },
+ {
+  "session_id": "cx-sess-1",
+  "turn_id": "t-0001",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "ls"
+  }
+ }
+]

@@ -1,0 +1,102 @@
+[
+ {
+  "hookEventName": "SessionStart",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "conversationId": "ag-conv-1",
+  "workspacePaths": [
+   "C:/Projects/Kaiwen Demo"
+  ],
+  "transcriptPath": "<synthetic>",
+  "artifactDirectoryPath": "<synthetic>",
+  "modelName": "synthetic"
+ },
+ {
+  "hookEventName": "PreInvocation",
+  "invocationNum": 0,
+  "initialNumSteps": 3,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "conversationId": "ag-conv-1",
+  "workspacePaths": [
+   "C:/Projects/Kaiwen Demo"
+  ],
+  "transcriptPath": "<synthetic>",
+  "modelName": "synthetic",
+  "lastUserInput": "Veritabanı yedeklemesini doğrula"
+ },
+ {
+  "hookEventName": "PreInvocation",
+  "invocationNum": 1,
+  "initialNumSteps": 6,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "conversationId": "ag-conv-1",
+  "workspacePaths": [
+   "C:/Projects/Kaiwen Demo"
+  ],
+  "transcriptPath": "<synthetic>",
+  "modelName": "synthetic",
+  "lastUserInput": "Veritabanı yedeklemesini doğrula"
+ },
+ {
+  "hookEventName": "PostInvocation",
+  "invocationNum": 0,
+  "initialNumSteps": 3,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "conversationId": "ag-conv-1",
+  "workspacePaths": [
+   "C:/Projects/Kaiwen Demo"
+  ],
+  "transcriptPath": "<synthetic>",
+  "modelName": "synthetic",
+  "lastUserInput": "Veritabanı yedeklemesini doğrula"
+ },
+ {
+  "hookEventName": "PostToolUse",
+  "toolCall": {
+   "id": "toolu_ag_1",
+   "name": "run_command",
+   "args": {
+    "CommandLine": "cargo test",
+    "WaitMsBeforeAsync": 5000
+   }
+  },
+  "stepIdx": 5,
+  "error": "",
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "conversationId": "ag-conv-1",
+  "workspacePaths": [
+   "C:/Projects/Kaiwen Demo"
+  ],
+  "transcriptPath": "<synthetic>",
+  "modelName": "synthetic",
+  "lastUserInput": "Veritabanı yedeklemesini doğrula"
+ },
+ {
+  "hookEventName": "Stop",
+  "executionNum": 0,
+  "terminationReason": "NO_TOOL_CALL",
+  "fullyIdle": true,
+  "continuationActive": false,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "conversationId": "ag-conv-1",
+  "workspacePaths": [
+   "C:/Projects/Kaiwen Demo"
+  ],
+  "transcriptPath": "<synthetic>",
+  "modelName": "synthetic",
+  "lastUserInput": "Veritabanı yedeklemesini doğrula"
+ },
+ {
+  "hookEventName": "Stop",
+  "executionNum": 1,
+  "terminationReason": "NO_TOOL_CALL",
+  "fullyIdle": false,
+  "continuationActive": true,
+  "cwd": "C:/Projects/Kaiwen Demo",
+  "conversationId": "ag-conv-1",
+  "workspacePaths": [
+   "C:/Projects/Kaiwen Demo"
+  ],
+  "transcriptPath": "<synthetic>",
+  "modelName": "synthetic"
+ }
+]
