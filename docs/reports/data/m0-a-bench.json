@@ -1,0 +1,2735 @@
+{
+  "cells": [
+    {
+      "batch": 1,
+      "clients": 1,
+      "db_bytes": 37425152,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6033408,
+        "working_set_bytes": 6033408
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5640192,
+        "working_set_bytes": 5640192
+      },
+      "phases": [
+        {
+          "changes_committed": 831,
+          "changes_per_sec": 277.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.0,
+          "mem_after": {
+            "peak_working_set_bytes": 10575872,
+            "working_set_bytes": 10575872
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 559,
+            "mean_us": 24.0,
+            "n": 7218,
+            "p50_us": 14,
+            "p95_us": 95,
+            "p99_us": 130,
+            "per_sec": 2404.4
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 26675,
+            "mean_us": 3353.0,
+            "n": 831,
+            "p50_us": 2990,
+            "p95_us": 4333,
+            "p99_us": 15827,
+            "per_sec": 276.8
+          }
+        },
+        {
+          "changes_committed": 1427,
+          "changes_per_sec": 285.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.0,
+          "mem_after": {
+            "peak_working_set_bytes": 10575872,
+            "working_set_bytes": 10575872
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 5378,
+            "mean_us": 24.0,
+            "n": 12610,
+            "p50_us": 14,
+            "p95_us": 94,
+            "p99_us": 125,
+            "per_sec": 2521.1
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 27898,
+            "mean_us": 3241.0,
+            "n": 1427,
+            "p50_us": 2833,
+            "p95_us": 4241,
+            "p99_us": 16115,
+            "per_sec": 285.3
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 2520,
+        "acked_commits": 2520,
+        "commits_added": 2520,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4185952
+    },
+    {
+      "batch": 10,
+      "clients": 1,
+      "db_bytes": 57335808,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6017024,
+        "working_set_bytes": 6017024
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5636096,
+        "working_set_bytes": 5636096
+      },
+      "phases": [
+        {
+          "changes_committed": 4520,
+          "changes_per_sec": 1505.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.0,
+          "mem_after": {
+            "peak_working_set_bytes": 13053952,
+            "working_set_bytes": 13053952
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 477,
+            "mean_us": 24.0,
+            "n": 3899,
+            "p50_us": 14,
+            "p95_us": 95,
+            "p99_us": 129,
+            "per_sec": 1297.8
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 35984,
+            "mean_us": 6228.0,
+            "n": 452,
+            "p50_us": 4931,
+            "p95_us": 22113,
+            "p99_us": 25924,
+            "per_sec": 150.5
+          }
+        },
+        {
+          "changes_committed": 7350,
+          "changes_per_sec": 1469.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.0,
+          "mem_after": {
+            "peak_working_set_bytes": 13053952,
+            "working_set_bytes": 13053952
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 8298,
+            "mean_us": 26.0,
+            "n": 5983,
+            "p50_us": 15,
+            "p95_us": 95,
+            "p99_us": 126,
+            "per_sec": 1196.0
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 90182,
+            "mean_us": 6374.0,
+            "n": 735,
+            "p50_us": 4897,
+            "p95_us": 25104,
+            "p99_us": 28335,
+            "per_sec": 146.9
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 13380,
+        "acked_commits": 1338,
+        "commits_added": 1338,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4437272
+    },
+    {
+      "batch": 1,
+      "clients": 1,
+      "db_bytes": 37605376,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6033408,
+        "working_set_bytes": 6033408
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5644288,
+        "working_set_bytes": 5644288
+      },
+      "phases": [
+        {
+          "changes_committed": 857,
+          "changes_per_sec": 286.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.0,
+          "mem_after": {
+            "peak_working_set_bytes": 9801728,
+            "working_set_bytes": 9490432
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 557,
+            "mean_us": 56.0,
+            "n": 865,
+            "p50_us": 37,
+            "p95_us": 118,
+            "p99_us": 201,
+            "per_sec": 288.3
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 25065,
+            "mean_us": 3370.0,
+            "n": 857,
+            "p50_us": 2909,
+            "p95_us": 4375,
+            "p99_us": 15813,
+            "per_sec": 285.6
+          }
+        },
+        {
+          "changes_committed": 1482,
+          "changes_per_sec": 296.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.0,
+          "mem_after": {
+            "peak_working_set_bytes": 9801728,
+            "working_set_bytes": 9494528
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 292,
+            "mean_us": 56.0,
+            "n": 1585,
+            "p50_us": 44,
+            "p95_us": 118,
+            "p99_us": 178,
+            "per_sec": 316.9
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 22420,
+            "mean_us": 3238.0,
+            "n": 1482,
+            "p50_us": 2836,
+            "p95_us": 4253,
+            "p99_us": 15936,
+            "per_sec": 296.3
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 2632,
+        "acked_commits": 2632,
+        "commits_added": 2632,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4190072
+    },
+    {
+      "batch": 10,
+      "clients": 1,
+      "db_bytes": 46399488,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6041600,
+        "working_set_bytes": 6041600
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5652480,
+        "working_set_bytes": 5652480
+      },
+      "phases": [
+        {
+          "changes_committed": 4370,
+          "changes_per_sec": 1455.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.0,
+          "mem_after": {
+            "peak_working_set_bytes": 11051008,
+            "working_set_bytes": 10514432
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 528,
+            "mean_us": 67.0,
+            "n": 439,
+            "p50_us": 71,
+            "p95_us": 154,
+            "p99_us": 343,
+            "per_sec": 146.2
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 43081,
+            "mean_us": 6499.0,
+            "n": 437,
+            "p50_us": 4959,
+            "p95_us": 22830,
+            "p99_us": 26561,
+            "per_sec": 145.5
+          }
+        },
+        {
+          "changes_committed": 2270,
+          "changes_per_sec": 453.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.01,
+          "mem_after": {
+            "peak_working_set_bytes": 11051008,
+            "working_set_bytes": 10514432
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 8850,
+            "mean_us": 192.0,
+            "n": 214,
+            "p50_us": 80,
+            "p95_us": 326,
+            "p99_us": 5822,
+            "per_sec": 42.7
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 409667,
+            "mean_us": 20232.0,
+            "n": 227,
+            "p50_us": 14591,
+            "p95_us": 54612,
+            "p99_us": 104789,
+            "per_sec": 45.3
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 7400,
+        "acked_commits": 740,
+        "commits_added": 740,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4387832
+    },
+    {
+      "batch": 1,
+      "clients": 8,
+      "db_bytes": 37167104,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6025216,
+        "working_set_bytes": 6025216
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5644288,
+        "working_set_bytes": 5644288
+      },
+      "phases": [
+        {
+          "changes_committed": 735,
+          "changes_per_sec": 239.0,
+          "conflicts": 1,
+          "failed_ops": 0,
+          "measured_secs": 3.08,
+          "mem_after": {
+            "peak_working_set_bytes": 13705216,
+            "working_set_bytes": 11653120
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 16410,
+            "mean_us": 50.0,
+            "n": 7444,
+            "p50_us": 22,
+            "p95_us": 143,
+            "p99_us": 240,
+            "per_sec": 2417.0
+          },
+          "retries": 1,
+          "writes": {
+            "max_us": 402927,
+            "mean_us": 32749.0,
+            "n": 735,
+            "p50_us": 25255,
+            "p95_us": 62781,
+            "p99_us": 395514,
+            "per_sec": 238.6
+          }
+        },
+        {
+          "changes_committed": 1462,
+          "changes_per_sec": 291.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.02,
+          "mem_after": {
+            "peak_working_set_bytes": 13705216,
+            "working_set_bytes": 11714560
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 11380,
+            "mean_us": 42.0,
+            "n": 13501,
+            "p50_us": 20,
+            "p95_us": 133,
+            "p99_us": 219,
+            "per_sec": 2688.2
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 94056,
+            "mean_us": 26955.0,
+            "n": 1462,
+            "p50_us": 23089,
+            "p95_us": 62129,
+            "p99_us": 77486,
+            "per_sec": 291.1
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 2470,
+        "acked_commits": 2470,
+        "commits_added": 2470,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4350752
+    },
+    {
+      "batch": 10,
+      "clients": 8,
+      "db_bytes": 50581504,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5648384,
+        "working_set_bytes": 5648384
+      },
+      "phases": [
+        {
+          "changes_committed": 3170,
+          "changes_per_sec": 1050.0,
+          "conflicts": 20,
+          "failed_ops": 0,
+          "measured_secs": 3.02,
+          "mem_after": {
+            "peak_working_set_bytes": 16084992,
+            "working_set_bytes": 14770176
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 4928,
+            "mean_us": 69.0,
+            "n": 2943,
+            "p50_us": 31,
+            "p95_us": 194,
+            "p99_us": 347,
+            "per_sec": 974.6
+          },
+          "retries": 20,
+          "writes": {
+            "max_us": 430476,
+            "mean_us": 71192.0,
+            "n": 317,
+            "p50_us": 46804,
+            "p95_us": 130217,
+            "p99_us": 428885,
+            "per_sec": 105.0
+          }
+        },
+        {
+          "changes_committed": 5400,
+          "changes_per_sec": 1071.0,
+          "conflicts": 40,
+          "failed_ops": 0,
+          "measured_secs": 5.04,
+          "mem_after": {
+            "peak_working_set_bytes": 16084992,
+            "working_set_bytes": 14786560
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 12454,
+            "mean_us": 104.0,
+            "n": 4758,
+            "p50_us": 28,
+            "p95_us": 213,
+            "p99_us": 1446,
+            "per_sec": 943.6
+          },
+          "retries": 40,
+          "writes": {
+            "max_us": 146196,
+            "mean_us": 67760.0,
+            "n": 540,
+            "p50_us": 55394,
+            "p95_us": 113503,
+            "p99_us": 129909,
+            "per_sec": 107.1
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 9800,
+        "acked_commits": 980,
+        "commits_added": 980,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 5290112
+    },
+    {
+      "batch": 1,
+      "clients": 8,
+      "db_bytes": 46661632,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6008832,
+        "working_set_bytes": 6008832
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5627904,
+        "working_set_bytes": 5627904
+      },
+      "phases": [
+        {
+          "changes_committed": 2081,
+          "changes_per_sec": 692.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.01,
+          "mem_after": {
+            "peak_working_set_bytes": 14655488,
+            "working_set_bytes": 13295616
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 29768,
+            "mean_us": 119.0,
+            "n": 2134,
+            "p50_us": 68,
+            "p95_us": 204,
+            "p99_us": 318,
+            "per_sec": 709.5
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 298391,
+            "mean_us": 11280.0,
+            "n": 2081,
+            "p50_us": 8214,
+            "p95_us": 25553,
+            "p99_us": 37805,
+            "per_sec": 691.9
+          }
+        },
+        {
+          "changes_committed": 3952,
+          "changes_per_sec": 790.0,
+          "conflicts": 3,
+          "failed_ops": 0,
+          "measured_secs": 5.0,
+          "mem_after": {
+            "peak_working_set_bytes": 14655488,
+            "working_set_bytes": 13295616
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 14465,
+            "mean_us": 96.0,
+            "n": 3878,
+            "p50_us": 63,
+            "p95_us": 232,
+            "p99_us": 407,
+            "per_sec": 774.8
+          },
+          "retries": 3,
+          "writes": {
+            "max_us": 58820,
+            "mean_us": 9910.0,
+            "n": 3952,
+            "p50_us": 8053,
+            "p95_us": 26837,
+            "p99_us": 38609,
+            "per_sec": 789.6
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 6859,
+        "acked_commits": 6859,
+        "commits_added": 6859,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4367232
+    },
+    {
+      "batch": 10,
+      "clients": 8,
+      "db_bytes": 80887808,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6012928,
+        "working_set_bytes": 6012928
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5632000,
+        "working_set_bytes": 5632000
+      },
+      "phases": [
+        {
+          "changes_committed": 9220,
+          "changes_per_sec": 3057.0,
+          "conflicts": 51,
+          "failed_ops": 0,
+          "measured_secs": 3.02,
+          "mem_after": {
+            "peak_working_set_bytes": 20041728,
+            "working_set_bytes": 17313792
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 9840,
+            "mean_us": 113.0,
+            "n": 922,
+            "p50_us": 82,
+            "p95_us": 220,
+            "p99_us": 305,
+            "per_sec": 305.7
+          },
+          "retries": 51,
+          "writes": {
+            "max_us": 66530,
+            "mean_us": 24140.0,
+            "n": 922,
+            "p50_us": 16978,
+            "p95_us": 42962,
+            "p99_us": 48162,
+            "per_sec": 305.7
+          }
+        },
+        {
+          "changes_committed": 14600,
+          "changes_per_sec": 2897.0,
+          "conflicts": 93,
+          "failed_ops": 0,
+          "measured_secs": 5.04,
+          "mem_after": {
+            "peak_working_set_bytes": 20041728,
+            "working_set_bytes": 17317888
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 13383,
+            "mean_us": 132.0,
+            "n": 1403,
+            "p50_us": 87,
+            "p95_us": 246,
+            "p99_us": 430,
+            "per_sec": 278.4
+          },
+          "retries": 93,
+          "writes": {
+            "max_us": 71585,
+            "mean_us": 25465.0,
+            "n": 1460,
+            "p50_us": 17491,
+            "p95_us": 44898,
+            "p99_us": 52210,
+            "per_sec": 289.7
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 26910,
+        "acked_commits": 2691,
+        "commits_added": 2691,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 5306592
+    },
+    {
+      "batch": 1,
+      "clients": 32,
+      "db_bytes": 51568640,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5656576,
+        "working_set_bytes": 5656576
+      },
+      "phases": [
+        {
+          "changes_committed": 5078,
+          "changes_per_sec": 1674.0,
+          "conflicts": 16,
+          "failed_ops": 0,
+          "measured_secs": 3.03,
+          "mem_after": {
+            "peak_working_set_bytes": 24567808,
+            "working_set_bytes": 18087936
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 61691,
+            "mean_us": 110.0,
+            "n": 45677,
+            "p50_us": 51,
+            "p95_us": 293,
+            "p99_us": 502,
+            "per_sec": 15053.7
+          },
+          "retries": 16,
+          "writes": {
+            "max_us": 46416,
+            "mean_us": 17770.0,
+            "n": 5078,
+            "p50_us": 13316,
+            "p95_us": 35502,
+            "p99_us": 38663,
+            "per_sec": 1673.6
+          }
+        },
+        {
+          "changes_committed": 3201,
+          "changes_per_sec": 632.0,
+          "conflicts": 9,
+          "failed_ops": 0,
+          "measured_secs": 5.07,
+          "mem_after": {
+            "peak_working_set_bytes": 24567808,
+            "working_set_bytes": 18182144
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 32562,
+            "mean_us": 108.0,
+            "n": 28909,
+            "p50_us": 51,
+            "p95_us": 317,
+            "p99_us": 540,
+            "per_sec": 5705.8
+          },
+          "retries": 9,
+          "writes": {
+            "max_us": 124739,
+            "mean_us": 49102.0,
+            "n": 3201,
+            "p50_us": 38272,
+            "p95_us": 93748,
+            "p99_us": 104024,
+            "per_sec": 631.8
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 8954,
+        "acked_commits": 8954,
+        "commits_added": 8954,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4873992
+    },
+    {
+      "batch": 10,
+      "clients": 32,
+      "db_bytes": 61218816,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6025216,
+        "working_set_bytes": 6025216
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5636096,
+        "working_set_bytes": 5636096
+      },
+      "phases": [
+        {
+          "changes_committed": 4920,
+          "changes_per_sec": 1533.0,
+          "conflicts": 128,
+          "failed_ops": 0,
+          "measured_secs": 3.21,
+          "mem_after": {
+            "peak_working_set_bytes": 26271744,
+            "working_set_bytes": 17932288
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 41967,
+            "mean_us": 358.0,
+            "n": 4701,
+            "p50_us": 56,
+            "p95_us": 646,
+            "p99_us": 5692,
+            "per_sec": 1465.2
+          },
+          "retries": 128,
+          "writes": {
+            "max_us": 495081,
+            "mean_us": 152304.0,
+            "n": 492,
+            "p50_us": 150275,
+            "p95_us": 491663,
+            "p99_us": 493791,
+            "per_sec": 153.3
+          }
+        },
+        {
+          "changes_committed": 8810,
+          "changes_per_sec": 1711.0,
+          "conflicts": 222,
+          "failed_ops": 0,
+          "measured_secs": 5.15,
+          "mem_after": {
+            "peak_working_set_bytes": 26271744,
+            "working_set_bytes": 17944576
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 15273,
+            "mean_us": 140.0,
+            "n": 7363,
+            "p50_us": 57,
+            "p95_us": 411,
+            "p99_us": 1130,
+            "per_sec": 1429.9
+          },
+          "retries": 222,
+          "writes": {
+            "max_us": 216770,
+            "mean_us": 145416.0,
+            "n": 881,
+            "p50_us": 158537,
+            "p95_us": 192036,
+            "p99_us": 215850,
+            "per_sec": 171.1
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 15630,
+        "acked_commits": 1563,
+        "commits_added": 1563,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 7004032
+    },
+    {
+      "batch": 1,
+      "clients": 32,
+      "db_bytes": 45158400,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6025216,
+        "working_set_bytes": 6025216
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5644288,
+        "working_set_bytes": 5644288
+      },
+      "phases": [
+        {
+          "changes_committed": 1820,
+          "changes_per_sec": 598.0,
+          "conflicts": 4,
+          "failed_ops": 0,
+          "measured_secs": 3.05,
+          "mem_after": {
+            "peak_working_set_bytes": 18604032,
+            "working_set_bytes": 13160448
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 97372,
+            "mean_us": 767.0,
+            "n": 1726,
+            "p50_us": 108,
+            "p95_us": 363,
+            "p99_us": 547,
+            "per_sec": 566.8
+          },
+          "retries": 4,
+          "writes": {
+            "max_us": 407597,
+            "mean_us": 51319.0,
+            "n": 1820,
+            "p50_us": 36429,
+            "p95_us": 93355,
+            "p99_us": 397294,
+            "per_sec": 597.7
+          }
+        },
+        {
+          "changes_committed": 3509,
+          "changes_per_sec": 699.0,
+          "conflicts": 7,
+          "failed_ops": 0,
+          "measured_secs": 5.02,
+          "mem_after": {
+            "peak_working_set_bytes": 18604032,
+            "working_set_bytes": 13164544
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 160816,
+            "mean_us": 422.0,
+            "n": 3458,
+            "p50_us": 93,
+            "p95_us": 376,
+            "p99_us": 586,
+            "per_sec": 688.9
+          },
+          "retries": 7,
+          "writes": {
+            "max_us": 133453,
+            "mean_us": 44629.0,
+            "n": 3509,
+            "p50_us": 36417,
+            "p95_us": 93286,
+            "p99_us": 125408,
+            "per_sec": 699.1
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 6000,
+        "acked_commits": 6000,
+        "commits_added": 6000,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4960512
+    },
+    {
+      "batch": 10,
+      "clients": 32,
+      "db_bytes": 100331520,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6012928,
+        "working_set_bytes": 6012928
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5627904,
+        "working_set_bytes": 5627904
+      },
+      "phases": [
+        {
+          "changes_committed": 14060,
+          "changes_per_sec": 4623.0,
+          "conflicts": 363,
+          "failed_ops": 0,
+          "measured_secs": 3.04,
+          "mem_after": {
+            "peak_working_set_bytes": 29618176,
+            "working_set_bytes": 23457792
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 13541,
+            "mean_us": 315.0,
+            "n": 1426,
+            "p50_us": 134,
+            "p95_us": 567,
+            "p99_us": 9666,
+            "per_sec": 468.9
+          },
+          "retries": 363,
+          "writes": {
+            "max_us": 78379,
+            "mean_us": 53213.0,
+            "n": 1406,
+            "p50_us": 58230,
+            "p95_us": 68457,
+            "p99_us": 77242,
+            "per_sec": 462.3
+          }
+        },
+        {
+          "changes_committed": 20180,
+          "changes_per_sec": 3962.0,
+          "conflicts": 518,
+          "failed_ops": 0,
+          "measured_secs": 5.09,
+          "mem_after": {
+            "peak_working_set_bytes": 29618176,
+            "working_set_bytes": 23457792
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 14401,
+            "mean_us": 286.0,
+            "n": 1932,
+            "p50_us": 157,
+            "p95_us": 623,
+            "p99_us": 1326,
+            "per_sec": 379.3
+          },
+          "retries": 518,
+          "writes": {
+            "max_us": 90606,
+            "mean_us": 62468.0,
+            "n": 2018,
+            "p50_us": 67110,
+            "p95_us": 75397,
+            "p99_us": 85836,
+            "per_sec": 396.2
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 10000,
+      "verify": {
+        "acked_changes": 38660,
+        "acked_commits": 3866,
+        "commits_added": 3866,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 7061712
+    },
+    {
+      "batch": 1,
+      "clients": 1,
+      "db_bytes": 320995328,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6033408,
+        "working_set_bytes": 6033408
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5644288,
+        "working_set_bytes": 5644288
+      },
+      "phases": [
+        {
+          "changes_committed": 802,
+          "changes_per_sec": 267.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.0,
+          "mem_after": {
+            "peak_working_set_bytes": 10731520,
+            "working_set_bytes": 10280960
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 498,
+            "mean_us": 26.0,
+            "n": 6954,
+            "p50_us": 17,
+            "p95_us": 94,
+            "p99_us": 122,
+            "per_sec": 2316.7
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 109939,
+            "mean_us": 3465.0,
+            "n": 802,
+            "p50_us": 2996,
+            "p95_us": 4193,
+            "p99_us": 17947,
+            "per_sec": 267.2
+          }
+        },
+        {
+          "changes_committed": 1384,
+          "changes_per_sec": 277.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.0,
+          "mem_after": {
+            "peak_working_set_bytes": 10731520,
+            "working_set_bytes": 10334208
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 6107,
+            "mean_us": 30.0,
+            "n": 12195,
+            "p50_us": 18,
+            "p95_us": 102,
+            "p99_us": 164,
+            "per_sec": 2437.8
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 21518,
+            "mean_us": 3296.0,
+            "n": 1384,
+            "p50_us": 2867,
+            "p95_us": 4383,
+            "p99_us": 18553,
+            "per_sec": 276.7
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 2468,
+        "acked_commits": 2468,
+        "commits_added": 2468,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4190072
+    },
+    {
+      "batch": 10,
+      "clients": 1,
+      "db_bytes": 323604480,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5648384,
+        "working_set_bytes": 5648384
+      },
+      "phases": [
+        {
+          "changes_committed": 1210,
+          "changes_per_sec": 400.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.02,
+          "mem_after": {
+            "peak_working_set_bytes": 10899456,
+            "working_set_bytes": 10469376
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 18382,
+            "mean_us": 160.0,
+            "n": 991,
+            "p50_us": 20,
+            "p95_us": 384,
+            "p99_us": 4560,
+            "per_sec": 327.8
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 290726,
+            "mean_us": 22101.0,
+            "n": 121,
+            "p50_us": 16288,
+            "p95_us": 85855,
+            "p99_us": 105362,
+            "per_sec": 40.0
+          }
+        },
+        {
+          "changes_committed": 2230,
+          "changes_per_sec": 445.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.01,
+          "mem_after": {
+            "peak_working_set_bytes": 10899456,
+            "working_set_bytes": 10473472
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 8551,
+            "mean_us": 226.0,
+            "n": 1697,
+            "p50_us": 22,
+            "p95_us": 760,
+            "p99_us": 5966,
+            "per_sec": 338.6
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 134863,
+            "mean_us": 19048.0,
+            "n": 223,
+            "p50_us": 14207,
+            "p95_us": 65911,
+            "p99_us": 93162,
+            "per_sec": 44.5
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 3880,
+        "acked_commits": 388,
+        "commits_added": 388,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4400192
+    },
+    {
+      "batch": 1,
+      "clients": 1,
+      "db_bytes": 316211200,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6033408,
+        "working_set_bytes": 6033408
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5644288,
+        "working_set_bytes": 5644288
+      },
+      "phases": [
+        {
+          "changes_committed": 73,
+          "changes_per_sec": 24.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.01,
+          "mem_after": {
+            "peak_working_set_bytes": 9166848,
+            "working_set_bytes": 8974336
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 11429,
+            "mean_us": 793.0,
+            "n": 72,
+            "p50_us": 86,
+            "p95_us": 5447,
+            "p99_us": 11429,
+            "per_sec": 23.9
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 622741,
+            "mean_us": 38016.0,
+            "n": 73,
+            "p50_us": 29006,
+            "p95_us": 74128,
+            "p99_us": 622741,
+            "per_sec": 24.3
+          }
+        },
+        {
+          "changes_committed": 453,
+          "changes_per_sec": 91.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.0,
+          "mem_after": {
+            "peak_working_set_bytes": 9166848,
+            "working_set_bytes": 8974336
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 10137,
+            "mean_us": 359.0,
+            "n": 506,
+            "p50_us": 81,
+            "p95_us": 2234,
+            "p99_us": 5865,
+            "per_sec": 101.2
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 56436,
+            "mean_us": 10152.0,
+            "n": 453,
+            "p50_us": 8465,
+            "p95_us": 16996,
+            "p99_us": 44246,
+            "per_sec": 90.6
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 615,
+        "acked_commits": 615,
+        "commits_added": 615,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4181832
+    },
+    {
+      "batch": 10,
+      "clients": 1,
+      "db_bytes": 340987904,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5652480,
+        "working_set_bytes": 5652480
+      },
+      "phases": [
+        {
+          "changes_committed": 3800,
+          "changes_per_sec": 1264.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.01,
+          "mem_after": {
+            "peak_working_set_bytes": 12300288,
+            "working_set_bytes": 11550720
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 921,
+            "mean_us": 82.0,
+            "n": 395,
+            "p50_us": 73,
+            "p95_us": 268,
+            "p99_us": 576,
+            "per_sec": 131.4
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 101160,
+            "mean_us": 7308.0,
+            "n": 380,
+            "p50_us": 5179,
+            "p95_us": 31399,
+            "p99_us": 36395,
+            "per_sec": 126.4
+          }
+        },
+        {
+          "changes_committed": 6350,
+          "changes_per_sec": 1270.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.0,
+          "mem_after": {
+            "peak_working_set_bytes": 12300288,
+            "working_set_bytes": 11550720
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 1607,
+            "mean_us": 74.0,
+            "n": 646,
+            "p50_us": 70,
+            "p95_us": 194,
+            "p99_us": 415,
+            "per_sec": 129.2
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 93868,
+            "mean_us": 7307.0,
+            "n": 635,
+            "p50_us": 5148,
+            "p95_us": 32020,
+            "p99_us": 34983,
+            "per_sec": 127.0
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 11380,
+        "acked_commits": 1138,
+        "commits_added": 1138,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4416672
+    },
+    {
+      "batch": 1,
+      "clients": 8,
+      "db_bytes": 330559488,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5648384,
+        "working_set_bytes": 5648384
+      },
+      "phases": [
+        {
+          "changes_committed": 1891,
+          "changes_per_sec": 629.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.01,
+          "mem_after": {
+            "peak_working_set_bytes": 15757312,
+            "working_set_bytes": 14413824
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 9823,
+            "mean_us": 141.0,
+            "n": 17834,
+            "p50_us": 99,
+            "p95_us": 269,
+            "p99_us": 2022,
+            "per_sec": 5929.4
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 165318,
+            "mean_us": 11208.0,
+            "n": 1891,
+            "p50_us": 8314,
+            "p95_us": 30413,
+            "p99_us": 36564,
+            "per_sec": 628.7
+          }
+        },
+        {
+          "changes_committed": 3731,
+          "changes_per_sec": 745.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.01,
+          "mem_after": {
+            "peak_working_set_bytes": 15757312,
+            "working_set_bytes": 14479360
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 15496,
+            "mean_us": 99.0,
+            "n": 34289,
+            "p50_us": 40,
+            "p95_us": 234,
+            "p99_us": 1781,
+            "per_sec": 6849.4
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 42046,
+            "mean_us": 9679.0,
+            "n": 3731,
+            "p50_us": 7846,
+            "p95_us": 29448,
+            "p99_us": 32878,
+            "per_sec": 745.3
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 6347,
+        "acked_commits": 6347,
+        "commits_added": 6347,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4544392
+    },
+    {
+      "batch": 10,
+      "clients": 8,
+      "db_bytes": 335663104,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6029312,
+        "working_set_bytes": 6029312
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5652480,
+        "working_set_bytes": 5652480
+      },
+      "phases": [
+        {
+          "changes_committed": 4030,
+          "changes_per_sec": 1314.0,
+          "conflicts": 7,
+          "failed_ops": 0,
+          "measured_secs": 3.07,
+          "mem_after": {
+            "peak_working_set_bytes": 16293888,
+            "working_set_bytes": 14880768
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 10289,
+            "mean_us": 133.0,
+            "n": 3656,
+            "p50_us": 42,
+            "p95_us": 290,
+            "p99_us": 2185,
+            "per_sec": 1191.7
+          },
+          "retries": 7,
+          "writes": {
+            "max_us": 179585,
+            "mean_us": 56794.0,
+            "n": 403,
+            "p50_us": 51196,
+            "p95_us": 146040,
+            "p99_us": 166720,
+            "per_sec": 131.4
+          }
+        },
+        {
+          "changes_committed": 4250,
+          "changes_per_sec": 832.0,
+          "conflicts": 6,
+          "failed_ops": 0,
+          "measured_secs": 5.11,
+          "mem_after": {
+            "peak_working_set_bytes": 16293888,
+            "working_set_bytes": 14880768
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 12449,
+            "mean_us": 197.0,
+            "n": 3571,
+            "p50_us": 38,
+            "p95_us": 374,
+            "p99_us": 5575,
+            "per_sec": 699.5
+          },
+          "retries": 6,
+          "writes": {
+            "max_us": 188977,
+            "mean_us": 90043.0,
+            "n": 425,
+            "p50_us": 65997,
+            "p95_us": 149019,
+            "p99_us": 184439,
+            "per_sec": 83.2
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 9140,
+        "acked_commits": 914,
+        "commits_added": 914,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 5656792
+    },
+    {
+      "batch": 1,
+      "clients": 8,
+      "db_bytes": 319631360,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6029312,
+        "working_set_bytes": 6029312
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5636096,
+        "working_set_bytes": 5636096
+      },
+      "phases": [
+        {
+          "changes_committed": 368,
+          "changes_per_sec": 122.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.01,
+          "mem_after": {
+            "peak_working_set_bytes": 12414976,
+            "working_set_bytes": 10936320
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 212543,
+            "mean_us": 1596.0,
+            "n": 316,
+            "p50_us": 101,
+            "p95_us": 3349,
+            "p99_us": 18986,
+            "per_sec": 104.9
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 685876,
+            "mean_us": 54660.0,
+            "n": 368,
+            "p50_us": 26427,
+            "p95_us": 97507,
+            "p99_us": 677511,
+            "per_sec": 122.2
+          }
+        },
+        {
+          "changes_committed": 1316,
+          "changes_per_sec": 262.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 5.02,
+          "mem_after": {
+            "peak_working_set_bytes": 12414976,
+            "working_set_bytes": 10940416
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 12610,
+            "mean_us": 388.0,
+            "n": 1278,
+            "p50_us": 101,
+            "p95_us": 2238,
+            "p99_us": 6363,
+            "per_sec": 254.8
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 87886,
+            "mean_us": 29633.0,
+            "n": 1316,
+            "p50_us": 25730,
+            "p95_us": 68175,
+            "p99_us": 84593,
+            "per_sec": 262.4
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 1940,
+        "acked_commits": 1940,
+        "commits_added": 1940,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4408432
+    },
+    {
+      "batch": 10,
+      "clients": 8,
+      "db_bytes": 358748160,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6045696,
+        "working_set_bytes": 6045696
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5664768,
+        "working_set_bytes": 5664768
+      },
+      "phases": [
+        {
+          "changes_committed": 6570,
+          "changes_per_sec": 2183.0,
+          "conflicts": 11,
+          "failed_ops": 0,
+          "measured_secs": 3.01,
+          "mem_after": {
+            "peak_working_set_bytes": 17620992,
+            "working_set_bytes": 15613952
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 4277,
+            "mean_us": 174.0,
+            "n": 675,
+            "p50_us": 123,
+            "p95_us": 373,
+            "p99_us": 2122,
+            "per_sec": 224.3
+          },
+          "retries": 11,
+          "writes": {
+            "max_us": 152724,
+            "mean_us": 34744.0,
+            "n": 657,
+            "p50_us": 22261,
+            "p95_us": 59445,
+            "p99_us": 147991,
+            "per_sec": 218.3
+          }
+        },
+        {
+          "changes_committed": 10870,
+          "changes_per_sec": 2166.0,
+          "conflicts": 19,
+          "failed_ops": 0,
+          "measured_secs": 5.02,
+          "mem_after": {
+            "peak_working_set_bytes": 17620992,
+            "working_set_bytes": 15613952
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 9252,
+            "mean_us": 175.0,
+            "n": 998,
+            "p50_us": 122,
+            "p95_us": 393,
+            "p99_us": 1039,
+            "per_sec": 198.9
+          },
+          "retries": 19,
+          "writes": {
+            "max_us": 93065,
+            "mean_us": 35143.0,
+            "n": 1087,
+            "p50_us": 22735,
+            "p95_us": 60406,
+            "p99_us": 68740,
+            "per_sec": 216.6
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 19570,
+        "acked_commits": 1957,
+        "commits_added": 1957,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 5747432
+    },
+    {
+      "batch": 1,
+      "clients": 32,
+      "db_bytes": 329461760,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5648384,
+        "working_set_bytes": 5648384
+      },
+      "phases": [
+        {
+          "changes_committed": 3039,
+          "changes_per_sec": 1001.0,
+          "conflicts": 3,
+          "failed_ops": 0,
+          "measured_secs": 3.04,
+          "mem_after": {
+            "peak_working_set_bytes": 25772032,
+            "working_set_bytes": 17182720
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 31094,
+            "mean_us": 157.0,
+            "n": 27156,
+            "p50_us": 77,
+            "p95_us": 399,
+            "p99_us": 712,
+            "per_sec": 8942.7
+          },
+          "retries": 3,
+          "writes": {
+            "max_us": 130243,
+            "mean_us": 30034.0,
+            "n": 3039,
+            "p50_us": 16447,
+            "p95_us": 86358,
+            "p99_us": 126402,
+            "per_sec": 1000.8
+          }
+        },
+        {
+          "changes_committed": 2246,
+          "changes_per_sec": 446.0,
+          "conflicts": 3,
+          "failed_ops": 0,
+          "measured_secs": 5.03,
+          "mem_after": {
+            "peak_working_set_bytes": 25772032,
+            "working_set_bytes": 17264640
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 28098,
+            "mean_us": 246.0,
+            "n": 20478,
+            "p50_us": 60,
+            "p95_us": 551,
+            "p99_us": 5369,
+            "per_sec": 4068.0
+          },
+          "retries": 3,
+          "writes": {
+            "max_us": 226815,
+            "mean_us": 68935.0,
+            "n": 2246,
+            "p50_us": 50000,
+            "p95_us": 164427,
+            "p99_us": 208799,
+            "per_sec": 446.2
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 5819,
+        "acked_commits": 5819,
+        "commits_added": 5819,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4812192
+    },
+    {
+      "batch": 10,
+      "clients": 32,
+      "db_bytes": 331870208,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6033408,
+        "working_set_bytes": 6033408
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5644288,
+        "working_set_bytes": 5644288
+      },
+      "phases": [
+        {
+          "changes_committed": 340,
+          "changes_per_sec": 96.0,
+          "conflicts": 5,
+          "failed_ops": 0,
+          "measured_secs": 3.52,
+          "mem_after": {
+            "peak_working_set_bytes": 26083328,
+            "working_set_bytes": 17981440
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 892264,
+            "mean_us": 49235.0,
+            "n": 315,
+            "p50_us": 119,
+            "p95_us": 448027,
+            "p99_us": 871576,
+            "per_sec": 89.4
+          },
+          "retries": 5,
+          "writes": {
+            "max_us": 2043891,
+            "mean_us": 1629090.0,
+            "n": 34,
+            "p50_us": 2037568,
+            "p95_us": 2043765,
+            "p99_us": 2043891,
+            "per_sec": 9.6
+          }
+        },
+        {
+          "changes_committed": 5900,
+          "changes_per_sec": 1126.0,
+          "conflicts": 42,
+          "failed_ops": 0,
+          "measured_secs": 5.24,
+          "mem_after": {
+            "peak_working_set_bytes": 26083328,
+            "working_set_bytes": 17997824
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 17010,
+            "mean_us": 257.0,
+            "n": 5012,
+            "p50_us": 119,
+            "p95_us": 653,
+            "p99_us": 1141,
+            "per_sec": 956.7
+          },
+          "retries": 42,
+          "writes": {
+            "max_us": 347888,
+            "mean_us": 256522.0,
+            "n": 590,
+            "p50_us": 247971,
+            "p95_us": 338437,
+            "p99_us": 339854,
+            "per_sec": 112.6
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 90,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 7470,
+        "acked_commits": 747,
+        "commits_added": 747,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 7457232
+    },
+    {
+      "batch": 1,
+      "clients": 32,
+      "db_bytes": 346808320,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6021120,
+        "working_set_bytes": 6021120
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5640192,
+        "working_set_bytes": 5640192
+      },
+      "phases": [
+        {
+          "changes_committed": 4192,
+          "changes_per_sec": 1391.0,
+          "conflicts": 4,
+          "failed_ops": 0,
+          "measured_secs": 3.01,
+          "mem_after": {
+            "peak_working_set_bytes": 21495808,
+            "working_set_bytes": 15331328
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 91893,
+            "mean_us": 323.0,
+            "n": 4084,
+            "p50_us": 121,
+            "p95_us": 405,
+            "p99_us": 624,
+            "per_sec": 1355.2
+          },
+          "retries": 4,
+          "writes": {
+            "max_us": 125981,
+            "mean_us": 22148.0,
+            "n": 4192,
+            "p50_us": 15229,
+            "p95_us": 47226,
+            "p99_us": 52092,
+            "per_sec": 1391.0
+          }
+        },
+        {
+          "changes_committed": 7027,
+          "changes_per_sec": 1393.0,
+          "conflicts": 5,
+          "failed_ops": 0,
+          "measured_secs": 5.04,
+          "mem_after": {
+            "peak_working_set_bytes": 21495808,
+            "working_set_bytes": 15360000
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 79296,
+            "mean_us": 296.0,
+            "n": 6891,
+            "p50_us": 151,
+            "p95_us": 500,
+            "p99_us": 727,
+            "per_sec": 1366.1
+          },
+          "retries": 5,
+          "writes": {
+            "max_us": 56764,
+            "mean_us": 22260.0,
+            "n": 7027,
+            "p50_us": 15339,
+            "p95_us": 46242,
+            "p99_us": 49794,
+            "per_sec": 1393.1
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 12650,
+        "acked_commits": 12650,
+        "commits_added": 12650,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4770992
+    },
+    {
+      "batch": 10,
+      "clients": 32,
+      "db_bytes": 342171648,
+      "group_max": 32,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5644288,
+        "working_set_bytes": 5644288
+      },
+      "phases": [
+        {
+          "changes_committed": 5300,
+          "changes_per_sec": 1608.0,
+          "conflicts": 20,
+          "failed_ops": 0,
+          "measured_secs": 3.3,
+          "mem_after": {
+            "peak_working_set_bytes": 24985600,
+            "working_set_bytes": 16273408
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 14720,
+            "mean_us": 712.0,
+            "n": 537,
+            "p50_us": 289,
+            "p95_us": 1322,
+            "p99_us": 12864,
+            "per_sec": 162.9
+          },
+          "retries": 20,
+          "writes": {
+            "max_us": 283059,
+            "mean_us": 184358.0,
+            "n": 530,
+            "p50_us": 180834,
+            "p95_us": 280556,
+            "p99_us": 282721,
+            "per_sec": 160.8
+          }
+        },
+        {
+          "changes_committed": 5430,
+          "changes_per_sec": 1040.0,
+          "conflicts": 37,
+          "failed_ops": 0,
+          "measured_secs": 5.22,
+          "mem_after": {
+            "peak_working_set_bytes": 24985600,
+            "working_set_bytes": 16273408
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 25433,
+            "mean_us": 707.0,
+            "n": 551,
+            "p50_us": 176,
+            "p95_us": 3460,
+            "p99_us": 13098,
+            "per_sec": 105.5
+          },
+          "retries": 37,
+          "writes": {
+            "max_us": 352377,
+            "mean_us": 278092.0,
+            "n": 543,
+            "p50_us": 274964,
+            "p95_us": 327622,
+            "p99_us": 350559,
+            "per_sec": 104.0
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 12010,
+        "acked_commits": 1201,
+        "commits_added": 1201,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 7177072
+    },
+    {
+      "batch": 1,
+      "clients": 32,
+      "db_bytes": 316919808,
+      "group_max": 1,
+      "kind": "queue",
+      "mem_idle_after_open": {
+        "peak_working_set_bytes": 6037504,
+        "working_set_bytes": 6037504
+      },
+      "mem_idle_before_open": {
+        "peak_working_set_bytes": 5656576,
+        "working_set_bytes": 5656576
+      },
+      "phases": [
+        {
+          "changes_committed": 146,
+          "changes_per_sec": 43.0,
+          "conflicts": 0,
+          "failed_ops": 0,
+          "measured_secs": 3.36,
+          "mem_after": {
+            "peak_working_set_bytes": 16760832,
+            "working_set_bytes": 11288576
+          },
+          "phase": "cold",
+          "reads": {
+            "max_us": 218124,
+            "mean_us": 4464.0,
+            "n": 154,
+            "p50_us": 78,
+            "p95_us": 10475,
+            "p99_us": 213602,
+            "per_sec": 45.8
+          },
+          "retries": 0,
+          "writes": {
+            "max_us": 1768511,
+            "mean_us": 604515.0,
+            "n": 146,
+            "p50_us": 317963,
+            "p95_us": 1760813,
+            "p99_us": 1766619,
+            "per_sec": 43.4
+          }
+        },
+        {
+          "changes_committed": 575,
+          "changes_per_sec": 112.0,
+          "conflicts": 1,
+          "failed_ops": 0,
+          "measured_secs": 5.12,
+          "mem_after": {
+            "peak_working_set_bytes": 16760832,
+            "working_set_bytes": 11288576
+          },
+          "phase": "warm",
+          "reads": {
+            "max_us": 39143,
+            "mean_us": 506.0,
+            "n": 531,
+            "p50_us": 80,
+            "p95_us": 1044,
+            "p99_us": 11763,
+            "per_sec": 103.8
+          },
+          "retries": 1,
+          "writes": {
+            "max_us": 424253,
+            "mean_us": 279169.0,
+            "n": 575,
+            "p50_us": 295523,
+            "p95_us": 371619,
+            "p99_us": 409227,
+            "per_sec": 112.4
+          }
+        }
+      ],
+      "queue_capacity": 256,
+      "read_pct": 50,
+      "records": 100000,
+      "verify": {
+        "acked_changes": 853,
+        "acked_commits": 853,
+        "commits_added": 853,
+        "duplicate_or_unacked_commits": 0,
+        "failed_ops": 0,
+        "integrity_problems": [],
+        "lost_committed_updates": 0,
+        "partial_transaction_violations": [],
+        "stale_revision_overwrites": 0
+      },
+      "wal_bytes": 4152992
+    }
+  ],
+  "db_only": [
+    {
+      "batch": 1,
+      "db_bytes": 35893248,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 15757312,
+        "working_set_bytes": 11538432
+      },
+      "reads": {
+        "max_us": 7944,
+        "mean_us": 9.0,
+        "n": 528966,
+        "p50_us": 7,
+        "p95_us": 16,
+        "p99_us": 32,
+        "per_sec": 105793.2
+      },
+      "records": 10000,
+      "synchronous": "FULL",
+      "wal_bytes": 4194192,
+      "writes": {
+        "max_us": 18330,
+        "mean_us": 3153.0,
+        "n": 1526,
+        "p50_us": 2736,
+        "p95_us": 4201,
+        "p99_us": 16037,
+        "per_sec": 305.2
+      }
+    },
+    {
+      "batch": 10,
+      "db_bytes": 49397760,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 15736832,
+        "working_set_bytes": 11505664
+      },
+      "reads": {
+        "max_us": 1802,
+        "mean_us": 8.0,
+        "n": 572804,
+        "p50_us": 7,
+        "p95_us": 14,
+        "p99_us": 25,
+        "per_sec": 114560.8
+      },
+      "records": 10000,
+      "synchronous": "FULL",
+      "wal_bytes": 4387832,
+      "writes": {
+        "max_us": 76358,
+        "mean_us": 6180.0,
+        "n": 768,
+        "p50_us": 4689,
+        "p95_us": 22902,
+        "p99_us": 28457,
+        "per_sec": 153.6
+      }
+    },
+    {
+      "batch": 1,
+      "db_bytes": 38232064,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 15884288,
+        "working_set_bytes": 11649024
+      },
+      "reads": {
+        "max_us": 13522,
+        "mean_us": 8.0,
+        "n": 556140,
+        "p50_us": 7,
+        "p95_us": 14,
+        "p99_us": 27,
+        "per_sec": 111228.0
+      },
+      "records": 10000,
+      "synchronous": "NORMAL",
+      "wal_bytes": 4190072,
+      "writes": {
+        "max_us": 122485,
+        "mean_us": 1854.0,
+        "n": 2501,
+        "p50_us": 169,
+        "p95_us": 1299,
+        "p99_us": 78762,
+        "per_sec": 500.2
+      }
+    },
+    {
+      "batch": 10,
+      "db_bytes": 43180032,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 15740928,
+        "working_set_bytes": 11489280
+      },
+      "reads": {
+        "max_us": 5873,
+        "mean_us": 8.0,
+        "n": 571976,
+        "p50_us": 7,
+        "p95_us": 14,
+        "p99_us": 25,
+        "per_sec": 114395.2
+      },
+      "records": 10000,
+      "synchronous": "NORMAL",
+      "wal_bytes": 4391952,
+      "writes": {
+        "max_us": 206348,
+        "mean_us": 9127.0,
+        "n": 498,
+        "p50_us": 2146,
+        "p95_us": 93127,
+        "p99_us": 118940,
+        "per_sec": 99.6
+      }
+    },
+    {
+      "batch": 1,
+      "db_bytes": 54878208,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 16031744,
+        "working_set_bytes": 11771904
+      },
+      "reads": {
+        "max_us": 2225,
+        "mean_us": 8.0,
+        "n": 571747,
+        "p50_us": 7,
+        "p95_us": 14,
+        "p99_us": 25,
+        "per_sec": 114349.4
+      },
+      "records": 10000,
+      "synchronous": "OFF",
+      "wal_bytes": 4210672,
+      "writes": {
+        "max_us": 224233,
+        "mean_us": 513.0,
+        "n": 8931,
+        "p50_us": 152,
+        "p95_us": 1076,
+        "p99_us": 2874,
+        "per_sec": 1786.2
+      }
+    },
+    {
+      "batch": 10,
+      "db_bytes": 72876032,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 15949824,
+        "working_set_bytes": 11710464
+      },
+      "reads": {
+        "max_us": 2709,
+        "mean_us": 8.0,
+        "n": 562841,
+        "p50_us": 7,
+        "p95_us": 15,
+        "p99_us": 26,
+        "per_sec": 112568.2
+      },
+      "records": 10000,
+      "synchronous": "OFF",
+      "wal_bytes": 4404312,
+      "writes": {
+        "max_us": 30147,
+        "mean_us": 2287.0,
+        "n": 1834,
+        "p50_us": 1943,
+        "p95_us": 5368,
+        "p99_us": 7395,
+        "per_sec": 366.8
+      }
+    },
+    {
+      "batch": 1,
+      "db_bytes": 315531264,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 13709312,
+        "working_set_bytes": 11595776
+      },
+      "reads": {
+        "max_us": 11838,
+        "mean_us": 14.0,
+        "n": 353203,
+        "p50_us": 10,
+        "p95_us": 22,
+        "p99_us": 32,
+        "per_sec": 70640.6
+      },
+      "records": 100000,
+      "synchronous": "FULL",
+      "wal_bytes": 4173592,
+      "writes": {
+        "max_us": 720218,
+        "mean_us": 14072.0,
+        "n": 353,
+        "p50_us": 8766,
+        "p95_us": 34380,
+        "p99_us": 51139,
+        "per_sec": 70.6
+      }
+    },
+    {
+      "batch": 10,
+      "db_bytes": 331407360,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 14024704,
+        "working_set_bytes": 11837440
+      },
+      "reads": {
+        "max_us": 863,
+        "mean_us": 12.0,
+        "n": 397917,
+        "p50_us": 10,
+        "p95_us": 22,
+        "p99_us": 30,
+        "per_sec": 79583.4
+      },
+      "records": 100000,
+      "synchronous": "FULL",
+      "wal_bytes": 4408432,
+      "writes": {
+        "max_us": 66820,
+        "mean_us": 6633.0,
+        "n": 722,
+        "p50_us": 4801,
+        "p95_us": 28834,
+        "p99_us": 31672,
+        "per_sec": 144.4
+      }
+    },
+    {
+      "batch": 1,
+      "db_bytes": 333930496,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 13676544,
+        "working_set_bytes": 11563008
+      },
+      "reads": {
+        "max_us": 15906,
+        "mean_us": 15.0,
+        "n": 318807,
+        "p50_us": 10,
+        "p95_us": 23,
+        "p99_us": 46,
+        "per_sec": 63761.4
+      },
+      "records": 100000,
+      "synchronous": "NORMAL",
+      "wal_bytes": 4214792,
+      "writes": {
+        "max_us": 90098,
+        "mean_us": 718.0,
+        "n": 6518,
+        "p50_us": 179,
+        "p95_us": 981,
+        "p99_us": 17622,
+        "per_sec": 1303.6
+      }
+    },
+    {
+      "batch": 10,
+      "db_bytes": 325894144,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 13803520,
+        "working_set_bytes": 11669504
+      },
+      "reads": {
+        "max_us": 12175,
+        "mean_us": 12.0,
+        "n": 381027,
+        "p50_us": 10,
+        "p95_us": 22,
+        "p99_us": 30,
+        "per_sec": 76205.4
+      },
+      "records": 100000,
+      "synchronous": "NORMAL",
+      "wal_bytes": 4375472,
+      "writes": {
+        "max_us": 200477,
+        "mean_us": 10334.0,
+        "n": 475,
+        "p50_us": 2131,
+        "p95_us": 110047,
+        "p99_us": 125001,
+        "per_sec": 95.0
+      }
+    },
+    {
+      "batch": 1,
+      "db_bytes": 337932288,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 13688832,
+        "working_set_bytes": 11546624
+      },
+      "reads": {
+        "max_us": 3817,
+        "mean_us": 13.0,
+        "n": 368580,
+        "p50_us": 10,
+        "p95_us": 22,
+        "p99_us": 33,
+        "per_sec": 73716.0
+      },
+      "records": 100000,
+      "synchronous": "OFF",
+      "wal_bytes": 4202432,
+      "writes": {
+        "max_us": 196148,
+        "mean_us": 515.0,
+        "n": 8863,
+        "p50_us": 180,
+        "p95_us": 971,
+        "p99_us": 3002,
+        "per_sec": 1772.6
+      }
+    },
+    {
+      "batch": 10,
+      "db_bytes": 358330368,
+      "kind": "db_only",
+      "mem": {
+        "peak_working_set_bytes": 14131200,
+        "working_set_bytes": 12009472
+      },
+      "reads": {
+        "max_us": 4317,
+        "mean_us": 13.0,
+        "n": 373868,
+        "p50_us": 10,
+        "p95_us": 22,
+        "p99_us": 32,
+        "per_sec": 74773.6
+      },
+      "records": 100000,
+      "synchronous": "OFF",
+      "wal_bytes": 4445512,
+      "writes": {
+        "max_us": 157633,
+        "mean_us": 2753.0,
+        "n": 1632,
+        "p50_us": 2051,
+        "p95_us": 6805,
+        "p99_us": 7721,
+        "per_sec": 326.4
+      }
+    }
+  ],
+  "meta": {
+    "arch": "x86_64",
+    "build": "release",
+    "cold_ms": 3000,
+    "cpu_id": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "dbonly_ms": 5000,
+    "git_sha": null,
+    "hot_ids": 100,
+    "logical_cpus": 12,
+    "note": "cold = fresh process and fresh SQLite connections; the OS file cache is NOT dropped",
+    "os": "windows",
+    "quick": false,
+    "seed": 12648430,
+    "sqlite_version": "3.54.1",
+    "total_secs": 439,
+    "unix_time": 1796224297,
+    "warm_ms": 5000,
+    "warmup_ms": 1000
+  }
+}
