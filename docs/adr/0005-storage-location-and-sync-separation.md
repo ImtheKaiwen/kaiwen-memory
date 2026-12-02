@@ -31,6 +31,9 @@ Default Windows vault: `%LOCALAPPDATA%\Kaiwen\Memory\` (separate subfolders for 
 
 ## Security implications
 
+Production invariant SEC-1 (found in M0-A review): objects outside a principal's scope must be indistinguishable from missing objects in every operation; identifiers are scoped by workspace or server-generated. See the M0-A report, section 0.6.
+
+
 App-data directory ACLs are per-user by default; M1 must set restrictive permissions on credentials and the runtime descriptor. Backups hold full private memory and need the same protection.
 
 ## Performance implications

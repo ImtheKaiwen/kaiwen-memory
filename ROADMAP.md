@@ -13,11 +13,13 @@ Release labels are proposed; scope and gates take precedence over dates. No mile
 | M4 | v0.1 | Claude Code and Codex adapters, MCP, skills, installer/doctor | real handoff, reversible config, backup restore |
 | M5 | v0.2 | temporal graph expansion, semantic retrieval, time travel, branches/merge | ablation, branch isolation, three-way merge |
 | M6 | v0.2–0.3 | web UI, Tauri, SDKs, Antigravity, Git evidence hooks | human editor and cross-platform integration |
-| M7 | v1.0 | hardened public stable distribution | security review, reproducible release, compatibility policy |
+| M7 | v1.0 | hardened public stable distribution; performance certification on an idle reference machine (repetitions >= 5, variance, cold/warm, cold-read cause, 1M+ scale, power-loss durability) | security review, reproducible release, compatibility policy, performance targets verified or revised with evidence |
 
 ## M0 exit work
 
 **Status note (2026-12-02):** Spike A is implemented as M0-A and is `READY_FOR_REVIEW` (see [report](docs/reports/M0-A-STORAGE-VALIDATION-REPORT.md)); spikes B and C and maintainer acceptance remain.
+
+**Revised validation strategy (maintainer decision, 2026-12-02):** M0 spikes establish *architectural feasibility and correctness*, not production performance certification. The mandatory five-repetition benchmark requirement for M0-A is removed. Comprehensive performance repetitions, variance analysis, the cold-read investigation, idle-machine runs and larger scales (1M/10M records, 128 clients) are **deferred to M7** and tracked as open validation items; unmet performance targets do not alone block M0 spike acceptance. All current performance numbers are preliminary contention measurements (an unrelated compute-heavy workload was running). Data-integrity and security checks are never deferred.
 
 Spike A: Rust + SQLite WAL concurrency/durability with multiple clients and bounded transactions. Spike B: FTS5 baseline, graph expansion, exact vector and ANN candidates. Spike C: actual installed Claude Code/Codex/Antigravity capabilities, transcripts, resume and compaction. Record versions, machine, dataset, commands and failures. Select dependencies and write ADRs only after evidence. Confirm license and release identity.
 

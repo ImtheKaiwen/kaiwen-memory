@@ -1,6 +1,120 @@
 # M0-A storage validation report
 
-> **Status:** M0-A · **Date:** 2026-12-02 · **Disposition: `READY_FOR_REVIEW`** (with the caveats in sections 10 and 12). M0 itself is **not** complete.
+> **Status:** M0-A · **Date:** 2026-12-02 · **Disposition: `READY_FOR_REVIEW`** under the revised validation strategy (section 0). M0 itself is **not** complete. **Read section 0 first: it supersedes parts of sections 1-15.**
+
+## 0. Review remediation (round 2) and revised validation strategy
+
+> The maintainer reviewed the first version of this report and requested further validation, then **reduced the M0-A scope**: M0-A establishes *architectural feasibility and correctness*, not production performance certification. Sections 1-15 below are the original report; where this section contradicts them, **this section wins**.
+
+### 0.1 Revised validation strategy (decision of the maintainer)
+
+* The mandatory five-repetition requirement for M0-A is **removed**. The full benchmark matrix was **not** re-run to completion; the repeated run was stopped on instruction.
+* Comprehensive performance repetitions, variance analysis and the cold-read investigation are **deferred to M7** (see ROADMAP). They remain *open validation items*, not M0-A gates.
+* Unmet performance targets (write p95 < 25 ms under 8/32 closed-loop clients) are **explicitly open** and, on their own, do not block M0-A. They are not relaxed: no alternative target is adopted here; a workload-specific proposal is in section 0.4 for later discussion.
+* All performance numbers in this report are **preliminary contention measurements**: an unrelated compute-heavy job was running on the same machine for the whole remediation (it was never stopped or interfered with; benchmarks ran at below-normal priority). They must not be used to claim isolated-machine targets. Reproducible commands for a future idle-machine run: `scripts/run-idle-benchmarks.ps1`; load sampling: `scripts/monitor-resources.ps1`. `synchronous=FULL` was preserved in every run.
+
+### 0.2 Repository safety and reproducibility
+
+| Item | Result |
+|---|---|
+| Repository location | Relocated (copy, verified, branch/HEAD/clean tree unchanged) from a synchronised folder to `C:\work\kaiwen-memory`. The original synchronised folder was **not deleted** (deletion was blocked by a permission check) and still exists as a stale duplicate; the maintainer should delete it. No synchronisation configuration was changed. |
+| Scratch data | All databases, WAL/SHM, backups and benchmark scratch lived in `%TEMP%\kaiwen-bench` (outside synchronised folders) and were deleted afterwards. The repo contains only JSON results. |
+| Tested code commit | `b30b6d3f1788ddf304c3bcfe3475fdffaa6fdc78` (branch `feat/m0-a-storage-validation`). All checks below were run on a clean working tree at exactly this commit; the later documentation-only commit changes no source, test, workflow or manifest file (verified with `git diff --stat`, section 0.3). The benchmark data was produced by binaries built from `03b2b96` (backup/cold-read) and `b30b6d3` (partial repeat); the only difference between them is the benchmark driver's `--narrow` flag and per-cell result files. |
+| rustc / cargo | `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1 (5f94df478 2026-08-27)`, host `x86_64-pc-windows-msvc` |
+| SQLite | 3.54.1 (bundled via rusqlite 0.43.0 / libsqlite3-sys 0.40.0), reported by `sqlite_version()` |
+| Dependencies | rusqlite 0.43.0, libsqlite3-sys 0.40.0, sha2 0.11.3, serde_json 1.0.154, tempfile 3.27.0 (dev); exact transitive set pinned in `Cargo.lock` |
+| Toolchain pin | `rust-toolchain.toml` uses `channel = "stable"` (**not** a fixed compiler version). Reproducibility rests on `Cargo.lock` and the recorded 1.99.1. No unverified pin was added. |
+
+### 0.3 Final local check results (commit `b30b6d3`)
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | **Passed** |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | **Passed** (no warnings) |
+| `cargo test --workspace --locked` | **Passed**: 24 passed, 0 failed, 1 ignored (3 crash + 19 storage + 2 backup; the ignored test documents a known gap, section 0.6) |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked` | **Passed** (the task asked for plain `cargo doc --workspace --locked`; the stricter variant was run, `--no-deps` avoids documenting dependencies) |
+| `bash scripts/check-doc-links.sh` | **Passed** |
+| Remote CI | **Not run** (not authorised; nothing pushed) |
+
+### 0.4 Benchmark comparison before and after (preliminary, contended)
+
+**Before** = original single-run matrix (section 7, partly contended by desktop apps). **After** = what the remediation produced, labelled by completeness:
+
+* **Write-phase timing was added** (queue wait, `BEGIN IMMEDIATE`, transaction execution, commit/fsync, group size) and recorded per acknowledged request.
+* **Repeated runs (INCOMPLETE).** A narrowed matrix (100k records, 8 and 32 clients, 90/10 and 50/50, single and 10-record batches, plus the no-group-commit ablation) was started with 5 planned repetitions and **stopped after 20 of 45 cells** (repetitions 0-2 partial) by instruction. File: `docs/reports/data/m0-a-bench-repeat-PARTIAL-contention.json`. A first, un-narrowed 5-repetition run was stopped after ~4 hours without producing a result file (its output was lost; nothing from it is used).
+* Per-cell results of the incomplete run (warm phase, 5 s, 2-3 runs per cell, mean over runs, brackets = min-max across runs; write p95 in ms):
+
+| clients | R/W | batch | group_max | runs | write p50 | write p95 (min-max) | write p99 | writes/s (min-max) | queue wait p50 | exec p50 | commit/fsync p50 | mean group | read p95 us (min-max) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 8 | 90/10 | 1 | 32 | 3 | 9.6 | 50.5 (37-62) | 151 | 450 (357-589) | 4.2 | 1.6 | 3.3 | 4.6 | 262 (186-363) |
+| 8 | 90/10 | 10 | 32 | 3 | 4890 | 6542 (144-19302) | 7632 | 55 (0-101) | 3180 | 13.5 | 12.5 | 5.2 | 789100 (395-2366410) |
+| 8 | 50/50 | 1 | 32 | 2 | 16.5 | 1371 (49-2693) | 1388 | 257 (1-513) | 1.8 | 2.4 | 3.3 | 3.3 | 2523456 (200-5046713) |
+| 8 | 50/50 | 10 | 32 | 2 | 23.0 | 83 (71-95) | 8358 | 45 (16-75) | 7.4 | 6.5 | 6.1 | 5.6 | 400 (333-468) |
+| 32 | 90/10 | 1 | 32 | 2 | 16.5 | 202 (198-206) | 942 | 557 (402-712) | 6.8 | 4.3 | 4.4 | 20.4 | 608 (566-649) |
+| 32 | 90/10 | 10 | 32 | 2 | 219 | 1365 (493-2236) | 1480 | 104 (50-159) | 50.5 | 36.5 | 139.9 | 20.6 | 1234 (762-1707) |
+| 32 | 50/50 | 1 | 32 | 2 | 15.9 | 139 (84-195) | 1100 | 756 (543-969) | 4.8 | 3.9 | 4.6 | 24.3 | 498 (385-612) |
+| 32 | 50/50 | 10 | 32 | 2 | 99.5 | 636 (326-945) | 1170 | 157 (156-159) | 19.4 | 27.9 | 51.0 | 20.7 | 1450 (1359-1541) |
+| 32 | 50/50 | 1 | **1** | 2 | 1175 | 3740 (648-6833) | 3912 | 88 (7-169) | 1163 | 0.7 | 2.6 | 1.0 | 271196 (171-542220) |
+
+Reading these numbers: the run-to-run spread is **huge** (e.g. 8 clients / 50-50 / single: write p95 49 ms in one run and 2,693 ms in another; read p95 0.2 ms vs 5 s). That spread is itself the main finding: the machine was too contended for the numbers to mean anything about the store. Median breakdown for the healthy runs matches the earlier diagnosis: `commit/fsync` ~3-5 ms per transaction (single request), `BEGIN IMMEDIATE` ~0.02 ms (no lock contention, one writer), `exec` ~1-4 ms, and queue wait growing with client count; group commit raised the mean group to ~20 requests at 32 clients, and the no-group-commit ablation had a 1.2 s median queue wait versus 4.8 ms with group commit (same direction as in the first run). **Integrity results of this incomplete run: 20 cells, 0 lost committed updates, 0 duplicate/unacknowledged commits, 0 partial-transaction violations, 0 stale overwrites, clean integrity_check; one cell (32 clients, 50/50, batch 10) recorded `failed_ops = 1`**: one client exhausted its 6 conflict retries on the hot set and gave up. That request was never acknowledged and never committed (`commits_added` equals `acked_commits`), so this is retry-budget exhaustion, not data loss.
+* **DB-only (no queue) in the partial run:** 100k, batch 1, `synchronous=FULL`: write p50 2.7 / 2.7 / 8.7 ms across runs 0-2; batch 10: p50 62 / 31 / 96 ms with p95 up to 11.9 s. A 10-change commit at 11.9 s p95 is a machine stall, not store behaviour.
+* **Contention evidence** (`docs/reports/data/m0-a-load-during-bench.csv`, 2,125 samples, 15:48-19:45 UTC, every 5 s): free RAM min 0.1 GB, mean 1.9 GB; disk-busy sample mean ~20 % with extreme spikes; the CPU column is unusable (the counter stayed at 0) and the disk column contains values above 100, so this file only shows memory pressure reliably. The cold-read traces below show single `COMMIT`s taking 1-11 s.
+
+**Target status:** exact-read p95 < 10 ms: met in the original warm run; **not demonstrated under contention**. Write p95 < 25 ms: **open** (met single-client in the first run, not met with 8/32 clients in either run). **Proposed workload-specific alternative (for discussion, not adopted):** keep < 25 ms p95 for a *single interactive agent* (1 client, think time >= 100 ms), add a separate *throughput* target for the writer (>= 500 acknowledged commits/s at group size ~20 with 32 clients) and a *queue-wait* bound (p99 < 250 ms at the declared load), because with one fsync-bound serial writer latency is `queue wait + transaction + fsync`, so p95 under N closed-loop clients scales with N by construction (Little's law). Trade-off: group commit and larger groups raise throughput but add latency to the first request of a group; per-scope parallel writers (several databases) would cut latency at the cost of cross-scope atomicity; weakening `synchronous` is rejected.
+
+### 0.5 Cold-read investigation (reproduction attempted; cause NOT established)
+
+`bench coldread` reran the cold phase of the original outlier cell 5 times plus 4 controlled variants (5 runs each, per-event traces; file `docs/reports/data/m0-a-coldread.json`; variants: A original = 100k/32 clients/90-10/batch 10; B reads only; C one client; D = A with the OS file cache primed by a sequential read; E = A at 10k).
+
+| Variant | read p95 per run (ms) | reads > 10 ms per run | observation |
+|---|---|---|---|
+| A original | 116, 1439, 8.4, 549, 535 | 39, 14, 9, 41, 33 | reproduced in 4 of 5 runs (>=100 ms), same order or worse than the original 448 ms |
+| B reads only (no writer) | 0.76, 0.52, 0.55, 1.2, 0.73 | 465, 810, 1029, 742, 251 | **no writes at all, yet reads stall** (max 31 ms-4.8 s) |
+| C one client | 0.09, 0.08, 0.22, 0.19, 0.10 | 0 | never slow |
+| D OS cache primed | 11152, 0.9, 0.7, 11.0, 0.6 | 29, 14, 10, 17, 6 | still slow in 2 of 5: not only file-cache misses |
+| E 10k records | 36064 (once), 0.5, 0.3, 0.5, 0.5 | 29, 16, 7, 13, 9 | rare; size-dependent |
+
+What the traces show: (1) outliers occur **without** concurrent writes (B), so a write/checkpoint path alone cannot be the cause; (2) they never occur with 1 client, so they need many threads; (3) priming the OS cache does not remove them; (4) in A/D several runs have slow reads clustered at ~1.0-1.7 s after phase start and the same runs contain single commits of 0.8-11 s (`max commit` 830 ms to 11.2 s), i.e. the whole process stalls together; (5) the machine had ~2 GB free RAM and a heavy background job. **Conclusion:** the stalls are best explained by host contention (CPU scheduling of 32 below-normal-priority threads and memory/disk pressure from the background job), not by the storage design; this is *not proven*: the OS cache cannot be dropped without extra privileges, and no idle-machine run exists. The 448 ms figure from the first run is therefore **unexplained but reproducible under contention**. Remaining work is deferred to M7 (idle machine, cache-dropping, repetitions).
+
+### 0.6 Security review
+
+* **Cross-workspace existence leakage (fixed in the spike where possible).** Before: updating a record of another workspace returned `ScopeMismatch`, distinguishable from a missing record. Now the update/stale-revision paths treat a foreign record exactly like a missing one (`Conflict { expected, actual: None }`) and never reveal the foreign revision; a create that collides with a foreign id returns `Conflict { None, None }`. Test: `cross_workspace_probing_is_indistinguishable_from_missing_records` (passes).
+* **Known remaining gap (documented, test ignored).** The spike uses a **global id namespace**, so a create that collides with a foreign id fails while a fresh id succeeds: still an existence oracle. Test `known_gap_create_collision_is_still_an_existence_oracle` (ignored, documents the gap). The spike has no principals/authorisation, and `Reader::get` has no scope parameter; scope enforcement on reads is out of M0-A scope.
+* **Required production invariant SEC-1:** for any principal and any object outside that principal's authorised scope, *every* operation (read, update, link, history, diff, revert, erase, receipts, preview/impact, idempotency lookups) must return outcomes indistinguishable from the same operation on a non-existent object: identical error code and fields, no foreign counts or revision numbers, and no distinguishable timing class beyond noise. Identifiers must be scoped by workspace (composite key `(workspace, id)`) or server-generated opaque ids so that creates cannot collide across scopes; idempotency keys stay scoped by principal (already true). **Required test (M1):** a table-driven test that runs every operation against {foreign object, missing object} for a second principal and asserts equal results, plus the currently ignored create-collision test made active and passing.
+* **Dependency audit status:** only the **direct** dependencies' licences were inspected (read from their `Cargo.toml`: MIT or MIT/Apache-2.0; SQLite is public domain). The **transitive dependency set was not audited** (no `cargo deny`/`cargo audit`; `cargo metadata` hung and was abandoned), so licence and advisory auditing of transitive crates **remains outstanding**. No external service or paid dependency was added.
+* Other findings S-2 to S-4 (synced-folder heuristic is not a boundary; repository was in a synchronised folder, now moved; public repo without licence) stand; S-3 is **resolved** by the relocation except for the stale synchronised-folder duplicate.
+
+### 0.7 Backup and restore at 10,000 and 100,000 records (concurrent writes, verified)
+
+Method: a live vault of N synthetic records; 8 clients write continuously; after 3 s the Online Backup API copies the database in one step (one read snapshot) while clients keep writing for 3 more seconds; the backup file is copied into an isolated directory (the "restore") and verified read-only against the live database. Because history tables are immutable, the restore must equal the live database **restricted to commits <= the backup's head commit (the snapshot boundary H)**; writes after H are reported separately and are never expected in the backup. Verification checks: structural invariants in one snapshot (revision/projection agreement, contiguous revisions and commits, every commit has change and operation records), `integrity_check`, `foreign_key_check`, SHA-256 of every revision and projection row against its content, row-level two-way `EXCEPT` comparison of memories, commits, revisions, change records and operation records against live `<= H`, projection equality for records untouched since H, and an idempotency probe (sampled restored keys re-submitted with a different payload must be rejected). Nothing outside `%TEMP%` was touched. Files: `m0-a-backup-10000.json`, `m0-a-backup-100000.json`.
+
+| | 10,000 records | 100,000 records |
+|---|---|---|
+| Snapshot boundary H (head commit in backup) | 61 | 2,585 |
+| Backup counts: memories / revisions / commits / change records / operations / current_state | 10,000 / 10,021 / 61 / 10,021 / 61 / 10,000 | 100,000 / 102,185 / 2,585 / 102,185 / 2,585 / 100,000 |
+| Live counts restricted to `<= H` | identical | identical |
+| Live head when verified; **commits after H (not in backup)** | 280; 219 | 6,739; 4,154 |
+| Revisions after H; records whose projection moved after H | 219; 215 | 4,154; 3,985 (expected to differ, correctly excluded) |
+| Mismatching rows (backup-only / live-only), content-hash failures | 0 | 0 |
+| `integrity_check`, `foreign_key_check`, invariant violations | clean | clean |
+| Idempotency keys probed / enforced after restore | 61 / 61 | 200 / 200 |
+| Backup duration, backup size | 5.95 s (contended), 31 MB | 2.12 s, 320 MB |
+| Verification duration | 0.3 s | 4.5 s |
+| Live WAL size after run | 7.1 MB | 78.3 MB (readers pin WAL frames during the copy) |
+| Write p95 pre / during / post backup (ms) | 2744 / 1696 / 1140 (heavily contended, 9-26 writes/s) | 30.7 / 12.0 / 28.8 (727 / 859 / 781 writes/s) |
+| **Result** | **verified OK** | **verified OK** |
+
+Automated equivalents: `backup_of_10k_records_under_concurrent_writes_restores_exactly_to_its_boundary` and `verification_detects_a_tampered_backup` (the verifier fails when a restored row is altered). Limits: the idempotency check proves records are *enforced*, not that a replay returns the original receipt at scale (replay of exact payloads is covered by the small-scale test); no interrupted-backup, no disk-full, no crash-during-backup scenario; no blob manifest (no blobs yet); backup writes did not slow in the 100k run (at one-step copy of 320 MB the writer was not blocked, WAL grew instead).
+
+### 0.8 Documentation audit
+
+All 24 documents are now fully read. The cross-document audit is in `docs/reports/M0-A-DOC-AUDIT.md` (19 findings across the six requested axes; none contradicts a baseline decision outright). The items needing maintainer direction: **A1** two acknowledgement semantics (durable intake vs commit) while only commit acknowledgement behind an in-memory queue was validated, **B1/SEC-1** scoped identifiers, **C1** linear-only history vs "DAG-anticipating" schema, **E1** same-user credential files do not separate agents, **F2** undefined baseline load model. No canonical document was edited.
+
+### 0.9 Updated disposition
+
+**M0-A: `READY_FOR_REVIEW`** under the revised gate (architectural feasibility and correctness). Correctness gates are met: transaction, concurrency, conflict, idempotency, atomicity, crash (process-level), queue, and backup/restore validation up to 100k records all pass; no critical data-integrity or security defect is known. **Open validation items (do not block M0-A by maintainer decision, deferred to M7):** write p95 target under concurrency; isolated-machine performance repetitions and variance; cold-read cause; power-loss durability; 1M+/10M records, 128 clients, 10/90 mix; transitive dependency licence/advisory audit; remote CI on Windows/Linux/macOS; durable-intake kill test (A1); SEC-1 production test. M0 itself remains incomplete.
+
+---
 
 ## 1. Executive summary
 
