@@ -1,0 +1,40 @@
+# Memory lifecycle and automatic capture
+
+> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+
+## Separation of concerns
+
+Raw events preserve permitted observations; structured candidates represent extracted information; accepted knowledge represents reviewed or policy-authorized claims; checkpoints preserve a resumable project/task state. Capture must not depend on a model voluntarily invoking a tool. Extraction quality is not guaranteed: without a model, deterministic rules and structured tool results can identify only known patterns. Attached agents MAY submit claims through the tool API; no paid summarizer is required.
+
+```mermaid
+flowchart LR
+  E[Approved event] --> F[Redaction / policy]
+  F --> L[Durable event log]
+  L --> C[Candidate or structured observation]
+  C --> V[Evidence and authorization]
+  V --> M[Versioned memory]
+  M --> R[Scoped recall]
+  M --> K[Checkpoint when useful]
+  M --> D[Needs review / superseded / archived]
+```
+
+## Lifecycle rules
+
+- Session start: determine workspace/project using explicit mapping and canonical repository identity, not folder name alone. A resumed session receives a delta or minimal refresh only when supported; an unknown session gets bounded bootstrap. Never inject the entire personal profile.
+- Prompt submitted: capture permitted message, optionally retrieve task-relevant additions using a bounded deadline. Skip redundant context and unrelated queries; do not block on embedding or summary jobs.
+- Tool result: capture structured milestones/test/commit references, redact secrets and truncate by configured limits. Raw tool bodies are opt-in and subject to retention.
+- Response completed: ingest only new transcript records; if the agent supplied a decision or verified outcome, commit it separately. No forced model call per response.
+- Pre-compaction: persist the cursor and pending eligible checkpoint, with a strict deadline. Post-compaction increments context epoch; reload only required context if supported.
+- End: final incremental capture and checkpoint if meaningful state changed. Abrupt exit is recovered on next start; absence of a close event is normal.
+
+## Incremental transcript ingestion
+
+Cursor key: adapter, client session, file identity, offset/sequence, parser version. Read only complete records in a bounded chunk. Verify path allowlist, detect rotation/truncation/replacement, preserve a partial trailing line, use stable source IDs or record fingerprints. Commit events and cursor together. Replaying a chunk must be safe. No broad filesystem scanning. Report incomplete transcript access as degraded, not successful.
+
+## Checkpoint policy
+
+Proposed triggers: material decision, test outcome or milestone; pre-compaction; every 10 new turns or 15 minutes if meaningful changes occurred; close only if dirty. Thresholds are configurable. Store previous checkpoint, event range, active commit, current task, completed/remaining, blockers, next action and evidence. Do not claim completion solely from an agent's summary. If extraction is missing, keep raw captured events and label checkpoint incomplete. Never schedule additional model calls by default.
+
+## Retention and promotion
+
+Raw capture defaults to opt-in per workspace and limited retention (30 days proposed); sensitive tool outputs are off by default. Durable claims remain until user/policy archive or erase. Promotion requires type-specific evidence and permissions. Repetition or AI confidence alone never promotes. Changes are commits; disputed or stale records remain historical but excluded from current recall. Erasure overrides historical replay. See VERSION-CONTROL and SECURITY-AND-PRIVACY.

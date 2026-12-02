@@ -1,0 +1,24 @@
+# Changelog
+
+> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+
+The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
+
+## [Unreleased] — 2026-12-02
+
+### Added
+
+- Initial M0 documentation baseline: eight root documents and sixteen design documents.
+- Proposed local-first, versioned, evidence-driven memory architecture; explicit lifecycle, concurrency, dependency invalidation, context compilation and human editing designs.
+- Requirements, release gates, security policy, research backlog and benchmark plan.
+
+- M0-A: Cargo workspace with an experimental SQLite storage spike (`spikes/storage-validation`), 21 automated tests, benchmark driver and raw results, seven Proposed ADRs (`docs/adr/`), CI workflow, doc-link check script, and `docs/reports/M0-A-STORAGE-VALIDATION-REPORT.md`.
+
+### Not implemented
+
+- No production crate, database migrations, daemon, SDK, CLI, MCP server, installer, integration hooks, skills, UI or release assets. The spike is not a stable API.
+- No client compatibility tests or security audit results. Benchmarks are single-run measurements from one machine (see the M0-A report for limits).
+
+## Release convention
+
+Use SemVer once the first API is released. Before 1.0, explicitly communicate breaking API or storage changes. Record migration instructions, compatibility ranges and security fixes. Never list a proposed feature as shipped.

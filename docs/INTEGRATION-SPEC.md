@@ -1,0 +1,50 @@
+# Agent integration, hooks, skills, MCP and SDKs
+
+> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+
+## Integration contract
+
+Hooks determine when automation runs; skills teach agent procedure; tools expose operations; MCP transports tool access; plugins bundle configuration. The installer adapts one canonical skill and event schema to each supported client. No Hugging Face account is required. Do not rely on skill compliance for data capture or authorization. Client hooks are untrusted input, not proof of identity.
+
+| Canonical event | Action | Delivery |
+|---|---|---|
+| session.start / resume | Bootstrap / delta | bounded synchronous if supported |
+| prompt.submit | Capture; optional relevant context | durable intake + bounded recall |
+| response.complete | Incremental transcript capture | async after durable acceptance |
+| tool.before / after | permitted metadata, structured evidence | policy-controlled |
+| context.compact.before / after | checkpoint, epoch refresh | bounded sync if supported |
+| task.complete / subagent.start / stop | structured outcomes | async |
+| session.end / error | flush permitted cursor and dirty checkpoint | bounded; recover on restart |
+
+Envelope (proposed): `schema_version`, `event_id`, `producer_id` (server-bound identity), `session_id`, `project_hint`, `event_type`, `occurred_at`, `sequence`, `payload`, `source_cursor`, `idempotency_key`. Authenticate separately; never trust actor/project hints as authorization. Validate JSON, cap sizes, normalize timestamps and retain source ordering; handle duplicates and out-of-order events.
+
+## Adapter manifest and installation
+
+Each manifest defines client ID, tested version range, OS, config paths, supported events, context injection semantics, transcript access, compaction, transport, timeouts, installer and rollback strategy. Capability flags default false until verified. Claude Code and Codex are v0.1 targets; Antigravity follows. CLI/desktop/web variants are separate capabilities. If unsupported, use explicit MCP/manual recall; no UI scraping or hidden interception. Installer patches only managed entries, preserves existing hooks and backups, and supports dry-run, idempotent reconnect and detach. Hooks execute fixed binaries with validated arguments, not arbitrary shell text from transcripts.
+
+## Skills (planned canonical directory)
+
+`skills/kaiwen-memory/SKILL.md` teaches recall, remember, evidence, revision and safe conflict handling. Additional `kaiwen-memory-setup`, `kaiwen-memory-doctor`, `kaiwen-memory-import`; optional `kaiwen-memory-audit` later. Follow Agent Skills format; detailed references loaded on demand. Generated client plugin bundles reference the canonical sources. Do not write one competing set of rules per client. No skills are installed by this documentation package.
+
+## API and tools
+
+HTTP versioned `/v1` proposal; OpenAPI owns HTTP contracts, canonical domain DTOs and schema generation/checks prevent MCP/CLI drift. MCP stdio bridges to existing authenticated daemon, writes only protocol messages to stdout, logs redacted metadata to stderr. Negotiate supported MCP protocol; no remote exposure in v0.1. Local API authentication and browser protections are required. Suggested tools:
+
+| Tool | Operation |
+|---|---|
+| memory_recall / memory_get | scoped search / exact authorized revision |
+| memory_remember / memory_update | candidate or revision-aware update |
+| memory_link | explicit relationship with evidence |
+| memory_context / memory_checkpoint | compile / store resumable checkpoint |
+| memory_history / memory_batch | authorized history / atomic batch |
+| memory_status | safe service health |
+
+Future `memory_diff`, `memory_impact`; destructive erase, permission changes and branch merge are admin operations. Errors include INVALID_ARGUMENT, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND (non-enumerating as appropriate), CONFLICT, QUEUE_FULL, TIMEOUT, UNSUPPORTED, INTERNAL; HTTP status mapping and MCP structured error contract to be pinned. Batch semantics atomic or explicitly rejected, not silently partial.
+
+## SDK/distribution
+
+Rust library for exclusive embedded mode; HTTP clients for Python, TypeScript and later C#, generated from pinned contract with idiomatic wrappers. Each client handles timeouts, retries with same idempotency key and conflict errors. Local CLI and daemon first, package registry identities unconfirmed. Cloud plugins, public directories and remote MCP require separate security and provider review; deferred.
+
+## Validation
+
+For each target run real installed client with synthetic fixtures, observe actual hook payload and output acceptance, session resume/compaction, transcript rotation, crash, MCP handshake, config rollback, no duplicate install, and permission-denied behavior. Record client version and exact capability matrix. No assumed parity across clients.

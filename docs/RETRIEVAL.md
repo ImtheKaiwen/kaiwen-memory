@@ -1,0 +1,35 @@
+# Retrieval engine and data structures
+
+> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+
+## Principle
+
+Optimize queries, not technology count. Start with SQLite indexes, FTS5 and bounded explicit graph expansion. No full graph scan or full-history replay in current recall. Optional semantic search must justify incremental cost with measured recall gains.
+
+| Query | Implementation |
+|---|---|
+| Exact ID, recent checkpoint, scoped status/date | Primary/composite SQLite B-tree indexes |
+| Text terms | FTS5 inverted index and BM25 |
+| Nearby related knowledge | Indexed adjacency lists, bounded BFS/weighted expansion |
+| Semantic candidates | Exact scoped vector KNN first; ANN only if benchmark supports it |
+| Top K | Bounded heap or partial selection; stable tie break |
+| Dedup | Scoped normalized digest + exact verification |
+| Hot context | Bounded size-aware cache; no unbounded in-memory graph |
+
+## Query pipeline
+
+Authorize caller and scope; capture read snapshot and policy revision; route exact requests directly; fetch lexical candidates and optional semantic candidates; expand allowed relations within node/depth budgets; remove obsolete or inaccessible revisions; merge ranks; return evidence and scores. Candidate retrieval must enforce visibility before scoring where possible; always recheck final eligibility. No cross-scope candidate IDs or counts in user-facing traces. If a derived index lags, validate each candidate against the current snapshot; report partial indexing if relevant.
+
+Use Reciprocal Rank Fusion as a simple optional baseline, with configurable constant `k` and deterministic ID tie break. Importance/pinned status can boost relevant candidates, but cannot override security or stale-state exclusion. Freshness should distinguish current-state queries from historical queries. Access counts must not substitute for correctness. Separate retrieval scoring from context budget selection.
+
+## Text and language
+
+Keep original Unicode text; define canonical normalization, test Turkish I/İ/ı/i, inflection, mixed Turkish/English technical identifiers, paths, code tokens and exact phrase matching. Escape FTS query operators for literal search; allow advanced query syntax only by explicit mode. Evaluate trigram/prefix indexes on demand. Tantivy is a fallback candidate if FTS5 fails the measured workload.
+
+## Vector evaluation (v0.2)
+
+Candidates: sqlite-vec exact, SQLite Vec1 ANN if supported and mature, USearch HNSW. Compare against brute-force ground truth under actual scope filters. Test 10k/100k/1m vectors, 384 dimensions initially; Float32 vs lower precision only if supported. 100k × 384 × 4 bytes = 153.6 MB raw Float32, excluding index overhead. Benchmark build, updates, deletes, recall@K, p95, RSS and disk. Use versioned embedding provider and index; never mix dimensions/models. Optional local multilingual embeddings (e.g. multilingual-e5-small candidate); no mandatory GPU or external API. No performance winner chosen yet.
+
+## Runtime controls
+
+Prepared statements; short read transactions; keyset pagination; incremental indexing; bounded worker pool; content hashes; per-scope cache keyed by snapshot, branch, policy, algorithm and query. Invalidate using relevant revisions; a permission change invalidates any affected receipt/cache. Use singleflight for duplicate expensive work if justified. Limit traversal depth (initial two for similarity expansion), node count, time and response size; dependency safety checks are separate from similarity expansion. Benchmark before adopting ANN, roaring bitmap, Bloom filters, CSR, LSM or external databases.
