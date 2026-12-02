@@ -1,1 +1,1154 @@
-fn main() {}
+//! `kaiwen-memory`: administration and a thin client of the local daemon.
+//!
+//! Memory commands never touch the database: they call the authenticated local daemon API, so the
+//! CLI is subject to exactly the same authorization, validation and atomicity as every other
+//! client. Only `init`, `restore`, `reindex` and an offline `backup` use exclusive access to the
+//! vault (they refuse to run while a daemon owns it).
+//!
+//! Secrets: tokens are read from the owner token file (default `<data dir>/credentials/owner.token`,
+//! override with `--token-file` or the `KAIWEN_MEMORY_TOKEN` environment variable) and are NEVER
+//! accepted as command-line arguments or printed (except once, by `principal create`).
+
+mod args;
+mod detach;
+
+use args::{Parsed, UsageError, parse};
+use memory_core::ids::{is_valid_id, new_id};
+use memory_core::search::Normalization;
+use memory_daemon::client::Client;
+use memory_daemon::{DaemonOptions, run_foreground};
+use memory_storage::{
+    CheckStatus, InitOptions, VaultConfig, VaultPaths, acquire_daemon_lock, backup_database,
+    default_data_dir, diagnose, init_vault, lock_is_held, rebuild_index, restore_vault,
+};
+use serde_json::{Value, json};
+use std::io::Read;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+const GLOBAL: &[(&str, bool)] = &[("dir", true), ("json", false), ("token-file", true)];
+
+struct CliError {
+    message: String,
+    exit: u8,
+}
+
+impl From<UsageError> for CliError {
+    fn from(e: UsageError) -> Self {
+        CliError {
+            message: format!("usage: {}", e.0),
+            exit: 2,
+        }
+    }
+}
+
+fn fail<T>(m: impl Into<String>) -> Result<T, CliError> {
+    Err(CliError {
+        message: m.into(),
+        exit: 1,
+    })
+}
+
+fn err1(e: impl std::fmt::Display) -> CliError {
+    CliError {
+        message: e.to_string(),
+        exit: 1,
+    }
+}
+
+type R<T = ()> = Result<T, CliError>;
+
+struct Ctx {
+    dir: PathBuf,
+    json: bool,
+    token_file: Option<PathBuf>,
+}
+
+impl Ctx {
+    fn paths(&self) -> VaultPaths {
+        VaultPaths::new(&self.dir)
+    }
+
+    fn token(&self) -> R<String> {
+        if let Ok(t) = std::env::var("KAIWEN_MEMORY_TOKEN")
+            && !t.trim().is_empty()
+        {
+            return Ok(t.trim().to_string());
+        }
+        let path = self
+            .token_file
+            .clone()
+            .unwrap_or_else(|| self.paths().owner_token());
+        match std::fs::read_to_string(&path) {
+            Ok(t) if !t.trim().is_empty() => Ok(t.trim().to_string()),
+            _ => fail(format!(
+                "no credentials: cannot read the token file {} (run `kaiwen-memory init`, or pass --token-file)",
+                path.display()
+            )),
+        }
+    }
+
+    fn runtime(&self) -> Option<(SocketAddr, u32)> {
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(self.paths().runtime()).ok()?).ok()?;
+        Some((
+            v["address"].as_str()?.parse().ok()?,
+            v["pid"].as_u64()? as u32,
+        ))
+    }
+
+    fn client(&self) -> R<Client> {
+        let Some((addr, _)) = self.runtime() else {
+            return fail("the daemon is not running: start it with `kaiwen-memory start`");
+        };
+        if !lock_is_held(&self.paths()) {
+            return fail(
+                "the daemon is not running (stale runtime file): start it with `kaiwen-memory start`",
+            );
+        }
+        Ok(Client::new(addr, Some(self.token()?)))
+    }
+
+    /// Call the daemon. Retryable failures (`QUEUE_FULL`, `TIMEOUT`) are retried with the SAME
+    /// idempotency key, so a retry can never duplicate a commit.
+    fn api(&self, method: &str, path: &str, body: Option<Value>, idem: Option<&str>) -> R<Value> {
+        let client = self.client()?;
+        let extra: Vec<(&str, &str)> = idem.map(|k| ("Idempotency-Key", k)).into_iter().collect();
+        let mut delay = Duration::from_millis(100);
+        for attempt in 0..4 {
+            let r = client
+                .send(method, path, body.as_ref(), &extra)
+                .map_err(err1)?;
+            let j = r.json();
+            if r.status < 400 {
+                return Ok(j);
+            }
+            let code = j["error"]["code"].as_str().unwrap_or("ERROR").to_string();
+            let retryable = matches!(code.as_str(), "QUEUE_FULL" | "TIMEOUT") && idem.is_some();
+            if retryable && attempt < 3 {
+                std::thread::sleep(delay);
+                delay *= 2;
+                continue;
+            }
+            let msg = j["error"]["message"].as_str().unwrap_or("request failed");
+            return Err(CliError {
+                message: format!("{code}: {msg}"),
+                exit: if code == "CONFLICT" { 3 } else { 1 },
+            });
+        }
+        fail("request failed")
+    }
+
+    fn print(&self, json: &Value, human: impl FnOnce() -> String) {
+        if self.json {
+            println!("{json}");
+        } else {
+            let h = human();
+            if !h.is_empty() {
+                println!("{h}");
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------- helpers
+
+/// Terminal-safe text: control characters (including ANSI escapes) from stored content are
+/// neutralised so a memory cannot rewrite the user's terminal.
+fn safe(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn one_line(s: &str, max: usize) -> String {
+    let flat: String = safe(s).replace(['\n', '\t'], " ");
+    if flat.chars().count() > max {
+        let mut t: String = flat.chars().take(max.saturating_sub(1)).collect();
+        t.push('…');
+        t
+    } else {
+        flat
+    }
+}
+
+fn urlenc(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            o.push(b as char);
+        } else {
+            o.push_str(&format!("%{b:02X}"));
+        }
+    }
+    o
+}
+
+fn id_arg<'a>(v: &'a str, what: &str) -> R<&'a str> {
+    if is_valid_id(v) {
+        Ok(v)
+    } else {
+        Err(UsageError(format!("{what} is not a valid identifier")).into())
+    }
+}
+
+fn spec(extra: &[(&'static str, bool)]) -> Vec<(&'static str, bool)> {
+    GLOBAL.iter().chain(extra).copied().collect()
+}
+
+fn read_content(p: &Parsed) -> R<Option<String>> {
+    let given = [
+        p.get("content").is_some(),
+        p.get("content-file").is_some(),
+        p.flag("stdin"),
+    ];
+    if given.iter().filter(|g| **g).count() > 1 {
+        return Err(UsageError("use only one of --content, --content-file, --stdin".into()).into());
+    }
+    if let Some(c) = p.get("content") {
+        return Ok(Some(c.to_string()));
+    }
+    if let Some(f) = p.get("content-file") {
+        let bytes = std::fs::read(f).map_err(|e| err1(format!("cannot read {f}: {e}")))?;
+        return String::from_utf8(bytes)
+            .map(Some)
+            .or_else(|_| fail("the content file is not valid UTF-8"));
+    }
+    if p.flag("stdin") {
+        let mut b = Vec::new();
+        std::io::stdin()
+            .take(1024 * 1024)
+            .read_to_end(&mut b)
+            .map_err(err1)?;
+        return String::from_utf8(b)
+            .map(Some)
+            .or_else(|_| fail("standard input is not valid UTF-8"));
+    }
+    Ok(None)
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+fn memory_human(m: &Value) -> String {
+    format!(
+        "{}  (revision {}, {} / {}, importance {}{})\nverification: {} (asserted by {})\ntitle: {}\n\n{}",
+        s(&m["id"]),
+        m["revision"],
+        s(&m["kind"]),
+        s(&m["status"]),
+        m["importance"],
+        if m["pinned"] == true { ", pinned" } else { "" },
+        s(&m["verification"]),
+        s(&m["source_kind"]),
+        safe(s(&m["title"])),
+        safe(s(&m["content"]))
+    )
+}
+
+fn write_human(r: &Value, verb: &str) -> String {
+    format!(
+        "{verb} {} at revision {} (commit {}, seq {}){}",
+        s(&r["memory"]["id"]),
+        r["memory"]["revision"],
+        s(&r["commit"]["commit_id"]),
+        r["commit"]["seq"],
+        if r["replayed"] == true {
+            " [replayed: already applied]"
+        } else {
+            ""
+        }
+    )
+}
+
+fn lines(v: &Value, f: impl Fn(&Value) -> String) -> String {
+    v.as_array()
+        .map(|a| a.iter().map(f).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default()
+}
+
+// ----------------------------------------------------------------------------- administration
+
+fn cmd_init(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("allow-synced-dir", false),
+            ("allow-in-repository", false),
+            ("normalization", true),
+            ("prefix-len", true),
+            ("port", true),
+        ]),
+    )?;
+    p.exactly(0, "no positional arguments")?;
+    let mut cfg = VaultConfig::default();
+    if let Some(n) = p.get("normalization") {
+        if Normalization::parse(n).is_none() {
+            return Err(
+                UsageError("--normalization must be none, turkic or turkic_ascii".into()).into(),
+            );
+        }
+        cfg.search.normalization = n.into();
+    }
+    if let Some(n) = p.num::<u8>("prefix-len")? {
+        cfg.search.prefix_len = n;
+    }
+    if let Some(n) = p.num::<u16>("port")? {
+        cfg.daemon.port = n;
+    }
+    let init = init_vault(
+        &ctx.dir,
+        &InitOptions {
+            allow_synced_dir: p.flag("allow-synced-dir"),
+            allow_in_repository: p.flag("allow-in-repository"),
+            config: cfg,
+        },
+    )
+    .map_err(err1)?;
+    ctx.print(
+        &json!({"data_dir": ctx.dir, "vault_id": init.vault_id, "token_file": init.token_path}),
+        || {
+            format!(
+                "Initialised a new vault in {}\nOwner token file: {}\nThe token is stored only in that file (and as a hash in the vault). Keep the directory private.\nNext: kaiwen-memory start",
+                ctx.dir.display(),
+                init.token_path.display()
+            )
+        },
+    );
+    Ok(())
+}
+
+fn cmd_serve(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(a, &spec(&[("port", true)]))?;
+    let mut o = DaemonOptions::new(&ctx.dir);
+    o.port = p.num::<u16>("port")?;
+    run_foreground(o, |addr| {
+        eprintln!("kaiwen-memory daemon listening on http://{addr}")
+    })
+    .map_err(err1)
+}
+
+fn cmd_start(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(a, &spec(&[("port", true)]))?;
+    p.exactly(0, "no positional arguments")?;
+    let paths = ctx.paths();
+    if !paths.db().is_file() {
+        return fail("no vault here: run `kaiwen-memory init` first");
+    }
+    if lock_is_held(&paths) {
+        let addr = ctx.runtime().map(|r| r.0.to_string()).unwrap_or_default();
+        ctx.print(
+            &json!({"running": true, "already": true, "address": addr}),
+            || format!("Already running at http://{addr}"),
+        );
+        return Ok(());
+    }
+    std::fs::create_dir_all(paths.logs()).ok();
+    let err_path = paths.logs().join("daemon-start.err");
+    let err_file = std::fs::File::create(&err_path).map_err(err1)?;
+    let exe = std::env::current_exe().map_err(err1)?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("serve").arg("--dir").arg(&ctx.dir);
+    if let Some(port) = p.get("port") {
+        cmd.arg("--port").arg(port);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(err_file);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | DETACHED_PROCESS: the daemon outlives this terminal.
+        cmd.creation_flags(0x0800_0000 | 0x0000_0008);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    detach::make_std_handles_non_inheritable();
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| err1(format!("cannot start the daemon: {e}")))?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            let why = std::fs::read_to_string(&err_path).unwrap_or_default();
+            return fail(format!(
+                "the daemon exited during start ({status}): {}",
+                why.trim()
+            ));
+        }
+        if let Some((addr, pid)) = ctx.runtime()
+            && pid == child.id()
+            && Client::new(addr, None)
+                .send("GET", "/v1/health", None, &[])
+                .is_ok_and(|r| r.status == 200)
+        {
+            ctx.print(
+                &json!({"running": true, "address": addr.to_string(), "pid": pid}),
+                || format!("Started: http://{addr} (pid {pid})"),
+            );
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            return fail("the daemon did not become ready within 20 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn cmd_stop(ctx: &Ctx, a: &[String]) -> R {
+    parse(a, &spec(&[]))?.exactly(0, "no positional arguments")?;
+    let paths = ctx.paths();
+    if !lock_is_held(&paths) {
+        ctx.print(&json!({"running": false}), || {
+            "The daemon is not running.".into()
+        });
+        return Ok(());
+    }
+    ctx.api("POST", "/v1/admin/shutdown", None, None)?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while lock_is_held(&paths) {
+        if Instant::now() > deadline {
+            return fail(
+                "the daemon acknowledged the shutdown but is still draining after 20 seconds",
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ctx.print(&json!({"running": false, "stopped": true}), || {
+        "Stopped.".into()
+    });
+    Ok(())
+}
+
+fn cmd_status(ctx: &Ctx, a: &[String]) -> R {
+    parse(a, &spec(&[]))?.exactly(0, "no positional arguments")?;
+    let paths = ctx.paths();
+    let initialised = paths.db().is_file();
+    let running = initialised && lock_is_held(&paths);
+    let mut out = json!({"data_dir": ctx.dir, "initialised": initialised, "running": running});
+    if running && let Some((addr, pid)) = ctx.runtime() {
+        out["address"] = json!(addr.to_string());
+        out["pid"] = json!(pid);
+        if let Ok(r) = Client::new(addr, None).send("GET", "/v1/health", None, &[]) {
+            out["health"] = r.json();
+        }
+        if let Ok(t) = ctx.token()
+            && let Ok(r) = Client::new(addr, Some(t)).send("GET", "/v1/status", None, &[])
+            && r.status == 200
+        {
+            out["storage"] = r.json();
+        }
+    }
+    ctx.print(&out, || {
+        let mut t = format!(
+            "data dir:    {}\ninitialised: {}\nrunning:     {}",
+            ctx.dir.display(),
+            initialised,
+            running
+        );
+        if let Some(a) = out["address"].as_str() {
+            t += &format!("\naddress:     http://{a} (pid {})", out["pid"]);
+        }
+        if let Some(h) = out.get("health") {
+            t += &format!(
+                "\nhealth:      {} (schema {})",
+                s(&h["status"]),
+                h["schema_version"]
+            );
+        }
+        if let Some(st) = out.get("storage") {
+            t += &format!(
+                "\nstorage:     {} workspaces, {} memories, {} commits, journal {}, synchronous {}, integrity {}",
+                st["workspaces"],
+                st["memories"],
+                st["commits"],
+                s(&st["journal_mode"]),
+                s(&st["synchronous"]),
+                s(&st["integrity"])
+            );
+        }
+        t
+    });
+    Ok(())
+}
+
+fn cmd_doctor(ctx: &Ctx, a: &[String]) -> R {
+    parse(a, &spec(&[]))?.exactly(0, "no positional arguments")?;
+    let checks = diagnose(&ctx.dir);
+    let failed = checks.iter().any(|c| c.status == CheckStatus::Fail);
+    ctx.print(&json!({"ok": !failed, "checks": checks}), || {
+        let mut t = String::new();
+        for c in &checks {
+            let tag = match c.status {
+                CheckStatus::Pass => "PASS",
+                CheckStatus::Warn => "WARN",
+                CheckStatus::Fail => "FAIL",
+            };
+            t += &format!("[{tag}] {}: {}\n", c.name, safe(&c.detail));
+        }
+        t.push_str(if failed {
+            "Result: problems found."
+        } else {
+            "Result: healthy."
+        });
+        t
+    });
+    if failed {
+        fail("doctor found problems")
+    } else {
+        Ok(())
+    }
+}
+
+fn exclusive(ctx: &Ctx) -> R<std::fs::File> {
+    acquire_daemon_lock(&ctx.paths())
+        .map_err(|_| err1("the vault is in use by the daemon: run `kaiwen-memory stop` first"))
+}
+
+fn cmd_reindex(ctx: &Ctx, a: &[String]) -> R {
+    parse(a, &spec(&[]))?.exactly(0, "no positional arguments")?;
+    // rebuild_index takes the exclusive vault lock itself and fails while a daemon owns it
+    let cfg = VaultConfig::load(&ctx.paths().config()).map_err(err1)?;
+    let n = rebuild_index(&ctx.paths(), cfg.search_config().map_err(err1)?).map_err(|e| {
+        if lock_is_held(&ctx.paths()) {
+            err1("the vault is in use by the daemon: run `kaiwen-memory stop` first")
+        } else {
+            err1(e)
+        }
+    })?;
+    ctx.print(&json!({"reindexed": n}), || {
+        format!("Rebuilt the search index for {n} memories.")
+    });
+    Ok(())
+}
+
+fn cmd_backup(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(a, &spec(&[]))?;
+    let dest = p.exactly(1, "a destination file")?[0].clone();
+    let abs = std::path::absolute(&dest).map_err(err1)?;
+    if lock_is_held(&ctx.paths()) {
+        let r = ctx.api("POST", "/v1/admin/backup", Some(json!({"path": abs})), None)?;
+        ctx.print(&r, || {
+            format!(
+                "Backup written to {} ({} bytes, sha256 {})",
+                abs.display(),
+                r["bytes"],
+                s(&r["sha256"])
+            )
+        });
+    } else {
+        let _lock = exclusive(ctx)?;
+        let info =
+            backup_database(&ctx.paths().db(), &abs, Duration::from_secs(5)).map_err(err1)?;
+        ctx.print(
+            &json!({"path": abs, "bytes": info.bytes, "sha256": info.sha256}),
+            || {
+                format!(
+                    "Backup written to {} ({} bytes, offline)",
+                    abs.display(),
+                    info.bytes
+                )
+            },
+        );
+    }
+    eprintln!("note: backups contain your memory content but no credentials; keep them private.");
+    Ok(())
+}
+
+fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("to", true),
+            ("allow-synced-dir", false),
+            ("allow-in-repository", false),
+        ]),
+    )?;
+    let backup = p.exactly(1, "a backup file")?[0].clone();
+    let target = PathBuf::from(p.require("to")?);
+    // never into the vault this CLI is pointed at, nor one that is in use
+    if std::path::absolute(&target).ok() == std::path::absolute(&ctx.dir).ok()
+        && ctx.paths().db().exists()
+    {
+        return fail("refusing to restore over the active vault: choose a NEW directory with --to");
+    }
+    let r = restore_vault(
+        Path::new(&backup),
+        &target,
+        &InitOptions {
+            allow_synced_dir: p.flag("allow-synced-dir"),
+            allow_in_repository: p.flag("allow-in-repository"),
+            config: VaultConfig::default(),
+        },
+    )
+    .map_err(err1)?;
+    ctx.print(
+        &json!({"data_dir": target, "token_file": r.token_path, "vault_id": r.vault_id}),
+        || {
+            format!(
+                "Restored into {}\nNew owner token file: {} (credentials are never restored; all old tokens are invalid)\nNext: kaiwen-memory start --dir {}",
+                target.display(),
+                r.token_path.display(),
+                target.display()
+            )
+        },
+    );
+    Ok(())
+}
+
+fn cmd_principal(ctx: &Ctx, a: &[String]) -> R {
+    if a.first().map(String::as_str) != Some("create") {
+        return Err(UsageError(
+            "principal create <name> --kind user|agent [--admin] [--token-out FILE]".into(),
+        )
+        .into());
+    }
+    let p = parse(
+        &a[1..],
+        &spec(&[("kind", true), ("admin", false), ("token-out", true)]),
+    )?;
+    let name = p.exactly(1, "a principal name")?[0].clone();
+    let r = ctx.api(
+        "POST",
+        "/v1/principals",
+        Some(json!({"name": name, "kind": p.require("kind")?, "is_admin": p.flag("admin")})),
+        None,
+    )?;
+    let token = s(&r["token"]).to_string();
+    let id = s(&r["principal"]["id"]).to_string();
+    if let Some(out) = p.get("token-out") {
+        let mut f = std::fs::OpenOptions::new();
+        f.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            f.mode(0o600);
+        }
+        use std::io::Write;
+        f.open(out)
+            .and_then(|mut f| f.write_all(token.as_bytes()))
+            .map_err(|e| err1(format!("cannot write the token file {out}: {e}")))?;
+        ctx.print(&json!({"principal_id": id, "token_file": out}), || {
+            format!("Created principal {id}; token written to {out}")
+        });
+    } else {
+        ctx.print(&json!({"principal_id": id, "token": token}), || {
+            format!("Created principal {id}\nToken (shown once, store it safely): {token}")
+        });
+    }
+    Ok(())
+}
+
+fn cmd_grant(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("principal", true),
+            ("read", false),
+            ("write", false),
+            ("verify", false),
+            ("admin", false),
+        ]),
+    )?;
+    p.exactly(0, "no positional arguments")?;
+    let (ws, pid) = (
+        id_arg(p.require("workspace")?, "--workspace")?,
+        id_arg(p.require("principal")?, "--principal")?,
+    );
+    let body = json!({"read": p.flag("read"), "write": p.flag("write"), "verify": p.flag("verify"), "admin": p.flag("admin")});
+    let r = ctx.api(
+        "PUT",
+        &format!("/v1/workspaces/{ws}/grants/{pid}"),
+        Some(body.clone()),
+        None,
+    )?;
+    ctx.print(&r, || format!("Grants for {pid} in {ws}: {body}"));
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------- workspaces / projects
+
+fn name_line(w: &Value) -> String {
+    format!("{}  {}", s(&w["id"]), one_line(s(&w["name"]), 60))
+}
+
+fn cmd_workspace(ctx: &Ctx, a: &[String]) -> R {
+    match a.first().map(String::as_str) {
+        Some("create") => {
+            let p = parse(&a[1..], &spec(&[]))?;
+            let name = p.exactly(1, "a workspace name")?[0].clone();
+            let r = ctx.api("POST", "/v1/workspaces", Some(json!({"name": name})), None)?;
+            ctx.print(&r, || {
+                format!(
+                    "Created workspace {} ({})",
+                    safe(s(&r["name"])),
+                    s(&r["id"])
+                )
+            });
+            Ok(())
+        }
+        Some("list") => {
+            parse(&a[1..], &spec(&[]))?.exactly(0, "no positional arguments")?;
+            let r = ctx.api("GET", "/v1/workspaces", None, None)?;
+            ctx.print(&r, || lines(&r["items"], name_line));
+            Ok(())
+        }
+        _ => Err(UsageError("workspace create <name> | workspace list".into()).into()),
+    }
+}
+
+fn cmd_project(ctx: &Ctx, a: &[String]) -> R {
+    match a.first().map(String::as_str) {
+        Some("create") => {
+            let p = parse(&a[1..], &spec(&[("workspace", true)]))?;
+            let name = p.exactly(1, "a project name")?[0].clone();
+            let ws = id_arg(p.require("workspace")?, "--workspace")?;
+            let r = ctx.api(
+                "POST",
+                &format!("/v1/workspaces/{ws}/projects"),
+                Some(json!({"name": name})),
+                None,
+            )?;
+            ctx.print(&r, || {
+                format!("Created project {} ({})", safe(s(&r["name"])), s(&r["id"]))
+            });
+            Ok(())
+        }
+        Some("list") => {
+            let p = parse(&a[1..], &spec(&[("workspace", true)]))?;
+            p.exactly(0, "no positional arguments")?;
+            let ws = id_arg(p.require("workspace")?, "--workspace")?;
+            let r = ctx.api("GET", &format!("/v1/workspaces/{ws}/projects"), None, None)?;
+            ctx.print(&r, || lines(&r["items"], name_line));
+            Ok(())
+        }
+        _ => Err(UsageError(
+            "project create <name> --workspace W | project list --workspace W".into(),
+        )
+        .into()),
+    }
+}
+
+// ----------------------------------------------------------------------------- memories
+
+fn idem_key(p: &Parsed) -> String {
+    p.get("idempotency-key")
+        .map(str::to_string)
+        .unwrap_or_else(|| new_id("cli"))
+}
+
+fn cmd_remember(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("title", true),
+            ("content", true),
+            ("content-file", true),
+            ("stdin", false),
+            ("project", true),
+            ("kind", true),
+            ("importance", true),
+            ("pin", false),
+            ("message", true),
+            ("idempotency-key", true),
+            ("confirmed", false),
+            ("valid-from", true),
+            ("valid-to", true),
+        ]),
+    )?;
+    p.exactly(0, "no positional arguments")?;
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let mut body =
+        json!({"title": p.require("title")?, "content": read_content(&p)?.unwrap_or_default()});
+    for (flag, key) in [
+        ("project", "project_id"),
+        ("kind", "kind"),
+        ("message", "message"),
+        ("valid-from", "valid_from"),
+        ("valid-to", "valid_to"),
+    ] {
+        if let Some(v) = p.get(flag) {
+            body[key] = json!(v);
+        }
+    }
+    if let Some(i) = p.num::<u8>("importance")? {
+        body["importance"] = json!(i);
+    }
+    if p.flag("pin") {
+        body["pinned"] = json!(true);
+    }
+    if p.flag("confirmed") {
+        body["verification"] = json!("user_confirmed");
+    }
+    let r = ctx.api(
+        "POST",
+        &format!("/v1/workspaces/{ws}/memories"),
+        Some(body),
+        Some(&idem_key(&p)),
+    )?;
+    ctx.print(&r, || write_human(&r, "Remembered"));
+    Ok(())
+}
+
+fn cmd_get(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(a, &spec(&[("workspace", true)]))?;
+    let id = id_arg(&p.exactly(1, "a memory id")?[0], "memory id")?.to_string();
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let r = ctx.api(
+        "GET",
+        &format!("/v1/workspaces/{ws}/memories/{id}"),
+        None,
+        None,
+    )?;
+    ctx.print(&r, || memory_human(&r));
+    Ok(())
+}
+
+fn cmd_list(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("project", true),
+            ("archived", false),
+            ("limit", true),
+            ("cursor", true),
+        ]),
+    )?;
+    p.exactly(0, "no positional arguments")?;
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let mut q = Vec::new();
+    if let Some(v) = p.get("project") {
+        q.push(format!("project_id={}", urlenc(v)));
+    }
+    if p.flag("archived") {
+        q.push("status=archived".into());
+    }
+    if let Some(v) = p.get("limit") {
+        q.push(format!("limit={}", urlenc(v)));
+    }
+    if let Some(v) = p.get("cursor") {
+        q.push(format!("cursor={}", urlenc(v)));
+    }
+    let qs = if q.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", q.join("&"))
+    };
+    let r = ctx.api(
+        "GET",
+        &format!("/v1/workspaces/{ws}/memories{qs}"),
+        None,
+        None,
+    )?;
+    ctx.print(&r, || {
+        let mut t = lines(&r["items"], |m| {
+            format!(
+                "{}  r{:<3} {:<12} i{:<3} {}",
+                s(&m["id"]),
+                m["revision"],
+                s(&m["kind"]),
+                m["importance"],
+                one_line(s(&m["title"]), 60)
+            )
+        });
+        if let Some(c) = r["next_cursor"].as_str() {
+            t += &format!("\n(more results: --cursor {c})");
+        }
+        t
+    });
+    Ok(())
+}
+
+fn cmd_update(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("expected-revision", true),
+            ("title", true),
+            ("content", true),
+            ("content-file", true),
+            ("stdin", false),
+            ("kind", true),
+            ("importance", true),
+            ("pin", false),
+            ("unpin", false),
+            ("message", true),
+            ("idempotency-key", true),
+            ("confirmed", false),
+        ]),
+    )?;
+    let id = id_arg(&p.exactly(1, "a memory id")?[0], "memory id")?.to_string();
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let rev = p.num::<u64>("expected-revision")?.ok_or_else(|| {
+        UsageError("--expected-revision is required (updates are never blind)".into())
+    })?;
+    let mut body = json!({"expected_revision": rev});
+    for (flag, key) in [("title", "title"), ("kind", "kind"), ("message", "message")] {
+        if let Some(v) = p.get(flag) {
+            body[key] = json!(v);
+        }
+    }
+    if let Some(c) = read_content(&p)? {
+        body["content"] = json!(c);
+    }
+    if let Some(i) = p.num::<u8>("importance")? {
+        body["importance"] = json!(i);
+    }
+    if p.flag("pin") && p.flag("unpin") {
+        return Err(UsageError("--pin and --unpin conflict".into()).into());
+    }
+    if p.flag("pin") || p.flag("unpin") {
+        body["pinned"] = json!(p.flag("pin"));
+    }
+    if p.flag("confirmed") {
+        body["verification"] = json!("user_confirmed");
+    }
+    let r = ctx.api(
+        "PATCH",
+        &format!("/v1/workspaces/{ws}/memories/{id}"),
+        Some(body),
+        Some(&idem_key(&p)),
+    )?;
+    ctx.print(&r, || write_human(&r, "Updated"));
+    Ok(())
+}
+
+fn cmd_archive(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("expected-revision", true),
+            ("message", true),
+            ("idempotency-key", true),
+        ]),
+    )?;
+    let id = id_arg(&p.exactly(1, "a memory id")?[0], "memory id")?.to_string();
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let rev = p
+        .num::<u64>("expected-revision")?
+        .ok_or_else(|| UsageError("--expected-revision is required".into()))?;
+    let mut body = json!({"expected_revision": rev});
+    if let Some(m) = p.get("message") {
+        body["message"] = json!(m);
+    }
+    let r = ctx.api(
+        "POST",
+        &format!("/v1/workspaces/{ws}/memories/{id}/archive"),
+        Some(body),
+        Some(&idem_key(&p)),
+    )?;
+    ctx.print(&r, || write_human(&r, "Archived"));
+    Ok(())
+}
+
+fn cmd_recall(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("project", true),
+            ("limit", true),
+            ("cursor", true),
+        ]),
+    )?;
+    if p.positional.is_empty() {
+        return Err(UsageError("recall needs a query".into()).into());
+    }
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let mut body = json!({"query": p.positional.join(" ")});
+    if let Some(v) = p.get("project") {
+        body["project_id"] = json!(v);
+    }
+    if let Some(n) = p.num::<usize>("limit")? {
+        body["limit"] = json!(n);
+    }
+    if let Some(c) = p.get("cursor") {
+        body["cursor"] = json!(c);
+    }
+    let r = ctx.api(
+        "POST",
+        &format!("/v1/workspaces/{ws}/search"),
+        Some(body),
+        None,
+    )?;
+    ctx.print(&r, || {
+        let mut t = lines(&r["items"], |h| {
+            let m = &h["memory"];
+            format!(
+                "{:>7.3}  {}  [{} | {} | by {}]  {}\n         {}",
+                h["score"].as_f64().unwrap_or(0.0),
+                s(&m["id"]),
+                s(&m["kind"]),
+                s(&m["verification"]),
+                s(&m["source_kind"]),
+                one_line(s(&m["title"]), 60),
+                one_line(s(&m["content"]), 100)
+            )
+        });
+        if t.is_empty() {
+            t = "No matches.".into();
+        }
+        if let Some(c) = r["next_cursor"].as_str() {
+            t += &format!("\n(more results: --cursor {c})");
+        }
+        t
+    });
+    Ok(())
+}
+
+fn cmd_history(ctx: &Ctx, a: &[String]) -> R {
+    let p = parse(a, &spec(&[("workspace", true), ("content", false)]))?;
+    let id = id_arg(&p.exactly(1, "a memory id")?[0], "memory id")?.to_string();
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let inc = if p.flag("content") {
+        "?include_content=true"
+    } else {
+        ""
+    };
+    let r = ctx.api(
+        "GET",
+        &format!("/v1/workspaces/{ws}/memories/{id}/history{inc}"),
+        None,
+        None,
+    )?;
+    ctx.print(&r, || {
+        lines(&r["items"], |e| {
+            let mut t = format!(
+                "r{} {:<7} {}  commit {} (seq {}) by {}  \"{}\"\n    title: {}",
+                e["revision"],
+                s(&e["op"]),
+                s(&e["commit"]["created_at"]),
+                s(&e["commit"]["commit_id"]),
+                e["commit"]["seq"],
+                s(&e["commit"]["author"]),
+                one_line(s(&e["commit"]["message"]), 60),
+                one_line(s(&e["title"]), 80)
+            );
+            if p.flag("content") {
+                t += &format!("\n    content: {}", one_line(s(&e["content"]), 200));
+            }
+            t
+        })
+    });
+    Ok(())
+}
+
+fn usage() -> &'static str {
+    "kaiwen-memory: local, private memory for AI agents (M1 core)
+
+Usage: kaiwen-memory <command> [options]
+
+Setup:      init [--normalization none|turkic|turkic_ascii] [--prefix-len N]
+Daemon:     start [--port N] | stop | status | doctor | serve (foreground)
+Admin:      principal create <name> --kind user|agent [--admin] [--token-out FILE]
+            grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]
+            reindex | backup <file> | restore <file> --to <new dir>
+Structure:  workspace create <name> | workspace list
+            project create <name> --workspace W | project list --workspace W
+Memory:     remember --workspace W --title T [--content C | --content-file F | --stdin]
+                     [--project P] [--kind K] [--importance N] [--pin] [--confirmed]
+            get <id> --workspace W
+            list --workspace W [--project P] [--archived] [--limit N] [--cursor C]
+            update <id> --workspace W --expected-revision N [--title T] [--content C] ...
+            archive <id> --workspace W --expected-revision N
+            recall <query...> --workspace W [--project P] [--limit N]
+            history <id> --workspace W [--content]
+
+Global:     --dir <path>   --json   --token-file <path>
+Environment: KAIWEN_MEMORY_DIR, KAIWEN_MEMORY_TOKEN
+The data directory defaults to the per-user application data folder; tokens are never accepted as arguments."
+}
+
+fn globals(rest: &[String]) -> (Option<String>, bool, Option<String>) {
+    let (mut dir, mut json, mut token_file) = (None, false, None);
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--dir" => dir = rest.get(i + 1).cloned(),
+            "--token-file" => token_file = rest.get(i + 1).cloned(),
+            "--json" => json = true,
+            a if a.starts_with("--dir=") => dir = Some(a[6..].to_string()),
+            a if a.starts_with("--token-file=") => token_file = Some(a[13..].to_string()),
+            _ => {}
+        }
+        i += 1;
+    }
+    (dir, json, token_file)
+}
+
+fn run() -> R {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = argv.first().cloned() else {
+        println!("{}", usage());
+        return Ok(());
+    };
+    if matches!(cmd.as_str(), "help" | "--help" | "-h") {
+        println!("{}", usage());
+        return Ok(());
+    }
+    let rest = &argv[1..];
+    let (dir, json, token_file) = globals(rest);
+    let dir = match dir.or_else(|| std::env::var("KAIWEN_MEMORY_DIR").ok()) {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => default_data_dir().map_err(err1)?,
+    };
+    let ctx = Ctx {
+        dir,
+        json,
+        token_file: token_file.map(PathBuf::from),
+    };
+    match cmd.as_str() {
+        "init" => cmd_init(&ctx, rest),
+        "serve" => cmd_serve(&ctx, rest),
+        "start" => cmd_start(&ctx, rest),
+        "stop" => cmd_stop(&ctx, rest),
+        "status" => cmd_status(&ctx, rest),
+        "doctor" => cmd_doctor(&ctx, rest),
+        "reindex" => cmd_reindex(&ctx, rest),
+        "backup" => cmd_backup(&ctx, rest),
+        "restore" => cmd_restore(&ctx, rest),
+        "principal" => cmd_principal(&ctx, rest),
+        "grant" => cmd_grant(&ctx, rest),
+        "workspace" => cmd_workspace(&ctx, rest),
+        "project" => cmd_project(&ctx, rest),
+        "remember" => cmd_remember(&ctx, rest),
+        "get" => cmd_get(&ctx, rest),
+        "list" => cmd_list(&ctx, rest),
+        "update" => cmd_update(&ctx, rest),
+        "archive" => cmd_archive(&ctx, rest),
+        "recall" => cmd_recall(&ctx, rest),
+        "history" => cmd_history(&ctx, rest),
+        other => Err(UsageError(format!(
+            "unknown command {other:?}; run `kaiwen-memory help`"
+        ))
+        .into()),
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {}", safe(&e.message));
+            ExitCode::from(e.exit)
+        }
+    }
+}

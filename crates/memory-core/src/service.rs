@@ -571,7 +571,7 @@ impl<S: Store> MemoryService<S> {
 
     fn decode_cursor(c: &str) -> Result<(i64, String), E> {
         let bad = || E::invalid("cursor", "invalid cursor");
-        if c.len() > 400 || c.len() % 2 != 0 {
+        if c.len() > 400 || !c.len().is_multiple_of(2) {
             return Err(bad());
         }
         let bytes: Option<Vec<u8>> = (0..c.len())
@@ -630,6 +630,8 @@ impl<S: Store> MemoryService<S> {
         Ok(Page { items, next_cursor })
     }
 
+    // One private helper shared by create/update/archive; a parameter struct would only move the list.
+    #[allow(clippy::too_many_arguments)]
     fn mutate(
         &self,
         p: &Principal,

@@ -513,7 +513,8 @@ fn workspaces_are_isolated_and_foreign_objects_look_exactly_like_missing_ones() 
     let missing_ws = "ws_00000000000000000000000000000000";
     let missing_mem = "mem_00000000000000000000000000000000";
     // every operation bob can attempt against alice's workspace equals the same operation on a workspace that does not exist
-    let probes: Vec<(&str, Result<(), E>, Result<(), E>)> = vec![
+    type Probe<'a> = (&'a str, Result<(), E>, Result<(), E>);
+    let probes: Vec<Probe> = vec![
         (
             "get",
             f.svc.get_memory(&bob, &w1.id, &secret.id).map(drop),

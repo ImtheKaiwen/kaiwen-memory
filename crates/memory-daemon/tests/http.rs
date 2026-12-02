@@ -14,10 +14,7 @@ struct Fx {
     token: String,
 }
 
-fn start(
-    cfg: VaultConfig,
-    tweak: Option<Box<dyn FnOnce(&mut memory_storage::StoreOptions) + Send>>,
-) -> Fx {
+fn start(cfg: VaultConfig, tweak: Option<memory_daemon::StoreTweak>) -> Fx {
     let dir = TempDir::new().unwrap();
     let init = init_vault(
         dir.path(),
@@ -152,17 +149,12 @@ fn every_other_route_requires_a_valid_bearer_token() {
     ];
     for (m, p) in &routes {
         for t in bad_tokens {
-            let r = f
-                .with(t.unwrap_or(""))
-                .send(m, p, Some(&json!({})), &[])
-                .unwrap();
-            let c = if t.is_none() {
-                f.anon()
-            } else {
-                f.with(t.unwrap())
+            let c = match t {
+                None => f.anon(),
+                Some(t) => f.with(t),
             };
-            let r2 = c.send(m, p, Some(&json!({})), &[]).unwrap();
-            for r in [r, r2] {
+            let r = c.send(m, p, Some(&json!({})), &[]).unwrap();
+            {
                 assert_eq!(r.status, 401, "{m} {p} {t:?}");
                 assert_eq!(r.json()["error"]["code"], "UNAUTHENTICATED");
                 assert_eq!(r.header("www-authenticate"), Some("Bearer"));

@@ -34,6 +34,9 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 pub mod client;
 
+/// Test hook that adjusts storage options before the store opens.
+pub type StoreTweak = Box<dyn FnOnce(&mut StoreOptions) + Send>;
+
 pub type Svc = MemoryService<SqliteStore>;
 
 #[derive(Debug)]
@@ -67,7 +70,7 @@ pub struct DaemonOptions {
     /// Also write log lines to stderr (foreground mode).
     pub log_stderr: bool,
     /// Test hook adjusting storage options (queue sizes, artificial delays).
-    pub tweak_store: Option<Box<dyn FnOnce(&mut StoreOptions) + Send>>,
+    pub tweak_store: Option<StoreTweak>,
 }
 
 impl DaemonOptions {

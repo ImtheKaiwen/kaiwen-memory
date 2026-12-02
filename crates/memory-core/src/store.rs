@@ -24,7 +24,23 @@ pub enum StoreError {
 
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            StoreError::Conflict {
+                expected, actual, ..
+            } => write!(
+                f,
+                "revision conflict: expected {expected}, current {actual}"
+            ),
+            StoreError::AlreadyExists(m) | StoreError::Invalid(m) | StoreError::Internal(m) => {
+                write!(f, "{m}")
+            }
+            StoreError::IdempotencyMismatch => {
+                write!(f, "idempotency key reused with a different request")
+            }
+            StoreError::NotFound => write!(f, "not found"),
+            StoreError::QueueFull => write!(f, "write queue full"),
+            StoreError::Timeout => write!(f, "timed out"),
+        }
     }
 }
 impl std::error::Error for StoreError {}
@@ -68,6 +84,8 @@ pub struct MemoryOutcome {
 }
 
 #[derive(Clone, Debug)]
+// Each value crosses the writer queue exactly once; boxing variants would only add noise.
+#[allow(clippy::large_enum_variant)]
 pub enum WriteCommand {
     CreateWorkspace {
         id: String,
@@ -99,6 +117,8 @@ pub enum WriteCommand {
 }
 
 #[derive(Clone, Debug)]
+// Each value crosses the writer queue exactly once; boxing variants would only add noise.
+#[allow(clippy::large_enum_variant)]
 pub enum WriteOutcome {
     Workspace(Workspace),
     Project(Project),
