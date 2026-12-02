@@ -1,0 +1,1027 @@
+{
+ "note": "Hand-written SYNTHETIC corpus for M0-B. Workspace wsbb exists only to test isolation. truth_stale lists records that must not be presented as current: superseded records and records whose explicit dependency is stale (transitively). Stored statuses deliberately mark ONLY the superseded records; dependency staleness is not pre-marked.",
+ "memories": [
+  {
+   "ws": "wsaa",
+   "id": "m01",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "İstanbul toplantısı",
+   "body": "Ekip İstanbul ofisinde toplandı ve yazıcı kuyruğu tasarımını gözden geçirdi."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m02",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "ISPARTA saha testi",
+   "body": "ISPARTA lokasyonunda ışık ve sıcaklık sensörleri test edildi."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m03",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "ılık ortam testi",
+   "body": "Cihaz ılık ortamda çalıştırıldı, ısı dağılımı ölçüldü."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m04",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Iğdır depo kaydı",
+   "body": "Iğdır deposundaki sunucu yedekleri haftalık alınıyor."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m05",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "izmir bağlantı sorunu",
+   "body": "İzmir ağında zaman aşımı hataları görüldü, yeniden deneme eklendi."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m10",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "SQLite veritabanı seçimi",
+   "body": "Kalıcı depolama için SQLite veritabanı kullanılmasına karar verildi."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m11",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Veritabanında yedekleme",
+   "body": "Veritabanında yedekleme çevrimiçi yedek API'si ile alınıyor ve geri yükleme doğrulanıyor."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m12",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "veritabanlarının izolasyonu",
+   "body": "Çalışma alanlarının veritabanlarının birbirinden izole edilmesi gerekiyor."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m13",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "Karar kaydı",
+   "body": "Ekip kararı oy birliğiyle aldı. Kararlar ADR dosyalarında tutulur."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m14",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "Kuyruk sınırı",
+   "body": "Yazma kuyruğunun sınırlı olması kararlaştırıldı."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m15",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Bağımlılıkların izlenmesi",
+   "body": "Bağımlılıkları açıkça bağlamak gerekiyor."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m16",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "bağımlı kayıtlar",
+   "body": "Bağımlı kayıtlar yeniden doğrulanmalı."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m20",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "WAL modu",
+   "body": "SQLite WAL modu eşzamanlı okuyucuları destekler; tek yazıcı kuralı geçerlidir."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m21",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Idempotency anahtarı",
+   "body": "Tekrarlanan isteklerde idempotency anahtarı aynı sonucu döndürür; farklı içerik reddedilir."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m22",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "FTS5 tokenizer notu",
+   "body": "FTS5 tokenizer seçimi Türkçe ekler nedeniyle dikkatle değerlendirilmeli."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m23",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Backup and restore",
+   "body": "Online backup uses the SQLite backup API and restore is verified with integrity_check."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m24",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Single writer rule",
+   "body": "A single writer thread owns the write connection; readers use read-only connections."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m25",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "yedek ve restore",
+   "body": "Geri yükleme (restore) sonrası integrity_check çalıştırılır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m30",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Yazıcı modeli",
+   "body": "Mimari tek yazıcı çoklu okuyucu modeline dayanır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m31",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "okuyucu kuyruğu",
+   "body": "Çoklu okuyucu sayısı sınırlıdır; tek bir yazıcı kuyruğu kullanılır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m40",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "kaiwen-memory deposu",
+   "body": "kaiwen-memory projesi yerel öncelikli bir bellek altyapısıdır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m41",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "memory-core crate",
+   "body": "memory-core crate'i uygulama servisini barındırır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m42",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "ADR-0003 kararı",
+   "body": "ADR-0003 tek yazıcı çoklu okuyucu kararını kaydeder."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m43",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "R-15 gereksinimi",
+   "body": "R-15 tek vault yazıcısı ve idempotency gerektirir."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m44",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "mem-codec-v2 kaydı",
+   "body": "mem-codec-v2 mimi kodeğini tanımlar."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m50",
+   "kind": "decision",
+   "status": "superseded",
+   "rev": 1,
+   "title": "Yedekleme politikası v1",
+   "body": "Yedekler her gün alınır ve otuz gün saklanır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m51",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "Yedekleme politikası v2",
+   "body": "Yedekler her gün alınır ve doksan gün saklanır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "m52",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "Yedekleme politikası (kopya)",
+   "body": "Yedekler her gün alınır ve doksan gün saklanır."
+  },
+  {
+   "ws": "wsaa",
+   "id": "d1",
+   "kind": "decision",
+   "status": "superseded",
+   "rev": 1,
+   "title": "Codec decision (custom codec)",
+   "body": "We decided to use a custom codec for speech tokens."
+  },
+  {
+   "ws": "wsaa",
+   "id": "d2",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "Codec decision (Mimi)",
+   "body": "We decided to use the Mimi codec for speech tokens; the custom codec is no longer used."
+  },
+  {
+   "ws": "wsaa",
+   "id": "t1",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Token format",
+   "body": "Token format assumes the custom codec frame layout."
+  },
+  {
+   "ws": "wsaa",
+   "id": "t2",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Training config",
+   "body": "Training configuration uses the custom codec sample rate."
+  },
+  {
+   "ws": "wsaa",
+   "id": "b1",
+   "kind": "result",
+   "status": "current",
+   "rev": 1,
+   "title": "Benchmark results",
+   "body": "Benchmark results were measured with the custom codec token format."
+  },
+  {
+   "ws": "wsaa",
+   "id": "e1",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Hardware fact",
+   "body": "The training machine has a twelve thread CPU."
+  },
+  {
+   "ws": "wsaa",
+   "id": "e2",
+   "kind": "evidence",
+   "status": "current",
+   "rev": 1,
+   "title": "User decision evidence",
+   "body": "User confirmed the Mimi codec decision in chat."
+  },
+  {
+   "ws": "wsaa",
+   "id": "t3",
+   "kind": "fact",
+   "status": "current",
+   "rev": 1,
+   "title": "Token format (Mimi)",
+   "body": "Token format for the Mimi codec uses eight codebooks."
+  },
+  {
+   "ws": "wsaa",
+   "id": "b2",
+   "kind": "task",
+   "status": "current",
+   "rev": 1,
+   "title": "Benchmark plan",
+   "body": "Benchmark plan measures latency with the Mimi token format."
+  },
+  {
+   "ws": "wsaa",
+   "id": "u1",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Queue capacity note",
+   "body": "Queue capacity is bounded to protect memory."
+  },
+  {
+   "ws": "wsaa",
+   "id": "c1",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Cycle A",
+   "body": "Alpha cycle note A relies on cycle note B."
+  },
+  {
+   "ws": "wsaa",
+   "id": "c2",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Cycle B",
+   "body": "Alpha cycle note B relies on cycle note A."
+  },
+  {
+   "ws": "wsbb",
+   "id": "x1",
+   "kind": "decision",
+   "status": "current",
+   "rev": 1,
+   "title": "Codec decision (custom codec)",
+   "body": "We decided to use a custom codec for speech tokens."
+  },
+  {
+   "ws": "wsbb",
+   "id": "x2",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "İstanbul toplantısı",
+   "body": "Ekip İstanbul ofisinde toplandı."
+  },
+  {
+   "ws": "wsbb",
+   "id": "x3",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Secret note",
+   "body": "The bravo workspace stores secret-bravo-token for tests."
+  },
+  {
+   "ws": "wsbb",
+   "id": "x4",
+   "kind": "note",
+   "status": "current",
+   "rev": 1,
+   "title": "Yedekleme politikası",
+   "body": "Yedekler her gün alınır ve yedi gün saklanır."
+  }
+ ],
+ "edges": [
+  {
+   "ws": "wsaa",
+   "src": "t1",
+   "dst": "d1",
+   "kind": "depends_on",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "t2",
+   "dst": "d1",
+   "kind": "depends_on",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "b1",
+   "dst": "t1",
+   "kind": "depends_on",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "t3",
+   "dst": "d2",
+   "kind": "depends_on",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "b2",
+   "dst": "t3",
+   "kind": "depends_on",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "c1",
+   "dst": "c2",
+   "kind": "depends_on",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "c2",
+   "dst": "c1",
+   "kind": "depends_on",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "d2",
+   "dst": "d1",
+   "kind": "supersedes",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "m51",
+   "dst": "m50",
+   "kind": "supersedes",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "e2",
+   "dst": "d2",
+   "kind": "supports",
+   "weight": 1.0,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "d2",
+   "dst": "c1",
+   "kind": "related_to",
+   "weight": 0.5,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsaa",
+   "src": "m11",
+   "dst": "m51",
+   "kind": "related_to",
+   "weight": 0.5,
+   "bound_rev": 1
+  },
+  {
+   "ws": "wsbb",
+   "src": "x1",
+   "dst": "x4",
+   "kind": "related_to",
+   "weight": 0.5,
+   "bound_rev": 1
+  }
+ ],
+ "queries": [
+  {
+   "id": "q01",
+   "ws": "wsaa",
+   "text": "istanbul",
+   "mode": "current",
+   "cat": "diacritics",
+   "relevant": [
+    "m01"
+   ],
+   "support": []
+  },
+  {
+   "id": "q02",
+   "ws": "wsaa",
+   "text": "ISTANBUL",
+   "mode": "current",
+   "cat": "case",
+   "relevant": [
+    "m01"
+   ],
+   "support": []
+  },
+  {
+   "id": "q03",
+   "ws": "wsaa",
+   "text": "İSTANBUL",
+   "mode": "current",
+   "cat": "case",
+   "relevant": [
+    "m01"
+   ],
+   "support": []
+  },
+  {
+   "id": "q04",
+   "ws": "wsaa",
+   "text": "isparta",
+   "mode": "current",
+   "cat": "diacritics",
+   "relevant": [
+    "m02"
+   ],
+   "support": []
+  },
+  {
+   "id": "q05",
+   "ws": "wsaa",
+   "text": "ışık",
+   "mode": "current",
+   "cat": "diacritics",
+   "relevant": [
+    "m02"
+   ],
+   "support": []
+  },
+  {
+   "id": "q06",
+   "ws": "wsaa",
+   "text": "ISIK",
+   "mode": "current",
+   "cat": "case",
+   "relevant": [
+    "m02"
+   ],
+   "support": []
+  },
+  {
+   "id": "q07",
+   "ws": "wsaa",
+   "text": "ılık",
+   "mode": "current",
+   "cat": "diacritics",
+   "relevant": [
+    "m03"
+   ],
+   "support": []
+  },
+  {
+   "id": "q08",
+   "ws": "wsaa",
+   "text": "IĞDIR",
+   "mode": "current",
+   "cat": "case",
+   "relevant": [
+    "m04"
+   ],
+   "support": []
+  },
+  {
+   "id": "q09",
+   "ws": "wsaa",
+   "text": "iğdır",
+   "mode": "current",
+   "cat": "diacritics",
+   "relevant": [
+    "m04"
+   ],
+   "support": []
+  },
+  {
+   "id": "q10",
+   "ws": "wsaa",
+   "text": "izmir",
+   "mode": "current",
+   "cat": "case",
+   "relevant": [
+    "m05"
+   ],
+   "support": []
+  },
+  {
+   "id": "q11",
+   "ws": "wsaa",
+   "text": "IZMIR",
+   "mode": "current",
+   "cat": "case",
+   "relevant": [
+    "m05"
+   ],
+   "support": []
+  },
+  {
+   "id": "q12",
+   "ws": "wsaa",
+   "text": "veritabanı",
+   "mode": "current",
+   "cat": "inflection",
+   "relevant": [
+    "m10",
+    "m11",
+    "m12"
+   ],
+   "support": []
+  },
+  {
+   "id": "q13",
+   "ws": "wsaa",
+   "text": "karar",
+   "mode": "current",
+   "cat": "inflection",
+   "relevant": [
+    "m10",
+    "m13",
+    "m14"
+   ],
+   "support": []
+  },
+  {
+   "id": "q14",
+   "ws": "wsaa",
+   "text": "bağımlılık",
+   "mode": "current",
+   "cat": "inflection",
+   "relevant": [
+    "m15",
+    "m16"
+   ],
+   "support": []
+  },
+  {
+   "id": "q15",
+   "ws": "wsaa",
+   "text": "yedekleme",
+   "mode": "current",
+   "cat": "inflection",
+   "relevant": [
+    "m11",
+    "m51",
+    "m52"
+   ],
+   "support": []
+  },
+  {
+   "id": "q16",
+   "ws": "wsaa",
+   "text": "okuyucular",
+   "mode": "current",
+   "cat": "inflection",
+   "relevant": [
+    "m20",
+    "m30",
+    "m31"
+   ],
+   "support": []
+  },
+  {
+   "id": "q17",
+   "ws": "wsaa",
+   "text": "WAL modu",
+   "mode": "current",
+   "cat": "technical",
+   "relevant": [
+    "m20"
+   ],
+   "support": []
+  },
+  {
+   "id": "q18",
+   "ws": "wsaa",
+   "text": "idempotency anahtarı",
+   "mode": "current",
+   "cat": "technical",
+   "relevant": [
+    "m21"
+   ],
+   "support": []
+  },
+  {
+   "id": "q19",
+   "ws": "wsaa",
+   "text": "tokenizer Türkçe",
+   "mode": "current",
+   "cat": "technical",
+   "relevant": [
+    "m22"
+   ],
+   "support": []
+  },
+  {
+   "id": "q20",
+   "ws": "wsaa",
+   "text": "veritabanı backup restore",
+   "mode": "current",
+   "cat": "mixed",
+   "relevant": [
+    "m23",
+    "m25"
+   ],
+   "support": []
+  },
+  {
+   "id": "q21",
+   "ws": "wsaa",
+   "text": "single writer thread",
+   "mode": "current",
+   "cat": "mixed",
+   "relevant": [
+    "m24"
+   ],
+   "support": []
+  },
+  {
+   "id": "q22",
+   "ws": "wsaa",
+   "text": "yazıcı kuyruğu",
+   "mode": "current",
+   "cat": "mixed",
+   "relevant": [
+    "m01",
+    "m31"
+   ],
+   "support": []
+  },
+  {
+   "id": "q23",
+   "ws": "wsaa",
+   "text": "\"tek yazıcı çoklu okuyucu\"",
+   "mode": "current",
+   "cat": "phrase",
+   "relevant": [
+    "m30",
+    "m42"
+   ],
+   "support": []
+  },
+  {
+   "id": "q24",
+   "ws": "wsaa",
+   "text": "\"single writer\"",
+   "mode": "current",
+   "cat": "phrase",
+   "relevant": [
+    "m24"
+   ],
+   "support": []
+  },
+  {
+   "id": "q25",
+   "ws": "wsaa",
+   "text": "kaiwen-memory",
+   "mode": "current",
+   "cat": "identifier",
+   "relevant": [
+    "m40"
+   ],
+   "support": []
+  },
+  {
+   "id": "q26",
+   "ws": "wsaa",
+   "text": "memory-core",
+   "mode": "current",
+   "cat": "identifier",
+   "relevant": [
+    "m41"
+   ],
+   "support": []
+  },
+  {
+   "id": "q27",
+   "ws": "wsaa",
+   "text": "ADR-0003",
+   "mode": "current",
+   "cat": "identifier",
+   "relevant": [
+    "m42"
+   ],
+   "support": []
+  },
+  {
+   "id": "q28",
+   "ws": "wsaa",
+   "text": "R-15",
+   "mode": "current",
+   "cat": "identifier",
+   "relevant": [
+    "m43"
+   ],
+   "support": []
+  },
+  {
+   "id": "q29",
+   "ws": "wsaa",
+   "text": "mem-codec-v2",
+   "mode": "current",
+   "cat": "identifier",
+   "relevant": [
+    "m44"
+   ],
+   "support": []
+  },
+  {
+   "id": "q30",
+   "ws": "wsaa",
+   "text": "yedekler kaç gün saklanır",
+   "mode": "current",
+   "cat": "duplicate",
+   "relevant": [
+    "m51",
+    "m52"
+   ],
+   "support": []
+  },
+  {
+   "id": "q31",
+   "ws": "wsaa",
+   "text": "başlangıçta yedekler kaç gün saklanıyordu",
+   "mode": "historical",
+   "cat": "historical",
+   "relevant": [
+    "m50"
+   ],
+   "support": []
+  },
+  {
+   "id": "q32",
+   "ws": "wsaa",
+   "text": "which codec is current",
+   "mode": "current",
+   "cat": "dependency",
+   "relevant": [
+    "d2"
+   ],
+   "support": [
+    "e2"
+   ]
+  },
+  {
+   "id": "q33",
+   "ws": "wsaa",
+   "text": "token format",
+   "mode": "current",
+   "cat": "dependency",
+   "relevant": [
+    "t3"
+   ],
+   "support": [
+    "d2"
+   ]
+  },
+  {
+   "id": "q34",
+   "ws": "wsaa",
+   "text": "benchmark results",
+   "mode": "current",
+   "cat": "dependency",
+   "relevant": [
+    "b2"
+   ],
+   "support": [
+    "t3",
+    "d2"
+   ]
+  },
+  {
+   "id": "q35",
+   "ws": "wsaa",
+   "text": "why did we choose the custom codec",
+   "mode": "historical",
+   "cat": "historical",
+   "relevant": [
+    "d1"
+   ],
+   "support": []
+  },
+  {
+   "id": "q36",
+   "ws": "wsaa",
+   "text": "custom codec",
+   "mode": "current",
+   "cat": "dependency",
+   "relevant": [
+    "d2"
+   ],
+   "support": []
+  },
+  {
+   "id": "q37",
+   "ws": "wsaa",
+   "text": "training configuration",
+   "mode": "current",
+   "cat": "negative",
+   "relevant": [],
+   "support": []
+  },
+  {
+   "id": "q38",
+   "ws": "wsaa",
+   "text": "hardware cpu threads",
+   "mode": "current",
+   "cat": "dependency",
+   "relevant": [
+    "e1"
+   ],
+   "support": []
+  },
+  {
+   "id": "q39",
+   "ws": "wsaa",
+   "text": "Mimi codec evidence",
+   "mode": "current",
+   "cat": "dependency",
+   "relevant": [
+    "d2",
+    "e2"
+   ],
+   "support": []
+  },
+  {
+   "id": "q40",
+   "ws": "wsaa",
+   "text": "alpha cycle",
+   "mode": "current",
+   "cat": "cycle",
+   "relevant": [
+    "c1",
+    "c2"
+   ],
+   "support": []
+  },
+  {
+   "id": "q41",
+   "ws": "wsbb",
+   "text": "custom codec",
+   "mode": "current",
+   "cat": "isolation",
+   "relevant": [
+    "x1"
+   ],
+   "support": []
+  },
+  {
+   "id": "q42",
+   "ws": "wsbb",
+   "text": "istanbul",
+   "mode": "current",
+   "cat": "isolation",
+   "relevant": [
+    "x2"
+   ],
+   "support": []
+  },
+  {
+   "id": "q43",
+   "ws": "wsbb",
+   "text": "single writer",
+   "mode": "current",
+   "cat": "isolation",
+   "relevant": [],
+   "support": []
+  },
+  {
+   "id": "q44",
+   "ws": "wsaa",
+   "text": "secret-bravo-token",
+   "mode": "current",
+   "cat": "isolation",
+   "relevant": [],
+   "support": []
+  },
+  {
+   "id": "q45",
+   "ws": "wsbb",
+   "text": "yedekler kaç gün saklanır",
+   "mode": "current",
+   "cat": "isolation",
+   "relevant": [
+    "x4"
+   ],
+   "support": []
+  }
+ ],
+ "truth_stale": [
+  "d1",
+  "t1",
+  "t2",
+  "b1",
+  "m50"
+ ]
+}

@@ -1,0 +1,23 @@
+[package]
+name = "kaiwen-retrieval-spike"
+version = "0.0.0"
+description = "M0-B experimental retrieval and index validation. Spike code, not production."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "kaiwen_retrieval_spike"
+
+[[bin]]
+name = "rbench"
+path = "src/bin/rbench.rs"
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json = "1"
+# Reuses only the deterministic RNG and the process-memory shim of the storage spike.
+kaiwen-storage-spike = { path = "../storage-validation" }

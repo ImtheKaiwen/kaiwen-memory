@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["spikes/storage-validation"]
+members = ["spikes/storage-validation", "spikes/retrieval-validation"]
 
 [workspace.package]
 edition = "2024"
