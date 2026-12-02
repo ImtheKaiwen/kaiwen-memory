@@ -1,10 +1,10 @@
 # ADR-0010: Application-owned Turkish text normalisation (Turkic case mapping, ASCII fold, prefix queries)
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-B · Maintainer review pending. Evidence comes from a small contended spike and does not make this Accepted.
+> **Status:** Proposed; **experimental and configurable** (maintainer direction, M0-B closure, 2026-12-03) · **Milestone:** M0-B
 
 ## Status
 
-Proposed
+Proposed. By maintainer direction (2026-12-03) the Turkic case mapping, ASCII folding and five-character prefix matching are **experimental, configurable strategies, not a validated production language standard**.
 
 ## Context
 
@@ -45,6 +45,17 @@ Normalisation is O(length); prefix queries enlarge posting scans (not measured).
 ## Verification criteria
 
 Category tests in tests/retrieval.rs pin per-tokenizer behaviour; expand to a native-speaker-reviewed corpus before acceptance; measure precision loss from folding/prefixes on real data.
+
+## Maintainer direction and caveats (M0-B closure, 2026-12-03)
+
+* The pipeline is an **experimental, configurable strategy**, selectable per workspace and replaceable; it is not a validated Turkish standard.
+* **Preserve original text.** Normalisation applies only to the derived FTS index and to query text; stored memory content is never destructively normalised.
+* **Potential false matches and collisions** (not exhaustively measured):
+  * ASCII folding merges distinct Turkish words that differ only by ç/c, ğ/g, ı/i, ö/o, ş/s, ü/u: for example `cam` (glass) and `çam` (pine), `kul` (servant) and `kül` (ash), `sac` (sheet metal) and `saç` (hair), `uc` (tip) and `üç` (three).
+  * Prefix-5 matching relates unrelated words that share a stem: `yazı` (text) matches `yazıcı` (printer), and `hava` (air) matches `havale` (money transfer).
+  * Prefix matching misses stem changes (consonant softening such as `kitap`/`kitabı`) and long suffix chains.
+* **Overfitting risk:** the corpus is small (44 records, 45 queries), written by one author (an AI assistant), not native-speaker reviewed, and the prefix strategy was designed after seeing earlier failures; the 1.000 score is feasibility evidence only.
+* **Required before any acceptance:** an independent Turkish evaluation corpus, written by native speakers separately from the implementation, split into a development set and a frozen test set; test queries must never be used for tuning; report precision (false matches), not only recall.
 
 ## Reversal conditions
 

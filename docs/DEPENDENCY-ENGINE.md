@@ -36,3 +36,7 @@ Evidence types: explicit user decision, transcript observation, file/hash, Git r
 ## Acceptance tests
 
 A changed necessary support invalidates transitive dependents, not unrelated graph neighbors. Metadata edit no false invalidation. Cycles terminate. Dirty barrier blocks stale recall under fan-out and concurrent writes. Branch isolation, permission revocation, deletion and independent evidence preserved. Revalidation requires evidence and creates revision. Tests include stale index, bounded traversal and replay after crash.
+
+## Maintainer decisions (M0-B closure, 2026-12-03)
+
+Dependency validity filtering is mandatory for current-mode retrieval. Bounded traversal and dependency closure remain supported and are applied where the task and relationships require them; the Knowledge Graph remains a core product feature. Graph expansion must not run unconditionally. See [RETRIEVAL](RETRIEVAL.md) and ADR-0011.

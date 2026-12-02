@@ -1,10 +1,10 @@
 # ADR-0012: Optional hybrid ranking (RRF) and exact vector search first
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-B · Maintainer review pending. Evidence comes from a small contended spike and does not make this Accepted.
+> **Status:** Optional capability, ANN and extensions deferred (maintainer, M0-B closure, 2026-12-03) · **Milestone:** M0-B
 
 ## Status
 
-Proposed
+Accepted as **optional**, with deferrals, by the maintainer (2026-12-03): exact vector search and Reciprocal Rank Fusion are optional; ANN indexes, USearch, sqlite-vec, Vec1 and Tantivy are deferred.
 
 ## Context
 
@@ -42,6 +42,12 @@ Brute-force scan is memory-bandwidth-bound; ANN adds build/update cost and appro
 ## Verification criteria
 
 tests: exact top-k equals brute-force sort, determinism, blob round trip, RRF formula and tie-breaks. Still needed: real embeddings, threshold calibration, 100k measurement.
+
+## Maintainer decisions (M0-B closure, 2026-12-03)
+
+* **Exact vector search and RRF remain optional.** Neither runs unconditionally: vector fusion needs a configured provider and an explicit request or policy; absence of a provider means lexical-only retrieval.
+* **Deferred:** ANN indexes, USearch, sqlite-vec (pre-v1), SQLite Vec1 (experimental), Tantivy. Revisit only after a measured exact-scan budget miss or an FTS5 failure on a representative corpus.
+* No embedding model is mandatory; the M0-B vectors were synthetic and prove nothing about semantic quality.
 
 ## Reversal conditions
 

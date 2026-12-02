@@ -45,3 +45,15 @@ Source: [M0-B report](reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md). No decision 
 - **Vectors:** exact search first with a similarity threshold, optional provider interface, RRF only with two or more independent signals. See ADR-0012.
 - Open: real Turkish morphology, real embeddings, 100k+ measurements, repeated idle-machine runs (deferred to M7).
 
+## Maintainer decisions (M0-B closure, 2026-12-03)
+
+These decisions refine this document; see ADR-0009 to ADR-0012.
+
+- **Baseline:** SQLite FTS5 with BM25 is the initial production retrieval baseline.
+- **Mandatory:** workspace-scoped identities and authorization filtering on every retrieval path; dependency validity filtering for current-mode retrieval.
+- **Supported:** bounded graph traversal and dependency closure, applied where the task and the memory relationships require it. The Knowledge Graph remains a core product feature even though this experiment did not show a retrieval-quality benefit.
+- **Not unconditional:** graph expansion and vector fusion never run by default; they need an explicit trigger or policy.
+- **Optional:** exact vector search and Reciprocal Rank Fusion.
+- **Deferred:** ANN indexes, USearch, sqlite-vec, SQLite Vec1, Tantivy.
+- **Turkish:** the normalisation pipeline (Turkic case mapping, ASCII folding, five-character prefix matching) is an *experimental, configurable* strategy, not a validated production language standard. Original text is preserved; only the derived index and query text are normalised. False matches (for example `cam`/`çam`, `yazı`/`yazıcı`), collisions and overfitting to a small corpus are known risks. A future independent Turkish evaluation corpus must be created without tuning against its test queries.
+

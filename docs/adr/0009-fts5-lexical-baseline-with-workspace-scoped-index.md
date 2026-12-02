@@ -1,10 +1,10 @@
 # ADR-0009: FTS5 as the lexical baseline with a workspace-scoped index
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-B · Maintainer review pending. Evidence comes from a small contended spike and does not make this Accepted.
+> **Status:** Accepted for the baseline decision (maintainer, M0-B closure, 2026-12-03) · **Milestone:** M0-B · Performance remains preliminary.
 
 ## Status
 
-Proposed
+Accepted by the maintainer (2026-12-03) for: SQLite FTS5 with BM25 as the initial production retrieval baseline; workspace-scoped identities and authorization filtering as mandatory. Performance targets stay open validation items (M7).
 
 ## Context
 
@@ -41,6 +41,12 @@ Preliminary, contended, one run: scoped BM25 top-10 about 20 ms p50 on a 2,500-d
 ## Verification criteria
 
 Isolation test over all variants/strategies; operator-injection test; EXPLAIN QUERY PLAN shows the virtual-table match plus a rowid join; incremental update keeps FTS consistent (old terms removed).
+
+## Maintainer decisions (M0-B closure, 2026-12-03)
+
+* SQLite FTS5 and BM25 are the **initial production retrieval baseline**.
+* **Workspace-scoped identities and authorization filtering are mandatory** on every retrieval path (candidate generation and final eligibility).
+* Tantivy stays deferred. Original text is always preserved; the index is derived and rebuildable.
 
 ## Reversal conditions
 

@@ -1,10 +1,10 @@
 # ADR-0011: Bounded SQL-backed graph traversal and explicit dependency validity
 
-> **Status:** Proposed · **Date:** 2026-12-02 · **Milestone:** M0-B · Maintainer review pending. Evidence comes from a small contended spike and does not make this Accepted.
+> **Status:** Accepted for dependency validity and bounded traversal (maintainer, M0-B closure, 2026-12-03) · **Milestone:** M0-B
 
 ## Status
 
-Proposed
+Accepted by the maintainer (2026-12-03): dependency validity filtering is **mandatory**; bounded graph traversal and dependency closure remain supported; the Knowledge Graph remains a core product feature.
 
 ## Context
 
@@ -40,6 +40,13 @@ BFS depth 2 / 50 nodes about 0.1 ms p50; recursive CTE about 1.6 ms without stat
 ## Verification criteria
 
 tests/retrieval.rs (cycles, depth/node limits, CTE equals BFS, invalidation, revalidation, budget exhaustion); tests/planner_statistics.rs (statistics hazard pinned).
+
+## Maintainer decisions (M0-B closure, 2026-12-03)
+
+* **Dependency validity filtering is mandatory** for current-mode retrieval.
+* **Bounded graph traversal and dependency closure remain supported.** Closure is applied **where the task and the memory relationships require it** (for example to attach the supports of a selected claim), not by default for every query.
+* The **Knowledge Graph remains a core product feature**, even though this experiment did not demonstrate a retrieval-quality benefit (recall unchanged, precision lower in the small corpus). Its value for dependency tracking, invalidation, history and explanation is separate from ranking.
+* **Graph expansion must not run unconditionally**; it needs an explicit trigger (task type, relation type, request flag) and the documented bounds.
 
 ## Reversal conditions
 

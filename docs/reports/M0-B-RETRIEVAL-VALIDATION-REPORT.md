@@ -1,6 +1,16 @@
 # M0-B retrieval and index validation report
 
-> **Status:** M0-B · **Date:** 2026-12-02 · **Disposition: `READY_FOR_REVIEW`** (feasibility and correctness; performance is preliminary and partly incomplete, see section 9). M0 itself is **not** complete: spike C (client capabilities) and maintainer acceptance remain. Code commit tested: see section 12.
+> **Status:** M0-B · **Date:** 2026-12-02 (closed 2026-12-03) · **Disposition: ACCEPTED under the revised scope (see section 00); originally `READY_FOR_REVIEW`** (feasibility and correctness; performance is preliminary and partly incomplete, see section 9). M0 itself is **not** complete: spike C (client capabilities) and maintainer acceptance remain. Code commit tested: see section 12.
+
+## 00. M0-B closure (2026-12-03)
+
+> **M0-B disposition: ACCEPTED under the revised scope** (architectural feasibility; maintainer-conditional), after the closure corrections below. Performance numbers stay preliminary and partial. Sections 1-12 are history; this section wins where they differ.
+
+* **Maintainer decisions recorded** in ADR-0009 (FTS5/BM25 baseline, workspace-scoped identity and authorization filtering mandatory), ADR-0010 (Turkish pipeline experimental and configurable; original text preserved; false matches such as `cam`/`çam`, `yazı`/`yazıcı`, collisions and overfitting documented; independent evaluation corpus required), ADR-0011 (dependency validity mandatory; bounded traversal and closure supported where required; Knowledge Graph a core feature; no unconditional graph expansion), ADR-0012 (exact vectors and RRF optional, never unconditional; ANN, USearch, sqlite-vec, Vec1, Tantivy deferred), and in `docs/RETRIEVAL.md` and `docs/DEPENDENCY-ENGINE.md`.
+* **Storage regression on the final schema:** the M0-A backup/restore evidence predates the workspace-identity schema. A new targeted test (`backup_restore_preserves_workspace_isolation_on_the_final_schema`: 300 ids shared by 4 workspaces with different revision counts, 400 unique records, writes continuing during the online backup) **passed**: the restored vault equals live-at-boundary (counts, row-level two-way comparison, content hashes, projections), integrity and foreign-key checks are clean, restored idempotency records are enforced and workspace-scoped (exact replay replays, changed payload is rejected, the same key in a new workspace is independent), no workspace sees another's content, and histories match revision counts. The 10k backup test also runs on the final schema and passes. The 100k backup experiment was **not** repeated and the 100k evidence remains pre-schema-change.
+* **No benchmark was re-run.** All limitations stand: 100k and trigram measurements missing, contended single run, synthetic vectors, small assistant-written corpus.
+
+---
 
 ## 1. Summary
 

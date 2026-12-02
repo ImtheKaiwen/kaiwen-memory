@@ -2,7 +2,7 @@
 
 > **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
 
-**Stage:** M0 in progress; **M0-A (repository bootstrap and storage validation) is `ACCEPTED` under the revised scope** (feasibility and correctness; performance certification deferred to M7) on branch `feat/m0-a-storage-validation` (local only, not pushed). **M0-B (retrieval and index validation) is `READY_FOR_REVIEW`** (spike in `spikes/retrieval-validation/`, [report](docs/reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md); retrieval ADRs 0009-0012 Proposed; performance preliminary and partial). M0 itself is not complete. **Release:** none. **Source code:** experimental spikes only (`spikes/`); no production code.
+**Stage:** M0 in progress; **M0-A (repository bootstrap and storage validation) is `ACCEPTED` under the revised scope** (feasibility and correctness; performance certification deferred to M7) on branch `feat/m0-a-storage-validation` (local only, not pushed). **M0-B (retrieval and index validation) is `ACCEPTED` under the revised scope (conditional on documented limitations)** (spike in `spikes/retrieval-validation/`, [report](docs/reports/M0-B-RETRIEVAL-VALIDATION-REPORT.md); retrieval ADRs 0009-0012 Proposed; performance preliminary and partial). M0 itself is not complete. **Release:** none. **Source code:** experimental spikes only (`spikes/`); no production code.
 
 ## Decision ledger
 
