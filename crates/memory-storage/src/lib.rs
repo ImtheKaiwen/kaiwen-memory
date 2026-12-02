@@ -1,0 +1,390 @@
+//! SQLite implementation of the Kaiwen Memory storage port.
+//!
+//! * ONE dedicated OS thread owns the only write connection (never an async worker).
+//! * Writes enter a BOUNDED queue; a full queue is reported (`QueueFull`), never buffered
+//!   without limit. Queued commands are folded into group transactions (one fsync, one SAVEPOINT
+//!   per command); acknowledgement happens only after COMMIT returned (`synchronous=FULL`).
+//! * Reads use a small pool of read-only connections (WAL snapshots).
+//! * All SQL lives in this crate; callers speak only the `Store` port.
+
+pub mod config;
+pub mod migrate;
+mod read;
+pub mod vault;
+mod write;
+
+pub use config::{DaemonSettings, SearchSettings, VaultConfig};
+pub use vault::{
+    Check, CheckStatus, InitOptions, Initialized, Restored, VaultPaths, acquire_daemon_lock,
+    backup_database, check_location, default_data_dir, diagnose, init_vault, lock_is_held,
+    manifest_path, rebuild_index, restore_vault,
+};
+pub use write::{Fault, Faults};
+
+use memory_core::StoreError;
+use memory_core::model::*;
+use memory_core::search::SearchConfig;
+use memory_core::store::*;
+use rusqlite::Connection;
+use std::path::Path;
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
+use std::sync::{Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct StoreOptions {
+    pub dir: std::path::PathBuf,
+    pub search: SearchConfig,
+    pub queue_capacity: usize,
+    pub group_max: usize,
+    pub readers: usize,
+    pub busy_timeout: Duration,
+    /// How long a write may wait for queue space before `QueueFull`.
+    pub enqueue_wait: Duration,
+    /// How long a caller waits for the acknowledgement before `Timeout` (outcome unknown).
+    pub ack_timeout: Duration,
+    /// Test hook: pause before every writer transaction (simulates a slow disk).
+    pub writer_delay: Duration,
+}
+
+impl StoreOptions {
+    pub fn new(dir: impl Into<std::path::PathBuf>, cfg: &VaultConfig) -> Result<Self, StoreError> {
+        Ok(Self {
+            dir: dir.into(),
+            search: cfg.search_config()?,
+            queue_capacity: cfg.daemon.queue_capacity,
+            group_max: 32,
+            readers: cfg.daemon.readers,
+            busy_timeout: Duration::from_secs(5),
+            enqueue_wait: Duration::from_millis(250),
+            ack_timeout: Duration::from_millis(cfg.daemon.request_timeout_ms),
+            writer_delay: Duration::ZERO,
+        })
+    }
+}
+
+struct Job {
+    cmd: WriteCommand,
+    reply: SyncSender<Result<WriteOutcome, StoreError>>,
+}
+
+struct ReadPool {
+    path: std::path::PathBuf,
+    busy: Duration,
+    cap: usize,
+    state: Mutex<(Vec<Connection>, usize)>,
+    cv: Condvar,
+}
+
+struct Lease<'a> {
+    pool: &'a ReadPool,
+    conn: Option<Connection>,
+}
+
+impl std::ops::Deref for Lease<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn.as_ref().expect("lease holds a connection")
+    }
+}
+
+impl Lease<'_> {
+    fn conn(&self) -> &Connection {
+        self.conn.as_ref().expect("lease holds a connection")
+    }
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        if let Some(c) = self.conn.take() {
+            self.pool.state.lock().unwrap().0.push(c);
+            self.pool.cv.notify_one();
+        }
+    }
+}
+
+impl ReadPool {
+    fn get(&self) -> Result<Lease<'_>, StoreError> {
+        let deadline = Instant::now() + self.busy;
+        let mut st = self.state.lock().unwrap();
+        loop {
+            if let Some(c) = st.0.pop() {
+                return Ok(Lease {
+                    pool: self,
+                    conn: Some(c),
+                });
+            }
+            if st.1 < self.cap {
+                st.1 += 1;
+                drop(st);
+                return match vault::open_reader(&self.path, self.busy) {
+                    Ok(c) => Ok(Lease {
+                        pool: self,
+                        conn: Some(c),
+                    }),
+                    Err(e) => {
+                        self.state.lock().unwrap().1 -= 1;
+                        Err(e)
+                    }
+                };
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(StoreError::Timeout);
+            }
+            st = self.cv.wait_timeout(st, left).unwrap().0;
+        }
+    }
+}
+
+pub struct SqliteStore {
+    paths: VaultPaths,
+    opts: StoreOptions,
+    readers: ReadPool,
+    tx: Mutex<Option<SyncSender<Job>>>,
+    handle: Mutex<Option<JoinHandle<()>>>,
+    faults: Faults,
+    schema_version: u32,
+}
+
+impl SqliteStore {
+    /// Open an EXISTING vault (created by `init_vault`), apply pending migrations, verify the search
+    /// index configuration and start the writer thread. The caller is responsible for holding the
+    /// daemon ownership lock (`acquire_daemon_lock`) when running as the vault's daemon.
+    pub fn open(opts: StoreOptions) -> Result<Self, StoreError> {
+        let paths = VaultPaths::new(&opts.dir);
+        if !paths.db().is_file() {
+            return Err(StoreError::Invalid(format!(
+                "no vault at {}: run `kaiwen-memory init` first",
+                opts.dir.display()
+            )));
+        }
+        let mut conn = Connection::open(paths.db()).map_err(migrate::db_err)?;
+        vault::apply_pragmas(&conn, opts.busy_timeout, false)?;
+        let schema_version = migrate::apply(&mut conn)?;
+        vault::ensure_fts(&conn, opts.search)?;
+        let faults = Faults::default();
+        let (tx, rx) = sync_channel::<Job>(opts.queue_capacity.max(1));
+        let (cfg, group_max, delay, f2) = (
+            opts.search,
+            opts.group_max.max(1),
+            opts.writer_delay,
+            faults.clone(),
+        );
+        let handle = std::thread::Builder::new()
+            .name("kaiwen-writer".into())
+            .spawn(move || writer_loop(conn, &rx, cfg, group_max, delay, &f2))
+            .map_err(|e| StoreError::Internal(e.to_string()))?;
+        let readers = ReadPool {
+            path: paths.db(),
+            busy: opts.busy_timeout,
+            cap: opts.readers.max(1),
+            state: Mutex::new((Vec::new(), 0)),
+            cv: Condvar::new(),
+        };
+        Ok(Self {
+            paths,
+            opts,
+            readers,
+            tx: Mutex::new(Some(tx)),
+            handle: Mutex::new(Some(handle)),
+            faults,
+            schema_version,
+        })
+    }
+
+    #[doc(hidden)]
+    pub fn faults(&self) -> &Faults {
+        &self.faults
+    }
+
+    pub fn paths(&self) -> &VaultPaths {
+        &self.paths
+    }
+
+    /// Stop accepting writes, let queued writes finish and join the writer thread.
+    pub fn close(&self) {
+        self.tx.lock().unwrap().take();
+        if let Some(h) = self.handle.lock().unwrap().take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for SqliteStore {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn writer_loop(
+    mut conn: Connection,
+    rx: &Receiver<Job>,
+    cfg: SearchConfig,
+    group_max: usize,
+    delay: Duration,
+    faults: &Faults,
+) {
+    while let Ok(first) = rx.recv() {
+        let mut jobs = vec![first];
+        while jobs.len() < group_max {
+            match rx.try_recv() {
+                Ok(j) => jobs.push(j),
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        let cmds: Vec<WriteCommand> = jobs.iter().map(|j| j.cmd.clone()).collect();
+        let results = write::exec_group(&mut conn, &cmds, cfg, faults);
+        for (job, res) in jobs.into_iter().zip(results) {
+            let _ = job.reply.send(res); // the caller may have timed out; the outcome is durable anyway
+        }
+    }
+}
+
+impl Store for SqliteStore {
+    fn authenticate(&self, token_sha256: &str) -> Result<Option<Principal>, StoreError> {
+        read::authenticate(self.readers.get()?.conn(), token_sha256)
+    }
+    fn workspace(&self, id: &str) -> Result<Option<Workspace>, StoreError> {
+        read::workspace(self.readers.get()?.conn(), id)
+    }
+    fn grant(&self, principal_id: &str, workspace_id: &str) -> Result<Option<Grant>, StoreError> {
+        read::grant(self.readers.get()?.conn(), principal_id, workspace_id)
+    }
+    fn list_workspaces(&self, principal: &Principal) -> Result<Vec<Workspace>, StoreError> {
+        read::list_workspaces(self.readers.get()?.conn(), principal)
+    }
+    fn principal_exists(&self, principal_id: &str) -> Result<bool, StoreError> {
+        read::principal_exists(self.readers.get()?.conn(), principal_id)
+    }
+    fn project(&self, workspace_id: &str, project_id: &str) -> Result<Option<Project>, StoreError> {
+        read::project(self.readers.get()?.conn(), workspace_id, project_id)
+    }
+    fn list_projects(&self, workspace_id: &str) -> Result<Vec<Project>, StoreError> {
+        read::list_projects(self.readers.get()?.conn(), workspace_id)
+    }
+    fn get_memory(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+    ) -> Result<Option<MemoryRecord>, StoreError> {
+        read::get_memory(self.readers.get()?.conn(), workspace_id, memory_id)
+    }
+    fn list_memories(
+        &self,
+        workspace_id: &str,
+        q: &ListQuery,
+    ) -> Result<Vec<MemoryRecord>, StoreError> {
+        read::list_memories(self.readers.get()?.conn(), workspace_id, q)
+    }
+    fn history(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+    ) -> Result<Vec<RevisionEntry>, StoreError> {
+        read::history(self.readers.get()?.conn(), workspace_id, memory_id)
+    }
+    fn search(
+        &self,
+        workspace_id: &str,
+        fts_query: &str,
+        project_id: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<SearchHit>, StoreError> {
+        read::search(
+            self.readers.get()?.conn(),
+            workspace_id,
+            fts_query,
+            project_id,
+            limit,
+            offset,
+        )
+    }
+
+    fn submit(&self, cmd: WriteCommand) -> Result<WriteOutcome, StoreError> {
+        let (reply, rx) = sync_channel(1);
+        let sender = self
+            .tx
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| StoreError::Internal("the store is shutting down".into()))?;
+        let deadline = Instant::now() + self.opts.enqueue_wait;
+        let mut job = Job { cmd, reply };
+        let mut backoff = Duration::from_micros(200);
+        loop {
+            match sender.try_send(job) {
+                Ok(()) => break,
+                Err(TrySendError::Disconnected(_)) => {
+                    return Err(StoreError::Internal("the store is shutting down".into()));
+                }
+                Err(TrySendError::Full(j)) => {
+                    if Instant::now() >= deadline {
+                        return Err(StoreError::QueueFull); // nothing was admitted
+                    }
+                    job = j;
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_millis(10));
+                }
+            }
+        }
+        drop(sender);
+        match rx.recv_timeout(self.opts.ack_timeout) {
+            Ok(r) => r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(StoreError::Timeout), // admitted: outcome unknown
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(StoreError::Internal("the writer stopped".into()))
+            }
+        }
+    }
+
+    fn health(&self) -> Result<Health, StoreError> {
+        let c = self.readers.get()?;
+        c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))
+            .map_err(migrate::db_err)?;
+        Ok(Health {
+            status: "ok".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            schema_version: self.schema_version,
+            queue_capacity: self.opts.queue_capacity,
+        })
+    }
+
+    fn status(&self) -> Result<StorageStatus, StoreError> {
+        let c = self.readers.get()?;
+        let cnt = |sql: &str| -> Result<u64, StoreError> {
+            c.query_row(sql, [], |r| r.get::<_, i64>(0))
+                .map(|v| v as u64)
+                .map_err(migrate::db_err)
+        };
+        let txt = |sql: &str| -> Result<String, StoreError> {
+            c.query_row(sql, [], |r| r.get::<_, String>(0))
+                .map_err(migrate::db_err)
+        };
+        let len = |p: std::path::PathBuf| std::fs::metadata(p).map_or(0, |m| m.len());
+        let mut wal = self.paths.db().into_os_string();
+        wal.push("-wal");
+        Ok(StorageStatus {
+            schema_version: self.schema_version,
+            journal_mode: txt("PRAGMA journal_mode")?,
+            synchronous: "FULL (enforced on the writer connection)".into(),
+            foreign_keys: cnt("PRAGMA foreign_keys")? == 1,
+            integrity: txt("PRAGMA quick_check")?,
+            database_bytes: len(self.paths.db()),
+            wal_bytes: len(wal.into()),
+            workspaces: cnt("SELECT COUNT(*) FROM workspaces")?,
+            memories: cnt("SELECT COUNT(*) FROM current_state")?,
+            commits: cnt("SELECT COUNT(*) FROM commits")?,
+            normalization: self.opts.search.normalization.as_str().to_string(),
+        })
+    }
+
+    fn backup_to(&self, dest: &Path) -> Result<BackupInfo, StoreError> {
+        backup_database(&self.paths.db(), dest, self.opts.busy_timeout)
+    }
+}

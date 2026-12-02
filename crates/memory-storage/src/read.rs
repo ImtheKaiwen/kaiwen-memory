@@ -1,0 +1,304 @@
+//! Read queries (run on pooled read-only connections). Every query is parameterised and every
+//! memory query is qualified by `workspace_id`.
+
+use crate::migrate::db_err;
+use memory_core::StoreError;
+use memory_core::model::*;
+use memory_core::store::ListQuery;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+
+const STATE_COLS: &str = "s.workspace_id, s.memory_id, s.project_id, s.rev, s.kind, s.title, s.content, s.status, s.importance, s.pinned, s.verification, s.source_kind, s.evidence_json, s.valid_from, s.valid_to, s.author_principal, s.created_at_us, s.updated_at_us, s.content_sha256, c.commit_id";
+
+fn parse<T>(v: Option<T>, what: &str) -> rusqlite::Result<T> {
+    v.ok_or_else(|| {
+        rusqlite::Error::InvalidParameterName(format!("corrupt {what} value in the vault"))
+    })
+}
+
+pub(crate) fn body_from(r: &Row, o: usize) -> rusqlite::Result<RevisionBody> {
+    // columns from offset o: project_id, kind, title, content, status, importance, pinned, verification, source_kind, evidence_json, valid_from, valid_to
+    let evidence: Vec<Evidence> = serde_json::from_str(&r.get::<_, String>(o + 9)?)
+        .map_err(|e| rusqlite::Error::InvalidParameterName(e.to_string()))?;
+    Ok(RevisionBody {
+        project_id: r.get(o)?,
+        kind: parse(MemoryKind::parse(&r.get::<_, String>(o + 1)?), "kind")?,
+        title: r.get(o + 2)?,
+        content: r.get(o + 3)?,
+        status: parse(Status::parse(&r.get::<_, String>(o + 4)?), "status")?,
+        importance: r.get::<_, i64>(o + 5)? as u8,
+        pinned: r.get::<_, i64>(o + 6)? != 0,
+        verification: parse(
+            Verification::parse(&r.get::<_, String>(o + 7)?),
+            "verification",
+        )?,
+        source_kind: parse(
+            SourceKind::parse(&r.get::<_, String>(o + 8)?),
+            "source_kind",
+        )?,
+        evidence,
+        valid_from: r.get(o + 10)?,
+        valid_to: r.get(o + 11)?,
+    })
+}
+
+fn record_from(r: &Row) -> rusqlite::Result<MemoryRecord> {
+    // workspace_id, memory_id, project_id, rev, kind, title, content, status, importance, pinned, verification, source_kind, evidence_json, valid_from, valid_to, author, created, updated, sha, commit_id
+    let evidence: Vec<Evidence> = serde_json::from_str(&r.get::<_, String>(12)?)
+        .map_err(|e| rusqlite::Error::InvalidParameterName(e.to_string()))?;
+    Ok(MemoryRecord {
+        workspace_id: r.get(0)?,
+        id: r.get(1)?,
+        rev: r.get::<_, i64>(3)? as u64,
+        body: RevisionBody {
+            project_id: r.get(2)?,
+            kind: parse(MemoryKind::parse(&r.get::<_, String>(4)?), "kind")?,
+            title: r.get(5)?,
+            content: r.get(6)?,
+            status: parse(Status::parse(&r.get::<_, String>(7)?), "status")?,
+            importance: r.get::<_, i64>(8)? as u8,
+            pinned: r.get::<_, i64>(9)? != 0,
+            verification: parse(
+                Verification::parse(&r.get::<_, String>(10)?),
+                "verification",
+            )?,
+            source_kind: parse(SourceKind::parse(&r.get::<_, String>(11)?), "source_kind")?,
+            evidence,
+            valid_from: r.get(13)?,
+            valid_to: r.get(14)?,
+        },
+        author: r.get(15)?,
+        created_at_us: r.get(16)?,
+        updated_at_us: r.get(17)?,
+        content_sha256: r.get(18)?,
+        commit_id: r.get(19)?,
+    })
+}
+
+pub fn authenticate(c: &Connection, token_sha256: &str) -> Result<Option<Principal>, StoreError> {
+    c.query_row(
+        "SELECT id, name, kind, is_admin FROM principals WHERE token_sha256 = ?1",
+        [token_sha256],
+        |r| {
+            Ok(Principal {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                kind: parse(PrincipalKind::parse(&r.get::<_, String>(2)?), "kind")?,
+                is_admin: r.get::<_, i64>(3)? != 0,
+            })
+        },
+    )
+    .optional()
+    .map_err(db_err)
+}
+
+pub fn workspace(c: &Connection, id: &str) -> Result<Option<Workspace>, StoreError> {
+    c.query_row(
+        "SELECT id, name, created_by, created_at_us FROM workspaces WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(Workspace {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                created_by: r.get(2)?,
+                created_at_us: r.get(3)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(db_err)
+}
+
+pub fn grant(c: &Connection, principal_id: &str, ws: &str) -> Result<Option<Grant>, StoreError> {
+    c.query_row("SELECT can_read, can_write, can_verify, can_admin FROM grants WHERE workspace_id = ?1 AND principal_id = ?2", params![ws, principal_id], |r| {
+        Ok(Grant { read: r.get::<_, i64>(0)? != 0, write: r.get::<_, i64>(1)? != 0, verify: r.get::<_, i64>(2)? != 0, admin: r.get::<_, i64>(3)? != 0 })
+    })
+    .optional()
+    .map_err(db_err)
+}
+
+pub fn list_workspaces(c: &Connection, p: &Principal) -> Result<Vec<Workspace>, StoreError> {
+    let sql = if p.is_admin {
+        "SELECT id, name, created_by, created_at_us FROM workspaces ORDER BY name COLLATE NOCASE, id"
+    } else {
+        "SELECT w.id, w.name, w.created_by, w.created_at_us FROM workspaces w JOIN grants g ON g.workspace_id = w.id WHERE g.principal_id = ?1 AND g.can_read = 1 ORDER BY w.name COLLATE NOCASE, w.id"
+    };
+    let mut st = c.prepare_cached(sql).map_err(db_err)?;
+    let f = |r: &Row| {
+        Ok(Workspace {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            created_by: r.get(2)?,
+            created_at_us: r.get(3)?,
+        })
+    };
+    let rows = if p.is_admin {
+        st.query_map([], f)
+    } else {
+        st.query_map([&p.id], f)
+    }
+    .map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}
+
+pub fn principal_exists(c: &Connection, id: &str) -> Result<bool, StoreError> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM principals WHERE id = ?1)",
+        [id],
+        |r| r.get(0),
+    )
+    .map_err(db_err)
+}
+
+pub fn project(c: &Connection, ws: &str, id: &str) -> Result<Option<Project>, StoreError> {
+    c.query_row("SELECT workspace_id, id, name, created_by, created_at_us FROM projects WHERE workspace_id = ?1 AND id = ?2", params![ws, id], |r| {
+        Ok(Project { workspace_id: r.get(0)?, id: r.get(1)?, name: r.get(2)?, created_by: r.get(3)?, created_at_us: r.get(4)? })
+    })
+    .optional()
+    .map_err(db_err)
+}
+
+pub fn list_projects(c: &Connection, ws: &str) -> Result<Vec<Project>, StoreError> {
+    let mut st = c.prepare_cached("SELECT workspace_id, id, name, created_by, created_at_us FROM projects WHERE workspace_id = ?1 ORDER BY name COLLATE NOCASE, id").map_err(db_err)?;
+    let rows = st
+        .query_map([ws], |r| {
+            Ok(Project {
+                workspace_id: r.get(0)?,
+                id: r.get(1)?,
+                name: r.get(2)?,
+                created_by: r.get(3)?,
+                created_at_us: r.get(4)?,
+            })
+        })
+        .map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}
+
+fn state_join() -> String {
+    format!(
+        "SELECT {STATE_COLS} FROM current_state s JOIN commits c ON c.workspace_id = s.workspace_id AND c.seq = s.commit_seq"
+    )
+}
+
+pub fn get_memory(c: &Connection, ws: &str, id: &str) -> Result<Option<MemoryRecord>, StoreError> {
+    let sql = format!(
+        "{} WHERE s.workspace_id = ?1 AND s.memory_id = ?2",
+        state_join()
+    );
+    c.prepare_cached(&sql)
+        .map_err(db_err)?
+        .query_row(params![ws, id], record_from)
+        .optional()
+        .map_err(db_err)
+}
+
+/// Newest first, deterministic: `(updated_at_us DESC, memory_id DESC)`, keyset-paginated.
+pub fn list_memories(
+    c: &Connection,
+    ws: &str,
+    q: &ListQuery,
+) -> Result<Vec<MemoryRecord>, StoreError> {
+    let mut sql = format!("{} WHERE s.workspace_id = ?1", state_join());
+    let mut args: Vec<rusqlite::types::Value> = vec![ws.to_string().into()];
+    if let Some(st) = q.status {
+        args.push(st.as_str().to_string().into());
+        sql.push_str(&format!(" AND s.status = ?{}", args.len()));
+    }
+    if let Some(p) = &q.project_id {
+        args.push(p.clone().into());
+        sql.push_str(&format!(" AND s.project_id = ?{}", args.len()));
+    }
+    if let Some((t, id)) = &q.after {
+        args.push((*t).into());
+        args.push(id.clone().into());
+        sql.push_str(&format!(
+            " AND (s.updated_at_us < ?{0} OR (s.updated_at_us = ?{0} AND s.memory_id < ?{1}))",
+            args.len() - 1,
+            args.len()
+        ));
+    }
+    args.push((q.limit as i64).into());
+    sql.push_str(&format!(
+        " ORDER BY s.updated_at_us DESC, s.memory_id DESC LIMIT ?{}",
+        args.len()
+    ));
+    let mut st = c.prepare_cached(&sql).map_err(db_err)?;
+    let rows = st
+        .query_map(params_from_iter(args.iter()), record_from)
+        .map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}
+
+pub fn history(c: &Connection, ws: &str, id: &str) -> Result<Vec<RevisionEntry>, StoreError> {
+    let mut st = c
+        .prepare_cached(
+            "SELECT r.rev, x.op, x.before_rev, c.commit_id, c.seq, p.commit_id, c.principal_id, c.message, c.created_at_us, c.workspace_id,
+                    r.project_id, r.kind, r.title, r.content, r.status, r.importance, r.pinned, r.verification, r.source_kind, r.evidence_json, r.valid_from, r.valid_to, r.content_sha256
+             FROM memory_revisions r
+             JOIN commit_changes x ON x.workspace_id = r.workspace_id AND x.commit_seq = r.commit_seq AND x.memory_id = r.memory_id
+             JOIN commits c ON c.workspace_id = r.workspace_id AND c.seq = r.commit_seq
+             LEFT JOIN commits p ON p.workspace_id = c.workspace_id AND p.seq = c.parent_seq
+             WHERE r.workspace_id = ?1 AND r.memory_id = ?2 ORDER BY r.rev",
+        )
+        .map_err(db_err)?;
+    let rows = st
+        .query_map(params![ws, id], |r| {
+            Ok(RevisionEntry {
+                rev: r.get::<_, i64>(0)? as u64,
+                op: parse(ChangeOp::parse(&r.get::<_, String>(1)?), "op")?,
+                before_rev: r.get::<_, Option<i64>>(2)?.map(|v| v as u64),
+                commit: CommitInfo {
+                    commit_id: r.get(3)?,
+                    workspace_id: r.get(9)?,
+                    seq: r.get::<_, i64>(4)? as u64,
+                    parent_commit_id: r.get(5)?,
+                    author: r.get(6)?,
+                    message: r.get(7)?,
+                    created_at_us: r.get(8)?,
+                },
+                body: body_from(r, 10)?,
+                content_sha256: r.get(22)?,
+            })
+        })
+        .map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}
+
+/// BM25-ranked full-text search over ACTIVE memories of one workspace. Ties break by memory id.
+pub fn search(
+    c: &Connection,
+    ws: &str,
+    fts_query: &str,
+    project_id: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<Vec<SearchHit>, StoreError> {
+    let mut sql = format!(
+        "SELECT {STATE_COLS}, bm25(memory_fts, 0.0, 4.0, 1.0) AS score
+         FROM memory_fts JOIN current_state s ON s.rid = memory_fts.rowid
+         JOIN commits c ON c.workspace_id = s.workspace_id AND c.seq = s.commit_seq
+         WHERE memory_fts MATCH ?1 AND s.workspace_id = ?2 AND s.status = 'active'"
+    );
+    let mut args: Vec<rusqlite::types::Value> =
+        vec![fts_query.to_string().into(), ws.to_string().into()];
+    if let Some(p) = project_id {
+        args.push(p.to_string().into());
+        sql.push_str(&format!(" AND s.project_id = ?{}", args.len()));
+    }
+    args.push((limit as i64).into());
+    args.push((offset as i64).into());
+    sql.push_str(&format!(
+        " ORDER BY score, s.memory_id LIMIT ?{} OFFSET ?{}",
+        args.len() - 1,
+        args.len()
+    ));
+    let mut st = c.prepare_cached(&sql).map_err(db_err)?;
+    let rows = st
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(SearchHit {
+                record: record_from(r)?,
+                score: -r.get::<_, f64>(20)?,
+            })
+        })
+        .map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}

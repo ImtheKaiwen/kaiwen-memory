@@ -1,6 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["spikes/storage-validation", "spikes/retrieval-validation", "spikes/integration-validation"]
+members = [
+    "crates/memory-core",
+    "crates/memory-storage",
+    "crates/memory-protocol",
+    "crates/memory-daemon",
+    "crates/memory-cli",
+    "spikes/storage-validation",
+    "spikes/retrieval-validation",
+    "spikes/integration-validation",
+]
 
 [workspace.package]
 edition = "2024"
@@ -8,6 +17,13 @@ rust-version = "1.99"
 publish = false
 # No `license` key on purpose: the project license is pending maintainer approval
 # (see docs/adr/ and docs/reports/M0-A-STORAGE-VALIDATION-REPORT.md).
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+getrandom = "0.4"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

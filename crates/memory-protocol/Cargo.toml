@@ -1,0 +1,20 @@
+[package]
+name = "memory-protocol"
+version = "0.1.0"
+description = "Kaiwen Memory v1 API: transport DTOs, error mapping and the generated OpenAPI contract."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+memory-core = { path = "../memory-core" }
+serde.workspace = true
+serde_json.workspace = true
+utoipa = "5"
+
+[[bin]]
+name = "gen-openapi"
+path = "src/bin/gen_openapi.rs"

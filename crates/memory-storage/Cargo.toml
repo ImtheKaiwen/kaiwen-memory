@@ -1,0 +1,20 @@
+[package]
+name = "memory-storage"
+version = "0.1.0"
+description = "SQLite implementation of the Kaiwen Memory storage port: migrations, single writer, readers, FTS5, backup."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+memory-core = { path = "../memory-core" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

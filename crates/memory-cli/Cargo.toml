@@ -1,0 +1,25 @@
+[package]
+name = "memory-cli"
+version = "0.1.0"
+description = "kaiwen-memory command line: administration and a thin client of the local daemon."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kaiwen-memory"
+path = "src/main.rs"
+
+[dependencies]
+memory-core = { path = "../memory-core" }
+memory-storage = { path = "../memory-storage" }
+memory-protocol = { path = "../memory-protocol" }
+memory-daemon = { path = "../memory-daemon" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
