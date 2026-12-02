@@ -37,7 +37,7 @@ text_enum!(SourceKind { User => "user", Agent => "agent" });
 
 text_enum!(PrincipalKind { User => "user", Agent => "agent" });
 
-text_enum!(ChangeOp { Create => "create", Update => "update", Archive => "archive" });
+text_enum!(ChangeOp { Create => "create", Update => "update", Archive => "archive", Revalidate => "revalidate", Revert => "revert" });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Principal {
@@ -131,6 +131,19 @@ pub struct MemoryRecord {
     /// Commit that produced the current revision.
     pub commit_id: String,
     pub content_sha256: String,
+    /// Derived validity of the current state (never authored).
+    #[serde(default = "default_validity")]
+    pub validity: crate::validity::Validity,
+    /// Active validity marks explaining a non-current validity.
+    #[serde(default)]
+    pub marks: Vec<crate::validity::ValidityMark>,
+    /// Evidence bound to the current revision.
+    #[serde(default)]
+    pub evidence_summary: crate::validity::EvidenceSummary,
+}
+
+fn default_validity() -> crate::validity::Validity {
+    crate::validity::Validity::Current
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

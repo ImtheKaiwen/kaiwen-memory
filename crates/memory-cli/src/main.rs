@@ -331,8 +331,12 @@ fn cmd_serve(ctx: &Ctx, a: &[String]) -> R {
     let p = parse(a, &spec(&[("port", true)]))?;
     let mut o = DaemonOptions::new(&ctx.dir);
     o.port = p.num::<u16>("port")?;
-    run_foreground(o, |addr| {
-        eprintln!("kaiwen-memory daemon listening on http://{addr}")
+    run_foreground(o, |addr, stop| {
+        eprintln!("kaiwen-memory daemon listening on http://{addr} (Ctrl+C stops it gracefully)");
+        // Ctrl+C / SIGTERM request the same graceful drain as `kaiwen-memory stop`
+        if let Err(e) = ctrlc::set_handler(move || stop.stop()) {
+            eprintln!("warning: cannot install the Ctrl+C handler: {e}");
+        }
     })
     .map_err(err1)
 }

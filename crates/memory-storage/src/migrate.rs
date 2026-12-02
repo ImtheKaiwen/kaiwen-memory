@@ -6,8 +6,23 @@ use memory_core::StoreError;
 use memory_core::ids::sha256_hex;
 use rusqlite::{Connection, TransactionBehavior, params};
 
-pub const MIGRATIONS: &[(u32, &str, &str)] =
-    &[(1, "initial", include_str!("../migrations/0001_initial.sql"))];
+/// `(version, name, sql)`. Applied migrations are immutable: their checksum is verified on every
+/// open and a changed file is refused, never silently re-applied or rewritten.
+pub type Migration = (u32, &'static str, &'static str);
+
+pub const MIGRATIONS: &[Migration] = &[
+    (1, "initial", include_str!("../migrations/0001_initial.sql")),
+    (
+        2,
+        "principal_revocation",
+        include_str!("../migrations/0002_principal_revocation.sql"),
+    ),
+    (
+        3,
+        "version_evidence_dependency",
+        include_str!("../migrations/0003_version_evidence_dependency.sql"),
+    ),
+];
 
 pub fn latest() -> u32 {
     MIGRATIONS.last().map_or(0, |m| m.0)
@@ -36,9 +51,7 @@ pub fn current_version(conn: &Connection) -> Result<u32, StoreError> {
     .map_err(db_err)
 }
 
-/// Apply pending migrations; returns the schema version after migrating.
-pub fn apply(conn: &mut Connection) -> Result<u32, StoreError> {
-    conn.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at_us INTEGER NOT NULL)").map_err(db_err)?;
+fn verify_applied(conn: &Connection, migs: &[Migration]) -> Result<Vec<u32>, StoreError> {
     let applied: Vec<(u32, String)> = {
         let mut st = conn
             .prepare("SELECT version, checksum FROM schema_migrations ORDER BY version")
@@ -50,12 +63,12 @@ pub fn apply(conn: &mut Connection) -> Result<u32, StoreError> {
         .collect::<Result<_, _>>()
         .map_err(db_err)?
     };
+    let latest = migs.last().map_or(0, |m| m.0);
     for (v, sum) in &applied {
-        match MIGRATIONS.iter().find(|m| m.0 == *v) {
+        match migs.iter().find(|m| m.0 == *v) {
             None => {
                 return Err(StoreError::Invalid(format!(
-                    "the vault schema (version {v}) is newer than this build supports (latest {}): upgrade the software; downgrading in place is not supported",
-                    latest()
+                    "the vault schema (version {v}) is newer than this build supports (latest {latest}): upgrade the software; downgrading in place is not supported"
                 )));
             }
             Some(m) if checksum(m.2) != *sum => {
@@ -67,17 +80,46 @@ pub fn apply(conn: &mut Connection) -> Result<u32, StoreError> {
             Some(_) => {}
         }
     }
-    for (v, name, sql) in MIGRATIONS {
-        if applied.iter().any(|(a, _)| a == v) {
-            continue;
-        }
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db_err)?;
-        tx.execute_batch(sql).map_err(db_err)?;
-        tx.execute("INSERT INTO schema_migrations(version, name, checksum, applied_at_us) VALUES (?1,?2,?3,?4)", params![*v as i64, name, checksum(sql), memory_core::time::now_us()]).map_err(db_err)?;
-        tx.commit().map_err(db_err)?;
+    Ok(applied.into_iter().map(|(v, _)| v).collect())
+}
+
+/// Versions that `apply` would run, after verifying every already-applied migration.
+pub fn pending(conn: &Connection, migs: &[Migration]) -> Result<Vec<u32>, StoreError> {
+    let applied = if current_version(conn)? == 0 {
+        Vec::new()
+    } else {
+        verify_applied(conn, migs)?
+    };
+    Ok(migs
+        .iter()
+        .map(|m| m.0)
+        .filter(|v| !applied.contains(v))
+        .collect())
+}
+
+/// Apply pending migrations; returns the schema version after migrating.
+pub fn apply(conn: &mut Connection) -> Result<u32, StoreError> {
+    apply_with(conn, MIGRATIONS)
+}
+
+/// All pending migrations run in ONE immediate transaction: either the vault reaches the final
+/// version or it stays exactly as it was (SQLite DDL is transactional).
+pub fn apply_with(conn: &mut Connection, migs: &[Migration]) -> Result<u32, StoreError> {
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at_us INTEGER NOT NULL)").map_err(db_err)?;
+    let applied = verify_applied(conn, migs)?;
+    let todo: Vec<&Migration> = migs.iter().filter(|m| !applied.contains(&m.0)).collect();
+    if todo.is_empty() {
+        return current_version(conn);
     }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_err)?;
+    for (v, name, sql) in todo {
+        tx.execute_batch(sql)
+            .map_err(|e| StoreError::Internal(format!("migration {v} ({name}) failed: {e}")))?;
+        tx.execute("INSERT INTO schema_migrations(version, name, checksum, applied_at_us) VALUES (?1,?2,?3,?4)", params![*v as i64, name, checksum(sql), memory_core::time::now_us()]).map_err(db_err)?;
+    }
+    tx.commit().map_err(db_err)?;
     current_version(conn)
 }
 

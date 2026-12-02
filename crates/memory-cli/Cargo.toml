@@ -19,6 +19,7 @@ memory-storage = { path = "../memory-storage" }
 memory-protocol = { path = "../memory-protocol" }
 memory-daemon = { path = "../memory-daemon" }
 serde.workspace = true
+ctrlc = { version = "3", features = ["termination"] }
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -29,6 +29,13 @@ pub enum ServiceError {
     /// No acknowledgement in time: the outcome is unknown, retry with the same idempotency key.
     Timeout,
     PayloadTooLarge(String),
+    /// Structured refusal: code is one of STALE_PREVIEW, REVERT_CONFLICT, SUPPORT_NOT_VALID,
+    /// DEPENDENCY_LIMIT_EXCEEDED, RELATION_CYCLE; items name the offending objects.
+    Blocked {
+        code: &'static str,
+        message: String,
+        items: Vec<String>,
+    },
     Internal(String),
 }
 
@@ -51,6 +58,7 @@ impl ServiceError {
             ServiceError::QueueFull => "QUEUE_FULL",
             ServiceError::Timeout => "TIMEOUT",
             ServiceError::PayloadTooLarge(_) => "PAYLOAD_TOO_LARGE",
+            ServiceError::Blocked { code, .. } => code,
             ServiceError::Internal(_) => "INTERNAL",
         }
     }
@@ -81,6 +89,7 @@ impl fmt::Display for ServiceError {
                 "timed out; outcome unknown, retry with the same idempotency key"
             ),
             ServiceError::PayloadTooLarge(m) => write!(f, "payload too large: {m}"),
+            ServiceError::Blocked { message, .. } => write!(f, "{message}"),
             ServiceError::Internal(_) => write!(f, "internal error"),
         }
     }

@@ -129,7 +129,9 @@ fn health_is_public_and_leaks_nothing_else() {
 
 #[test]
 fn every_other_route_requires_a_valid_bearer_token() {
-    let f = fx();
+    let mut cfg = VaultConfig::default();
+    cfg.daemon.auth_max_failures = 10_000;
+    let f = start(cfg, None);
     let ws = f.workspace("w");
     let routes: Vec<(&str, String)> = vec![
         ("GET", "/v1/status".into()),
@@ -971,4 +973,252 @@ fn smoke_latency_of_sequential_writes_and_searches() {
         pct(&mut s, 0.5),
         pct(&mut s, 0.95)
     );
+}
+
+// ----------------------------------------------------------------------------- M1 remediation (A2)
+
+fn raw_conn(f: &Fx) -> std::net::TcpStream {
+    let s = std::net::TcpStream::connect(f.owner.addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s
+}
+
+fn read_all(s: &mut std::net::TcpStream) -> String {
+    use std::io::Read;
+    let mut b = Vec::new();
+    let _ = s.read_to_end(&mut b);
+    String::from_utf8_lossy(&b).to_string()
+}
+
+fn fast_cfg() -> VaultConfig {
+    let mut cfg = VaultConfig::default();
+    cfg.daemon.request_timeout_ms = 400;
+    cfg
+}
+
+#[test]
+fn slow_or_incomplete_requests_hit_a_real_deadline_and_free_their_connection() {
+    use std::io::Write;
+    let f = start(fast_cfg(), None);
+    let ws = f.workspace("w");
+    // header block never finished (slow drip keeps the socket "active")
+    let t = std::time::Instant::now();
+    let mut s = raw_conn(&f);
+    for b in format!(
+        "POST /v1/workspaces/{ws}/memories HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n",
+        f.owner.addr.port()
+    )
+    .bytes()
+    {
+        if s.write_all(&[b]).is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        if t.elapsed() > Duration::from_secs(3) {
+            break;
+        }
+    }
+    let resp = read_all(&mut s);
+    assert!(
+        resp.starts_with("HTTP/1.1 408") || resp.is_empty(),
+        "{resp}"
+    );
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "deadline is not extended by dribbling: {:?}",
+        t.elapsed()
+    );
+    // body announced but never completed
+    let mut s = raw_conn(&f);
+    s.write_all(format!("POST /v1/workspaces/{ws}/memories HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{{\"title\":\"half", f.owner.addr.port(), f.token).as_bytes()).unwrap();
+    let resp = read_all(&mut s);
+    assert!(resp.starts_with("HTTP/1.1 408"), "{resp}");
+    // nothing was created, and the daemon still serves
+    assert!(
+        f.ok(
+            &f.owner,
+            "GET",
+            &format!("/v1/workspaces/{ws}/memories"),
+            None,
+            200
+        )["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn oversized_headers_and_forbidden_shapes_are_rejected_without_state_change() {
+    use std::io::Write;
+    let f = fx();
+    let port = f.owner.addr.port();
+    let cases: Vec<(String, &str)> = vec![
+        (
+            format!(
+                "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Big: {}\r\n\r\n",
+                "a".repeat(20_000)
+            ),
+            "HTTP/1.1 431",
+        ),
+        (
+            format!(
+                "POST /v1/workspaces HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+            ),
+            "HTTP/1.1 501",
+        ),
+        (
+            format!(
+                "POST /v1/workspaces HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nabcd"
+            ),
+            "HTTP/1.1 400",
+        ),
+        ("garbage\r\n\r\n".to_string(), "HTTP/1.1 400"),
+        (
+            format!(
+                "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nExpect: 100-continue\r\n\r\n"
+            ),
+            "HTTP/1.1 501",
+        ),
+    ];
+    for (raw, want) in cases {
+        let mut s = raw_conn(&f);
+        let _ = s.write_all(raw.as_bytes());
+        let resp = read_all(&mut s);
+        assert!(
+            resp.starts_with(want),
+            "want {want}, got {:?}",
+            resp.lines().next()
+        );
+        assert!(!resp.contains("Access-Control"));
+    }
+    assert!(
+        f.ok(&f.owner, "GET", "/v1/workspaces", None, 200)["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn connection_limit_refuses_excess_connections_and_recovers() {
+    use std::io::Write;
+    let mut cfg = fast_cfg();
+    cfg.daemon.max_connections = 3;
+    let f = start(cfg, None);
+    // three idle connections occupy every slot (they send nothing)
+    let idle: Vec<_> = (0..3).map(|_| raw_conn(&f)).collect();
+    std::thread::sleep(Duration::from_millis(100));
+    let mut extra = raw_conn(&f);
+    let _ = extra.write_all(b"GET /v1/health HTTP/1.1\r\n\r\n");
+    let resp = read_all(&mut extra);
+    assert!(
+        resp.starts_with("HTTP/1.1 503"),
+        "{:?}",
+        resp.lines().next()
+    );
+    assert!(resp.contains("QUEUE_FULL") && resp.contains("Retry-After"));
+    // the idle connections are cut by the deadline, capacity returns
+    drop(idle);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(
+        f.anon()
+            .send("GET", "/v1/health", None, &[])
+            .unwrap()
+            .status,
+        200
+    );
+}
+
+#[test]
+fn repeated_failed_authentication_is_throttled_but_valid_tokens_are_never_blocked() {
+    let mut cfg = VaultConfig::default();
+    cfg.daemon.auth_max_failures = 3;
+    cfg.daemon.auth_window_secs = 30;
+    cfg.daemon.auth_tarpit_ms = 100;
+    let f = start(cfg, None);
+    let bad = f.with("kwn_nope");
+    let statuses: Vec<u16> = (0..6)
+        .map(|_| bad.send("GET", "/v1/workspaces", None, &[]).unwrap().status)
+        .collect();
+    assert_eq!(&statuses[..3], &[401, 401, 401]);
+    assert!(statuses[3..].iter().all(|s| *s == 429), "{statuses:?}");
+    let r = bad.send("GET", "/v1/workspaces", None, &[]).unwrap();
+    assert_eq!(r.json()["error"]["code"], "RATE_LIMITED");
+    assert!(r.header("retry-after").is_some());
+    let t = std::time::Instant::now();
+    bad.send("GET", "/v1/workspaces", None, &[]).unwrap();
+    assert!(
+        t.elapsed() >= Duration::from_millis(90),
+        "throttled attempts are delayed"
+    );
+    // the owner is not locked out, and health stays public
+    assert_eq!(
+        f.owner
+            .send("GET", "/v1/workspaces", None, &[])
+            .unwrap()
+            .status,
+        200
+    );
+    assert_eq!(
+        f.anon()
+            .send("GET", "/v1/health", None, &[])
+            .unwrap()
+            .status,
+        200
+    );
+}
+
+#[test]
+fn graceful_stop_completes_in_flight_writes_and_never_loses_an_acknowledged_one() {
+    let mut f = start(
+        VaultConfig::default(),
+        Some(Box::new(|o| o.writer_delay = Duration::from_millis(300))),
+    );
+    let ws = f.workspace("w");
+    let base = format!("/v1/workspaces/{ws}/memories");
+    // start several slow writes, then ask the daemon to stop while they are in flight
+    let handles: Vec<_> = (0..4)
+        .map(|i| {
+            let (c, base) = (f.owner.clone(), base.clone());
+            std::thread::spawn(move || {
+                c.send(
+                    "POST",
+                    &base,
+                    Some(&mem(&format!("inflight {i}"), "x")),
+                    &[("Idempotency-Key", &format!("k{i}"))],
+                )
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(150));
+    let handle = f.daemon.as_ref().unwrap().stop_handle();
+    handle.stop(); // what the Ctrl+C handler does
+    f.daemon.take().unwrap().wait();
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let acked: Vec<String> = results
+        .iter()
+        .filter_map(|r| r.as_ref().ok())
+        .filter(|r| r.status == 201)
+        .map(|r| r.json()["memory"]["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        !acked.is_empty(),
+        "requests already in flight must be completed, not dropped"
+    );
+    // after the stop the port is closed
+    assert!(f.owner.send("GET", "/v1/health", None, &[]).is_err());
+    // restart: every acknowledged memory is present
+    let d2 = Daemon::start(DaemonOptions::new(f.dir.path())).unwrap();
+    let c = Client::new(d2.addr(), Some(f.token.clone()));
+    for id in &acked {
+        assert_eq!(
+            c.send("GET", &format!("{base}/{id}"), None, &[])
+                .unwrap()
+                .status,
+            200,
+            "acknowledged {id} lost"
+        );
+    }
+    d2.stop();
 }

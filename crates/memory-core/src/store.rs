@@ -2,7 +2,9 @@
 //! SQLite or HTTP. Atomicity, expected-revision enforcement and idempotency are guaranteed by the
 //! implementation inside ONE transaction per write command.
 
+use crate::deps::{DependencyLimits, Plan, Seed};
 use crate::model::*;
+use crate::validity::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -12,6 +14,12 @@ pub enum StoreError {
         memory_id: String,
         expected: u64,
         actual: u64,
+    },
+    /// Structured refusal (see `ServiceError::Blocked`).
+    Blocked {
+        code: &'static str,
+        message: String,
+        items: Vec<String>,
     },
     AlreadyExists(String),
     IdempotencyMismatch,
@@ -37,6 +45,7 @@ impl std::fmt::Display for StoreError {
             StoreError::IdempotencyMismatch => {
                 write!(f, "idempotency key reused with a different request")
             }
+            StoreError::Blocked { message, .. } => write!(f, "{message}"),
             StoreError::NotFound => write!(f, "not found"),
             StoreError::QueueFull => write!(f, "write queue full"),
             StoreError::Timeout => write!(f, "timed out"),
@@ -62,10 +71,57 @@ pub enum MemoryChange {
     },
 }
 
-/// One memory mutation = one commit. All index maintenance data is derived by the storage layer
-/// from `body` (and the configured search normalisation); callers never touch indexes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryCommit {
+pub struct NewEvidence {
+    pub id: String,
+    pub memory_id: String,
+    pub memory_rev: u64,
+    pub kind: EvidenceKind,
+    pub reference: String,
+    pub digest_sha256: Option<String>,
+    pub note: Option<String>,
+    pub source_kind: SourceKind,
+    /// Initial state decided by the service (asserted, integrity_checked or user_approved).
+    pub state: EvidenceState,
+    pub state_by: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewRelation {
+    pub id: String,
+    pub kind: RelationKind,
+    pub src: String,
+    pub dst: String,
+    /// The current revisions the service based its checks on; a mismatch inside the transaction
+    /// is a conflict (the endpoints moved on).
+    pub src_rev: u64,
+    pub dst_rev: u64,
+    /// Bind a dependency to `dst_rev` (revision-bound) instead of the identity of `dst`.
+    pub bind_revision: bool,
+}
+
+/// One step of a commit. A commit applies its operations in order, then lets the dependency
+/// engine add validity marks, all inside ONE transaction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommitOp {
+    Memory(MemoryChange),
+    AddEvidence(NewEvidence),
+    SetEvidenceState {
+        evidence_id: String,
+        state: EvidenceState,
+        note: Option<String>,
+    },
+    AddRelation(NewRelation),
+    RemoveRelation {
+        relation_id: String,
+    },
+}
+
+/// One structured mutation = one commit. All index maintenance data is derived by the storage
+/// layer from the revision bodies (and the configured search normalisation); callers never touch
+/// indexes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitRequest {
     pub workspace_id: String,
     pub principal_id: String,
     /// Scoped by (workspace, principal). `None` = no deduplication requested.
@@ -74,13 +130,26 @@ pub struct MemoryCommit {
     pub request_digest: String,
     pub message: String,
     pub now_us: i64,
-    pub change: MemoryChange,
+    pub ops: Vec<CommitOp>,
+    /// Impact-preview token to re-validate inside the transaction (`STALE_PREVIEW` on mismatch).
+    pub expect_impact: Option<String>,
+    pub limits: DependencyLimits,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryOutcome {
-    pub record: MemoryRecord,
+pub struct CommitOutcome {
     pub commit: CommitInfo,
+    /// The first memory changed by the commit (kept for results stored by M1).
+    #[serde(default)]
+    pub record: Option<MemoryRecord>,
+    #[serde(default)]
+    pub records: Vec<MemoryRecord>,
+    #[serde(default)]
+    pub evidence: Vec<EvidenceRecord>,
+    #[serde(default)]
+    pub relations: Vec<Relation>,
+    #[serde(default)]
+    pub validity: Vec<ValidityChange>,
 }
 
 #[derive(Clone, Debug)]
@@ -113,7 +182,26 @@ pub enum WriteCommand {
         principal_id: String,
         grant: Grant,
     },
-    Memory(MemoryCommit),
+    /// Replace a principal's token hash: the old token stops working immediately.
+    RotateToken {
+        principal_id: String,
+        new_token_sha256: String,
+        now_us: i64,
+    },
+    /// The principal can no longer authenticate (its history stays).
+    DisablePrincipal {
+        principal_id: String,
+        now_us: i64,
+    },
+    CreateTag {
+        workspace_id: String,
+        name: String,
+        commit_seq: u64,
+        created_by: String,
+        message: String,
+        now_us: i64,
+    },
+    Commit(CommitRequest),
 }
 
 #[derive(Clone, Debug)]
@@ -124,16 +212,25 @@ pub enum WriteOutcome {
     Project(Project),
     Principal(Principal),
     GrantSet,
-    Memory {
-        outcome: MemoryOutcome,
+    Done,
+    Tag(Tag),
+    Commit {
+        outcome: CommitOutcome,
         replayed: bool,
     },
+}
+
+/// Result of a read-only dependency evaluation.
+#[derive(Clone, Debug)]
+pub struct ImpactResult {
+    pub plan: Plan,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListQuery {
     pub project_id: Option<String>,
     pub status: Option<Status>,
+    pub validity: ValidityFilter,
     pub limit: usize,
     /// Keyset cursor: continue after this `(updated_at_us, memory_id)` (descending order).
     pub after: Option<(i64, String)>,
@@ -176,9 +273,52 @@ pub trait Store: Send + Sync + 'static {
         workspace_id: &str,
         fts_query: &str,
         project_id: Option<&str>,
+        validity: ValidityFilter,
         limit: usize,
         offset: usize,
     ) -> Result<Vec<SearchHit>, StoreError>;
+    /// Commit log, newest first; `memory_id` restricts to commits that touched that memory.
+    fn list_commits(
+        &self,
+        workspace_id: &str,
+        memory_id: Option<&str>,
+        before_seq: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<CommitSummary>, StoreError>;
+    fn get_commit(&self, workspace_id: &str, seq: u64)
+    -> Result<Option<CommitSummary>, StoreError>;
+    /// `head`, a sequence number, a commit id or a tag name -> commit sequence number.
+    fn resolve_commit(
+        &self,
+        workspace_id: &str,
+        reference: &str,
+    ) -> Result<Option<u64>, StoreError>;
+    fn list_evidence(
+        &self,
+        workspace_id: &str,
+        memory_id: Option<&str>,
+        rev: Option<u64>,
+    ) -> Result<Vec<EvidenceRecord>, StoreError>;
+    fn get_evidence(
+        &self,
+        workspace_id: &str,
+        id: &str,
+    ) -> Result<Option<EvidenceRecord>, StoreError>;
+    fn list_relations(
+        &self,
+        workspace_id: &str,
+        memory_id: Option<&str>,
+        include_removed: bool,
+    ) -> Result<Vec<Relation>, StoreError>;
+    fn get_relation(&self, workspace_id: &str, id: &str) -> Result<Option<Relation>, StoreError>;
+    fn list_tags(&self, workspace_id: &str) -> Result<Vec<Tag>, StoreError>;
+    /// Read-only dependency evaluation on a consistent snapshot (the Impact Analyzer).
+    fn impact(
+        &self,
+        workspace_id: &str,
+        seeds: &[Seed],
+        limits: &DependencyLimits,
+    ) -> Result<ImpactResult, StoreError>;
     /// Bounded, durable write: returns only after COMMIT.
     fn submit(&self, cmd: WriteCommand) -> Result<WriteOutcome, StoreError>;
     fn health(&self) -> Result<Health, StoreError>;

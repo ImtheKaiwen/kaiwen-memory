@@ -2,9 +2,11 @@
 //! memory query is qualified by `workspace_id`.
 
 use crate::migrate::db_err;
+use crate::versioning::enrich;
 use memory_core::StoreError;
 use memory_core::model::*;
 use memory_core::store::ListQuery;
+use memory_core::validity::{EvidenceSummary, Validity, ValidityFilter};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
 const STATE_COLS: &str = "s.workspace_id, s.memory_id, s.project_id, s.rev, s.kind, s.title, s.content, s.status, s.importance, s.pinned, s.verification, s.source_kind, s.evidence_json, s.valid_from, s.valid_to, s.author_principal, s.created_at_us, s.updated_at_us, s.content_sha256, c.commit_id";
@@ -71,12 +73,15 @@ fn record_from(r: &Row) -> rusqlite::Result<MemoryRecord> {
         updated_at_us: r.get(17)?,
         content_sha256: r.get(18)?,
         commit_id: r.get(19)?,
+        validity: Validity::Current,
+        marks: Vec::new(),
+        evidence_summary: EvidenceSummary::default(),
     })
 }
 
 pub fn authenticate(c: &Connection, token_sha256: &str) -> Result<Option<Principal>, StoreError> {
     c.query_row(
-        "SELECT id, name, kind, is_admin FROM principals WHERE token_sha256 = ?1",
+        "SELECT id, name, kind, is_admin FROM principals WHERE token_sha256 = ?1 AND disabled_at_us IS NULL",
         [token_sha256],
         |r| {
             Ok(Principal {
@@ -184,11 +189,16 @@ pub fn get_memory(c: &Connection, ws: &str, id: &str) -> Result<Option<MemoryRec
         "{} WHERE s.workspace_id = ?1 AND s.memory_id = ?2",
         state_join()
     );
-    c.prepare_cached(&sql)
+    let mut rec = c
+        .prepare_cached(&sql)
         .map_err(db_err)?
         .query_row(params![ws, id], record_from)
         .optional()
-        .map_err(db_err)
+        .map_err(db_err)?;
+    if let Some(r) = rec.as_mut() {
+        enrich(c, std::slice::from_mut(r))?;
+    }
+    Ok(rec)
 }
 
 /// Newest first, deterministic: `(updated_at_us DESC, memory_id DESC)`, keyset-paginated.
@@ -202,6 +212,10 @@ pub fn list_memories(
     if let Some(st) = q.status {
         args.push(st.as_str().to_string().into());
         sql.push_str(&format!(" AND s.status = ?{}", args.len()));
+    }
+    if let Some(v) = q.validity.as_sql() {
+        args.push(v.to_string().into());
+        sql.push_str(&format!(" AND s.validity = ?{}", args.len()));
     }
     if let Some(p) = &q.project_id {
         args.push(p.clone().into());
@@ -225,7 +239,9 @@ pub fn list_memories(
     let rows = st
         .query_map(params_from_iter(args.iter()), record_from)
         .map_err(db_err)?;
-    rows.collect::<Result<_, _>>().map_err(db_err)
+    let mut out: Vec<MemoryRecord> = rows.collect::<Result<_, _>>().map_err(db_err)?;
+    enrich(c, &mut out)?;
+    Ok(out)
 }
 
 pub fn history(c: &Connection, ws: &str, id: &str) -> Result<Vec<RevisionEntry>, StoreError> {
@@ -269,6 +285,7 @@ pub fn search(
     ws: &str,
     fts_query: &str,
     project_id: Option<&str>,
+    validity: ValidityFilter,
     limit: usize,
     offset: usize,
 ) -> Result<Vec<SearchHit>, StoreError> {
@@ -280,6 +297,10 @@ pub fn search(
     );
     let mut args: Vec<rusqlite::types::Value> =
         vec![fts_query.to_string().into(), ws.to_string().into()];
+    if let Some(v) = validity.as_sql() {
+        args.push(v.to_string().into());
+        sql.push_str(&format!(" AND s.validity = ?{}", args.len()));
+    }
     if let Some(p) = project_id {
         args.push(p.to_string().into());
         sql.push_str(&format!(" AND s.project_id = ?{}", args.len()));
@@ -300,5 +321,9 @@ pub fn search(
             })
         })
         .map_err(db_err)?;
-    rows.collect::<Result<_, _>>().map_err(db_err)
+    let mut hits: Vec<SearchHit> = rows.collect::<Result<_, _>>().map_err(db_err)?;
+    for h in &mut hits {
+        enrich(c, std::slice::from_mut(&mut h.record))?;
+    }
+    Ok(hits)
 }

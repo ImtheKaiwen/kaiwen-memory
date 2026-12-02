@@ -3,11 +3,14 @@
 //! acknowledged command is durable (the group COMMIT happens before any acknowledgement).
 
 use crate::migrate::db_err;
+use crate::versioning::SqlGraph;
 use memory_core::StoreError;
+use memory_core::deps::{Cause, DependencyGraph, PlanError, Seed, seed_for_change, would_cycle};
 use memory_core::ids::new_id;
 use memory_core::model::*;
 use memory_core::search::{SearchConfig, normalize, scope_token};
 use memory_core::store::*;
+use memory_core::validity::*;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -21,6 +24,7 @@ pub enum Fault {
     AfterProjection = 3,
     AfterIndex = 4,
     AfterOperation = 5,
+    AfterDependency = 6,
 }
 
 #[derive(Clone, Default)]
@@ -162,13 +166,727 @@ fn exec_one(
             .map_err(map_write)?;
             Ok(WriteOutcome::GrantSet)
         }
-        WriteCommand::Memory(m) => exec_memory(c, m, cfg, faults),
+        WriteCommand::RotateToken {
+            principal_id,
+            new_token_sha256,
+            now_us,
+        } => {
+            let n = c
+                .execute(
+                    "UPDATE principals SET token_sha256 = ?2, token_rotated_at_us = ?3 WHERE id = ?1 AND disabled_at_us IS NULL",
+                    params![principal_id, new_token_sha256, now_us],
+                )
+                .map_err(map_write)?;
+            if n == 0 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(WriteOutcome::Done)
+        }
+        WriteCommand::DisablePrincipal {
+            principal_id,
+            now_us,
+        } => {
+            let n = c
+                .execute(
+                    "UPDATE principals SET disabled_at_us = ?2 WHERE id = ?1 AND disabled_at_us IS NULL",
+                    params![principal_id, now_us],
+                )
+                .map_err(map_write)?;
+            if n == 0 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(WriteOutcome::Done)
+        }
+        WriteCommand::CreateTag {
+            workspace_id,
+            name,
+            commit_seq,
+            created_by,
+            message,
+            now_us,
+        } => {
+            c.execute(
+                "INSERT INTO tags(workspace_id, name, commit_seq, created_by, created_at_us, message) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![workspace_id, name, *commit_seq as i64, created_by, now_us, message],
+            )
+            .map_err(map_write)?;
+            let commit_id: String = c
+                .query_row(
+                    "SELECT commit_id FROM commits WHERE workspace_id = ?1 AND seq = ?2",
+                    params![workspace_id, *commit_seq as i64],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            Ok(WriteOutcome::Tag(Tag {
+                name: name.clone(),
+                commit_id,
+                commit_seq: *commit_seq,
+                created_by: created_by.clone(),
+                created_at_us: *now_us,
+                message: message.clone(),
+            }))
+        }
+        WriteCommand::Commit(m) => exec_commit(c, m, cfg, faults),
     }
 }
 
-fn exec_memory(
+// ------------------------------------------------------------------------------ structured commits
+
+struct Ctx<'a> {
+    ws: &'a str,
+    seq: i64,
+    commit_id: String,
+    principal: &'a str,
+    now: i64,
+    ord: i64,
+}
+
+#[derive(Default)]
+struct Acc {
+    memory_ids: Vec<String>,
+    seeds: Vec<Seed>,
+    evidence_ids: Vec<String>,
+    relation_ids: Vec<String>,
+    validity: Vec<ValidityChange>,
+}
+
+fn event(
     c: &Connection,
-    m: &MemoryCommit,
+    ctx: &mut Ctx,
+    kind: &str,
+    ref_id: &str,
+    memory_id: Option<&str>,
+    detail: serde_json::Value,
+) -> Result<(), StoreError> {
+    ctx.ord += 1;
+    c.execute(
+        "INSERT INTO commit_events(workspace_id, commit_seq, ord, kind, ref_id, memory_id, detail_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![ctx.ws, ctx.seq, ctx.ord, kind, ref_id, memory_id, detail.to_string()],
+    )
+    .map_err(map_write)?;
+    Ok(())
+}
+
+/// Strongest active mark wins: superseded > disputed > needs_review > current.
+fn refresh_validity(c: &Connection, ws: &str, id: &str) -> Result<Validity, StoreError> {
+    let v: String = c
+        .query_row(
+            "SELECT COALESCE((SELECT CASE MIN(CASE kind WHEN 'superseded' THEN 0 WHEN 'disputed' THEN 1 ELSE 2 END)
+                                         WHEN 0 THEN 'superseded' WHEN 1 THEN 'disputed' WHEN 2 THEN 'needs_review' END
+                              FROM validity_marks WHERE workspace_id = ?1 AND memory_id = ?2 AND cleared_commit_seq IS NULL), 'current')",
+            params![ws, id],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    c.execute(
+        "UPDATE current_state SET validity = ?3 WHERE workspace_id = ?1 AND memory_id = ?2",
+        params![ws, id, v],
+    )
+    .map_err(map_write)?;
+    Validity::parse(&v).ok_or_else(|| StoreError::Internal("corrupt validity".into()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_mark(
+    c: &Connection,
+    ctx: &mut Ctx,
+    acc: &mut Acc,
+    memory_id: &str,
+    kind: Validity,
+    reason: &str,
+    trigger_memory: Option<&str>,
+    trigger_rev: Option<u64>,
+    relation_id: Option<&str>,
+    depth: u32,
+    path: &[String],
+) -> Result<(), StoreError> {
+    let from = refresh_validity(c, ctx.ws, memory_id)?;
+    let id = new_id("vm");
+    c.execute(
+        "INSERT INTO validity_marks(workspace_id, id, memory_id, kind, reason, trigger_memory_id, trigger_rev, relation_id, depth, path_json, created_commit_seq, created_at_us)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![
+            ctx.ws, id, memory_id, kind.as_str(), reason, trigger_memory, trigger_rev.map(|v| v as i64), relation_id, depth as i64,
+            serde_json::to_string(path).map_err(|e| StoreError::Internal(e.to_string()))?, ctx.seq, ctx.now
+        ],
+    )
+    .map_err(map_write)?;
+    let to = refresh_validity(c, ctx.ws, memory_id)?;
+    event(
+        c,
+        ctx,
+        "validity_marked",
+        &id,
+        Some(memory_id),
+        serde_json::json!({"kind": kind.as_str(), "reason": reason, "trigger": trigger_memory, "depth": depth, "path": path, "from": from.as_str(), "to": to.as_str()}),
+    )?;
+    acc.validity.push(ValidityChange {
+        memory_id: memory_id.into(),
+        from,
+        to,
+        reason: reason.into(),
+        mark_id: Some(id),
+        depth,
+        path: path.to_vec(),
+    });
+    Ok(())
+}
+
+/// Clear active marks of a memory. `relation_id`: only marks created by that relation;
+/// `None` with `only_review`: its needs_review marks.
+fn clear_marks(
+    c: &Connection,
+    ctx: &mut Ctx,
+    acc: &mut Acc,
+    memory_id: &str,
+    relation_id: Option<&str>,
+    only_review: bool,
+    why: &str,
+) -> Result<(), StoreError> {
+    let ids: Vec<(String, String)> = {
+        let mut st = c
+            .prepare_cached(
+                "SELECT id, kind FROM validity_marks WHERE workspace_id = ?1 AND memory_id = ?2 AND cleared_commit_seq IS NULL
+                 AND (?3 IS NULL OR relation_id = ?3) AND (?4 = 0 OR kind = 'needs_review') ORDER BY created_at_us, id",
+            )
+            .map_err(db_err)?;
+        st.query_map(
+            params![ctx.ws, memory_id, relation_id, only_review as i64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(db_err)?
+        .collect::<Result<_, _>>()
+        .map_err(db_err)?
+    };
+    for (id, kind) in ids {
+        let from = refresh_validity(c, ctx.ws, memory_id)?;
+        c.execute(
+            "UPDATE validity_marks SET cleared_commit_seq = ?3, cleared_at_us = ?4, cleared_by = ?5, clear_reason = ?6 WHERE workspace_id = ?1 AND id = ?2",
+            params![ctx.ws, id, ctx.seq, ctx.now, ctx.principal, why],
+        )
+        .map_err(map_write)?;
+        let to = refresh_validity(c, ctx.ws, memory_id)?;
+        event(
+            c,
+            ctx,
+            "validity_cleared",
+            &id,
+            Some(memory_id),
+            serde_json::json!({"kind": kind, "why": why, "from": from.as_str(), "to": to.as_str()}),
+        )?;
+        acc.validity.push(ValidityChange {
+            memory_id: memory_id.into(),
+            from,
+            to,
+            reason: why.into(),
+            mark_id: Some(id),
+            depth: 0,
+            path: vec![memory_id.into()],
+        });
+    }
+    Ok(())
+}
+
+fn blocked(code: &'static str, message: &str, items: Vec<String>) -> StoreError {
+    StoreError::Blocked {
+        code,
+        message: message.into(),
+        items,
+    }
+}
+
+fn revalidate(c: &Connection, ctx: &mut Ctx, acc: &mut Acc, id: &str) -> Result<(), StoreError> {
+    let graph = SqlGraph { c, ws: ctx.ws };
+    let supports = graph.supports_of(id)?;
+    let mut bad = Vec::new();
+    for e in &supports {
+        let st = graph.node(&e.dependent)?;
+        match st {
+            Some(s) if s.status == Status::Active && s.validity == Validity::Current => {}
+            Some(s) => bad.push(format!(
+                "{}: {}",
+                e.dependent,
+                if s.status == Status::Archived {
+                    "archived"
+                } else {
+                    s.validity.as_str()
+                }
+            )),
+            None => bad.push(format!("{}: missing", e.dependent)),
+        }
+    }
+    if !bad.is_empty() {
+        return Err(blocked(
+            "SUPPORT_NOT_VALID",
+            "a support of this memory is not valid: revalidate or replace it first",
+            bad,
+        ));
+    }
+    clear_marks(c, ctx, acc, id, None, true, "revalidated")?;
+    // rebind revision-bound dependencies to the current revision of their supports (a new relation
+    // revision; the old one is closed, never edited)
+    for e in supports {
+        let Some(b) = e.bound_rev else { continue };
+        let cur = graph.node(&e.dependent)?.map_or(b, |s| s.rev);
+        if cur == b {
+            continue;
+        }
+        c.execute(
+            "UPDATE relations SET removed_commit_seq = ?3, removed_by = ?4, removed_at_us = ?5 WHERE workspace_id = ?1 AND id = ?2",
+            params![ctx.ws, e.relation_id, ctx.seq, ctx.principal, ctx.now],
+        )
+        .map_err(map_write)?;
+        event(
+            c,
+            ctx,
+            "relation_removed",
+            &e.relation_id,
+            Some(id),
+            serde_json::json!({"rebound": true}),
+        )?;
+        let nid = new_id("rel");
+        c.execute(
+            "INSERT INTO relations(workspace_id, id, kind, src_memory_id, dst_memory_id, bound_rev, created_by, created_commit_seq, created_at_us) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![ctx.ws, nid, e.kind.as_str(), id, e.dependent, cur as i64, ctx.principal, ctx.seq, ctx.now],
+        )
+        .map_err(map_write)?;
+        event(
+            c,
+            ctx,
+            "relation_added",
+            &nid,
+            Some(id),
+            serde_json::json!({"kind": e.kind.as_str(), "src": id, "dst": e.dependent, "bound_rev": cur, "rebound": true}),
+        )?;
+        acc.relation_ids.push(nid);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_memory(
+    c: &Connection,
+    ctx: &mut Ctx,
+    change: &MemoryChange,
+    cfg: SearchConfig,
+    faults: &Faults,
+    acc: &mut Acc,
+    head: i64,
+) -> Result<(), StoreError> {
+    let ws = ctx.ws;
+    let seq = ctx.seq;
+    let (memory_id, body, op, before_rev, created_at_us, old_body) = match change {
+        MemoryChange::Create { memory_id, body } => {
+            let exists: bool = c
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM memories WHERE workspace_id = ?1 AND id = ?2)",
+                    params![ws, memory_id],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            if exists {
+                return Err(StoreError::AlreadyExists("memory id already exists".into()));
+            }
+            (
+                memory_id.as_str(),
+                body,
+                ChangeOp::Create,
+                None,
+                ctx.now,
+                None,
+            )
+        }
+        MemoryChange::Update {
+            memory_id,
+            expected_rev,
+            op,
+            body,
+        } => {
+            let cur = crate::read::get_memory(c, ws, memory_id)?.ok_or(StoreError::NotFound)?;
+            if cur.rev != *expected_rev {
+                return Err(StoreError::Conflict {
+                    memory_id: memory_id.clone(),
+                    expected: *expected_rev,
+                    actual: cur.rev,
+                });
+            }
+            (
+                memory_id.as_str(),
+                body,
+                *op,
+                Some(*expected_rev),
+                cur.created_at_us,
+                Some(cur.body),
+            )
+        }
+    };
+    let rev: u64 = before_rev.map_or(1, |b| b + 1);
+    let sha = memory_core::ids::sha256_hex(body.content.as_bytes());
+    let evidence =
+        serde_json::to_string(&body.evidence).map_err(|e| StoreError::Internal(e.to_string()))?;
+    if op == ChangeOp::Create {
+        c.execute("INSERT INTO memories(workspace_id, id, project_id, created_commit_seq) VALUES (?1,?2,?3,?4)", params![ws, memory_id, body.project_id, seq]).map_err(map_write)?;
+    }
+    c.execute(
+        "INSERT INTO memory_revisions(workspace_id, memory_id, rev, commit_seq, project_id, kind, title, content, status, importance, pinned, verification, source_kind, evidence_json, valid_from, valid_to, author_principal, recorded_at_us, content_sha256)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+        params![ws, memory_id, rev as i64, seq, body.project_id, body.kind.as_str(), body.title, body.content, body.status.as_str(), body.importance as i64, body.pinned as i64, body.verification.as_str(), body.source_kind.as_str(), evidence, body.valid_from, body.valid_to, ctx.principal, ctx.now, sha],
+    )
+    .map_err(map_write)?;
+    c.execute("INSERT INTO commit_changes(workspace_id, commit_seq, memory_id, op, before_rev, after_rev) VALUES (?1,?2,?3,?4,?5,?6)", params![ws, seq, memory_id, op.as_str(), before_rev.map(|b| b as i64), rev as i64]).map_err(map_write)?;
+    faults.hit(Fault::AfterRevision)?;
+    let rid: i64 = if op == ChangeOp::Create {
+        c.execute(
+            "INSERT INTO current_state(workspace_id, memory_id, project_id, rev, commit_seq, kind, title, content, status, importance, pinned, verification, source_kind, evidence_json, valid_from, valid_to, author_principal, created_at_us, updated_at_us, content_sha256)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+            params![ws, memory_id, body.project_id, rev as i64, seq, body.kind.as_str(), body.title, body.content, body.status.as_str(), body.importance as i64, body.pinned as i64, body.verification.as_str(), body.source_kind.as_str(), evidence, body.valid_from, body.valid_to, ctx.principal, created_at_us, ctx.now, sha],
+        )
+        .map_err(map_write)?;
+        c.last_insert_rowid()
+    } else {
+        c.execute(
+            "UPDATE current_state SET project_id=?3, rev=?4, commit_seq=?5, kind=?6, title=?7, content=?8, status=?9, importance=?10, pinned=?11, verification=?12, source_kind=?13, evidence_json=?14, valid_from=?15, valid_to=?16, author_principal=?17, updated_at_us=?18, content_sha256=?19
+             WHERE workspace_id=?1 AND memory_id=?2",
+            params![ws, memory_id, body.project_id, rev as i64, seq, body.kind.as_str(), body.title, body.content, body.status.as_str(), body.importance as i64, body.pinned as i64, body.verification.as_str(), body.source_kind.as_str(), evidence, body.valid_from, body.valid_to, ctx.principal, ctx.now, sha],
+        )
+        .map_err(map_write)?;
+        c.query_row(
+            "SELECT rid FROM current_state WHERE workspace_id = ?1 AND memory_id = ?2",
+            params![ws, memory_id],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?
+    };
+    faults.hit(Fault::AfterProjection)?;
+    c.execute("DELETE FROM memory_fts WHERE rowid = ?1", [rid])
+        .map_err(map_write)?;
+    if body.status == Status::Active {
+        c.execute(
+            "INSERT INTO memory_fts(rowid, scope, title, body) VALUES (?1,?2,?3,?4)",
+            params![
+                rid,
+                scope_token(ws),
+                normalize(&body.title, cfg.normalization),
+                normalize(&body.content, cfg.normalization)
+            ],
+        )
+        .map_err(map_write)?;
+    }
+    faults.hit(Fault::AfterIndex)?;
+    let _ = head;
+    if let Some(old) = &old_body
+        && let Some(seed) = seed_for_change(memory_id, old, body, rev)
+    {
+        acc.seeds.push(seed);
+    }
+    if op == ChangeOp::Revalidate {
+        revalidate(c, ctx, acc, memory_id)?;
+    }
+    acc.memory_ids.push(memory_id.to_string());
+    Ok(())
+}
+
+fn apply_evidence(
+    c: &Connection,
+    ctx: &mut Ctx,
+    acc: &mut Acc,
+    e: &NewEvidence,
+) -> Result<(), StoreError> {
+    let exists: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_revisions WHERE workspace_id = ?1 AND memory_id = ?2 AND rev = ?3)",
+            params![ctx.ws, e.memory_id, e.memory_rev as i64],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    if !exists {
+        return Err(StoreError::NotFound);
+    }
+    let decided = e.state_by.is_some();
+    c.execute(
+        "INSERT INTO evidence(workspace_id, id, memory_id, memory_rev, kind, reference, digest_sha256, note, source_kind, author_principal, created_at_us, commit_seq, state, state_by, state_at_us, state_note, state_commit_seq)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,?16)",
+        params![
+            ctx.ws, e.id, e.memory_id, e.memory_rev as i64, e.kind.as_str(), e.reference, e.digest_sha256, e.note, e.source_kind.as_str(),
+            ctx.principal, ctx.now, ctx.seq, e.state.as_str(), e.state_by, decided.then_some(ctx.now), decided.then_some(ctx.seq)
+        ],
+    )
+    .map_err(map_write)?;
+    event(
+        c,
+        ctx,
+        "evidence_added",
+        &e.id,
+        Some(&e.memory_id),
+        serde_json::json!({"kind": e.kind.as_str(), "rev": e.memory_rev, "state": e.state.as_str(), "digest": e.digest_sha256}),
+    )?;
+    acc.evidence_ids.push(e.id.clone());
+    Ok(())
+}
+
+fn apply_evidence_state(
+    c: &Connection,
+    ctx: &mut Ctx,
+    acc: &mut Acc,
+    id: &str,
+    state: EvidenceState,
+    note: &Option<String>,
+) -> Result<(), StoreError> {
+    let ev = crate::versioning::get_evidence(c, ctx.ws, id)?.ok_or(StoreError::NotFound)?;
+    if ev.state == EvidenceState::Rejected {
+        return Err(StoreError::Invalid("rejected evidence is terminal".into()));
+    }
+    c.execute(
+        "UPDATE evidence SET state = ?3, state_by = ?4, state_at_us = ?5, state_note = ?6, state_commit_seq = ?7 WHERE workspace_id = ?1 AND id = ?2",
+        params![ctx.ws, id, state.as_str(), ctx.principal, ctx.now, note, ctx.seq],
+    )
+    .map_err(map_write)?;
+    event(
+        c,
+        ctx,
+        "evidence_state",
+        id,
+        Some(&ev.memory_id),
+        serde_json::json!({"from": ev.state.as_str(), "to": state.as_str(), "rev": ev.memory_rev}),
+    )?;
+    acc.evidence_ids.push(id.to_string());
+    // Losing the only authorised support of the CURRENT revision flags the memory and, through the
+    // engine, its dependents. Rejecting a bare assertion, or evidence that is not the last
+    // relied-upon item, changes nothing: independent support is preserved.
+    if state == EvidenceState::Rejected && ev.state.is_relied_upon() {
+        let cur = crate::read::get_memory(c, ctx.ws, &ev.memory_id)?;
+        if let Some(cur) = cur
+            && cur.rev == ev.memory_rev
+            && cur.body.status == Status::Active
+        {
+            let remaining: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM evidence WHERE workspace_id = ?1 AND memory_id = ?2 AND memory_rev = ?3 AND id <> ?4 AND state IN ('verified', 'user_approved')",
+                    params![ctx.ws, ev.memory_id, ev.memory_rev as i64, id],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            if remaining == 0 {
+                if !cur.marks.iter().any(|m| m.kind == Validity::NeedsReview) {
+                    add_mark(
+                        c,
+                        ctx,
+                        acc,
+                        &ev.memory_id,
+                        Validity::NeedsReview,
+                        "evidence_rejected",
+                        Some(&ev.memory_id),
+                        Some(ev.memory_rev),
+                        None,
+                        0,
+                        std::slice::from_ref(&ev.memory_id),
+                    )?;
+                }
+                acc.seeds.push(Seed {
+                    memory_id: ev.memory_id.clone(),
+                    cause: Cause::NeedsReview,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_add_relation(
+    c: &Connection,
+    ctx: &mut Ctx,
+    acc: &mut Acc,
+    r: &NewRelation,
+) -> Result<(), StoreError> {
+    let graph = SqlGraph { c, ws: ctx.ws };
+    let (Some(s), Some(d)) = (graph.node(&r.src)?, graph.node(&r.dst)?) else {
+        return Err(StoreError::NotFound);
+    };
+    for (id, want, got) in [(&r.src, r.src_rev, s.rev), (&r.dst, r.dst_rev, d.rev)] {
+        if want != got {
+            return Err(StoreError::Conflict {
+                memory_id: id.clone(),
+                expected: want,
+                actual: got,
+            });
+        }
+    }
+    if s.status == Status::Archived || d.status == Status::Archived {
+        return Err(StoreError::Invalid(
+            "relations can only be created between active memories".into(),
+        ));
+    }
+    let exists: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM relations WHERE workspace_id = ?1 AND kind = ?2 AND src_memory_id = ?3 AND dst_memory_id = ?4 AND removed_commit_seq IS NULL)",
+            params![ctx.ws, r.kind.as_str(), r.src, r.dst],
+            |row| row.get(0),
+        )
+        .map_err(db_err)?;
+    if exists {
+        return Err(StoreError::AlreadyExists(
+            "that relation already exists".into(),
+        ));
+    }
+    if r.kind.is_dependency() {
+        if d.validity != Validity::Current {
+            return Err(blocked(
+                "SUPPORT_NOT_VALID",
+                "a dependency needs a valid current support",
+                vec![format!("{}: {}", r.dst, d.validity.as_str())],
+            ));
+        }
+        if would_cycle(&graph, &r.src, &r.dst, 1000)? {
+            return Err(blocked(
+                "RELATION_CYCLE",
+                "this dependency would create a cycle (or the dependency graph is too large to verify)",
+                vec![r.src.clone(), r.dst.clone()],
+            ));
+        }
+    }
+    let bound = (r.bind_revision && r.kind.is_dependency()).then_some(r.dst_rev as i64);
+    c.execute(
+        "INSERT INTO relations(workspace_id, id, kind, src_memory_id, dst_memory_id, bound_rev, created_by, created_commit_seq, created_at_us) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![ctx.ws, r.id, r.kind.as_str(), r.src, r.dst, bound, ctx.principal, ctx.seq, ctx.now],
+    )
+    .map_err(map_write)?;
+    event(
+        c,
+        ctx,
+        "relation_added",
+        &r.id,
+        Some(&r.src),
+        serde_json::json!({"kind": r.kind.as_str(), "src": r.src, "dst": r.dst, "bound_rev": bound}),
+    )?;
+    acc.relation_ids.push(r.id.clone());
+    match r.kind {
+        RelationKind::Supersedes => {
+            add_mark(
+                c,
+                ctx,
+                acc,
+                &r.dst,
+                Validity::Superseded,
+                "superseded_by",
+                Some(&r.src),
+                None,
+                Some(&r.id),
+                0,
+                &[r.src.clone(), r.dst.clone()],
+            )?;
+            acc.seeds.push(Seed {
+                memory_id: r.dst.clone(),
+                cause: Cause::Superseded,
+            });
+        }
+        RelationKind::Contradicts => {
+            add_mark(
+                c,
+                ctx,
+                acc,
+                &r.src,
+                Validity::Disputed,
+                "contradicted",
+                Some(&r.dst),
+                None,
+                Some(&r.id),
+                0,
+                &[r.dst.clone(), r.src.clone()],
+            )?;
+            add_mark(
+                c,
+                ctx,
+                acc,
+                &r.dst,
+                Validity::Disputed,
+                "contradicted",
+                Some(&r.src),
+                None,
+                Some(&r.id),
+                0,
+                &[r.src.clone(), r.dst.clone()],
+            )?;
+            acc.seeds.push(Seed {
+                memory_id: r.src.clone(),
+                cause: Cause::Disputed,
+            });
+            acc.seeds.push(Seed {
+                memory_id: r.dst.clone(),
+                cause: Cause::Disputed,
+            });
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn apply_remove_relation(
+    c: &Connection,
+    ctx: &mut Ctx,
+    acc: &mut Acc,
+    id: &str,
+) -> Result<(), StoreError> {
+    let rel = crate::versioning::get_relation(c, ctx.ws, id)?.ok_or(StoreError::NotFound)?;
+    if rel.removed_commit_id.is_some() {
+        return Err(StoreError::NotFound);
+    }
+    c.execute(
+        "UPDATE relations SET removed_commit_seq = ?3, removed_by = ?4, removed_at_us = ?5 WHERE workspace_id = ?1 AND id = ?2",
+        params![ctx.ws, id, ctx.seq, ctx.principal, ctx.now],
+    )
+    .map_err(map_write)?;
+    event(
+        c,
+        ctx,
+        "relation_removed",
+        id,
+        Some(&rel.src),
+        serde_json::json!({"kind": rel.kind.as_str(), "src": rel.src, "dst": rel.dst}),
+    )?;
+    acc.relation_ids.push(id.to_string());
+    // disputes and supersessions end with their relation; review flags on dependents stay until revalidated
+    if matches!(
+        rel.kind,
+        RelationKind::Supersedes | RelationKind::Contradicts
+    ) {
+        for m in [&rel.src, &rel.dst] {
+            clear_marks(c, ctx, acc, m, Some(id), false, "relation_removed")?;
+        }
+    }
+    Ok(())
+}
+
+/// Seeds the impact preview would have used, computed from the CURRENT state and the proposed ops.
+fn preview_seeds(c: &Connection, m: &CommitRequest) -> Result<Vec<Seed>, StoreError> {
+    let mut out = Vec::new();
+    for op in &m.ops {
+        if let CommitOp::Memory(MemoryChange::Update {
+            memory_id,
+            expected_rev,
+            body,
+            ..
+        }) = op
+        {
+            let cur = crate::read::get_memory(c, &m.workspace_id, memory_id)?
+                .ok_or(StoreError::NotFound)?;
+            if cur.rev != *expected_rev {
+                return Err(StoreError::Conflict {
+                    memory_id: memory_id.clone(),
+                    expected: *expected_rev,
+                    actual: cur.rev,
+                });
+            }
+            if let Some(s) = seed_for_change(memory_id, &cur.body, body, cur.rev + 1) {
+                out.push(s);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn exec_commit(
+    c: &Connection,
+    m: &CommitRequest,
     cfg: SearchConfig,
     faults: &Faults,
 ) -> Result<WriteOutcome, StoreError> {
@@ -186,15 +904,14 @@ fn exec_memory(
             if digest != m.request_digest {
                 return Err(StoreError::IdempotencyMismatch);
             }
-            let outcome: MemoryOutcome = serde_json::from_str(&json)
+            let outcome: CommitOutcome = serde_json::from_str(&json)
                 .map_err(|e| StoreError::Internal(format!("corrupt stored result: {e}")))?;
-            return Ok(WriteOutcome::Memory {
+            return Ok(WriteOutcome::Commit {
                 outcome,
                 replayed: true,
             });
         }
     }
-    // 1. validate against the CURRENT state inside the transaction (the only authoritative check)
     let head: i64 = c
         .query_row(
             "SELECT commit_head FROM workspaces WHERE id = ?1",
@@ -204,38 +921,23 @@ fn exec_memory(
         .optional()
         .map_err(db_err)?
         .ok_or(StoreError::NotFound)?;
-    let (memory_id, body, op, before_rev, created_at_us) = match &m.change {
-        MemoryChange::Create { memory_id, body } => {
-            let exists: bool = c
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM memories WHERE workspace_id = ?1 AND id = ?2)",
-                    params![ws, memory_id],
-                    |r| r.get(0),
-                )
-                .map_err(db_err)?;
-            if exists {
-                return Err(StoreError::AlreadyExists("memory id already exists".into()));
-            }
-            (memory_id.as_str(), body, ChangeOp::Create, None, m.now_us)
+    // 1. a preview token is re-validated against the CURRENT state inside this transaction
+    if let Some(token) = &m.expect_impact {
+        let seeds = preview_seeds(c, m)?;
+        let plan = memory_core::deps::plan(&SqlGraph { c, ws }, &seeds, &m.limits, false).map_err(
+            |e| match e {
+                PlanError::Store(s) => s,
+                PlanError::Overflow { .. } => StoreError::Internal("unexpected overflow".into()),
+            },
+        )?;
+        if plan.token != *token {
+            return Err(blocked(
+                "STALE_PREVIEW",
+                "the dependency closure changed since the preview: preview again before writing",
+                vec![],
+            ));
         }
-        MemoryChange::Update {
-            memory_id,
-            expected_rev,
-            op,
-            body,
-        } => {
-            let cur: (i64, i64) = c.query_row("SELECT rev, created_at_us FROM current_state WHERE workspace_id = ?1 AND memory_id = ?2", params![ws, memory_id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?.ok_or(StoreError::NotFound)?;
-            if cur.0 as u64 != *expected_rev {
-                return Err(StoreError::Conflict {
-                    memory_id: memory_id.clone(),
-                    expected: *expected_rev,
-                    actual: cur.0 as u64,
-                });
-            }
-            (memory_id.as_str(), body, *op, Some(*expected_rev), cur.1)
-        }
-    };
-    let rev: u64 = before_rev.map_or(1, |b| b + 1);
+    }
     // 2. commit row (one linear chain per workspace)
     let seq = head + 1;
     let commit_id = new_id("c");
@@ -246,76 +948,81 @@ fn exec_memory(
     )
     .map_err(map_write)?;
     faults.hit(Fault::AfterCommitRow)?;
-    // 3. immutable revision + change record
-    let sha = memory_core::ids::sha256_hex(body.content.as_bytes());
-    let evidence =
-        serde_json::to_string(&body.evidence).map_err(|e| StoreError::Internal(e.to_string()))?;
-    if op == ChangeOp::Create {
-        c.execute("INSERT INTO memories(workspace_id, id, project_id, created_commit_seq) VALUES (?1,?2,?3,?4)", params![ws, memory_id, body.project_id, seq]).map_err(map_write)?;
-    }
-    c.execute(
-        "INSERT INTO memory_revisions(workspace_id, memory_id, rev, commit_seq, project_id, kind, title, content, status, importance, pinned, verification, source_kind, evidence_json, valid_from, valid_to, author_principal, recorded_at_us, content_sha256)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
-        params![ws, memory_id, rev as i64, seq, body.project_id, body.kind.as_str(), body.title, body.content, body.status.as_str(), body.importance as i64, body.pinned as i64, body.verification.as_str(), body.source_kind.as_str(), evidence, body.valid_from, body.valid_to, m.principal_id, m.now_us, sha],
-    )
-    .map_err(map_write)?;
-    c.execute("INSERT INTO commit_changes(workspace_id, commit_seq, memory_id, op, before_rev, after_rev) VALUES (?1,?2,?3,?4,?5,?6)", params![ws, seq, memory_id, op.as_str(), before_rev.map(|b| b as i64), rev as i64]).map_err(map_write)?;
-    faults.hit(Fault::AfterRevision)?;
-    // 4. current-state projection
-    let rid: i64 = if op == ChangeOp::Create {
-        c.execute(
-            "INSERT INTO current_state(workspace_id, memory_id, project_id, rev, commit_seq, kind, title, content, status, importance, pinned, verification, source_kind, evidence_json, valid_from, valid_to, author_principal, created_at_us, updated_at_us, content_sha256)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
-            params![ws, memory_id, body.project_id, rev as i64, seq, body.kind.as_str(), body.title, body.content, body.status.as_str(), body.importance as i64, body.pinned as i64, body.verification.as_str(), body.source_kind.as_str(), evidence, body.valid_from, body.valid_to, m.principal_id, created_at_us, m.now_us, sha],
-        )
-        .map_err(map_write)?;
-        c.last_insert_rowid()
-    } else {
-        c.execute(
-            "UPDATE current_state SET project_id=?3, rev=?4, commit_seq=?5, kind=?6, title=?7, content=?8, status=?9, importance=?10, pinned=?11, verification=?12, source_kind=?13, evidence_json=?14, valid_from=?15, valid_to=?16, author_principal=?17, updated_at_us=?18, content_sha256=?19
-             WHERE workspace_id=?1 AND memory_id=?2",
-            params![ws, memory_id, body.project_id, rev as i64, seq, body.kind.as_str(), body.title, body.content, body.status.as_str(), body.importance as i64, body.pinned as i64, body.verification.as_str(), body.source_kind.as_str(), evidence, body.valid_from, body.valid_to, m.principal_id, m.now_us, sha],
-        )
-        .map_err(map_write)?;
-        c.query_row(
-            "SELECT rid FROM current_state WHERE workspace_id = ?1 AND memory_id = ?2",
-            params![ws, memory_id],
-            |r| r.get(0),
-        )
-        .map_err(db_err)?
+    let mut ctx = Ctx {
+        ws,
+        seq,
+        commit_id: commit_id.clone(),
+        principal: &m.principal_id,
+        now: m.now_us,
+        ord: 0,
     };
-    faults.hit(Fault::AfterProjection)?;
-    // 5. derived FTS index in the same transaction: active memories only
-    c.execute("DELETE FROM memory_fts WHERE rowid = ?1", [rid])
-        .map_err(map_write)?;
-    if body.status == Status::Active {
-        c.execute(
-            "INSERT INTO memory_fts(rowid, scope, title, body) VALUES (?1,?2,?3,?4)",
-            params![
-                rid,
-                scope_token(ws),
-                normalize(&body.title, cfg.normalization),
-                normalize(&body.content, cfg.normalization)
-            ],
-        )
-        .map_err(map_write)?;
+    let mut acc = Acc::default();
+    // 3. operations, in order
+    for op in &m.ops {
+        match op {
+            CommitOp::Memory(ch) => apply_memory(c, &mut ctx, ch, cfg, faults, &mut acc, head)?,
+            CommitOp::AddEvidence(e) => apply_evidence(c, &mut ctx, &mut acc, e)?,
+            CommitOp::SetEvidenceState {
+                evidence_id,
+                state,
+                note,
+            } => apply_evidence_state(c, &mut ctx, &mut acc, evidence_id, *state, note)?,
+            CommitOp::AddRelation(r) => apply_add_relation(c, &mut ctx, &mut acc, r)?,
+            CommitOp::RemoveRelation { relation_id } => {
+                apply_remove_relation(c, &mut ctx, &mut acc, relation_id)?
+            }
+        }
     }
-    faults.hit(Fault::AfterIndex)?;
-    // 6. result + idempotency record
-    let outcome = MemoryOutcome {
-        record: MemoryRecord {
-            workspace_id: ws.to_string(),
-            id: memory_id.to_string(),
-            rev,
-            body: body.clone(),
-            author: m.principal_id.clone(),
-            created_at_us,
-            updated_at_us: m.now_us,
-            commit_id: commit_id.clone(),
-            content_sha256: sha,
-        },
+    // 4. dependency engine: affected dependents are flagged in THIS transaction (all or nothing)
+    if !acc.seeds.is_empty() {
+        let plan = memory_core::deps::plan(&SqlGraph { c, ws }, &acc.seeds, &m.limits, true).map_err(|e| match e {
+            PlanError::Store(s) => s,
+            PlanError::Overflow { limit, .. } => blocked(
+                "DEPENDENCY_LIMIT_EXCEEDED",
+                &format!("this change would affect too many dependent memories ({limit}); nothing was changed"),
+                vec![],
+            ),
+        })?;
+        for pm in plan.marks.iter().filter(|p| !p.already_marked) {
+            add_mark(
+                c,
+                &mut ctx,
+                &mut acc,
+                &pm.memory_id,
+                Validity::NeedsReview,
+                &pm.reason,
+                Some(&pm.trigger_memory_id),
+                pm.trigger_rev,
+                Some(&pm.relation_id),
+                pm.depth,
+                &pm.path,
+            )?;
+        }
+    }
+    faults.hit(Fault::AfterDependency)?;
+    // 5. result + idempotency record
+    let mut seen = std::collections::HashSet::new();
+    let mut records = Vec::new();
+    for id in &acc.memory_ids {
+        if seen.insert(id.clone())
+            && let Some(r) = crate::read::get_memory(c, ws, id)?
+        {
+            records.push(r);
+        }
+    }
+    let evidence = acc
+        .evidence_ids
+        .iter()
+        .filter_map(|id| crate::versioning::get_evidence(c, ws, id).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
+    let relations = acc
+        .relation_ids
+        .iter()
+        .filter_map(|id| crate::versioning::get_relation(c, ws, id).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
+    let outcome = CommitOutcome {
         commit: CommitInfo {
-            commit_id: commit_id.clone(),
+            commit_id: ctx.commit_id.clone(),
             workspace_id: ws.to_string(),
             seq: seq as u64,
             parent_commit_id: parent_commit_id(c, ws, head)?,
@@ -323,6 +1030,11 @@ fn exec_memory(
             message: m.message.clone(),
             created_at_us: m.now_us,
         },
+        record: records.first().cloned(),
+        records,
+        evidence,
+        relations,
+        validity: acc.validity,
     };
     if let Some(key) = &m.idempotency_key {
         let json =
@@ -330,7 +1042,7 @@ fn exec_memory(
         c.execute("INSERT INTO operations(workspace_id, principal_id, idempotency_key, request_digest, result_json, created_at_us) VALUES (?1,?2,?3,?4,?5,?6)", params![ws, m.principal_id, key, m.request_digest, json, m.now_us]).map_err(map_write)?;
     }
     faults.hit(Fault::AfterOperation)?;
-    Ok(WriteOutcome::Memory {
+    Ok(WriteOutcome::Commit {
         outcome,
         replayed: false,
     })

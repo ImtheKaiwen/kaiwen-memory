@@ -2,12 +2,14 @@
 //! The HTTP daemon calls it; the CLI reaches it through the daemon. Adapters never validate or
 //! authorize on their own and never touch storage.
 
+use crate::deps::DependencyLimits;
 use crate::error::ServiceError as E;
 use crate::ids::{is_valid_id, new_id, new_token, sha256_hex, token_hash};
 use crate::model::*;
 use crate::search::{SearchConfig, build_fts_query};
 use crate::store::*;
 use crate::time::{is_rfc3339_utc, now_us};
+use crate::validity::*;
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -22,6 +24,8 @@ pub struct Limits {
     pub default_page: usize,
     pub max_page: usize,
     pub max_search_offset: usize,
+    /// Bounds of one dependency evaluation; exceeding them refuses the write (fail safe).
+    pub dependency: DependencyLimits,
 }
 
 impl Default for Limits {
@@ -36,6 +40,7 @@ impl Default for Limits {
             default_page: 50,
             max_page: 200,
             max_search_offset: 5000,
+            dependency: DependencyLimits::default(),
         }
     }
 }
@@ -76,6 +81,9 @@ pub struct MemoryPatch {
     pub valid_from: Option<Option<String>>,
     pub valid_to: Option<Option<String>>,
     pub message: Option<String>,
+    /// Token of an impact preview: the write is refused (`STALE_PREVIEW`) if the dependency
+    /// closure changed since the preview.
+    pub impact_token: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +91,8 @@ pub struct Written<T> {
     pub value: T,
     pub commit: Option<CommitInfo>,
     pub replayed: bool,
+    /// Validity transitions the dependency engine made in the same commit.
+    pub validity: Vec<ValidityChange>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,6 +124,15 @@ fn map(e: StoreError) -> E {
         StoreError::NotFound => E::NotFound,
         StoreError::QueueFull => E::QueueFull,
         StoreError::Timeout => E::Timeout,
+        StoreError::Blocked {
+            code,
+            message,
+            items,
+        } => E::Blocked {
+            code,
+            message,
+            items,
+        },
         StoreError::Invalid(m) => E::invalid("request", &m),
         StoreError::Internal(m) => E::Internal(m),
     }
@@ -481,13 +500,96 @@ impl<S: Store> MemoryService<S> {
 
     fn finish(&self, out: WriteOutcome) -> Result<Written<MemoryRecord>, E> {
         match out {
-            WriteOutcome::Memory { outcome, replayed } => Ok(Written {
-                value: outcome.record,
-                commit: Some(outcome.commit),
-                replayed,
-            }),
+            WriteOutcome::Commit { outcome, replayed } => {
+                let record = outcome
+                    .record
+                    .ok_or_else(|| E::Internal("commit without a memory".into()))?;
+                Ok(Written {
+                    value: record,
+                    commit: Some(outcome.commit),
+                    replayed,
+                    validity: outcome.validity,
+                })
+            }
             _ => Err(E::Internal("unexpected outcome".into())),
         }
+    }
+
+    pub(crate) fn submit_commit(&self, req: CommitRequest) -> Result<(CommitOutcome, bool), E> {
+        match self.store.submit(WriteCommand::Commit(req)).map_err(map)? {
+            WriteOutcome::Commit { outcome, replayed } => Ok((outcome, replayed)),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn commit_request(
+        &self,
+        p: &Principal,
+        ws: &str,
+        idem: Option<String>,
+        digest: String,
+        message: String,
+        ops: Vec<CommitOp>,
+        expect_impact: Option<String>,
+    ) -> CommitRequest {
+        CommitRequest {
+            workspace_id: ws.into(),
+            principal_id: p.id.clone(),
+            idempotency_key: idem,
+            request_digest: digest,
+            message,
+            now_us: now_us(),
+            ops,
+            expect_impact,
+            limits: self.limits.dependency,
+        }
+    }
+
+    /// Agents may never attribute evidence to the user.
+    fn check_evidence_authority(&self, p: &Principal, ev: &[Evidence]) -> Result<(), E> {
+        if p.kind == PrincipalKind::Agent && ev.iter().any(|e| e.kind == "user_decision") {
+            return Err(E::Forbidden(
+                "an agent cannot record user_decision evidence".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Registry records for the references supplied with a revision (bound to that revision).
+    pub(crate) fn evidence_ops(
+        &self,
+        p: &Principal,
+        grant: Grant,
+        memory_id: &str,
+        rev: u64,
+        ev: &[Evidence],
+    ) -> Vec<CommitOp> {
+        ev.iter()
+            .map(|e| {
+                let kind =
+                    EvidenceKind::parse_alias(&e.kind).unwrap_or(EvidenceKind::AgentAssertion);
+                let approved = kind == EvidenceKind::UserDecision
+                    && p.kind == PrincipalKind::User
+                    && grant.verify;
+                CommitOp::AddEvidence(NewEvidence {
+                    id: new_id("ev"),
+                    memory_id: memory_id.into(),
+                    memory_rev: rev,
+                    kind,
+                    reference: e.reference.clone(),
+                    digest_sha256: None,
+                    note: e.note.clone(),
+                    source_kind: Self::source(p),
+                    state: if approved {
+                        EvidenceState::UserApproved
+                    } else {
+                        EvidenceState::Asserted
+                    },
+                    state_by: approved.then(|| p.id.clone()),
+                })
+            })
+            .collect()
     }
 
     pub fn create_memory(
@@ -501,6 +603,7 @@ impl<S: Store> MemoryService<S> {
         let idem = self.idem(idem)?;
         self.check_text(&req.title, &req.content)?;
         self.check_evidence(&req.evidence)?;
+        self.check_evidence_authority(p, &req.evidence)?;
         self.check_validity(&req.valid_from, &req.valid_to)?;
         let importance = req.importance.unwrap_or(50);
         if importance > 100 {
@@ -536,22 +639,15 @@ impl<S: Store> MemoryService<S> {
             valid_to: req.valid_to,
         };
         let d = digest("create", ws, &body);
-        let out = self
-            .store
-            .submit(WriteCommand::Memory(MemoryCommit {
-                workspace_id: ws.into(),
-                principal_id: p.id.clone(),
-                idempotency_key: idem,
-                request_digest: d,
-                message,
-                now_us: now_us(),
-                change: MemoryChange::Create {
-                    memory_id: new_id("mem"),
-                    body,
-                },
-            }))
-            .map_err(map)?;
-        self.finish(out)
+        let memory_id = new_id("mem");
+        let mut ops = vec![CommitOp::Memory(MemoryChange::Create {
+            memory_id: memory_id.clone(),
+            body: body.clone(),
+        })];
+        ops.extend(self.evidence_ops(p, grant, &memory_id, 1, &body.evidence));
+        let (outcome, replayed) =
+            self.submit_commit(self.commit_request(p, ws, idem, d, message, ops, None))?;
+        self.finish(WriteOutcome::Commit { outcome, replayed })
     }
 
     pub fn get_memory(&self, p: &Principal, ws: &str, id: &str) -> Result<MemoryRecord, E> {
@@ -586,7 +682,7 @@ impl<S: Store> MemoryService<S> {
         Ok((a.parse().map_err(|_| bad())?, b.to_string()))
     }
 
-    fn limit(&self, l: Option<usize>) -> Result<usize, E> {
+    pub(crate) fn limit(&self, l: Option<usize>) -> Result<usize, E> {
         match l {
             None => Ok(self.limits.default_page),
             Some(n) if (1..=self.limits.max_page).contains(&n) => Ok(n),
@@ -594,13 +690,35 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
-    /// Newest first; active only unless `status` says otherwise.
+    /// Newest first; active and valid-current only unless the arguments say otherwise.
     pub fn list_memories(
         &self,
         p: &Principal,
         ws: &str,
         project_id: Option<&str>,
         status: Option<Status>,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<Page<MemoryRecord>, E> {
+        self.list_memories_filtered(
+            p,
+            ws,
+            project_id,
+            status,
+            ValidityFilter::Current,
+            limit,
+            cursor,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_memories_filtered(
+        &self,
+        p: &Principal,
+        ws: &str,
+        project_id: Option<&str>,
+        status: Option<Status>,
+        validity: ValidityFilter,
         limit: Option<usize>,
         cursor: Option<&str>,
     ) -> Result<Page<MemoryRecord>, E> {
@@ -615,6 +733,7 @@ impl<S: Store> MemoryService<S> {
         let q = ListQuery {
             project_id: project_id.map(str::to_string),
             status: Some(status.unwrap_or(Status::Active)),
+            validity,
             limit: limit + 1,
             after,
         };
@@ -630,9 +749,9 @@ impl<S: Store> MemoryService<S> {
         Ok(Page { items, next_cursor })
     }
 
-    // One private helper shared by create/update/archive; a parameter struct would only move the list.
-    #[allow(clippy::too_many_arguments)]
-    fn mutate(
+    /// The result of building a new revision body: the body and the evidence references that must
+    /// be registered for the NEW revision.
+    pub(crate) fn mutate_with(
         &self,
         p: &Principal,
         ws: &str,
@@ -642,7 +761,8 @@ impl<S: Store> MemoryService<S> {
         message: &Option<String>,
         default_msg: &str,
         op: ChangeOp,
-        build: impl FnOnce(&MemoryRecord, Grant) -> Result<RevisionBody, E>,
+        impact_token: Option<String>,
+        build: impl FnOnce(&MemoryRecord, Grant) -> Result<(RevisionBody, Vec<Evidence>), E>,
         request_for_digest: serde_json::Value,
     ) -> Result<Written<MemoryRecord>, E> {
         let grant = self.access(p, ws, Need::Write)?;
@@ -671,46 +791,95 @@ impl<S: Store> MemoryService<S> {
         {
             return Err(E::Forbidden("agents cannot modify or archive decisions, preferences, verified results or confirmed memories".into()));
         }
-        if current.body.status == Status::Archived {
+        if current.body.status == Status::Archived && op != ChangeOp::Revert {
             return Err(E::invalid("status", "the memory is archived"));
         }
         let message = self.message(message, default_msg)?;
-        let body = if current.rev == expected {
-            let body = build(&current, grant)?;
-            if body == current.body {
+        let (body, new_evidence) = if current.rev == expected {
+            let (body, ev) = build(&current, grant)?;
+            if body == current.body && op != ChangeOp::Revalidate {
                 return Err(E::invalid(
                     "request",
                     "no change: the request would not alter the memory",
                 ));
             }
-            body
+            (body, ev)
         } else {
             // Replay path: the body is irrelevant because the storage layer returns the stored result.
-            current.body.clone()
+            (current.body.clone(), vec![])
         };
         let d = digest(
             default_msg,
             ws,
             &serde_json::json!({"id": id, "expected": expected, "req": request_for_digest}),
         );
-        let out = self
-            .store
-            .submit(WriteCommand::Memory(MemoryCommit {
-                workspace_id: ws.into(),
-                principal_id: p.id.clone(),
-                idempotency_key: idem,
-                request_digest: d,
-                message,
-                now_us: now_us(),
-                change: MemoryChange::Update {
-                    memory_id: id.into(),
-                    expected_rev: expected,
-                    op,
-                    body,
-                },
-            }))
-            .map_err(map)?;
-        self.finish(out)
+        let mut ops = vec![CommitOp::Memory(MemoryChange::Update {
+            memory_id: id.into(),
+            expected_rev: expected,
+            op,
+            body,
+        })];
+        ops.extend(self.evidence_ops(p, grant, id, expected + 1, &new_evidence));
+        let (outcome, replayed) =
+            self.submit_commit(self.commit_request(p, ws, idem, d, message, ops, impact_token))?;
+        self.finish(WriteOutcome::Commit { outcome, replayed })
+    }
+
+    /// Apply a patch to the current body (shared by `update_memory` and the impact preview).
+    pub(crate) fn patched_body(
+        &self,
+        p: &Principal,
+        grant: Grant,
+        cur: &MemoryRecord,
+        patch: &MemoryPatch,
+    ) -> Result<(RevisionBody, Vec<Evidence>), E> {
+        let mut b = cur.body.clone();
+        let text_changed = patch.title.is_some() || patch.content.is_some();
+        if let Some(k) = patch.kind {
+            b.kind = k;
+        }
+        if let Some(t) = &patch.title {
+            b.title = t.trim().to_string();
+        }
+        if let Some(c) = &patch.content {
+            b.content = c.clone();
+        }
+        self.check_text(&b.title, &b.content)?;
+        if let Some(i) = patch.importance {
+            if i > 100 {
+                return Err(E::invalid("importance", "0-100"));
+            }
+            b.importance = i;
+        }
+        if let Some(pin) = patch.pinned {
+            b.pinned = pin;
+        }
+        let mut new_evidence = vec![];
+        if let Some(ev) = &patch.evidence {
+            self.check_evidence(ev)?;
+            self.check_evidence_authority(p, ev)?;
+            b.evidence = ev.clone();
+            new_evidence = ev.clone();
+        }
+        if let Some(v) = &patch.valid_from {
+            b.valid_from = v.clone();
+        }
+        if let Some(v) = &patch.valid_to {
+            b.valid_to = v.clone();
+        }
+        self.check_validity(&b.valid_from, &b.valid_to)?;
+        // changing the substance of a confirmed memory withdraws the confirmation
+        if text_changed
+            && b.verification != Verification::Unverified
+            && patch.verification.is_none()
+        {
+            b.verification = Verification::Unverified;
+        }
+        if let Some(v) = patch.verification {
+            b.verification = v;
+        }
+        self.check_trust(p, grant, b.kind, b.verification, &b.evidence)?;
+        Ok((b, new_evidence))
     }
 
     pub fn update_memory(
@@ -732,9 +901,13 @@ impl<S: Store> MemoryService<S> {
             "pinned": patch.pinned, "verification": patch.verification.map(Verification::as_str), "evidence": patch.evidence.as_ref().map(|e| e.iter().map(|x| (&x.kind, &x.reference, &x.note)).collect::<Vec<_>>()),
             "valid_from": patch.valid_from, "valid_to": patch.valid_to,
         });
-        let (expected, message) = (patch.expected_revision, patch.message.clone());
+        let (expected, message, token) = (
+            patch.expected_revision,
+            patch.message.clone(),
+            patch.impact_token.clone(),
+        );
         let principal = p.clone();
-        self.mutate(
+        self.mutate_with(
             p,
             ws,
             id,
@@ -743,52 +916,8 @@ impl<S: Store> MemoryService<S> {
             &message,
             "update memory",
             ChangeOp::Update,
-            |cur, grant| {
-                let mut b = cur.body.clone();
-                let text_changed = patch.title.is_some() || patch.content.is_some();
-                if let Some(k) = patch.kind {
-                    b.kind = k;
-                }
-                if let Some(t) = &patch.title {
-                    b.title = t.trim().to_string();
-                }
-                if let Some(c) = &patch.content {
-                    b.content = c.clone();
-                }
-                self.check_text(&b.title, &b.content)?;
-                if let Some(i) = patch.importance {
-                    if i > 100 {
-                        return Err(E::invalid("importance", "0-100"));
-                    }
-                    b.importance = i;
-                }
-                if let Some(pin) = patch.pinned {
-                    b.pinned = pin;
-                }
-                if let Some(ev) = &patch.evidence {
-                    self.check_evidence(ev)?;
-                    b.evidence = ev.clone();
-                }
-                if let Some(v) = &patch.valid_from {
-                    b.valid_from = v.clone();
-                }
-                if let Some(v) = &patch.valid_to {
-                    b.valid_to = v.clone();
-                }
-                self.check_validity(&b.valid_from, &b.valid_to)?;
-                // changing the substance of a confirmed memory withdraws the confirmation
-                if text_changed
-                    && b.verification != Verification::Unverified
-                    && patch.verification.is_none()
-                {
-                    b.verification = Verification::Unverified;
-                }
-                if let Some(v) = patch.verification {
-                    b.verification = v;
-                }
-                self.check_trust(&principal, grant, b.kind, b.verification, &b.evidence)?;
-                Ok(b)
-            },
+            token,
+            |cur, grant| self.patched_body(&principal, grant, cur, &patch),
             req,
         )
     }
@@ -802,10 +931,25 @@ impl<S: Store> MemoryService<S> {
         message: Option<String>,
         idem: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
+        self.archive_memory_checked(p, ws, id, expected_revision, message, idem, None)
+    }
+
+    /// Archive, optionally bound to an impact-preview token.
+    #[allow(clippy::too_many_arguments)]
+    pub fn archive_memory_checked(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        expected_revision: u64,
+        message: Option<String>,
+        idem: Option<&str>,
+        impact_token: Option<String>,
+    ) -> Result<Written<MemoryRecord>, E> {
         if expected_revision == 0 {
             return Err(E::invalid("expected_revision", "required (>= 1)"));
         }
-        self.mutate(
+        self.mutate_with(
             p,
             ws,
             id,
@@ -814,10 +958,11 @@ impl<S: Store> MemoryService<S> {
             &message,
             "archive memory",
             ChangeOp::Archive,
+            impact_token,
             |cur, _| {
                 let mut b = cur.body.clone();
                 b.status = Status::Archived;
-                Ok(b)
+                Ok((b, vec![]))
             },
             serde_json::json!({"archive": true}),
         )
@@ -855,6 +1000,30 @@ impl<S: Store> MemoryService<S> {
         limit: Option<usize>,
         cursor: Option<&str>,
     ) -> Result<Page<SearchHit>, E> {
+        self.search_filtered(
+            p,
+            ws,
+            query,
+            project_id,
+            ValidityFilter::Current,
+            limit,
+            cursor,
+        )
+    }
+
+    /// Full-text recall. The default (`Current`) returns only memories that are active AND valid;
+    /// `Only(..)`/`Any` give explicit access to needs_review, disputed and superseded records.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_filtered(
+        &self,
+        p: &Principal,
+        ws: &str,
+        query: &str,
+        project_id: Option<&str>,
+        validity: ValidityFilter,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<Page<SearchHit>, E> {
         self.access(p, ws, Need::Read)?;
         if query.chars().count() > self.limits.max_query_chars {
             return Err(E::invalid(
@@ -884,7 +1053,7 @@ impl<S: Store> MemoryService<S> {
         };
         let mut hits = self
             .store
-            .search(ws, &fts, project_id, limit + 1, offset)
+            .search(ws, &fts, project_id, validity, limit + 1, offset)
             .map_err(map)?;
         let next_cursor = if hits.len() > limit {
             hits.truncate(limit);
@@ -918,3 +1087,11 @@ impl<S: Store> MemoryService<S> {
         self.store.backup_to(dest).map_err(map)
     }
 }
+
+#[path = "service_m2.rs"]
+mod m2;
+
+pub use m2::{
+    CommitDiff, CommitResult, EvidenceInput, ImpactNode, ImpactReport, MemoryDiff, Proposal,
+    RelationInput, RevisionDiff, RotatedToken, Track, UnaffectedSupport,
+};

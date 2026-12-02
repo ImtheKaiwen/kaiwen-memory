@@ -1,15 +1,20 @@
 //! Kaiwen Memory local daemon: a thin HTTP adapter over `MemoryService`.
 //!
-//! Security posture (see docs/SECURITY-MODEL and the M1 report):
+//! Security posture (see docs/SECURITY-AND-PRIVACY and the M1/M2 reports):
 //! * binds to 127.0.0.1 ONLY; the bind address is not configurable;
 //! * every route except `GET /v1/health` needs a bearer token; no CORS headers are ever emitted and
 //!   any request carrying an `Origin` header (a browser) or a foreign `Host` header is refused;
-//! * request bodies are size-limited before they are read; writes go through the storage crate's
-//!   bounded queue (`503 QUEUE_FULL` instead of unbounded buffering) and acknowledgements time out;
+//! * the transport ([`transport`], ADR-0020) enforces real socket deadlines for headers and body,
+//!   hard header/body/connection limits and rejects every request shape the API does not need;
+//! * writes go through the storage crate's bounded queue (`503 QUEUE_FULL` instead of unbounded
+//!   buffering) and acknowledgements time out;
+//! * repeated failed authentication is throttled (tarpit + `429`), valid tokens are never blocked;
 //! * logs are structured JSON lines with route templates, status and timing only: never tokens,
 //!   query strings, bodies or memory content;
 //! * the daemon owns the vault through an OS lock so only one daemon (or exclusive admin command)
-//!   can run on a vault at a time.
+//!   can run on a vault at a time;
+//! * shutdown (API, `StopHandle`, Ctrl+C in foreground) stops accepting, lets in-flight requests
+//!   finish and drains queued writes before the lock is released.
 //!
 //! Same-OS-user limit: any process running as the same OS user can read the token file and the
 //! database. The token only separates principals and protects against other machines/users and web
@@ -22,17 +27,19 @@ use memory_protocol::*;
 use memory_storage::{SqliteStore, StoreOptions, VaultConfig, VaultPaths, acquire_daemon_lock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{Read, Write};
-use std::net::SocketAddr;
+use std::io::Write;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use tiny_http::{Header, Method, Request, Response, Server};
+use transport::{HttpRequest, ReadError, TransportLimits, read_request, write_response};
 
 pub mod client;
+pub mod transport;
 
 /// Test hook that adjusts storage options before the store opens.
 pub type StoreTweak = Box<dyn FnOnce(&mut StoreOptions) + Send>;
@@ -113,13 +120,59 @@ impl Logger {
     }
 }
 
+/// Failed-authentication throttle. Valid tokens are never blocked (so a local process cannot lock
+/// the owner out); once `max_failures` bad attempts happened inside `window`, every further bad
+/// attempt is delayed (tarpit, bounded by the connection cap) and answered `429` until the window
+/// has passed.
+struct AuthThrottle {
+    max_failures: usize,
+    window: Duration,
+    tarpit: Duration,
+    failures: Mutex<VecDeque<Instant>>,
+}
+
+impl AuthThrottle {
+    /// Record a failed attempt; returns the `Retry-After` seconds when the caller is throttled.
+    fn failed(&self) -> Option<u64> {
+        let now = Instant::now();
+        let mut f = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        while f
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > self.window)
+        {
+            f.pop_front();
+        }
+        f.push_back(now);
+        if f.len() > self.max_failures {
+            let oldest = *f.front().expect("non-empty");
+            let left = self.window.saturating_sub(now.duration_since(oldest));
+            Some(left.as_secs().max(1))
+        } else {
+            None
+        }
+    }
+}
+
 struct Shared {
     svc: Arc<Svc>,
-    max_body: usize,
+    limits: TransportLimits,
+    max_connections: usize,
     port: u16,
     shutdown: AtomicBool,
+    active: AtomicUsize,
     log: Logger,
     served: AtomicU64,
+    throttle: AuthThrottle,
+}
+
+/// Clonable handle that requests a graceful stop (used by the Ctrl+C handler).
+#[derive(Clone)]
+pub struct StopHandle(Arc<Shared>);
+
+impl StopHandle {
+    pub fn stop(&self) {
+        self.0.shutdown.store(true, Ordering::SeqCst);
+    }
 }
 
 /// A running daemon. Use `stop()` or `wait()` to shut it down cleanly.
@@ -127,9 +180,17 @@ pub struct Daemon {
     addr: SocketAddr,
     shared: Arc<Shared>,
     store: Arc<SqliteStore>,
-    threads: Vec<JoinHandle<()>>,
+    accept: Option<JoinHandle<()>>,
     lock: Option<File>,
     paths: VaultPaths,
+}
+
+struct ActiveGuard<'a>(&'a AtomicUsize);
+
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Daemon {
@@ -148,28 +209,46 @@ impl Daemon {
             cfg.search_config()?,
         ));
         let port = opts.port.unwrap_or(cfg.daemon.port);
-        let server = Server::http(("127.0.0.1", port))
+        let listener = TcpListener::bind(("127.0.0.1", port))
             .map_err(|e| DaemonError::Io(format!("cannot bind 127.0.0.1:{port}: {e}")))?;
-        let addr = server
-            .server_addr()
-            .to_ip()
-            .ok_or_else(|| DaemonError::Io("unexpected listen address".into()))?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| DaemonError::Io(e.to_string()))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|e| DaemonError::Io(e.to_string()))?;
         std::fs::create_dir_all(paths.logs()).map_err(|e| DaemonError::Io(e.to_string()))?;
         let log_file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(paths.logs().join("daemon.log"))
             .ok();
+        let deadline = Duration::from_millis(cfg.daemon.request_timeout_ms);
         let shared = Arc::new(Shared {
             svc,
-            max_body: cfg.daemon.max_body_bytes,
+            limits: TransportLimits {
+                max_header_bytes: 16 * 1024,
+                max_headers: 64,
+                max_body_bytes: cfg.daemon.max_body_bytes,
+                header_deadline: deadline.min(Duration::from_secs(10)),
+                body_deadline: deadline,
+                write_timeout: Duration::from_secs(5),
+            },
+            max_connections: cfg.daemon.max_connections,
             port: addr.port(),
             shutdown: AtomicBool::new(false),
+            active: AtomicUsize::new(0),
             log: Logger {
                 file: Mutex::new(log_file),
                 stderr: opts.log_stderr,
             },
             served: AtomicU64::new(0),
+            throttle: AuthThrottle {
+                max_failures: cfg.daemon.auth_max_failures,
+                window: Duration::from_secs(cfg.daemon.auth_window_secs),
+                tarpit: Duration::from_millis(cfg.daemon.auth_tarpit_ms),
+                failures: Mutex::new(VecDeque::new()),
+            },
         });
         // runtime.json is written only AFTER the socket is bound, and never contains a secret.
         let runtime = serde_json::json!({
@@ -184,24 +263,18 @@ impl Daemon {
         shared.log.emit(
             "info",
             "daemon_started",
-            serde_json::json!({"address": addr.to_string(), "workers": cfg.daemon.workers}),
+            serde_json::json!({"address": addr.to_string(), "max_connections": cfg.daemon.max_connections}),
         );
-        let server = Arc::new(server);
-        let mut threads = Vec::new();
-        for i in 0..cfg.daemon.workers {
-            let (server, shared) = (server.clone(), shared.clone());
-            threads.push(
-                std::thread::Builder::new()
-                    .name(format!("kaiwen-http-{i}"))
-                    .spawn(move || worker(&server, &shared))
-                    .map_err(|e| DaemonError::Io(e.to_string()))?,
-            );
-        }
+        let s2 = shared.clone();
+        let accept = std::thread::Builder::new()
+            .name("kaiwen-accept".into())
+            .spawn(move || accept_loop(listener, s2))
+            .map_err(|e| DaemonError::Io(e.to_string()))?;
         Ok(Daemon {
             addr,
             shared,
             store,
-            threads,
+            accept: Some(accept),
             lock: Some(lock),
             paths,
         })
@@ -215,16 +288,28 @@ impl Daemon {
         self.shared.served.load(Ordering::Relaxed)
     }
 
+    pub fn stop_handle(&self) -> StopHandle {
+        StopHandle(self.shared.clone())
+    }
+
     /// Ask the daemon to stop (what `POST /v1/admin/shutdown` does).
     pub fn request_stop(&self) {
         self.shared.shutdown.store(true, Ordering::SeqCst);
     }
 
-    /// Block until shutdown was requested (by the API or `request_stop`), then drain: in-flight
-    /// requests finish, queued writes commit, the runtime file is removed, the lock is released.
+    /// Block until shutdown was requested (by the API, `request_stop` or a `StopHandle`), then
+    /// drain: no new connections, in-flight requests finish and are answered, queued writes
+    /// commit, the runtime file is removed, the lock is released. An acknowledged mutation is
+    /// always already durable (acknowledgement follows COMMIT); a request that was never
+    /// acknowledged is either completed here or refused at the socket, never silently half-applied.
     pub fn wait(mut self) {
-        for t in self.threads.drain(..) {
-            let _ = t.join();
+        if let Some(a) = self.accept.take() {
+            let _ = a.join();
+        }
+        // in-flight handlers are bounded by the transport deadlines and the store ack timeout
+        let limit = Instant::now() + Duration::from_secs(60);
+        while self.shared.active.load(Ordering::SeqCst) > 0 && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(10));
         }
         self.store.close();
         let _ = std::fs::remove_file(self.paths.runtime());
@@ -244,64 +329,65 @@ impl Daemon {
     }
 }
 
-/// Run in the foreground until `POST /v1/admin/shutdown`. `ready` receives the bound address.
+/// Run in the foreground until `POST /v1/admin/shutdown` or the returned handle fires.
+/// `ready` receives the bound address and a [`StopHandle`] (for a Ctrl+C handler).
 pub fn run_foreground(
     opts: DaemonOptions,
-    ready: impl FnOnce(SocketAddr),
+    ready: impl FnOnce(SocketAddr, StopHandle),
 ) -> Result<(), DaemonError> {
     let d = Daemon::start(opts)?;
-    ready(d.addr());
+    ready(d.addr(), d.stop_handle());
     d.wait();
     Ok(())
 }
 
-// ----------------------------------------------------------------------------- HTTP plumbing
+// ----------------------------------------------------------------------------- connections
 
-fn worker(server: &Server, shared: &Shared) {
+fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     while !shared.shutdown.load(Ordering::SeqCst) {
-        match server.recv_timeout(Duration::from_millis(100)) {
-            Ok(Some(req)) => handle(req, shared),
-            Ok(None) => {}
-            Err(_) => break,
+        match listener.accept() {
+            Ok((mut stream, peer)) => {
+                if shared.active.load(Ordering::SeqCst) >= shared.max_connections {
+                    let body = serde_json::to_vec(&simple_error(
+                        "QUEUE_FULL",
+                        "too many concurrent connections: retry with backoff",
+                    ))
+                    .unwrap_or_default();
+                    write_response(
+                        &mut stream,
+                        503,
+                        &[("Retry-After", "1".into())],
+                        &body,
+                        Duration::from_millis(200),
+                    );
+                    continue;
+                }
+                shared.active.fetch_add(1, Ordering::SeqCst);
+                let s = shared.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("kaiwen-conn".into())
+                    .spawn(move || {
+                        let _g = ActiveGuard(&s.active);
+                        stream.set_nonblocking(false).ok();
+                        serve_connection(stream, peer, &s);
+                    });
+                if spawned.is_err() {
+                    shared.active.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
     }
-}
-
-fn header<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
-    req.headers()
-        .iter()
-        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
-        .map(|h| h.value.as_str())
-}
-
-fn json_response(
-    status: u16,
-    body: &impl Serialize,
-    request_id: &str,
-) -> Response<std::io::Cursor<Vec<u8>>> {
-    let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
-    let mut r = Response::from_data(bytes).with_status_code(status);
-    for (k, v) in [
-        ("Content-Type", "application/json"),
-        ("Cache-Control", "no-store"),
-        ("X-Content-Type-Options", "nosniff"),
-        ("X-Request-Id", request_id),
-    ] {
-        if let Ok(h) = Header::from_bytes(k, v) {
-            r = r.with_header(h);
-        }
-    }
-    if status == 401
-        && let Ok(h) = Header::from_bytes("WWW-Authenticate", "Bearer")
-    {
-        r = r.with_header(h);
-    }
-    r
+    // dropping the listener here closes the port: later connections are refused by the OS
 }
 
 enum Failure {
     Service(ServiceError),
-    Raw(u16, ErrorBody),
+    /// status, body, optional Retry-After seconds
+    Raw(u16, ErrorBody, Option<u64>),
 }
 
 impl From<ServiceError> for Failure {
@@ -313,7 +399,7 @@ impl From<ServiceError> for Failure {
 type Outcome = Result<(u16, serde_json::Value), Failure>;
 
 fn raw(status: u16, code: &str, message: &str) -> Failure {
-    Failure::Raw(status, simple_error(code, message))
+    Failure::Raw(status, simple_error(code, message), None)
 }
 
 fn to_value<T: Serialize>(status: u16, v: &T) -> Outcome {
@@ -323,26 +409,28 @@ fn to_value<T: Serialize>(status: u16, v: &T) -> Outcome {
     ))
 }
 
-fn handle(mut req: Request, shared: &Shared) {
+fn serve_connection(mut stream: TcpStream, peer: SocketAddr, shared: &Shared) {
     let started = Instant::now();
     let request_id = new_id("req");
-    let method = req.method().clone();
-    let url = req.url().to_string();
-    let (path, query) = match url.split_once('?') {
-        Some((p, q)) => (p.to_string(), q.to_string()),
-        None => (url.clone(), String::new()),
-    };
     let mut template = "(rejected)".to_string();
     let mut principal_id = None::<String>;
-    let outcome = guard(
-        &mut req,
-        shared,
-        &method,
-        &path,
-        &query,
-        &mut template,
-        &mut principal_id,
-    );
+    let mut method = String::from("-");
+    let mut retry_after = None;
+    let outcome: Outcome = if !peer.ip().is_loopback() {
+        Err(raw(403, "FORBIDDEN", "loopback connections only"))
+    } else {
+        match read_request(&mut stream, &shared.limits) {
+            Err(ReadError::Closed) => return,
+            Err(e) => {
+                method = "-".into();
+                Err(raw(e.status(), e.code(), &e.message()))
+            }
+            Ok(req) => {
+                method = req.method.clone();
+                guard(&req, shared, &mut template, &mut principal_id)
+            }
+        }
+    };
     let (status, body) = match outcome {
         Ok((s, v)) => (s, v),
         Err(Failure::Service(e)) => {
@@ -359,7 +447,10 @@ fn handle(mut req: Request, shared: &Shared) {
                 serde_json::to_value(error_body(&e)).unwrap_or_default(),
             )
         }
-        Err(Failure::Raw(s, b)) => (s, serde_json::to_value(b).unwrap_or_default()),
+        Err(Failure::Raw(s, b, ra)) => {
+            retry_after = ra;
+            (s, serde_json::to_value(b).unwrap_or_default())
+        }
     };
     shared.served.fetch_add(1, Ordering::Relaxed);
     shared.log.emit(
@@ -367,20 +458,28 @@ fn handle(mut req: Request, shared: &Shared) {
         "request",
         serde_json::json!({
             "request_id": request_id,
-            "method": method.as_str(),
+            "method": method,
             "route": template,
             "status": status,
             "ms": started.elapsed().as_millis() as u64,
             "principal": principal_id,
         }),
     );
-    let mut resp = json_response(status, &body, &request_id);
-    if status == 413
-        && let Ok(h) = Header::from_bytes("Connection", "close")
-    {
-        resp = resp.with_header(h);
+    let mut extra = vec![("X-Request-Id", request_id)];
+    if status == 401 {
+        extra.push(("WWW-Authenticate", "Bearer".into()));
     }
-    let _ = req.respond(resp);
+    if let Some(s) = retry_after {
+        extra.push(("Retry-After", s.to_string()));
+    }
+    let bytes = serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec());
+    write_response(
+        &mut stream,
+        status,
+        &extra,
+        &bytes,
+        shared.limits.write_timeout,
+    );
 }
 
 fn host_allowed(host: &str, port: u16) -> bool {
@@ -388,92 +487,88 @@ fn host_allowed(host: &str, port: u16) -> bool {
 }
 
 fn guard(
-    req: &mut Request,
+    req: &HttpRequest,
     shared: &Shared,
-    method: &Method,
-    path: &str,
-    query: &str,
     template: &mut String,
     principal_id: &mut Option<String>,
 ) -> Outcome {
     // 1. defence in depth against DNS rebinding and browser-originated requests (no CORS, ever)
-    if !req.remote_addr().is_none_or(|a| a.ip().is_loopback()) {
-        return Err(raw(403, "FORBIDDEN", "loopback connections only"));
-    }
-    match header(req, "Host") {
+    match req.header("Host") {
         Some(h) if host_allowed(h, shared.port) => {}
         _ => return Err(raw(403, "FORBIDDEN", "unexpected Host header")),
     }
-    if header(req, "Origin").is_some() {
+    if req.header("Origin").is_some() {
         return Err(raw(
             403,
             "FORBIDDEN",
             "browser-originated requests are not allowed (no CORS)",
         ));
     }
+    let (path, query) = match req.target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (req.target.as_str(), ""),
+    };
     if path.contains('%') || path.contains("//") || path.len() > 300 {
         return Err(raw(404, "NOT_FOUND", "no such route"));
     }
+    let method = req.method.as_str();
     let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
-    let is_health = *method == Method::Get && path == "/v1/health";
+    let is_health = method == "GET" && path == "/v1/health";
     // 2. authentication for everything but health (also for unknown routes: no route probing)
     let principal = if is_health {
         None
     } else {
-        let token = header(req, "Authorization")
+        let token = req
+            .header("Authorization")
             .and_then(|v| v.strip_prefix("Bearer "))
-            .map(str::trim)
-            .ok_or(ServiceError::Unauthenticated)?;
-        let p = shared.svc.authenticate(token)?;
-        *principal_id = Some(p.id.clone());
-        Some(p)
+            .map(str::trim);
+        let auth = match token {
+            Some(t) => shared.svc.authenticate(t),
+            None => Err(ServiceError::Unauthenticated),
+        };
+        match auth {
+            Ok(p) => {
+                *principal_id = Some(p.id.clone());
+                Some(p)
+            }
+            Err(ServiceError::Unauthenticated) => {
+                if let Some(secs) = shared.throttle.failed() {
+                    std::thread::sleep(shared.throttle.tarpit);
+                    return Err(Failure::Raw(
+                        429,
+                        simple_error("RATE_LIMITED", "too many failed authentication attempts"),
+                        Some(secs),
+                    ));
+                }
+                return Err(ServiceError::Unauthenticated.into());
+            }
+            Err(e) => return Err(e.into()),
+        }
     };
-    // 3. body, size-limited BEFORE it is read
-    let body = if matches!(method, Method::Post | Method::Put | Method::Patch) {
-        read_body(req, shared.max_body)?
-    } else {
-        Vec::new()
-    };
-    let idem = header(req, "Idempotency-Key").map(str::to_string);
-    route(
-        shared,
-        principal.as_ref(),
-        method,
-        &segs,
-        query,
-        &body,
-        idem.as_deref(),
-        template,
-    )
-}
-
-fn read_body(req: &mut Request, max: usize) -> Result<Vec<u8>, Failure> {
-    if req.body_length().is_some_and(|n| n > max) {
-        return Err(Failure::Service(ServiceError::PayloadTooLarge(format!(
-            "request body exceeds {max} bytes"
-        ))));
-    }
-    let ct = header(req, "Content-Type")
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let mut buf = Vec::new();
-    req.as_reader()
-        .take(max as u64 + 1)
-        .read_to_end(&mut buf)
-        .map_err(|_| raw(400, "INVALID_ARGUMENT", "cannot read the request body"))?;
-    if buf.len() > max {
-        return Err(Failure::Service(ServiceError::PayloadTooLarge(format!(
-            "request body exceeds {max} bytes"
-        ))));
-    }
-    if !buf.is_empty() && !ct.starts_with("application/json") {
+    // 3. content type (the body was already size-limited and deadline-bounded by the transport)
+    if !req.body.is_empty()
+        && !req
+            .header("Content-Type")
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .starts_with("application/json")
+    {
         return Err(raw(
             415,
             "UNSUPPORTED_MEDIA_TYPE",
             "Content-Type must be application/json",
         ));
     }
-    Ok(buf)
+    route(
+        shared,
+        principal.as_ref(),
+        method,
+        &segs,
+        query,
+        &req.body,
+        req.header("Idempotency-Key"),
+        template,
+    )
 }
 
 fn parse_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
@@ -543,14 +638,13 @@ fn qget<'a>(p: &'a [(String, String)], k: &str) -> Option<&'a str> {
 fn route(
     shared: &Shared,
     p: Option<&Principal>,
-    method: &Method,
+    method: &str,
     segs: &[&str],
     query: &str,
     body: &[u8],
     idem: Option<&str>,
     template: &mut String,
 ) -> Outcome {
-    use Method::{Get, Patch, Post, Put};
     let svc = &shared.svc;
     let mut set = |t: &str| *template = t.to_string();
     // health is the only route without a principal
@@ -561,34 +655,34 @@ fn route(
     };
     let no_query = |q: &str| query_params(q, &[]).map(|_| ());
     match (method, segs) {
-        (Get, ["v1", "status"]) => {
+        ("GET", ["v1", "status"]) => {
             set("/v1/status");
             no_query(query)?;
             to_value(200, &StorageStatusDto::from(&svc.storage_status(p)?))
         }
-        (Post, ["v1", "workspaces"]) => {
+        ("POST", ["v1", "workspaces"]) => {
             set("/v1/workspaces");
             let r: CreateWorkspaceRequest = parse_json(body)?;
             to_value(201, &WorkspaceDto::from(&svc.create_workspace(p, &r.name)?))
         }
-        (Get, ["v1", "workspaces"]) => {
+        ("GET", ["v1", "workspaces"]) => {
             set("/v1/workspaces");
             no_query(query)?;
             let items = svc.list_workspaces(p)?.iter().map(Into::into).collect();
             to_value(200, &WorkspaceList { items })
         }
-        (Post, ["v1", "workspaces", ws, "projects"]) => {
+        ("POST", ["v1", "workspaces", ws, "projects"]) => {
             set("/v1/workspaces/{workspace_id}/projects");
             let r: CreateProjectRequest = parse_json(body)?;
             to_value(201, &ProjectDto::from(&svc.create_project(p, ws, &r.name)?))
         }
-        (Get, ["v1", "workspaces", ws, "projects"]) => {
+        ("GET", ["v1", "workspaces", ws, "projects"]) => {
             set("/v1/workspaces/{workspace_id}/projects");
             no_query(query)?;
             let items = svc.list_projects(p, ws)?.iter().map(Into::into).collect();
             to_value(200, &ProjectList { items })
         }
-        (Post, ["v1", "workspaces", ws, "memories"]) => {
+        ("POST", ["v1", "workspaces", ws, "memories"]) => {
             set("/v1/workspaces/{workspace_id}/memories");
             let r: CreateMemoryRequest = parse_json(body)?;
             let w = svc.create_memory(p, ws, r.into_core()?, idem)?;
@@ -597,7 +691,7 @@ fn route(
                 &MemoryWriteResponse::from(&w),
             )
         }
-        (Get, ["v1", "workspaces", ws, "memories"]) => {
+        ("GET", ["v1", "workspaces", ws, "memories"]) => {
             set("/v1/workspaces/{workspace_id}/memories");
             let q = query_params(query, &["project_id", "status", "limit", "cursor"])?;
             let status = qget(&q, "status").map(parse_status).transpose()?;
@@ -623,24 +717,24 @@ fn route(
                 },
             )
         }
-        (Get, ["v1", "workspaces", ws, "memories", id]) => {
+        ("GET", ["v1", "workspaces", ws, "memories", id]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}");
             no_query(query)?;
             to_value(200, &MemoryDto::from(&svc.get_memory(p, ws, id)?))
         }
-        (Patch, ["v1", "workspaces", ws, "memories", id]) => {
+        ("PATCH", ["v1", "workspaces", ws, "memories", id]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}");
             let r: UpdateMemoryRequest = parse_json(body)?;
             let w = svc.update_memory(p, ws, id, r.into_core()?, idem)?;
             to_value(200, &MemoryWriteResponse::from(&w))
         }
-        (Post, ["v1", "workspaces", ws, "memories", id, "archive"]) => {
+        ("POST", ["v1", "workspaces", ws, "memories", id, "archive"]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}/archive");
             let r: ArchiveMemoryRequest = parse_json(body)?;
             let w = svc.archive_memory(p, ws, id, r.expected_revision, r.message, idem)?;
             to_value(200, &MemoryWriteResponse::from(&w))
         }
-        (Get, ["v1", "workspaces", ws, "memories", id, "history"]) => {
+        ("GET", ["v1", "workspaces", ws, "memories", id, "history"]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}/history");
             let q = query_params(query, &["include_content"])?;
             let inc = match qget(&q, "include_content") {
@@ -657,7 +751,7 @@ fn route(
                 .collect();
             to_value(200, &HistoryResponse { items })
         }
-        (Post, ["v1", "workspaces", ws, "search"]) => {
+        ("POST", ["v1", "workspaces", ws, "search"]) => {
             set("/v1/workspaces/{workspace_id}/search");
             let r: SearchRequest = parse_json(body)?;
             let page = svc.search(
@@ -683,19 +777,19 @@ fn route(
                 },
             )
         }
-        (Post, ["v1", "principals"]) => {
+        ("POST", ["v1", "principals"]) => {
             set("/v1/principals");
             let r: CreatePrincipalRequest = parse_json(body)?;
             let c = svc.create_principal(p, &r.name, parse_principal_kind(&r.kind)?, r.is_admin)?;
             to_value(201, &PrincipalCreatedDto::from(&c))
         }
-        (Put, ["v1", "workspaces", ws, "grants", pid]) => {
+        ("PUT", ["v1", "workspaces", ws, "grants", pid]) => {
             set("/v1/workspaces/{workspace_id}/grants/{principal_id}");
             let r: SetGrantRequest = parse_json(body)?;
             svc.set_grant(p, ws, pid, r.into_core())?;
             to_value(200, &Ack { ok: true })
         }
-        (Post, ["v1", "admin", "backup"]) => {
+        ("POST", ["v1", "admin", "backup"]) => {
             set("/v1/admin/backup");
             if !p.is_admin {
                 return Err(
@@ -710,7 +804,7 @@ fn route(
             let info = svc.backup(p, &dest)?;
             to_value(201, &BackupResponse::new(&r.path, &info))
         }
-        (Post, ["v1", "admin", "shutdown"]) => {
+        ("POST", ["v1", "admin", "shutdown"]) => {
             set("/v1/admin/shutdown");
             if !p.is_admin {
                 return Err(

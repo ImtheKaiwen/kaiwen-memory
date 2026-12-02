@@ -33,6 +33,13 @@ pub struct DaemonSettings {
     pub request_timeout_ms: u64,
     pub workers: usize,
     pub readers: usize,
+    /// Hard cap on concurrent connections (excess connections get an immediate 503).
+    pub max_connections: usize,
+    /// Failed authentications tolerated per window before throttling starts.
+    pub auth_max_failures: usize,
+    pub auth_window_secs: u64,
+    /// Delay applied to throttled failed attempts.
+    pub auth_tarpit_ms: u64,
 }
 
 impl Default for DaemonSettings {
@@ -44,6 +51,10 @@ impl Default for DaemonSettings {
             request_timeout_ms: 10_000,
             workers: 8,
             readers: 4,
+            max_connections: 64,
+            auth_max_failures: 10,
+            auth_window_secs: 60,
+            auth_tarpit_ms: 250,
         }
     }
 }
@@ -97,6 +108,11 @@ impl VaultConfig {
             || d.readers == 0
             || d.readers > 64
             || d.request_timeout_ms < 100
+            || d.max_connections == 0
+            || d.max_connections > 1024
+            || d.auth_max_failures == 0
+            || d.auth_window_secs == 0
+            || d.auth_tarpit_ms > 5000
         {
             return Err(StoreError::Invalid(
                 "config: daemon settings out of range".into(),

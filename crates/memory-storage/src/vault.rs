@@ -569,7 +569,7 @@ pub fn rebuild_index(paths: &VaultPaths, cfg: SearchConfig) -> Result<u64, Store
     let mut conn = Connection::open_with_flags(paths.db(), OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(db_err)?;
     apply_pragmas(&conn, Duration::from_secs(5), false)?;
-    migrate::apply(&mut conn)?;
+    upgrade_schema(paths, &mut conn, migrate::MIGRATIONS)?;
     let tx = conn.transaction().map_err(db_err)?;
     tx.execute_batch("DROP TABLE IF EXISTS memory_fts")
         .map_err(db_err)?;
@@ -757,4 +757,122 @@ pub fn random_runtime_nonce() -> String {
 
 pub fn digest_of(s: &str) -> String {
     sha256_hex(s.as_bytes())
+}
+
+// ------------------------------------------------------------------------------ safe schema upgrade
+
+const COUNTED_TABLES: [&str; 10] = [
+    "principals",
+    "workspaces",
+    "grants",
+    "projects",
+    "commits",
+    "memories",
+    "memory_revisions",
+    "commit_changes",
+    "current_state",
+    "operations",
+];
+
+fn table_counts(conn: &Connection) -> Result<Vec<(String, i64)>, StoreError> {
+    COUNTED_TABLES
+        .iter()
+        .map(|t| {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                .map(|n| (t.to_string(), n))
+                .map_err(db_err)
+        })
+        .collect()
+}
+
+/// Check that a backup is complete and consistent with the vault it was taken from: manifest
+/// checksum and size, SQLite `integrity_check`, schema version and the row count of every
+/// important table.
+pub fn verify_backup(
+    backup: &Path,
+    expected_version: u32,
+    expected_counts: &[(String, i64)],
+) -> Result<(), StoreError> {
+    let manifest: BackupManifest = serde_json::from_str(
+        &std::fs::read_to_string(manifest_path(backup))
+            .map_err(|e| StoreError::Invalid(format!("backup manifest unreadable: {e}")))?,
+    )
+    .map_err(|e| StoreError::Invalid(format!("backup manifest invalid: {e}")))?;
+    if file_sha256(backup)? != manifest.sha256 {
+        return Err(StoreError::Invalid("backup checksum mismatch".into()));
+    }
+    let c =
+        Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_err)?;
+    let integrity: String = c
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(db_err)?;
+    if integrity != "ok" {
+        return Err(StoreError::Invalid(format!(
+            "backup integrity_check: {integrity}"
+        )));
+    }
+    let v = migrate::current_version(&c)?;
+    if v != expected_version {
+        return Err(StoreError::Invalid(format!(
+            "backup has schema version {v}, expected {expected_version}"
+        )));
+    }
+    let counts = table_counts(&c)?;
+    if counts != expected_counts {
+        return Err(StoreError::Invalid(
+            "backup row counts differ from the vault".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Bring a vault to the latest schema. For an EXISTING vault (schema version > 0) with pending
+/// migrations this first takes a verified backup into `<dir>/backups/` and refuses to migrate if
+/// the backup cannot be created or verified. All pending migrations then run in one transaction,
+/// so a failure leaves the vault exactly as it was; the error names the backup.
+pub fn upgrade_schema(
+    paths: &VaultPaths,
+    conn: &mut Connection,
+    migs: &[migrate::Migration],
+) -> Result<u32, StoreError> {
+    let from = migrate::current_version(conn)?;
+    let todo = migrate::pending(conn, migs)?;
+    let Some(&to) = todo.last() else {
+        return Ok(from);
+    };
+    if from == 0 {
+        return migrate::apply_with(conn, migs);
+    }
+    let dest = paths.backups().join(format!(
+        "pre-migration-v{from}-to-v{to}-{}.kwbackup",
+        now_us()
+    ));
+    std::fs::create_dir_all(paths.backups()).map_err(|e| {
+        StoreError::Invalid(format!(
+            "refusing to migrate: cannot create the backup directory: {e}; the vault is unchanged"
+        ))
+    })?;
+    let before = table_counts(conn)?;
+    let cleanup = |d: &Path| {
+        let _ = std::fs::remove_file(d);
+        let _ = std::fs::remove_file(manifest_path(d));
+    };
+    if let Err(e) = backup_database(&paths.db(), &dest, Duration::from_secs(5)) {
+        cleanup(&dest);
+        return Err(StoreError::Invalid(format!(
+            "refusing to migrate: the pre-migration backup could not be created ({e}); the vault is unchanged"
+        )));
+    }
+    if let Err(e) = verify_backup(&dest, from, &before) {
+        cleanup(&dest);
+        return Err(StoreError::Invalid(format!(
+            "refusing to migrate: the pre-migration backup failed verification ({e}); the vault is unchanged"
+        )));
+    }
+    migrate::apply_with(conn, migs).map_err(|e| {
+        StoreError::Internal(format!(
+            "{e}. The upgrade was rolled back: the vault is unchanged at schema version {from}. A verified backup is at {}; restore it with `kaiwen-memory restore <backup> --to <new dir>`",
+            dest.display()
+        ))
+    })
 }

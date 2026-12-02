@@ -11,13 +11,14 @@ pub mod config;
 pub mod migrate;
 mod read;
 pub mod vault;
+mod versioning;
 mod write;
 
 pub use config::{DaemonSettings, SearchSettings, VaultConfig};
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, Restored, VaultPaths, acquire_daemon_lock,
     backup_database, check_location, default_data_dir, diagnose, init_vault, lock_is_held,
-    manifest_path, rebuild_index, restore_vault,
+    manifest_path, rebuild_index, restore_vault, upgrade_schema, verify_backup,
 };
 pub use write::{Fault, Faults};
 
@@ -25,6 +26,7 @@ use memory_core::StoreError;
 use memory_core::model::*;
 use memory_core::search::SearchConfig;
 use memory_core::store::*;
+use memory_core::validity::*;
 use rusqlite::Connection;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
@@ -162,7 +164,7 @@ impl SqliteStore {
         }
         let mut conn = Connection::open(paths.db()).map_err(migrate::db_err)?;
         vault::apply_pragmas(&conn, opts.busy_timeout, false)?;
-        let schema_version = migrate::apply(&mut conn)?;
+        let schema_version = vault::upgrade_schema(&paths, &mut conn, migrate::MIGRATIONS)?;
         vault::ensure_fts(&conn, opts.search)?;
         let faults = Faults::default();
         let (tx, rx) = sync_channel::<Job>(opts.queue_capacity.max(1));
@@ -293,6 +295,7 @@ impl Store for SqliteStore {
         workspace_id: &str,
         fts_query: &str,
         project_id: Option<&str>,
+        validity: ValidityFilter,
         limit: usize,
         offset: usize,
     ) -> Result<Vec<SearchHit>, StoreError> {
@@ -301,9 +304,94 @@ impl Store for SqliteStore {
             workspace_id,
             fts_query,
             project_id,
+            validity,
             limit,
             offset,
         )
+    }
+
+    fn list_commits(
+        &self,
+        workspace_id: &str,
+        memory_id: Option<&str>,
+        before_seq: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<CommitSummary>, StoreError> {
+        versioning::list_commits(
+            self.readers.get()?.conn(),
+            workspace_id,
+            memory_id,
+            before_seq,
+            limit,
+        )
+    }
+    fn get_commit(
+        &self,
+        workspace_id: &str,
+        seq: u64,
+    ) -> Result<Option<CommitSummary>, StoreError> {
+        versioning::get_commit(self.readers.get()?.conn(), workspace_id, seq)
+    }
+    fn resolve_commit(
+        &self,
+        workspace_id: &str,
+        reference: &str,
+    ) -> Result<Option<u64>, StoreError> {
+        versioning::resolve_commit(self.readers.get()?.conn(), workspace_id, reference)
+    }
+    fn list_evidence(
+        &self,
+        workspace_id: &str,
+        memory_id: Option<&str>,
+        rev: Option<u64>,
+    ) -> Result<Vec<EvidenceRecord>, StoreError> {
+        versioning::list_evidence(self.readers.get()?.conn(), workspace_id, memory_id, rev)
+    }
+    fn get_evidence(
+        &self,
+        workspace_id: &str,
+        id: &str,
+    ) -> Result<Option<EvidenceRecord>, StoreError> {
+        versioning::get_evidence(self.readers.get()?.conn(), workspace_id, id)
+    }
+    fn list_relations(
+        &self,
+        workspace_id: &str,
+        memory_id: Option<&str>,
+        include_removed: bool,
+    ) -> Result<Vec<Relation>, StoreError> {
+        versioning::list_relations(
+            self.readers.get()?.conn(),
+            workspace_id,
+            memory_id,
+            include_removed,
+        )
+    }
+    fn get_relation(&self, workspace_id: &str, id: &str) -> Result<Option<Relation>, StoreError> {
+        versioning::get_relation(self.readers.get()?.conn(), workspace_id, id)
+    }
+    fn list_tags(&self, workspace_id: &str) -> Result<Vec<Tag>, StoreError> {
+        versioning::list_tags(self.readers.get()?.conn(), workspace_id)
+    }
+    fn impact(
+        &self,
+        workspace_id: &str,
+        seeds: &[memory_core::deps::Seed],
+        limits: &memory_core::deps::DependencyLimits,
+    ) -> Result<ImpactResult, StoreError> {
+        let lease = self.readers.get()?;
+        // one read snapshot: the whole evaluation sees a single consistent state
+        let g = versioning::SqlGraph {
+            c: lease.conn(),
+            ws: workspace_id,
+        };
+        let plan = memory_core::deps::plan(&g, seeds, limits, false).map_err(|e| match e {
+            memory_core::deps::PlanError::Store(s) => s,
+            memory_core::deps::PlanError::Overflow { .. } => {
+                StoreError::Internal("unexpected overflow".into())
+            }
+        })?;
+        Ok(ImpactResult { plan })
     }
 
     fn submit(&self, cmd: WriteCommand) -> Result<WriteOutcome, StoreError> {
