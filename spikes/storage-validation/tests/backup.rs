@@ -213,7 +213,7 @@ fn backup_restore_preserves_workspace_isolation_on_the_final_schema() {
                 "{ws}/{id} contains another workspace's content: {}",
                 m.content
             );
-            assert!(m.rev as usize >= k + 1, "{ws}/{id} lost revisions");
+            assert!(m.rev as usize > k, "{ws}/{id} lost revisions");
             assert_eq!(
                 r.history(ws, &id).unwrap().len() as u64,
                 boundary_revs[k],
