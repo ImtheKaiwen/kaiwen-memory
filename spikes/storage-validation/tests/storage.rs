@@ -441,14 +441,63 @@ fn invalid_requests_are_rejected_without_effects() {
         Err(StoreError::InvalidRequest(_))
     ));
     assert_eq!(store.reader().unwrap().head_seq().unwrap(), 0);
-    // cross-workspace update is refused
-    store.write(req("a", "k1", 1, None, "x"), T).unwrap();
-    let mut cross = req("a", "k2", 1, Some(1), "y");
-    cross.workspace = "ws-other".into();
-    assert!(matches!(
-        store.write(cross, T),
-        Err(StoreError::ScopeMismatch { .. })
-    ));
+}
+
+/// Security review: another workspace's records must not be detectable through errors.
+#[test]
+fn cross_workspace_probing_is_indistinguishable_from_missing_records() {
+    let dir = TempDir::new().unwrap();
+    let store = open(&dir);
+    // mem 1 lives in workspace_for(1); the attacker writes from "ws-other".
+    store
+        .write(req("owner", "k1", 1, None, "secret"), T)
+        .unwrap();
+    let probe = |id: u64, expected: Option<u64>, key: &str| {
+        let mut r = req("attacker", key, id, expected, "probe");
+        r.workspace = "ws-other".into();
+        store.write(r, T)
+    };
+    let normalise = |e: StoreError| match e {
+        StoreError::Conflict {
+            expected, actual, ..
+        } => (expected, actual),
+        other => panic!("unexpected error variant {other:?}"),
+    };
+    // update of an existing foreign record vs update of a record that does not exist
+    let foreign = normalise(probe(1, Some(1), "p1").unwrap_err());
+    let missing = normalise(probe(777, Some(1), "p2").unwrap_err());
+    assert_eq!(foreign, missing, "update probe leaks existence");
+    // stale-revision probe must not reveal the real revision either
+    let foreign_stale = normalise(probe(1, Some(9), "p3").unwrap_err());
+    assert_eq!(
+        foreign_stale.1, None,
+        "actual revision of a foreign record leaked"
+    );
+    // create collision: reports an empty conflict (actual = None), never the foreign revision
+    let collide = normalise(probe(1, None, "p4").unwrap_err());
+    assert_eq!(collide, (None, None));
+    // nothing changed for the owner
+    let cur = store.reader().unwrap().get(&memory_id(1)).unwrap().unwrap();
+    assert_eq!((cur.rev, cur.content.as_str()), (1, "secret"));
+    assert_healthy(&store);
+}
+
+#[test]
+#[ignore = "documents a KNOWN spike limitation: global id namespace; production must key by (workspace, id) or use server-generated opaque ids"]
+fn known_gap_create_collision_is_still_an_existence_oracle() {
+    let dir = TempDir::new().unwrap();
+    let store = open(&dir);
+    store
+        .write(req("owner", "k1", 1, None, "secret"), T)
+        .unwrap();
+    let mut other = req("attacker", "p1", 1, None, "x");
+    other.workspace = "ws-other".into();
+    let collide = store.write(other, T);
+    let mut fresh = req("attacker", "p2", 2, None, "x");
+    fresh.workspace = "ws-other".into();
+    let ok = store.write(fresh, T);
+    // The attacker can tell "id taken somewhere" from "id free": this must become impossible.
+    assert!(collide.is_err() && ok.is_ok());
 }
 
 /// Scenario G

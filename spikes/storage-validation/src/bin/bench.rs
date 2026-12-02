@@ -16,7 +16,13 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+/// Independent-repetition index: mixed into the workload RNG seeds (dataset seed is fixed).
+static REP: AtomicU64 = AtomicU64::new(0);
+/// Record per-event traces (slow reads, per-commit phase timings) for diagnosis.
+static TRACE: AtomicBool = AtomicBool::new(false);
 
 const SEED: u64 = 0xC0FFEE;
 const HOT_IDS: u64 = 100; // 5% of operations target this hot set to provoke real conflicts
@@ -27,6 +33,9 @@ fn main() {
         Some("matrix") => matrix(&args[1..]),
         Some("cell") => cell(&args[1..]),
         Some("dbonly") => dbonly(&args[1..]),
+        Some("repeat") => repeat(&args[1..]),
+        Some("coldread") => coldread(&args[1..]),
+        Some("backup") => backup_cmd(&args[1..]),
         _ => {
             eprintln!("usage: bench matrix [--out DIR] [--quick] [--allow-debug]");
             std::process::exit(2);
@@ -109,6 +118,16 @@ struct PhaseOut {
     retries: u64,
     failed: u64,
     acked: Acked,
+    // writer-side phase timings of acknowledged requests (microseconds)
+    queue: Vec<u32>,
+    begin: Vec<u32>,
+    exec: Vec<u32>,
+    commit: Vec<u32>,
+    gsize: Vec<u32>,
+    // trace (only with --trace): (ms since phase start, latency us) of reads > 10 ms, and
+    // (ack ms since phase start, begin, exec, commit us) per acknowledged request
+    slow_reads: Vec<(u32, u32)>,
+    acks: Vec<(u32, u32, u32, u32)>,
 }
 
 fn pick_ids(rng: &mut Rng, p: &Params) -> Vec<u64> {
@@ -137,7 +156,12 @@ fn run_phase(store: &Store, p: &Params, secs: f64, salt: u64) -> (PhaseOut, f64)
             .map(|c| {
                 sc.spawn(move || {
                     let reader = store.reader().unwrap();
-                    let mut rng = Rng::new(SEED ^ (c + 1).wrapping_mul(0x1000_0001) ^ (salt << 40));
+                    let mut rng = Rng::new(
+                        SEED ^ (c + 1).wrapping_mul(0x1000_0001)
+                            ^ (salt << 40)
+                            ^ (REP.load(Ordering::Relaxed) << 50),
+                    );
+                    let trace = TRACE.load(Ordering::Relaxed);
                     let mut out = PhaseOut::default();
                     let mut seq = 0u64;
                     while Instant::now() < deadline {
@@ -145,7 +169,12 @@ fn run_phase(store: &Store, p: &Params, secs: f64, salt: u64) -> (PhaseOut, f64)
                             let id = memory_id(pick_ids(&mut rng, &Params { batch: 1, ..*p })[0]);
                             let t = Instant::now();
                             let r = reader.get(&id).unwrap();
-                            out.reads.push(t.elapsed().as_micros() as u32);
+                            let us = t.elapsed().as_micros() as u32;
+                            out.reads.push(us);
+                            if trace && us > 10_000 {
+                                out.slow_reads
+                                    .push((start.elapsed().as_millis() as u32, us));
+                            }
                             assert!(r.is_some());
                             continue;
                         }
@@ -178,6 +207,21 @@ fn run_phase(store: &Store, p: &Params, secs: f64, salt: u64) -> (PhaseOut, f64)
                             match store.write(req, Duration::from_secs(60)) {
                                 Ok(rc) => {
                                     out.writes.push(t.elapsed().as_micros() as u32);
+                                    if let Some(tm) = rc.timing {
+                                        out.queue.push(tm.queue_wait_us as u32);
+                                        out.begin.push(tm.begin_us as u32);
+                                        out.exec.push(tm.exec_us as u32);
+                                        out.commit.push(tm.commit_us as u32);
+                                        out.gsize.push(tm.group_size);
+                                        if trace {
+                                            out.acks.push((
+                                                start.elapsed().as_millis() as u32,
+                                                tm.begin_us as u32,
+                                                tm.exec_us as u32,
+                                                tm.commit_us as u32,
+                                            ));
+                                        }
+                                    }
                                     out.changes += ids.len() as u64;
                                     for ((id, rev), sha) in rc.revisions.iter().zip(shas) {
                                         out.acked.0.push((id.clone(), *rev, rc.commit_seq, sha));
@@ -219,6 +263,13 @@ fn run_phase(store: &Store, p: &Params, secs: f64, salt: u64) -> (PhaseOut, f64)
         total.retries += o.retries;
         total.failed += o.failed;
         total.acked.0.extend(o.acked.0);
+        total.queue.extend(o.queue);
+        total.begin.extend(o.begin);
+        total.exec.extend(o.exec);
+        total.commit.extend(o.commit);
+        total.gsize.extend(o.gsize);
+        total.slow_reads.extend(o.slow_reads);
+        total.acks.extend(o.acks);
     }
     (total, elapsed)
 }
@@ -230,7 +281,20 @@ fn phase_json(name: &str, out: &PhaseOut, secs: f64) -> Value {
         "writes": lat_json(out.writes.clone(), secs),
         "changes_committed": out.changes, "changes_per_sec": (out.changes as f64 / secs).round(),
         "conflicts": out.conflicts, "retries": out.retries, "failed_ops": out.failed,
+        "write_phases": {
+            "queue_wait": lat_json(out.queue.clone(), secs),
+            "begin_immediate": lat_json(out.begin.clone(), secs),
+            "exec": lat_json(out.exec.clone(), secs),
+            "commit_fsync": lat_json(out.commit.clone(), secs),
+            "mean_group_size": if out.gsize.is_empty() { 0.0 } else {
+                out.gsize.iter().map(|g| *g as f64).sum::<f64>() / out.gsize.len() as f64 },
+        },
         "mem_after": mem_json(),
+        "trace": if TRACE.load(Ordering::Relaxed) { json!({
+            "slow_reads_gt_10ms": out.slow_reads.iter().take(2000).collect::<Vec<_>>(),
+            "slow_read_count": out.slow_reads.len(),
+            "acks": out.acks.iter().step_by((out.acks.len() / 4000).max(1)).collect::<Vec<_>>(),
+        }) } else { Value::Null },
     })
 }
 
@@ -250,18 +314,35 @@ fn cell(args: &[String]) {
         num(args, "--cold-ms") as f64 / 1e3,
         num(args, "--warm-ms") as f64 / 1e3,
     );
+    REP.store(
+        flag(args, "--rep")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        Ordering::Relaxed,
+    );
+    TRACE.store(args.iter().any(|a| a == "--trace"), Ordering::Relaxed);
+    if args.iter().any(|a| a == "--prime") {
+        // read the whole file once so the OS file cache is warm before the cold phase
+        use std::io::Read;
+        let mut f = std::fs::File::open(&db).unwrap();
+        let mut buf = vec![0u8; 1 << 20];
+        while f.read(&mut buf).unwrap() > 0 {}
+    }
     let idle = mem_json();
     let store = Store::open(&db, cfg.clone()).unwrap();
     let idle_open = mem_json();
     let head0 = store.reader().unwrap().head_seq().unwrap();
 
     let (cold, cold_t) = run_phase(&store, &p, cold_s, 1); // fresh process + fresh connections
-    let (warmup, _) = run_phase(&store, &p, 1.0, 2); // not reported, but verified
+    let (warmup, _) = run_phase(&store, &p, if warm_s > 0.0 { 1.0 } else { 0.0 }, 2); // verified, not reported
     let (warm, warm_t) = run_phase(&store, &p, warm_s, 3);
-    let phases = vec![
-        phase_json("cold", &cold, cold_t),
-        phase_json("warm", &warm, warm_t),
-    ];
+    let mut phases = Vec::new();
+    if cold_s > 0.0 {
+        phases.push(phase_json("cold", &cold, cold_t));
+    }
+    if warm_s > 0.0 {
+        phases.push(phase_json("warm", &warm, warm_t));
+    }
     let (db_bytes, wal_bytes) = db_files(&db);
 
     // ---- verification: lost updates, duplicates, partial transactions, stale overwrites
@@ -302,7 +383,7 @@ fn cell(args: &[String]) {
         .unwrap();
     let failed: u64 = cold.failed + warmup.failed + warm.failed;
     let result = json!({
-        "kind": "queue", "records": p.records, "clients": p.clients, "read_pct": p.read_pct,
+        "kind": "queue", "rep": REP.load(Ordering::Relaxed), "records": p.records, "clients": p.clients, "read_pct": p.read_pct,
         "batch": p.batch, "group_max": cfg.group_max, "queue_capacity": cfg.queue_capacity,
         "mem_idle_before_open": idle, "mem_idle_after_open": idle_open,
         "phases": phases, "db_bytes": db_bytes, "wal_bytes": wal_bytes,
@@ -343,7 +424,13 @@ fn dbonly(args: &[String]) {
     )
     .unwrap();
     let reader = Reader::open(&db, &StoreConfig::default()).unwrap();
-    let mut rng = Rng::new(SEED ^ 0xDB);
+    REP.store(
+        flag(args, "--rep")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        Ordering::Relaxed,
+    );
+    let mut rng = Rng::new(SEED ^ 0xDB ^ (REP.load(Ordering::Relaxed) << 50));
     let mut run = |measure: bool, secs: f64, w: &mut DirectWriter| {
         let deadline = Instant::now() + Duration::from_secs_f64(secs);
         let mut lat = Vec::new();
@@ -565,5 +652,376 @@ fn matrix(args: &[String]) {
     )
     .unwrap();
     eprintln!("wrote {}", file.display());
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+// ------------------------------------------------------------------ repeat / coldread / backup
+
+fn scratch_dir() -> PathBuf {
+    let scratch = std::env::var_os("KAIWEN_BENCH_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("kaiwen-bench"));
+    assert!(
+        kaiwen_storage_spike::looks_synchronised(&scratch).is_none(),
+        "benchmark scratch dir must not be inside a synchronised folder: {}",
+        scratch.display()
+    );
+    if scratch.exists() && scratch.file_name().is_some_and(|n| n == "kaiwen-bench") {
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+    std::fs::create_dir_all(&scratch).unwrap();
+    scratch
+}
+
+fn make_base(scratch: &Path, n: u64) -> PathBuf {
+    let base = scratch.join(format!("base-{n}.db"));
+    let t = Instant::now();
+    {
+        let s = Store::open(&base, StoreConfig::default()).unwrap();
+        populate(&s, n, SEED, 1000).unwrap();
+        s.checkpoint("TRUNCATE").unwrap();
+    }
+    eprintln!("populated {n} records in {:.1}s", t.elapsed().as_secs_f64());
+    base
+}
+
+fn fresh_copy(base: &Path, to: &Path) -> PathBuf {
+    for ext in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{ext}", to.display()));
+    }
+    std::fs::copy(base, to).unwrap();
+    to.to_path_buf()
+}
+
+fn s(v: impl ToString) -> String {
+    v.to_string()
+}
+
+fn require_release(args: &[String]) {
+    if cfg!(debug_assertions) && !args.iter().any(|a| a == "--allow-debug") {
+        eprintln!("refusing to benchmark a debug build (use --release)");
+        std::process::exit(2);
+    }
+}
+
+fn meta(extra: Value) -> Value {
+    json!({
+        "seed": SEED, "hot_ids": HOT_IDS,
+        "build": if cfg!(debug_assertions) { "debug" } else { "release" },
+        "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "logical_cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+        "cpu_id": std::env::var("PROCESSOR_IDENTIFIER").ok(),
+        "sqlite_version": rusqlite::version(),
+        "synchronous": "FULL",
+        "git_sha": std::env::var("KAIWEN_GIT_SHA").ok(),
+        "unix_time": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        "extra": extra,
+    })
+}
+
+/// N independent repetitions of the concurrency matrix (warm phase only, fresh process and
+/// fresh database copy per run, repetitions interleaved to spread machine drift).
+fn repeat(args: &[String]) {
+    require_release(args);
+    let reps = num(args, "--reps");
+    let out_dir = PathBuf::from(flag(args, "--out").unwrap_or_else(|| "docs/reports/data".into()));
+    let scratch = scratch_dir();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let sizes = [10_000u64, 100_000];
+    let bases: Vec<(u64, PathBuf)> = sizes
+        .iter()
+        .map(|n| (*n, make_base(&scratch, *n)))
+        .collect();
+    let mut specs: Vec<(u64, u64, u64, u64, u64)> = Vec::new(); // records, clients, read_pct, batch, group_max
+    for (n, _) in &bases {
+        for c in [1u64, 8, 32] {
+            for rp in [90u64, 50] {
+                for batch in [1u64, 10] {
+                    specs.push((*n, c, rp, batch, 32));
+                }
+            }
+        }
+    }
+    specs.push((100_000, 32, 50, 1, 1)); // ablation: no group commit
+    let mut cells = Vec::new();
+    let mut dbonly = Vec::new();
+    let t0 = Instant::now();
+    for rep in 0..reps {
+        for (n, base) in &bases {
+            for batch in [1u64, 10] {
+                let db = fresh_copy(base, &scratch.join("cell.db"));
+                eprintln!("[rep {rep}] db-only records={n} batch={batch}");
+                let a = [
+                    "dbonly",
+                    "--db",
+                    db.to_str().unwrap(),
+                    "--records",
+                    &s(n),
+                    "--batch",
+                    &s(batch),
+                    "--ms",
+                    "5000",
+                    "--sync",
+                    "FULL",
+                    "--rep",
+                    &s(rep),
+                ]
+                .map(String::from)
+                .to_vec();
+                let mut r = spawn_cell(&a);
+                r["rep"] = json!(rep);
+                dbonly.push(r);
+            }
+        }
+        for (n, c, rp, batch, gm) in &specs {
+            let base = &bases.iter().find(|b| b.0 == *n).unwrap().1;
+            let db = fresh_copy(base, &scratch.join("cell.db"));
+            eprintln!(
+                "[rep {rep}] records={n} clients={c} read%={rp} batch={batch} group_max={gm}"
+            );
+            let a = [
+                "cell",
+                "--db",
+                db.to_str().unwrap(),
+                "--records",
+                &s(n),
+                "--clients",
+                &s(c),
+                "--read-pct",
+                &s(rp),
+                "--batch",
+                &s(batch),
+                "--group-max",
+                &s(gm),
+                "--cold-ms",
+                "0",
+                "--warm-ms",
+                "5000",
+                "--rep",
+                &s(rep),
+            ]
+            .map(String::from)
+            .to_vec();
+            cells.push(spawn_cell(&a));
+        }
+    }
+    let doc = json!({"meta": meta(json!({"reps": reps, "warm_ms": 5000, "warmup_ms": 1000, "total_secs": t0.elapsed().as_secs(),
+        "note": "warm phase only; each run = fresh process + fresh DB copy; OS cache not dropped"})), "cells": cells, "db_only": dbonly});
+    let file = out_dir.join("m0-a-bench-repeat.json");
+    std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    eprintln!("wrote {}", file.display());
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// Reproduce the 448 ms cold-read outlier in isolation, with traces and controlled variants.
+fn coldread(args: &[String]) {
+    require_release(args);
+    let reps = num(args, "--reps");
+    let out_dir = PathBuf::from(flag(args, "--out").unwrap_or_else(|| "docs/reports/data".into()));
+    let scratch = scratch_dir();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let b100 = make_base(&scratch, 100_000);
+    let b10 = make_base(&scratch, 10_000);
+    // (label, base, records, clients, read_pct, batch, prime)
+    let variants: Vec<(&str, &PathBuf, u64, u64, u64, u64, bool)> = vec![
+        (
+            "A original: 100k, 32 clients, 90/10, batch 10",
+            &b100,
+            100_000,
+            32,
+            90,
+            10,
+            false,
+        ),
+        (
+            "B reads only: 100k, 32 clients, 100/0",
+            &b100,
+            100_000,
+            32,
+            100,
+            10,
+            false,
+        ),
+        (
+            "C one client: 100k, 1 client, 90/10, batch 10",
+            &b100,
+            100_000,
+            1,
+            90,
+            10,
+            false,
+        ),
+        (
+            "D = A with OS file cache primed by a full sequential read",
+            &b100,
+            100_000,
+            32,
+            90,
+            10,
+            true,
+        ),
+        ("E = A at 10k records", &b10, 10_000, 32, 90, 10, false),
+    ];
+    let mut runs = Vec::new();
+    for rep in 0..reps {
+        for (label, base, n, c, rp, batch, prime) in &variants {
+            let db = fresh_copy(base, &scratch.join("cell.db"));
+            eprintln!("[rep {rep}] {label}");
+            let mut a: Vec<String> = [
+                "cell",
+                "--db",
+                db.to_str().unwrap(),
+                "--records",
+                &s(n),
+                "--clients",
+                &s(c),
+                "--read-pct",
+                &s(rp),
+                "--batch",
+                &s(batch),
+                "--group-max",
+                "32",
+                "--cold-ms",
+                "3000",
+                "--warm-ms",
+                "0",
+                "--rep",
+                &s(rep),
+                "--trace",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            if *prime {
+                a.push("--prime".into());
+            }
+            let mut r = spawn_cell(&a);
+            r["variant"] = json!(label);
+            r["rep"] = json!(rep);
+            runs.push(r);
+        }
+    }
+    let doc = json!({"meta": meta(json!({"reps": reps})), "runs": runs});
+    let file = out_dir.join("m0-a-coldread.json");
+    std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    eprintln!("wrote {}", file.display());
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// Online backup of N records while clients keep writing; restore into an isolated copy and
+/// verify it exactly equals the live database restricted to the snapshot boundary.
+fn backup_cmd(args: &[String]) {
+    use kaiwen_storage_spike::verify::{probe_idempotency, verify_backup};
+    require_release(args);
+    let n = num(args, "--records");
+    let clients = flag(args, "--clients")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8u64);
+    let out_dir = PathBuf::from(flag(args, "--out").unwrap_or_else(|| "docs/reports/data".into()));
+    let scratch = scratch_dir();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let base = make_base(&scratch, n);
+    let live = fresh_copy(&base, &scratch.join("live.db"));
+    let store = Store::open(&live, StoreConfig::default()).unwrap();
+    let phase = std::sync::atomic::AtomicU8::new(0); // 0 pre, 1 during backup, 2 post, 3 stop
+    let p = Params {
+        records: n,
+        clients,
+        read_pct: 0,
+        batch: 1,
+    };
+    let backup_path = scratch.join("backup.db");
+    let mut backup_secs = 0.0;
+    let mut backup_bytes = 0u64;
+    let per_phase: Vec<Vec<Vec<u32>>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..clients)
+            .map(|c| {
+                let (store, phase, p) = (&store, &phase, &p);
+                sc.spawn(move || {
+                    let reader = store.reader().unwrap();
+                    let mut rng = Rng::new(SEED ^ 0xBAC ^ (c + 1));
+                    let mut lat: Vec<Vec<u32>> = vec![Vec::new(); 3];
+                    let mut seq = 0u64;
+                    loop {
+                        let ph = phase.load(Ordering::Relaxed);
+                        if ph >= 3 {
+                            break;
+                        }
+                        let id = pick_ids(&mut rng, p)[0];
+                        let cur = reader.get(&memory_id(id)).unwrap().unwrap();
+                        seq += 1;
+                        let req = WriteRequest {
+                            principal: format!("bk{c}"),
+                            idempotency_key: format!("bk-{c}-{seq}"),
+                            workspace: workspace_for(id).into(),
+                            author: "bk".into(),
+                            message: "write during backup".into(),
+                            changes: vec![Change {
+                                memory_id: memory_id(id),
+                                expected_rev: Some(cur.rev),
+                                content: synth_content(&mut rng),
+                            }],
+                        };
+                        let t = Instant::now();
+                        if store.write(req, Duration::from_secs(120)).is_ok() {
+                            lat[ph as usize].push(t.elapsed().as_micros() as u32);
+                        }
+                    }
+                    lat
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_secs(3));
+        phase.store(1, Ordering::Relaxed);
+        let t = Instant::now();
+        backup_bytes = store.backup_to(&backup_path).unwrap();
+        backup_secs = t.elapsed().as_secs_f64();
+        phase.store(2, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_secs(3));
+        phase.store(3, Ordering::Relaxed);
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let wal_after = db_files(&live).1;
+    let lat_of = |ph: usize, secs: f64| {
+        let all: Vec<u32> = per_phase
+            .iter()
+            .flat_map(|c| c[ph].iter().copied())
+            .collect();
+        lat_json(all, secs)
+    };
+    // restore into an isolated copy, then verify
+    let restored = fresh_copy(&backup_path, &scratch.join("restored.db"));
+    let t = Instant::now();
+    let mut v = verify_backup(&live, &restored).unwrap();
+    let verify_secs = t.elapsed().as_secs_f64();
+    probe_idempotency(&restored, 200, &mut v).unwrap();
+    let c = |x: &kaiwen_storage_spike::verify::Counts| {
+        json!({"memories": x.memories, "revisions": x.revisions, "commits": x.commits,
+               "commit_changes": x.commit_changes, "operations": x.operations, "current_state": x.current_state})
+    };
+    let result = json!({
+        "meta": meta(json!({"clients": clients})), "records": n,
+        "backup_secs": backup_secs, "backup_bytes": backup_bytes, "live_wal_bytes_after": wal_after,
+        "write_latency_pre_backup": lat_of(0, 3.0),
+        "write_latency_during_backup": lat_of(1, backup_secs.max(1e-3)),
+        "write_latency_post_backup": lat_of(2, 3.0),
+        "verify": {
+            "ok": v.ok(), "verify_secs": verify_secs,
+            "snapshot_boundary_head_commit": v.boundary_head,
+            "backup_counts": c(&v.backup), "live_counts_restricted_to_boundary": c(&v.live_prefix),
+            "live_head_when_verified": v.live_head_at_verify,
+            "commits_after_boundary_not_in_backup": v.commits_after_boundary,
+            "revisions_after_boundary_not_in_backup": v.revisions_after_boundary,
+            "records_whose_projection_moved_after_boundary": v.projections_changed_after_boundary,
+            "problems": v.problems,
+            "idempotency_keys_probed": v.idempotency_probed,
+            "idempotency_keys_enforced_after_restore": v.idempotency_enforced,
+        },
+        "mem": mem_json(),
+    });
+    let file = out_dir.join(format!("m0-a-backup-{n}.json"));
+    std::fs::write(&file, serde_json::to_string_pretty(&result).unwrap()).unwrap();
+    eprintln!("wrote {}  ok={}", file.display(), v.ok());
+    drop(store);
     let _ = std::fs::remove_dir_all(&scratch);
 }

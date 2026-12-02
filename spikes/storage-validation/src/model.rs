@@ -117,6 +117,24 @@ pub struct Receipt {
     pub revisions: Vec<(String, u64)>,
     /// True when this is the stored result of an earlier identical request.
     pub replayed: bool,
+    /// Writer-side phase timings (None for replayed receipts).
+    pub timing: Option<Timing>,
+}
+
+/// Where the time of one acknowledged write went (microseconds). `begin`, `exec`, `commit`
+/// and `group_size` describe the SQLite transaction the request was part of (shared by all
+/// requests of a group); `queue_wait` is per request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timing {
+    /// Enqueue until the writer started the transaction containing this request.
+    pub queue_wait_us: u64,
+    /// `BEGIN IMMEDIATE` (acquiring the write lock).
+    pub begin_us: u64,
+    /// Applying every request of the group (statements, constraints, triggers).
+    pub exec_us: u64,
+    /// `COMMIT`: WAL append, fsync (`synchronous=FULL`) and any automatic checkpoint.
+    pub commit_us: u64,
+    pub group_size: u32,
 }
 
 /// Points at which a failure can be injected inside the write transaction.

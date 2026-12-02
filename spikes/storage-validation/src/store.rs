@@ -8,7 +8,7 @@
 //!   Acknowledgements are sent only after the outer transaction COMMIT succeeded.
 //! * Readers are independent read-only connections (one per client thread).
 
-use crate::model::{FaultPoint, Receipt, StoreError, WriteRequest, sha256_hex};
+use crate::model::{FaultPoint, Receipt, StoreError, Timing, WriteRequest, sha256_hex};
 use crate::schema::{SCHEMA_V1, SCHEMA_VERSION};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
@@ -203,6 +203,7 @@ fn apply_group(
     reqs: &[WriteRequest],
     faults: &Faults,
 ) -> Vec<Result<Receipt, StoreError>> {
+    let t_begin = Instant::now();
     let mut tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
         Ok(tx) => tx,
         Err(e) => {
@@ -210,6 +211,8 @@ fn apply_group(
             return reqs.iter().map(|_| Err(e.clone())).collect();
         }
     };
+    let begin_us = t_begin.elapsed().as_micros() as u64;
+    let t_exec = Instant::now();
     let mut results: Vec<Result<Receipt, StoreError>> = Vec::with_capacity(reqs.len());
     for req in reqs {
         let r = (|| {
@@ -222,13 +225,27 @@ fn apply_group(
         })();
         results.push(r);
     }
+    let exec_us = t_exec.elapsed().as_micros() as u64;
     faults.crash_if(FaultPoint::CrashBeforeCommit, CRASH_BEFORE_COMMIT_EXIT);
+    let t_commit = Instant::now();
     if let Err(e) = tx.commit() {
         // Nothing in this group became durable: nobody may be acknowledged.
         let e: StoreError = e.into();
         return results.into_iter().map(|_| Err(e.clone())).collect();
     }
+    let commit_us = t_commit.elapsed().as_micros() as u64;
     faults.crash_if(FaultPoint::CrashAfterCommit, CRASH_AFTER_COMMIT_EXIT);
+    for rc in results.iter_mut().flatten() {
+        if !rc.replayed {
+            rc.timing = Some(Timing {
+                queue_wait_us: 0,
+                begin_us,
+                exec_us,
+                commit_us,
+                group_size: reqs.len() as u32,
+            });
+        }
+    }
     results
 }
 
@@ -252,6 +269,7 @@ fn receipt_from_json(s: &str) -> Result<Receipt, StoreError> {
         commit_seq,
         revisions,
         replayed: true,
+        timing: None,
     })
 }
 
@@ -290,12 +308,24 @@ fn apply_one(
             let cur: Option<(i64, String)> = sel
                 .query_row(params![ch.memory_id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
+            // Records of another workspace are indistinguishable from missing ones: no
+            // existence oracle through update/stale errors (see ADR-0005/0006 and the
+            // "production invariant" in the M0-A report).
+            let cur = cur.filter(|(_, ws)| *ws == req.workspace);
+            let foreign: bool = cur.is_none()
+                && ch.expected_rev.is_none()
+                && c.prepare_cached("SELECT 1 FROM memories WHERE memory_id = ?1")?
+                    .exists(params![ch.memory_id])?;
+            if foreign {
+                // Global id namespace in the spike: a create that collides with another
+                // workspace's id cannot succeed. Report it exactly as an empty conflict.
+                return Err(StoreError::Conflict {
+                    memory_id: ch.memory_id.clone(),
+                    expected: None,
+                    actual: None,
+                });
+            }
             let plan = match (ch.expected_rev, cur) {
-                (_, Some((_, ws))) if ws != req.workspace => {
-                    return Err(StoreError::ScopeMismatch {
-                        memory_id: ch.memory_id.clone(),
-                    });
-                }
                 (None, None) => Plan::Create,
                 (None, Some((actual, _))) => {
                     return Err(StoreError::Conflict {
@@ -414,6 +444,7 @@ fn apply_one(
         commit_seq: seq as u64,
         revisions,
         replayed: false,
+        timing: None,
     };
     c.prepare_cached(
         "INSERT INTO operations(principal, idempotency_key, digest, commit_seq, result_json, created_at_us)
@@ -432,6 +463,7 @@ enum Job {
     Write {
         req: WriteRequest,
         reply: SyncSender<Result<Receipt, StoreError>>,
+        enqueued: Instant,
     },
     Checkpoint {
         mode: String,
@@ -498,7 +530,11 @@ impl Store {
     /// Non-blocking admission. `QueueFull` = not admitted, nothing happened.
     pub fn try_submit(&self, req: WriteRequest) -> Result<Ticket, StoreError> {
         let (reply, rx) = sync_channel(1);
-        match self.sender()?.try_send(Job::Write { req, reply }) {
+        match self.sender()?.try_send(Job::Write {
+            req,
+            reply,
+            enqueued: Instant::now(),
+        }) {
             Ok(()) => Ok(Ticket { rx }),
             Err(TrySendError::Full(_)) => Err(StoreError::QueueFull),
             Err(TrySendError::Disconnected(_)) => Err(StoreError::WriterStopped),
@@ -513,7 +549,11 @@ impl Store {
     ) -> Result<Ticket, StoreError> {
         let deadline = Instant::now() + timeout;
         let (reply, rx) = sync_channel(1);
-        let mut job = Job::Write { req, reply };
+        let mut job = Job::Write {
+            req,
+            reply,
+            enqueued: Instant::now(),
+        };
         let mut backoff = Duration::from_micros(100);
         loop {
             match self.sender()?.try_send(job) {
@@ -617,20 +657,30 @@ fn writer_loop(writer: &mut DirectWriter, rx: &Receiver<Job>, cfg: &StoreConfig)
                 Err(_) => return,
             },
         };
-        let (req, reply) = match first {
+        let (req, reply, enq) = match first {
             Job::Checkpoint { mode, reply } => {
                 let _ = reply.send(writer.checkpoint(&mode));
                 continue;
             }
-            Job::Write { req, reply } => (req, reply),
+            Job::Write {
+                req,
+                reply,
+                enqueued,
+            } => (req, reply, enqueued),
         };
         let mut reqs = vec![req];
         let mut replies = vec![reply];
+        let mut enqs = vec![enq];
         while reqs.len() < cfg.group_max.max(1) {
             match rx.try_recv() {
-                Ok(Job::Write { req, reply }) => {
+                Ok(Job::Write {
+                    req,
+                    reply,
+                    enqueued,
+                }) => {
                     reqs.push(req);
                     replies.push(reply);
+                    enqs.push(enqueued);
                 }
                 Ok(other) => {
                     carry = Some(other);
@@ -642,8 +692,14 @@ fn writer_loop(writer: &mut DirectWriter, rx: &Receiver<Job>, cfg: &StoreConfig)
         if !cfg.writer_delay.is_zero() {
             std::thread::sleep(cfg.writer_delay);
         }
+        let started = Instant::now();
         let results = writer.apply(&reqs);
-        for (reply, res) in replies.into_iter().zip(results) {
+        for ((reply, enq), mut res) in replies.into_iter().zip(enqs).zip(results) {
+            if let Ok(rc) = &mut res
+                && let Some(t) = &mut rc.timing
+            {
+                t.queue_wait_us = started.saturating_duration_since(enq).as_micros() as u64;
+            }
             let _ = reply.send(res); // receiver may have timed out; the outcome is durable anyway
         }
     }

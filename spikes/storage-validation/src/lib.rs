@@ -11,8 +11,9 @@ pub mod rss;
 pub mod schema;
 pub mod store;
 pub mod synth;
+pub mod verify;
 
-pub use model::{Change, FaultPoint, Receipt, StoreError, WriteRequest};
+pub use model::{Change, FaultPoint, Receipt, StoreError, Timing, WriteRequest};
 pub use store::{
     DirectWriter, MemoryView, Reader, SnapshotReport, Store, StoreConfig, Ticket,
     looks_synchronised,
