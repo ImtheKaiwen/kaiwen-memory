@@ -20,9 +20,11 @@
 //! database. The token only separates principals and protects against other machines/users and web
 //! pages, not against code already running as you.
 
+mod routes_m3;
+
 use memory_core::ids::new_id;
 use memory_core::model::Principal;
-use memory_core::{Limits, MemoryService, ServiceError, StoreError};
+use memory_core::{MemoryService, ServiceError, StoreError};
 use memory_protocol::*;
 use memory_storage::{SqliteStore, StoreOptions, VaultConfig, VaultPaths, acquire_daemon_lock};
 use serde::Serialize;
@@ -181,6 +183,7 @@ pub struct Daemon {
     shared: Arc<Shared>,
     store: Arc<SqliteStore>,
     accept: Option<JoinHandle<()>>,
+    processor: Option<JoinHandle<()>>,
     lock: Option<File>,
     paths: VaultPaths,
 }
@@ -205,7 +208,7 @@ impl Daemon {
         let store = Arc::new(SqliteStore::open(so)?);
         let svc = Arc::new(MemoryService::new(
             store.clone(),
-            Limits::default(),
+            cfg.service_limits(),
             cfg.search_config()?,
         ));
         let port = opts.port.unwrap_or(cfg.daemon.port);
@@ -270,7 +273,25 @@ impl Daemon {
             .name("kaiwen-accept".into())
             .spawn(move || accept_loop(listener, s2))
             .map_err(|e| DaemonError::Io(e.to_string()))?;
+        // events left in `processing` by a crash are retried before anything new is claimed
+        shared
+            .svc
+            .recover_events()
+            .map_err(|e| DaemonError::Io(format!("event recovery failed: {e}")))?;
+        let processor = match cfg.events.auto_process_ms {
+            0 => None,
+            ms => {
+                let s = shared.clone();
+                Some(
+                    std::thread::Builder::new()
+                        .name("kaiwen-events".into())
+                        .spawn(move || processor_loop(&s, Duration::from_millis(ms)))
+                        .map_err(|e| DaemonError::Io(e.to_string()))?,
+                )
+            }
+        };
         Ok(Daemon {
+            processor,
             addr,
             shared,
             store,
@@ -311,6 +332,9 @@ impl Daemon {
         while self.shared.active.load(Ordering::SeqCst) > 0 && Instant::now() < limit {
             std::thread::sleep(Duration::from_millis(10));
         }
+        if let Some(t) = self.processor.take() {
+            let _ = t.join();
+        }
         self.store.close();
         let _ = std::fs::remove_file(self.paths.runtime());
         self.shared.log.emit(
@@ -339,6 +363,42 @@ pub fn run_foreground(
     ready(d.addr(), d.stop_handle());
     d.wait();
     Ok(())
+}
+
+// ----------------------------------------------------------------------------- event processor
+
+/// Process accepted events and apply retention until shutdown. Logs counts only.
+fn processor_loop(shared: &Shared, every: Duration) {
+    let mut maintained: Option<Instant> = None;
+    while !shared.shutdown.load(Ordering::SeqCst) {
+        if maintained.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+            if let Err(e) = shared.svc.maintain(memory_core::time::now_us()) {
+                shared.log.emit(
+                    "warn",
+                    "maintenance_failed",
+                    serde_json::json!({"code": e.code()}),
+                );
+            }
+            maintained = Some(Instant::now());
+        }
+        match shared.svc.process_pending(None, 50) {
+            Ok(r) if r.claimed > 0 => shared.log.emit(
+                "info",
+                "events_processed",
+                serde_json::json!({"claimed": r.claimed, "processed": r.processed, "committed": r.committed, "retried": r.retried, "quarantined": r.quarantined}),
+            ),
+            Ok(_) => {}
+            Err(e) => shared.log.emit(
+                "warn",
+                "event_processing_failed",
+                serde_json::json!({"code": e.code()}),
+            ),
+        }
+        let until = Instant::now() + every;
+        while Instant::now() < until && !shared.shutdown.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20).min(every));
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------- connections
@@ -649,14 +709,17 @@ fn route(
     template: &mut String,
 ) -> Outcome {
     let svc = &shared.svc;
-    let mut set = |t: &str| *template = t.to_string();
     // health is the only route without a principal
     let Some(p) = p else {
-        set("/v1/health");
+        *template = "/v1/health".into();
         let h = svc.health()?;
         return to_value(200, &HealthDto::from(&h));
     };
     let no_query = |q: &str| query_params(q, &[]).map(|_| ());
+    if let Some(outcome) = routes_m3::route(svc, p, method, segs, query, body, template) {
+        return outcome;
+    }
+    let mut set = |t: &str| *template = t.to_string();
     match (method, segs) {
         ("GET", ["v1", "status"]) => {
             set("/v1/status");
@@ -1050,7 +1113,7 @@ fn route(
         _ => {
             // Known path with the wrong method -> 405, otherwise 404.
             set("(unmatched)");
-            let known = matches!(
+            let known = routes_m3::known(segs) || matches!(
                 segs,
                 ["v1", "status" | "workspaces" | "principals" | "me"]
                     | ["v1", "workspaces", _, "projects" | "memories" | "search"]

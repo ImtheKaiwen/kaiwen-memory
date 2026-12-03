@@ -11,8 +11,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 pub mod m2;
+pub mod m3;
 pub mod openapi;
 pub use m2::*;
+pub use m3::*;
 pub use openapi::ApiDoc;
 
 pub const API_VERSION: &str = "v1";
@@ -61,6 +63,10 @@ pub fn http_status(e: &ServiceError) -> u16 {
             code: "DEPENDENCY_LIMIT_EXCEEDED",
             ..
         } => 422,
+        ServiceError::Blocked {
+            code: "EVENT_QUOTA_EXCEEDED",
+            ..
+        } => 429,
         ServiceError::Blocked { .. } => 409,
         ServiceError::QueueFull => 503,
         ServiceError::Timeout => 504,

@@ -16,7 +16,7 @@ pub mod vault;
 mod versioning;
 mod write;
 
-pub use config::{DaemonSettings, SearchSettings, VaultConfig};
+pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, Restored, VaultPaths, acquire_daemon_lock,
     backup_database, check_location, default_data_dir, diagnose, init_vault, lock_is_held,

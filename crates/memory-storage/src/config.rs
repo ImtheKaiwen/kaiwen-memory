@@ -59,12 +59,63 @@ impl Default for DaemonSettings {
     }
 }
 
+/// Durable event inbox, transcript capture and session housekeeping (M3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EventSettings {
+    /// Interval of the background processor; 0 = process only on request.
+    pub auto_process_ms: u64,
+    pub max_pending_per_principal: u64,
+    pub max_retained_per_workspace: u64,
+    pub max_attempts: u32,
+    /// Payloads of processed and rejected events are dropped after this many days.
+    pub retention_days: u32,
+    /// Recommend a checkpoint after this many captured messages (0 = never).
+    pub checkpoint_every: u64,
+    pub idle_session_hours: u32,
+}
+
+impl Default for EventSettings {
+    fn default() -> Self {
+        Self {
+            auto_process_ms: 500,
+            max_pending_per_principal: 2_000,
+            max_retained_per_workspace: 50_000,
+            max_attempts: 3,
+            retention_days: 30,
+            checkpoint_every: 10,
+            idle_session_hours: 24,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaptureSettings {
+    /// Absolute directories transcripts may be read from. Empty (default) disables capture.
+    pub allowed_roots: Vec<String>,
+    pub assistant_messages: bool,
+    pub tool_results: bool,
+}
+
+impl Default for CaptureSettings {
+    fn default() -> Self {
+        Self {
+            allowed_roots: Vec::new(),
+            assistant_messages: true,
+            tool_results: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VaultConfig {
     pub version: u32,
     pub search: SearchSettings,
     pub daemon: DaemonSettings,
+    pub events: EventSettings,
+    pub capture: CaptureSettings,
 }
 
 impl Default for VaultConfig {
@@ -73,6 +124,8 @@ impl Default for VaultConfig {
             version: 1,
             search: SearchSettings::default(),
             daemon: DaemonSettings::default(),
+            events: EventSettings::default(),
+            capture: CaptureSettings::default(),
         }
     }
 }
@@ -118,7 +171,53 @@ impl VaultConfig {
                 "config: daemon settings out of range".into(),
             ));
         }
+        let e = &self.events;
+        if e.max_pending_per_principal == 0
+            || e.max_retained_per_workspace == 0
+            || e.max_attempts == 0
+            || e.max_attempts > 20
+            || e.retention_days == 0
+            || e.retention_days > 3650
+            || e.idle_session_hours == 0
+            || e.idle_session_hours > 24 * 365
+            || (e.auto_process_ms != 0 && e.auto_process_ms < 20)
+        {
+            return Err(StoreError::Invalid(
+                "config: events settings out of range".into(),
+            ));
+        }
+        if self
+            .capture
+            .allowed_roots
+            .iter()
+            .any(|r| !Path::new(r).is_absolute())
+        {
+            return Err(StoreError::Invalid(
+                "config: capture.allowed_roots must be absolute paths".into(),
+            ));
+        }
         Ok(())
+    }
+
+    /// Application-service limits derived from this configuration.
+    pub fn service_limits(&self) -> memory_core::Limits {
+        let e = &self.events;
+        memory_core::Limits {
+            events: memory_core::event::EventLimits {
+                max_pending_per_principal: e.max_pending_per_principal,
+                max_retained_per_workspace: e.max_retained_per_workspace,
+                max_attempts: e.max_attempts,
+                retention_days: e.retention_days,
+            },
+            capture: memory_core::CapturePolicy {
+                allowed_roots: self.capture.allowed_roots.iter().map(Into::into).collect(),
+                assistant_messages: self.capture.assistant_messages,
+                tool_results: self.capture.tool_results,
+            },
+            checkpoint_every: e.checkpoint_every,
+            idle_session_hours: e.idle_session_hours,
+            ..memory_core::Limits::default()
+        }
     }
 
     pub fn load(path: &Path) -> Result<Self, StoreError> {

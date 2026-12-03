@@ -12,6 +12,7 @@
 mod args;
 mod detach;
 mod m2;
+mod m3;
 
 use args::{Parsed, UsageError, parse};
 use memory_core::ids::{is_valid_id, new_id};
@@ -1114,7 +1115,7 @@ fn cmd_history(ctx: &Ctx, a: &[String]) -> R {
 }
 
 fn usage() -> &'static str {
-    "kaiwen-memory: local, private memory for AI agents (M1 core)
+    "kaiwen-memory: local, private memory for AI agents
 
 Usage: kaiwen-memory <command> [options]
 
@@ -1141,6 +1142,16 @@ Relations:  relation add --kind K --from ID --to ID [--track revision|identity] 
 Validity:   impact <id> --proposal update|archive|revert|revalidate|revert_commit ...  (read-only preview)
             revalidate <id> --expected-revision N     (--impact-token T on update/archive/revert)
             list/recall accept --validity current|needs_review|disputed|superseded|any
+Events:     event submit (--file F | --stdin) | status <id> | list [--state S] | process | resolve <id> --action retry|reject
+            capture <file> --session S   (only inside capture.allowed_roots)
+Sessions:   session create [--project P] [--client-type T] | list | get|resume|reset <id> | end <id> [--interrupted]
+            checkpoint create --session S (--file F | --stdin) | get <id> | list [--session S]
+            handoff <checkpoint> [--destination D]
+Context:    context compile --session S [--query Q] [--project P] [--profile NAME] [--budget-tokens N]
+                    [--max-bytes N] [--destination D] [--historical]
+            context delta --base <context> --session S ... | receipt <id> | replay <id>
+            context delivery <id> --state dispatched|confirmed|unknown
+Sharing:    sharing show | provider <name> <level> | bind <principal> <destination> | label <memory> <privacy>
 Tokens:     token rotate [--principal ID] [--token-out FILE] | token reset-owner (offline recovery)
             principal revoke <id>
 
@@ -1219,6 +1230,13 @@ fn run() -> R {
         "relation" => m2::cmd_relation(&ctx, rest),
         "impact" => m2::cmd_impact(&ctx, rest),
         "token" => m2::cmd_token(&ctx, rest),
+        "event" => m3::cmd_event(&ctx, rest),
+        "capture" => m3::cmd_capture(&ctx, rest),
+        "session" => m3::cmd_session(&ctx, rest),
+        "checkpoint" => m3::cmd_checkpoint(&ctx, rest),
+        "handoff" => m3::cmd_handoff(&ctx, rest),
+        "sharing" => m3::cmd_sharing(&ctx, rest),
+        "context" => m3::cmd_context(&ctx, rest),
         other => Err(UsageError(format!(
             "unknown command {other:?}; run `kaiwen-memory help`"
         ))
