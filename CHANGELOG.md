@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### Documentation (planning only)
+
+- M5 architecture proposal and ADR-0034 to ADR-0037; ADR-0033 implementation steps; licence recommendation; public release audit.
+
 ### Added (M4-R2; experimental, off by default)
 
 - `search.expansion`: `prefix5`, `hybrid`, `fallback` for context compilation; end-to-end Turkish evaluation. ADR-0032, ADR-0033 (Proposed). [Report](docs/reports/M4-R2-RETRIEVAL-EVALUATION.md).

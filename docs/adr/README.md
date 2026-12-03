@@ -39,3 +39,7 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0031](0031-capture-authorization-and-session-purge.md) | Per-session capture authorization, call-id binding, session purge | Proposed |
 | [0032](0032-experimental-prefix-retrieval.md) | Experimental prefix retrieval for context compilation | Proposed |
 | [0033](0033-owner-redaction-of-immutable-history.md) | Owner redaction of immutable history | Proposed |
+| [0034](0034-derived-index-and-embedding-spaces.md) | Derived vector index and embedding spaces | Proposed |
+| [0035](0035-local-inference-runtime-and-model-packages.md) | Local inference runtime and model packages | Proposed |
+| [0036](0036-channel-fusion-and-eligibility.md) | Retrieval channels, fusion and one eligibility rule | Proposed |
+| [0037](0037-hardware-profiles-and-resource-manager.md) | Hardware profiles and resource manager | Proposed |

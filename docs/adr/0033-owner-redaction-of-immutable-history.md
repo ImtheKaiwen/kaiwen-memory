@@ -30,3 +30,25 @@ History is no longer a faithful copy of what was written, and says so. Ledger di
 ## Verification plan
 
 Migration test; trigger tests that any other update still fails; marker absent from database, log and index after redaction; dependency and replay behaviour; restore-then-replay. Still not forensic erasure.
+
+## Review (2026-12-04): implementation steps
+
+Gaps found on review; the decision above is not sufficient without them.
+
+- Revision text is also copied elsewhere: operation results stored for replay, commit messages, commit event payloads, relation and mark fields, receipts, checkpoints, tags. Operations and commits are immutable by trigger too, so step 2 needs the same ledgered exception for them, or the redaction is incomplete.
+- "Replaced digest" must be consistent with every place that compares the revision digest.
+- The agent API must not be able to write the ledger; redaction is owner only.
+- Replaying a redacted operation must return the redacted result and must not recreate text.
+- A trigger exception keyed to "same transaction" is not expressible directly in SQLite; use a ledger row state (`applying` then `applied`) set inside the one write transaction.
+
+Order of work:
+
+1. Inventory: a test that writes a marker through every write path and finds every table and file holding it. This list drives the rest.
+2. Dry-run plan command (read only).
+3. Migration: ledger and narrowed triggers; tests that all other updates still fail.
+4. Apply in one transaction, including search rows and stored operation results.
+5. Dependants `needs_review`, checkpoints blanked, receipts checked.
+6. Consent revocation and refusal to re-allow the client conversation; spool.
+7. Daemon-stopped truncate and `VACUUM`; byte search for the marker.
+8. Backups: list, confirmed delete, restore warning and ledger replay (a backup predates the ledger, so the ledger must also be kept outside the vault copy or exported).
+9. Derived vector indexes ([ADR-0034](0034-derived-index-and-embedding-spaces.md)) when they exist.

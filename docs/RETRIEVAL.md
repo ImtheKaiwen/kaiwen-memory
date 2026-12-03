@@ -66,3 +66,7 @@ Not implemented: graph-expansion retrieval, closure attachment of supports, vect
 ## Experimental expansion (M4-R2)
 
 `search.expansion` (`off` default, `prefix5`, `hybrid`, `fallback`) widens context compilation only ([ADR-0032](adr/0032-experimental-prefix-retrieval.md)); [evaluation](reports/M4-R2-RETRIEVAL-EVALUATION.md).
+
+## M5 proposal
+
+Exact-token retrieval remains the default. The expansion strategies are experimental research evidence from a small synthetic benchmark, not proof of production-quality multilingual retrieval. Planned engine: [M5 architecture](M5-ARCHITECTURE.md).

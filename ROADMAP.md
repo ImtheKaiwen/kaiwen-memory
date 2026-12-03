@@ -41,6 +41,10 @@ Linear `main` history; immutable revisions except privacy erasure; provenance an
 
 Full branch DAG and historical retrieval, semantic indices, richer graph ranking, Context Delta on verified clients, SDK packaging, web/Tauri UI and visual debugger follow evidence. C# SDK and real Git export/cherry-pick/bisect are later work. Cloud plugin, device sync, autonomous actions, custom model training and distributed databases are outside the initial local release.
 
+## M5 plan (proposed, not started)
+
+[M5 architecture](docs/M5-ARCHITECTURE.md) defines the Local Multilingual Hybrid Retrieval Engine and milestones M5-A to M5-J. The temporal graph, branch, merge and time-travel scope above is unchanged and is part of it.
+
 ## Release decision
 
 Do not advance a milestone with open critical security, data loss, scope leakage or corruption defects. Performance goals in [benchmark specification](docs/TESTING-AND-BENCHMARKS.md) are proposed targets, not achievements. If a gate fails, narrow scope or repair; keep CURRENT-STATE truthful. User adoption and comparative research are measured after a working product exists.
