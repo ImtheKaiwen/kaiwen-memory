@@ -1147,11 +1147,25 @@ impl<S: Store> MemoryService<S> {
 
     fn visible_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<Checkpoint, E> {
         let policy = self.store.sharing_policy(ws).map_err(map)?;
-        self.store
+        let c = self
+            .store
             .get_checkpoint(ws, id)
             .map_err(map)?
             .filter(|c| self.may_see(p, &policy, c))
-            .ok_or(E::NotFound)
+            .ok_or(E::NotFound)?;
+        Ok(Self::filtered(p, &policy, c))
+    }
+
+    /// A reader other than the author only learns of references the firewall permits.
+    fn filtered(p: &Principal, policy: &SharingPolicy, mut c: Checkpoint) -> Checkpoint {
+        if c.principal_id != p.id {
+            let dest = destination(p, policy, None).ok();
+            c.body.decisions.retain(|r| {
+                dest.as_ref()
+                    .is_some_and(|d| d.permits(policy.label(&r.memory_id)))
+            });
+        }
+        c
     }
 
     fn status_of(
@@ -1225,7 +1239,9 @@ impl<S: Store> MemoryService<S> {
             .list_checkpoints(ws, session_id, project_id, self.limit(limit)?)
             .map_err(map)?;
         v.retain(|c| self.may_see(p, &policy, c));
-        Ok(v)
+        Ok(v.into_iter()
+            .map(|c| Self::filtered(p, &policy, c))
+            .collect())
     }
 
     /// The canonical handoff for the RECIPIENT `p`, filtered by the recipient's permissions.

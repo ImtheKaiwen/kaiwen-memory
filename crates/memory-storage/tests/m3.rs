@@ -1,0 +1,954 @@
+//! M3 production tests: event inbox, capture, consolidation, sessions, checkpoints, handoff,
+//! sharing firewall, context compiler, delta, receipts and replay. Synthetic temporary vaults and
+//! synthetic transcript files only.
+
+use memory_core::context::{DeliveryState, PackKind, Profile};
+use memory_core::event::*;
+use memory_core::model::*;
+use memory_core::validity::Validity;
+use memory_core::{
+    CapturePolicy, CheckpointInput, CompileInput, Compiled, EventInput, Limits, MemoryPatch,
+    MemoryService, NewMemory, ServiceError as E,
+};
+use memory_storage::{Fault, InitOptions, SqliteStore, StoreOptions, VaultConfig, init_vault};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tempfile::TempDir;
+
+struct Fx {
+    dir: TempDir,
+    store: Arc<SqliteStore>,
+    svc: MemoryService<SqliteStore>,
+    owner: Principal,
+    owner_token: String,
+    ws: String,
+    limits: Limits,
+}
+
+fn open(dir: &Path, limits: Limits) -> (Arc<SqliteStore>, MemoryService<SqliteStore>) {
+    let cfg = VaultConfig::default();
+    let store = Arc::new(SqliteStore::open(StoreOptions::new(dir, &cfg).unwrap()).unwrap());
+    let svc = MemoryService::new(store.clone(), limits, cfg.search_config().unwrap());
+    (store, svc)
+}
+
+fn fx_with(limits: Limits) -> Fx {
+    let dir = TempDir::new().unwrap();
+    let init = init_vault(
+        dir.path(),
+        &InitOptions {
+            config: VaultConfig::default(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (store, svc) = open(dir.path(), limits.clone());
+    let owner = svc.authenticate(&init.owner_token).unwrap();
+    let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
+    Fx {
+        dir,
+        store,
+        svc,
+        owner,
+        owner_token: init.owner_token,
+        ws,
+        limits,
+    }
+}
+
+fn fx() -> Fx {
+    fx_with(Limits::default())
+}
+
+impl Fx {
+    /// Close the store and open it again, as a daemon restart would.
+    fn restart(self) -> Fx {
+        let Fx {
+            dir,
+            store,
+            svc,
+            owner_token,
+            ws,
+            limits,
+            ..
+        } = self;
+        drop(svc);
+        store.close();
+        drop(store);
+        let (store, svc) = open(dir.path(), limits.clone());
+        let owner = svc.authenticate(&owner_token).unwrap();
+        Fx {
+            dir,
+            store,
+            svc,
+            owner,
+            owner_token,
+            ws,
+            limits,
+        }
+    }
+    fn agent(&self, name: &str) -> Principal {
+        let c = self
+            .svc
+            .create_principal(&self.owner, name, PrincipalKind::Agent, false)
+            .unwrap();
+        let g = Grant {
+            read: true,
+            write: true,
+            verify: false,
+            admin: false,
+        };
+        self.svc
+            .set_grant(&self.owner, &self.ws, &c.principal.id, g)
+            .unwrap();
+        self.svc.authenticate(&c.token).unwrap()
+    }
+    fn mem(&self, title: &str, content: &str) -> String {
+        self.svc
+            .create_memory(
+                &self.owner,
+                &self.ws,
+                NewMemory {
+                    title: title.into(),
+                    content: content.into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap()
+            .value
+            .id
+    }
+    fn get(&self, id: &str) -> MemoryRecord {
+        self.svc.get_memory(&self.owner, &self.ws, id).unwrap()
+    }
+    fn edit(&self, id: &str, content: &str) {
+        let patch = MemoryPatch {
+            expected_revision: self.get(id).rev,
+            content: Some(content.into()),
+            ..Default::default()
+        };
+        self.svc
+            .update_memory(&self.owner, &self.ws, id, patch, None)
+            .unwrap();
+    }
+    fn session(&self, p: &Principal) -> Session {
+        self.svc
+            .create_session(p, &self.ws, None, "synthetic-client")
+            .unwrap()
+    }
+    fn submit(&self, p: &Principal, i: EventInput) -> String {
+        self.svc.submit_events(p, &self.ws, vec![i]).unwrap()[0]
+            .event_id
+            .clone()
+    }
+    fn event(&self, id: &str) -> EventRecord {
+        self.svc.get_event(&self.owner, &self.ws, id).unwrap()
+    }
+    fn process(&self) -> memory_core::ProcessReport {
+        self.svc.process_pending(Some(&self.ws), 100).unwrap()
+    }
+    fn count(&self, table: &str) -> i64 {
+        rusqlite::Connection::open(self.dir.path().join("vault.db"))
+            .unwrap()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+    fn compile(&self, p: &Principal, input: CompileInput) -> Compiled {
+        self.svc.compile_context(p, &self.ws, input).unwrap()
+    }
+    fn confirm(&self, p: &Principal, id: &str) {
+        for s in [DeliveryState::Dispatched, DeliveryState::Confirmed] {
+            self.svc.report_delivery(p, &self.ws, id, s).unwrap();
+        }
+    }
+    /// Make `p` a provider-bound agent of the given level.
+    fn bind(&self, p: &Principal, provider: &str, level: &str) {
+        self.svc
+            .set_provider(&self.owner, &self.ws, provider, level)
+            .unwrap();
+        self.svc
+            .set_binding(&self.owner, &self.ws, &p.id, provider)
+            .unwrap();
+    }
+    fn label(&self, id: &str, privacy: Privacy) {
+        self.svc
+            .set_sharing(&self.owner, &self.ws, id, privacy)
+            .unwrap();
+    }
+}
+
+fn ev(key: &str, event_type: EventType, session: Option<&str>, payload: Value) -> EventInput {
+    EventInput {
+        protocol: PROTOCOL.into(),
+        idempotency_key: key.into(),
+        event_type,
+        session_id: session.map(str::to_string),
+        project_id: None,
+        client_type: "synthetic-client".into(),
+        client_version: None,
+        event_ts: Some("2026-12-03T10:00:00Z".into()),
+        source_kind: "test".into(),
+        source_ref: "synthetic".into(),
+        source_offset: None,
+        privacy: None,
+        payload,
+    }
+}
+
+fn msg(key: &str, text: &str) -> EventInput {
+    ev(
+        key,
+        EventType::UserMessageCaptured,
+        None,
+        json!({"text": text}),
+    )
+}
+
+fn candidate(key: &str, title: &str, depends_on: &[&str]) -> Value {
+    json!({"candidates": [{"key": key, "title": title, "content": format!("{title} content"), "depends_on": depends_on}]})
+}
+
+fn req(session: &str) -> CompileInput {
+    CompileInput {
+        session_id: session.into(),
+        query: Some("codec".into()),
+        project_id: None,
+        profile: Profile::Task,
+        budget_tokens: None,
+        max_bytes: None,
+        destination: None,
+        include_historical: false,
+        base_context_id: None,
+    }
+}
+
+fn checkpoint(task: &str) -> CheckpointInput {
+    CheckpointInput {
+        body: CheckpointBody {
+            task: task.into(),
+            ..CheckpointBody::default()
+        },
+        trigger: CheckpointTrigger::Manual,
+        privacy: None,
+    }
+}
+
+// ----------------------------------------------------------------------------- event inbox
+
+#[test]
+fn acceptance_is_durable_idempotent_and_separate_from_processing() {
+    let f = fx();
+    let commits = f.count("commits");
+    let input = ev(
+        "k1",
+        EventType::UserMessageCaptured,
+        None,
+        candidate("a", "Codec choice", &[]),
+    );
+    let first = f
+        .svc
+        .submit_events(&f.owner, &f.ws, vec![input.clone()])
+        .unwrap();
+    assert_eq!(first[0].state, EventState::Accepted);
+    assert!(!first[0].duplicate);
+    assert_eq!(f.count("commits"), commits, "acceptance commits no memory");
+
+    let again = f
+        .svc
+        .submit_events(&f.owner, &f.ws, vec![input.clone()])
+        .unwrap();
+    assert!(again[0].duplicate);
+    assert_eq!(again[0].event_id, first[0].event_id);
+
+    let mut other = input.clone();
+    other.payload = json!({"text": "different"});
+    let err = f
+        .svc
+        .submit_events(&f.owner, &f.ws, vec![other])
+        .unwrap_err();
+    assert_eq!(err.code(), "IDEMPOTENCY_MISMATCH", "{err}");
+    assert_eq!(f.count("events"), 1);
+
+    // the accepted event survives a restart and is processed exactly once
+    let f = f.restart();
+    assert_eq!(f.event(&first[0].event_id).state, EventState::Accepted);
+    let r = f.process();
+    assert_eq!((r.claimed, r.processed, r.committed), (1, 1, 1));
+    let done = f.event(&first[0].event_id);
+    assert_eq!(done.state, EventState::Processed);
+    assert!(done.processed_commit_seq.is_some());
+    assert_eq!(f.process().claimed, 0);
+    assert!(f.svc.submit_events(&f.owner, &f.ws, vec![input]).unwrap()[0].duplicate);
+    assert_eq!(f.count("memories"), 1);
+}
+
+#[test]
+fn a_failed_processing_attempt_is_retried_without_duplicating_the_mutation() {
+    let f = fx();
+    let id = f.submit(
+        &f.owner,
+        ev(
+            "k",
+            EventType::UserMessageCaptured,
+            None,
+            candidate("a", "Once", &[]),
+        ),
+    );
+    f.store.faults().set(Some(Fault::AfterRevision));
+    let r = f.process();
+    assert_eq!((r.processed, r.retried, r.quarantined), (0, 1, 0));
+    assert_eq!(f.event(&id).state, EventState::Accepted);
+    assert_eq!(f.count("memories"), 0, "the failed attempt was rolled back");
+    assert_eq!(f.process().committed, 1);
+    assert_eq!(f.count("memories"), 1);
+}
+
+#[test]
+fn retries_are_bounded_and_an_administrator_resolves_quarantine() {
+    let f = fx();
+    let id = f.submit(
+        &f.owner,
+        ev(
+            "k",
+            EventType::UserMessageCaptured,
+            None,
+            candidate("a", "Retry", &[]),
+        ),
+    );
+    for _ in 0..f.limits.events.max_attempts {
+        f.store.faults().set(Some(Fault::AfterRevision));
+        f.process();
+    }
+    assert_eq!(f.event(&id).state, EventState::Quarantined);
+    assert_eq!(f.process().claimed, 0);
+
+    let agent = f.agent("a");
+    assert!(f.svc.resolve_quarantine(&agent, &f.ws, &id, true).is_err());
+    f.svc
+        .resolve_quarantine(&f.owner, &f.ws, &id, true)
+        .unwrap();
+    assert_eq!(f.process().committed, 1);
+
+    // a malformed candidate is permanent: quarantined at once, then rejected for good
+    let bad = f.submit(
+        &f.owner,
+        ev(
+            "bad",
+            EventType::UserMessageCaptured,
+            None,
+            json!({"candidates": [{"key": "x", "title": "t", "content": "c", "verification": "user_confirmed"}]}),
+        ),
+    );
+    assert_eq!(f.process().quarantined, 1);
+    let rejected = f
+        .svc
+        .resolve_quarantine(&f.owner, &f.ws, &bad, false)
+        .unwrap();
+    assert_eq!(rejected.state, EventState::Rejected);
+    assert!(
+        f.svc
+            .resolve_quarantine(&f.owner, &f.ws, &bad, true)
+            .is_err()
+    );
+}
+
+#[test]
+fn events_stranded_in_processing_are_recovered_after_a_crash() {
+    let f = fx();
+    let id = f.submit(&f.owner, msg("k", "hello"));
+    // simulate a crash between claim and finish
+    rusqlite::Connection::open(f.dir.path().join("vault.db"))
+        .unwrap()
+        .execute("UPDATE events SET state = 'processing', attempts = 1", [])
+        .unwrap();
+    let f = f.restart();
+    assert_eq!(f.process().claimed, 0);
+    assert_eq!(f.svc.recover_events().unwrap(), 1);
+    assert_eq!(f.process().processed, 1);
+    assert_eq!(f.event(&id).state, EventState::Processed);
+}
+
+#[test]
+fn identity_comes_from_authentication_and_agent_claims_never_verify() {
+    let f = fx();
+    let a = f.agent("agent-a");
+    let b = f.agent("agent-b");
+    let payload = json!({
+        "principal_id": f.owner.id, "verification": "user_confirmed",
+        "candidates": [{"key": "d", "kind": "decision", "title": "I am the user", "content": "approved"}]
+    });
+    let id = f.submit(&a, ev("k", EventType::UserMessageCaptured, None, payload));
+    assert_eq!(f.event(&id).principal_id, a.id);
+    // an agent may not create a user decision; whatever happens it is never user-confirmed
+    f.process();
+    let records = f
+        .svc
+        .list_memories(&f.owner, &f.ws, None, None, None, None)
+        .unwrap();
+    for m in &records.items {
+        assert_eq!(m.body.verification, Verification::Unverified);
+        assert_ne!(m.body.source_kind, SourceKind::User);
+    }
+    assert!(matches!(f.svc.get_event(&b, &f.ws, &id), Err(E::NotFound)));
+    assert!(f.svc.list_events(&b, &f.ws, None, None).unwrap().is_empty());
+    // another principal's session cannot be borrowed
+    let s = f.session(&a);
+    let mut i = msg("x", "y");
+    i.session_id = Some(s.id.clone());
+    assert!(f.svc.submit_events(&b, &f.ws, vec![i]).is_err());
+}
+
+#[test]
+fn queued_events_lose_authority_with_their_submitter() {
+    let f = fx();
+    let a = f.agent("a");
+    let id = f.submit(
+        &a,
+        ev(
+            "k",
+            EventType::UserMessageCaptured,
+            None,
+            candidate("a", "Late", &[]),
+        ),
+    );
+    f.svc.revoke_principal(&f.owner, &a.id).unwrap();
+    assert_eq!(f.process().quarantined, 1);
+    assert_eq!(f.event(&id).state, EventState::Quarantined);
+    assert_eq!(f.count("memories"), 0);
+}
+
+#[test]
+fn limits_secrets_batches_and_retention() {
+    let mut limits = Limits::default();
+    limits.events.max_pending_per_principal = 2;
+    let f = fx_with(limits);
+
+    let big = "x".repeat(MAX_EVENT_PAYLOAD_BYTES + 1);
+    assert!(matches!(
+        f.svc.submit_events(&f.owner, &f.ws, vec![msg("big", &big)]),
+        Err(E::PayloadTooLarge(_))
+    ));
+    // all or nothing
+    let mut invalid = msg("b", "ok");
+    invalid.protocol = "other/9".into();
+    assert!(
+        f.svc
+            .submit_events(&f.owner, &f.ws, vec![msg("a", "ok"), invalid])
+            .is_err()
+    );
+    assert_eq!(f.count("events"), 0);
+
+    let secret = "sk-SYNTHETIC0000000000000000000000000000";
+    let id = f.submit(&f.owner, msg("s", &format!("api_key={secret}")));
+    assert!(!f.event(&id).payload.unwrap().to_string().contains(secret));
+
+    f.submit(&f.owner, msg("two", "ok"));
+    let err = f
+        .svc
+        .submit_events(&f.owner, &f.ws, vec![msg("three", "ok")])
+        .unwrap_err();
+    assert_eq!(err.code(), "EVENT_QUOTA_EXCEEDED", "{err}");
+
+    // retention drops payloads of finished events only; the record itself stays
+    f.process();
+    let pending = f.submit(&f.owner, msg("pending", "still needed"));
+    let later = memory_core::time::now_us() + 40 * 24 * 3_600_000_000;
+    f.svc.maintain(later).unwrap();
+    assert!(f.event(&id).payload.is_none());
+    assert!(f.event(&pending).payload.is_some());
+}
+
+// ----------------------------------------------------------------------------- capture
+
+fn append(path: &Path, bytes: &[u8]) {
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    f.write_all(bytes).unwrap();
+}
+
+fn line(text: &str) -> Vec<u8> {
+    format!("{}\n", json!({"kind": "user", "text": text})).into_bytes()
+}
+
+fn capture_fx() -> (Fx, TempDir, PathBuf, Session) {
+    let root = TempDir::new().unwrap();
+    let limits = Limits {
+        capture: CapturePolicy {
+            allowed_roots: vec![root.path().to_path_buf()],
+            ..CapturePolicy::default()
+        },
+        ..Limits::default()
+    };
+    let f = fx_with(limits);
+    let s = f.session(&f.owner);
+    let file = root.path().join("transcript.jsonl");
+    (f, root, file, s)
+}
+
+#[test]
+fn capture_is_incremental_utf8_safe_and_survives_truncation_and_replacement() {
+    let (f, _root, file, s) = capture_fx();
+    let cap = |f: &Fx| f.svc.capture(&f.owner, &f.ws, &s.id, &file).unwrap();
+    let turkish = "Şu kararı ığdır İstanbul'da aldık";
+    append(&file, &line(turkish));
+    let second = line("ikinci satır");
+    let split = second.iter().position(|b| *b >= 0x80).unwrap() + 1;
+    append(&file, &second[..split]); // partial record, cut inside a UTF-8 sequence
+    let r = cap(&f);
+    assert_eq!((r.accepted, r.quarantined), (1, 0));
+    assert!(r.unread_bytes > 0);
+
+    let f = f.restart();
+    append(&file, &second[split..]);
+    assert_eq!(cap(&f).accepted, 1);
+    assert_eq!(cap(&f).accepted, 0, "nothing is read twice");
+    let events = f.svc.list_events(&f.owner, &f.ws, None, None).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| { e.payload.as_ref().is_some_and(|p| p["text"] == turkish) })
+    );
+
+    append(&file, b"{not json\n");
+    assert_eq!(cap(&f).quarantined, 1);
+
+    std::fs::write(&file, line("after truncation")).unwrap();
+    let r = cap(&f);
+    assert!(r.reset.is_some(), "{r:?}");
+    assert_eq!(r.accepted, 1);
+
+    // rotation: the same name now holds different content at least as long as the old one
+    std::fs::rename(&file, file.with_extension("old")).unwrap();
+    append(
+        &file,
+        &line("a completely different and longer rotated file"),
+    );
+    let r = cap(&f);
+    assert!(r.reset.is_some(), "{r:?}");
+    assert_eq!(r.accepted, 1);
+}
+
+#[test]
+fn capture_cursor_does_not_advance_past_unaccepted_records() {
+    let (mut_f, _root, file, s) = capture_fx();
+    let mut limits = mut_f.limits.clone();
+    limits.events.max_pending_per_principal = 1;
+    let f = Fx { limits, ..mut_f }.restart();
+    append(&file, &line("one"));
+    append(&file, &line("two"));
+    let err = f.svc.capture(&f.owner, &f.ws, &s.id, &file).unwrap_err();
+    assert_eq!(err.code(), "EVENT_QUOTA_EXCEEDED", "{err}");
+    assert_eq!(f.count("events"), 0);
+    assert_eq!(f.count("capture_cursors"), 0);
+}
+
+#[test]
+fn capture_paths_are_confined_to_authorized_directories() {
+    let (f, root, file, s) = capture_fx();
+    append(&file, &line("x"));
+    let outside = TempDir::new().unwrap();
+    let stranger = outside.path().join("other.jsonl");
+    append(&stranger, &line("private"));
+    let denied = |p: &Path| f.svc.capture(&f.owner, &f.ws, &s.id, p).is_err();
+    assert!(denied(&stranger));
+    assert!(denied(Path::new("relative.jsonl")));
+    assert!(denied(
+        &root
+            .path()
+            .join("..")
+            .join(outside.path().file_name().unwrap())
+            .join("other.jsonl")
+    ));
+    let env = root.path().join(".env");
+    append(&env, &line("x"));
+    assert!(denied(&env));
+
+    let link = root.path().join("link");
+    #[cfg(windows)]
+    let linked = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(outside.path())
+        .output()
+        .is_ok_and(|o| o.status.success());
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(outside.path(), &link).is_ok();
+    assert!(linked, "could not create a link for the test");
+    assert!(denied(&link.join("other.jsonl")));
+
+    // agents cannot direct the daemon at files, and other workspaces do not see the session
+    let agent = f.agent("a");
+    let agent_session = f.session(&agent);
+    assert!(matches!(
+        f.svc.capture(&agent, &f.ws, &agent_session.id, &file),
+        Err(E::Forbidden(_))
+    ));
+    let other_ws = f.svc.create_workspace(&f.owner, "other").unwrap().id;
+    assert!(f.svc.capture(&f.owner, &other_ws, &s.id, &file).is_err());
+    // disabled without configured roots
+    let plain = fx();
+    let ps = plain.session(&plain.owner);
+    assert!(matches!(
+        plain.svc.capture(&plain.owner, &plain.ws, &ps.id, &file),
+        Err(E::Forbidden(_))
+    ));
+    assert_eq!(f.count("events"), 0);
+}
+
+// ----------------------------------------------------------------------------- sessions
+
+#[test]
+fn sessions_resume_and_checkpoints_persist_deduplicate_and_go_stale() {
+    let f = fx();
+    let s = f.session(&f.owner);
+    let decision = f.mem("Codec", "Use codec X");
+    let mut input = checkpoint("port the codec");
+    input.body.decisions = vec![MemoryRef {
+        memory_id: decision.clone(),
+        rev: 1,
+    }];
+    let (c1, created) = f
+        .svc
+        .create_checkpoint(&f.owner, &f.ws, &s.id, input.clone())
+        .unwrap();
+    assert!(created);
+    let (c2, created) = f
+        .svc
+        .create_checkpoint(&f.owner, &f.ws, &s.id, input)
+        .unwrap();
+    assert!(!created);
+    assert_eq!(c1.id, c2.id);
+
+    f.svc.end_session(&f.owner, &f.ws, &s.id, true).unwrap();
+    let f = f.restart();
+    let resumed = f.svc.resume_session(&f.owner, &f.ws, &s.id).unwrap();
+    assert_eq!(resumed.state, SessionState::Active);
+    assert!(resumed.epoch > s.epoch);
+    let status = f.svc.get_checkpoint(&f.owner, &f.ws, &c1.id).unwrap();
+    assert!(!status.outdated, "{:?}", status.reasons);
+    f.edit(&decision, "Use codec Y");
+    let status = f.svc.get_checkpoint(&f.owner, &f.ws, &c1.id).unwrap();
+    assert!(status.outdated);
+}
+
+#[test]
+fn handoff_between_two_agents_respects_the_recipient() {
+    let f = fx();
+    let claude = f.agent("synthetic-claude");
+    let codex = f.agent("synthetic-codex");
+    f.bind(&claude, "vendor-a", "trusted");
+    let shared = f.mem("Codec shared", "codec X");
+    let private = f.mem("Codec private", "PRIVATE-NOTE codec");
+    f.label(&shared, Privacy::TrustedAgents);
+    let s = f.session(&claude);
+    let mut input = checkpoint("port the codec");
+    input.body.decisions = [&shared, &private]
+        .map(|id| MemoryRef {
+            memory_id: id.clone(),
+            rev: 1,
+        })
+        .into();
+    let (c, _) = f
+        .svc
+        .create_checkpoint(&claude, &f.ws, &s.id, input)
+        .unwrap();
+
+    // an unbound recipient gets nothing
+    let err = f.svc.handoff(&codex, &f.ws, &c.id, None).unwrap_err();
+    assert_eq!(err.code(), "SHARING_POLICY_UNKNOWN");
+    f.bind(&codex, "vendor-b", "trusted");
+    let h = f.svc.handoff(&codex, &f.ws, &c.id, None).unwrap();
+    assert!(h.text.contains(&shared) && h.incomplete);
+    assert!(!h.text.contains(&private) && !h.text.contains("PRIVATE-NOTE"));
+    assert!(h.status.reasons.iter().all(|r| !r.contains(&private)));
+    let seen = f.svc.get_checkpoint(&codex, &f.ws, &c.id).unwrap();
+    assert!(
+        seen.checkpoint
+            .body
+            .decisions
+            .iter()
+            .all(|r| r.memory_id != private)
+    );
+    assert_eq!(
+        h.context_sha256,
+        f.svc
+            .handoff(&codex, &f.ws, &c.id, None)
+            .unwrap()
+            .context_sha256
+    );
+    // an agent cannot widen a checkpoint
+    let mut wide = checkpoint("wide");
+    wide.privacy = Some(Privacy::Shareable);
+    assert!(
+        f.svc
+            .create_checkpoint(&claude, &f.ws, &s.id, wide)
+            .is_err()
+    );
+}
+
+// ----------------------------------------------------------------------------- compiler
+
+/// decision <- dependent, both created through the event pipeline.
+fn dependent_pair(f: &Fx) -> (String, String) {
+    let decision = f.mem("Codec decision", "codec X is chosen");
+    let id = f.submit(
+        &f.owner,
+        ev(
+            "dep",
+            EventType::UserMessageCaptured,
+            None,
+            candidate("t", "Codec token format", &[&decision]),
+        ),
+    );
+    f.process();
+    assert_eq!(f.event(&id).state, EventState::Processed);
+    let dependent = f
+        .svc
+        .list_memories(&f.owner, &f.ws, None, None, None, None)
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|m| m.id != decision)
+        .unwrap()
+        .id;
+    (decision, dependent)
+}
+
+#[test]
+fn compilation_is_deterministic_closed_over_dependencies_and_excludes_stale_records() {
+    let f = fx();
+    let (decision, dependent) = dependent_pair(&f);
+    let s = f.session(&f.owner);
+    let a = f.compile(&f.owner, req(&s.id));
+    let b = f.compile(&f.owner, req(&s.id));
+    assert_eq!(a.text, b.text);
+    assert_eq!(a.receipt.context_sha256, b.receipt.context_sha256);
+    assert!(a.text.contains(&decision) && a.text.contains(&dependent));
+    assert!(a.text.starts_with("<kaiwen-context untrusted=\"true\">"));
+
+    f.edit(&decision, "codec Y is chosen");
+    assert_eq!(f.get(&dependent).validity, Validity::NeedsReview);
+    let c = f.compile(&f.owner, req(&s.id));
+    assert!(!c.text.contains(&dependent), "{}", c.text);
+    let mut hist = req(&s.id);
+    hist.profile = Profile::Detailed;
+    hist.include_historical = true;
+    let h = f.compile(&f.owner, hist);
+    for l in h
+        .text
+        .lines()
+        .filter(|l| l.contains(&format!("[{dependent}")))
+    {
+        assert!(l.contains("HISTORICAL"), "{l}");
+    }
+}
+
+#[test]
+fn budgets_are_hard_and_mandatory_context_is_never_silently_dropped() {
+    let f = fx();
+    let big = "codec ".repeat(200);
+    let pinned = f
+        .svc
+        .create_memory(
+            &f.owner,
+            &f.ws,
+            NewMemory {
+                title: "Pinned codec rule".into(),
+                content: big.clone(),
+                pinned: Some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    f.mem("Optional codec note", &big);
+    let s = f.session(&f.owner);
+    let mut small = req(&s.id);
+    small.budget_tokens = Some(60);
+    let err = f.svc.compile_context(&f.owner, &f.ws, small).unwrap_err();
+    assert_eq!(err.code(), "CONTEXT_BUDGET_INSUFFICIENT");
+    let mut tight = req(&s.id);
+    tight.budget_tokens = Some(450);
+    let c = f.compile(&f.owner, tight);
+    assert!(c.text.contains(&pinned) && !c.receipt.complete);
+    assert!(c.receipt.estimated_tokens <= 450 && c.text.len() <= c.receipt.max_bytes);
+    assert!(c.receipt.exclusions.iter().any(|e| e.reason == "budget"));
+}
+
+#[test]
+fn provider_bound_context_fails_closed_and_never_mentions_local_records() {
+    let f = fx();
+    let public = f.mem("Codec public", "codec public text");
+    let secret = f.mem("Codec secret", "PRIVATE-NOTE codec");
+    f.label(&public, Privacy::Shareable);
+    let agent = f.agent("a");
+    let s = f.session(&agent);
+    let err = f
+        .svc
+        .compile_context(&agent, &f.ws, req(&s.id))
+        .unwrap_err();
+    assert_eq!(err.code(), "SHARING_POLICY_UNKNOWN");
+    f.bind(&agent, "cloud", "external");
+    let c = f.compile(&agent, req(&s.id));
+    assert!(c.text.contains(&public));
+    let everything = format!("{}{:?}", c.text, c.receipt);
+    assert!(!everything.contains(&secret) && !everything.contains("PRIVATE-NOTE"));
+    let mut wider = req(&s.id);
+    wider.destination = Some("local".into());
+    assert!(matches!(
+        f.svc.compile_context(&agent, &f.ws, wider),
+        Err(E::Forbidden(_))
+    ));
+    let mut unknown = req(&s.id);
+    unknown.destination = Some("nowhere".into());
+    assert!(f.svc.compile_context(&agent, &f.ws, unknown).is_err());
+    assert!(
+        f.svc
+            .set_sharing(&agent, &f.ws, &secret, Privacy::Shareable)
+            .is_err()
+    );
+    // other principals and workspaces learn nothing
+    let other = f.agent("b");
+    assert!(matches!(
+        f.svc.inspect_receipt(&other, &f.ws, &c.receipt.id),
+        Err(E::NotFound)
+    ));
+    assert!(matches!(
+        f.svc.replay_context(&other, &f.ws, &c.receipt.id),
+        Err(E::NotFound)
+    ));
+    let ws2 = f.svc.create_workspace(&f.owner, "second").unwrap().id;
+    assert!(
+        f.svc
+            .inspect_receipt(&f.owner, &ws2, &c.receipt.id)
+            .is_err()
+    );
+    let s2 = f.svc.create_session(&f.owner, &ws2, None, "x").unwrap();
+    let c2 = f.svc.compile_context(&f.owner, &ws2, req(&s2.id)).unwrap();
+    assert!(!c2.text.contains(&public));
+
+    // revoking the label is honoured by receipts and replay
+    f.label(&public, Privacy::LocalOnly);
+    let view = f.svc.inspect_receipt(&agent, &f.ws, &c.receipt.id).unwrap();
+    assert!(view.redacted && view.receipt.items.is_empty());
+    let replay = f.svc.replay_context(&agent, &f.ws, &c.receipt.id).unwrap();
+    assert_eq!(replay.fidelity, "partial");
+    assert!(!replay.text.contains("codec public text"));
+}
+
+#[test]
+fn delta_needs_a_confirmed_baseline_and_reports_updates_and_removals() {
+    let f = fx();
+    let (decision, dependent) = dependent_pair(&f);
+    let s = f.session(&f.owner);
+    let base = f.compile(&f.owner, req(&s.id));
+    let from_base = || {
+        let mut r = req(&s.id);
+        r.base_context_id = Some(base.receipt.id.clone());
+        r
+    };
+    let unconfirmed = f.compile(&f.owner, from_base());
+    assert_eq!(unconfirmed.receipt.kind, PackKind::Full);
+    assert_eq!(
+        unconfirmed.receipt.fallback_reason.as_deref(),
+        Some("baseline_not_acknowledged")
+    );
+    // confirmed is reachable only through dispatched
+    assert!(
+        f.svc
+            .report_delivery(&f.owner, &f.ws, &base.receipt.id, DeliveryState::Confirmed)
+            .is_err()
+    );
+    f.confirm(&f.owner, &base.receipt.id);
+
+    f.edit(&decision, "codec Y is chosen");
+    let added = f.mem("Codec addendum", "codec Z fallback");
+    let delta = f.compile(&f.owner, from_base());
+    assert_eq!(delta.receipt.kind, PackKind::Delta);
+    let d = delta.receipt.delta.clone().unwrap();
+    assert!(d.updated.contains(&decision), "{d:?}");
+    assert!(d.added.contains(&added), "{d:?}");
+    assert!(d.invalidated.iter().any(|e| e.memory_id == dependent));
+    assert!(delta.text.contains(&format!("REMOVED {dependent}")));
+
+    let replay = f
+        .svc
+        .replay_context(&f.owner, &f.ws, &delta.receipt.id)
+        .unwrap();
+    assert_eq!(replay.fidelity, "exact", "{:?}", replay.reasons);
+    assert_eq!(replay.text, delta.text);
+    let old = f
+        .svc
+        .replay_context(&f.owner, &f.ws, &base.receipt.id)
+        .unwrap();
+    assert_eq!(old.text, base.text);
+    assert!(old.now_invalid.contains(&dependent));
+
+    f.svc.reset_context(&f.owner, &f.ws, &s.id).unwrap();
+    let after = f.compile(&f.owner, from_base());
+    assert_eq!(after.receipt.kind, PackKind::Full);
+    assert_eq!(
+        after.receipt.fallback_reason.as_deref(),
+        Some("context_epoch_changed")
+    );
+
+    let unknown = f
+        .svc
+        .report_delivery(&f.owner, &f.ws, &after.receipt.id, DeliveryState::Unknown)
+        .unwrap();
+    assert_eq!(unknown.receipt.state, DeliveryState::Unknown);
+    assert!(
+        f.svc
+            .report_delivery(&f.owner, &f.ws, &after.receipt.id, DeliveryState::Confirmed)
+            .is_err()
+    );
+
+    let f = f.restart();
+    let stored = f
+        .svc
+        .inspect_receipt(&f.owner, &f.ws, &base.receipt.id)
+        .unwrap();
+    assert_eq!(stored.receipt.state, DeliveryState::Confirmed);
+    assert_eq!(stored.receipt.context_sha256, base.receipt.context_sha256);
+}
+
+#[test]
+fn the_workspace_retention_limit_and_event_isolation_hold() {
+    let mut limits = Limits::default();
+    limits.events.max_retained_per_workspace = 2;
+    let f = fx_with(limits);
+    let a = f.submit(&f.owner, msg("a", "1"));
+    f.submit(&f.owner, msg("b", "2"));
+    f.process();
+    let err = f
+        .svc
+        .submit_events(&f.owner, &f.ws, vec![msg("c", "3")])
+        .unwrap_err();
+    assert_eq!(err.code(), "EVENT_QUOTA_EXCEEDED", "{err}");
+    // a duplicate of a stored event is still acknowledged at the limit
+    assert!(
+        f.svc
+            .submit_events(&f.owner, &f.ws, vec![msg("a", "1")])
+            .unwrap()[0]
+            .duplicate
+    );
+    let other = f.svc.create_workspace(&f.owner, "other").unwrap().id;
+    assert!(matches!(
+        f.svc.get_event(&f.owner, &other, &a),
+        Err(E::NotFound)
+    ));
+    assert!(
+        f.svc
+            .list_events(&f.owner, &other, None, None)
+            .unwrap()
+            .is_empty()
+    );
+}

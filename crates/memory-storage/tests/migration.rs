@@ -562,3 +562,140 @@ fn credential_files_get_a_restricted_acl_and_doctor_verifies_it() {
         assert!(!memory_storage::acl::check(&init.token_path).restricted);
     }
 }
+
+/// A copy of a real M2 vault (schema version 3, created by the M2 build with invented data).
+fn m2_vault() -> (TempDir, String, serde_json::Value) {
+    let d = TempDir::new().unwrap();
+    let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/m2-vault");
+    std::fs::copy(f.join("vault.db.fixture"), d.path().join("vault.db")).unwrap();
+    std::fs::copy(f.join("config.json"), d.path().join("config.json")).unwrap();
+    let token = std::fs::read_to_string(f.join("owner.token"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let ids = serde_json::from_str(&std::fs::read_to_string(f.join("ids.json")).unwrap()).unwrap();
+    (d, token, ids)
+}
+
+#[test]
+fn an_m2_vault_is_migrated_to_m3_and_backup_restore_carries_events_and_receipts() {
+    use memory_core::context::Profile;
+    use memory_core::event::{EventState, EventType, PROTOCOL};
+    let (d, token, ids) = m2_vault();
+    assert_eq!(version(d.path()), 3);
+    let ws = ids["workspace"].as_str().unwrap();
+    let decision = ids["decision"].as_str().unwrap();
+    let dependent = ids["dependent"].as_str().unwrap();
+
+    let (store, svc) = open(d.path()).unwrap();
+    assert_eq!(version(d.path()), migrate::latest());
+    assert_eq!(backups(d.path()).len(), 1, "verified pre-migration backup");
+    let owner = svc.authenticate(&token).unwrap();
+    assert_eq!(svc.get_memory(&owner, ws, decision).unwrap().rev, 2);
+    assert_eq!(
+        svc.get_memory(&owner, ws, dependent).unwrap().validity,
+        Validity::NeedsReview
+    );
+    assert_eq!(svc.list_tags(&owner, ws).unwrap().len(), 1);
+
+    // the new features work on the migrated vault
+    let s = svc.create_session(&owner, ws, None, "synthetic").unwrap();
+    let ack = svc
+        .submit_events(
+            &owner,
+            ws,
+            vec![memory_core::EventInput {
+                protocol: PROTOCOL.into(),
+                idempotency_key: "after-upgrade".into(),
+                event_type: EventType::UserMessageCaptured,
+                session_id: Some(s.id.clone()),
+                project_id: None,
+                client_type: "synthetic".into(),
+                client_version: None,
+                event_ts: None,
+                source_kind: "test".into(),
+                source_ref: "synthetic".into(),
+                source_offset: None,
+                privacy: None,
+                payload: serde_json::json!({"text": "hello"}),
+            }],
+        )
+        .unwrap();
+    let compiled = svc
+        .compile_context(
+            &owner,
+            ws,
+            memory_core::CompileInput {
+                session_id: s.id.clone(),
+                query: None,
+                project_id: None,
+                profile: Profile::Detailed,
+                budget_tokens: None,
+                max_bytes: None,
+                destination: None,
+                include_historical: false,
+                base_context_id: None,
+            },
+        )
+        .unwrap();
+
+    let out = TempDir::new().unwrap();
+    let file = out.path().join("m3.kwbackup");
+    svc.backup(&owner, &file).unwrap();
+    let target = TempDir::new().unwrap();
+    let restored = restore_vault(&file, target.path(), &InitOptions::default()).unwrap();
+    let (_s2, svc2) = open(target.path()).unwrap();
+    let o2 = svc2.authenticate(&restored.owner_token).unwrap();
+    assert_eq!(
+        svc2.get_event(&o2, ws, &ack[0].event_id).unwrap().state,
+        EventState::Accepted
+    );
+    assert_eq!(svc2.get_session(&o2, ws, &s.id).unwrap().id, s.id);
+    assert_eq!(
+        svc2.inspect_receipt(&o2, ws, &compiled.receipt.id)
+            .unwrap()
+            .receipt
+            .context_sha256,
+        compiled.receipt.context_sha256
+    );
+    assert_eq!(svc2.process_pending(Some(ws), 10).unwrap().processed, 1);
+
+    drop(svc);
+    store.close();
+    drop(store);
+    // the pre-migration backup restores the M2 data
+    let old = TempDir::new().unwrap();
+    let b = backups(d.path());
+    restore_vault(&b[0], old.path(), &InitOptions::default()).unwrap();
+    open(old.path()).unwrap();
+}
+
+#[test]
+fn a_failed_m3_migration_leaves_the_m2_vault_untouched() {
+    let (d, _token, _) = m2_vault();
+    let paths = VaultPaths::new(d.path());
+    let mut conn = Connection::open(paths.db()).unwrap();
+    let mut broken = MIGRATIONS[..3].to_vec();
+    broken.push((
+        4,
+        "broken",
+        "CREATE TABLE events(x INTEGER); INSERT INTO table_that_does_not_exist VALUES (1);",
+    ));
+    let err = upgrade_schema(&paths, &mut conn, &broken)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("rolled back") && err.contains("migration 4"),
+        "{err}"
+    );
+    assert_eq!(migrate::current_version(&conn).unwrap(), 3);
+    let tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'events'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+    assert_eq!(backups(d.path()).len(), 1);
+}

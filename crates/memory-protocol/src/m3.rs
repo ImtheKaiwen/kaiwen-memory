@@ -3,11 +3,11 @@
 //! smuggle identity or authority (`principal_id`, `workspace`, `verification`).
 
 use crate::ts;
-use memory_core::context::{Delta, DeliveryState, Item, Profile, Receipt};
+use memory_core::context::{DeliveryState, Delta, Item, Profile, Receipt};
 use memory_core::event::*;
 use memory_core::{
-    CaptureReport, CheckpointInput, CheckpointStatus, CompileInput, Compiled, EventAck,
-    EventInput, Handoff, ProcessReport, ReceiptView, Replay, ServiceError,
+    CaptureReport, CheckpointInput, CheckpointStatus, CompileInput, Compiled, EventAck, EventInput,
+    Handoff, ProcessReport, ReceiptView, Replay, ServiceError,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

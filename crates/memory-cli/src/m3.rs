@@ -515,11 +515,7 @@ pub fn cmd_context(ctx: &Ctx, a: &[String]) -> R {
             });
             let r = ctx.api("POST", &base, Some(body), None)?;
             ctx.print(&r, || {
-                format!(
-                    "{}\n{}",
-                    receipt_human(&r["receipt"]),
-                    safe(s(&r["text"]))
-                )
+                format!("{}\n{}", receipt_human(&r["receipt"]), safe(s(&r["text"])))
             });
         }
         "receipt" => {
@@ -556,7 +552,11 @@ pub fn cmd_context(ctx: &Ctx, a: &[String]) -> R {
                 None,
             )?;
             ctx.print(&r, || {
-                format!("{}  delivery {}", s(&r["context_id"]), s(&r["delivery_state"]))
+                format!(
+                    "{}  delivery {}",
+                    s(&r["context_id"]),
+                    s(&r["delivery_state"])
+                )
             });
         }
         _ => return Err(UsageError(U.into()).into()),

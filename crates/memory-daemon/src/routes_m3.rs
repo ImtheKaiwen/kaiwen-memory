@@ -5,8 +5,8 @@ use super::{Outcome, parse_json, qget, query_params, to_value};
 use memory_core::event::EventState;
 use memory_core::model::Principal;
 use memory_core::{MemoryService, ServiceError};
-use memory_storage::SqliteStore;
 use memory_protocol::*;
+use memory_storage::SqliteStore;
 
 fn number(q: &[(String, String)], key: &str) -> Result<Option<usize>, ServiceError> {
     qget(q, key)
@@ -21,10 +21,26 @@ fn number(q: &[(String, String)], key: &str) -> Result<Option<usize>, ServiceErr
 pub(super) fn known(segs: &[&str]) -> bool {
     matches!(
         segs,
-        ["v1", "workspaces", _, "events" | "capture" | "sessions" | "checkpoints" | "sharing" | "context"]
-            | ["v1", "workspaces", _, "events" | "sessions" | "checkpoints" | "context", _]
-            | ["v1", "workspaces", _, "events", _, "resolve"]
-            | ["v1", "workspaces", _, "sessions", _, "resume" | "end" | "reset-context"]
+        [
+            "v1",
+            "workspaces",
+            _,
+            "events" | "capture" | "sessions" | "checkpoints" | "sharing" | "context"
+        ] | [
+            "v1",
+            "workspaces",
+            _,
+            "events" | "sessions" | "checkpoints" | "context",
+            _
+        ] | ["v1", "workspaces", _, "events", _, "resolve"]
+            | [
+                "v1",
+                "workspaces",
+                _,
+                "sessions",
+                _,
+                "resume" | "end" | "reset-context"
+            ]
             | ["v1", "workspaces", _, "checkpoints", _, "handoff"]
             | ["v1", "workspaces", _, "sharing", "providers" | "bindings"]
             | ["v1", "workspaces", _, "sharing", "memories", _]

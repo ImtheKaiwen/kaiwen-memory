@@ -1113,36 +1113,37 @@ fn route(
         _ => {
             // Known path with the wrong method -> 405, otherwise 404.
             set("(unmatched)");
-            let known = routes_m3::known(segs) || matches!(
-                segs,
-                ["v1", "status" | "workspaces" | "principals" | "me"]
-                    | ["v1", "workspaces", _, "projects" | "memories" | "search"]
-                    | ["v1", "workspaces", _, "memories", _]
-                    | [
-                        "v1",
-                        "workspaces",
-                        _,
-                        "memories",
-                        _,
-                        "archive"
-                            | "history"
-                            | "diff"
-                            | "blame"
-                            | "revert"
-                            | "revalidate"
-                            | "impact"
-                            | "evidence"
-                    ]
-                    | ["v1", "workspaces", _, "commits"]
-                    | ["v1", "workspaces", _, "commits", _]
-                    | ["v1", "workspaces", _, "commits", _, "diff" | "revert"]
-                    | ["v1", "workspaces", _, "tags" | "relations"]
-                    | ["v1", "workspaces", _, "relations", _]
-                    | ["v1", "workspaces", _, "evidence", _, "verify"]
-                    | ["v1", "principals", _, "rotate-token" | "revoke"]
-                    | ["v1", "workspaces", _, "grants", _]
-                    | ["v1", "admin", "backup" | "shutdown"]
-            );
+            let known = routes_m3::known(segs)
+                || matches!(
+                    segs,
+                    ["v1", "status" | "workspaces" | "principals" | "me"]
+                        | ["v1", "workspaces", _, "projects" | "memories" | "search"]
+                        | ["v1", "workspaces", _, "memories", _]
+                        | [
+                            "v1",
+                            "workspaces",
+                            _,
+                            "memories",
+                            _,
+                            "archive"
+                                | "history"
+                                | "diff"
+                                | "blame"
+                                | "revert"
+                                | "revalidate"
+                                | "impact"
+                                | "evidence"
+                        ]
+                        | ["v1", "workspaces", _, "commits"]
+                        | ["v1", "workspaces", _, "commits", _]
+                        | ["v1", "workspaces", _, "commits", _, "diff" | "revert"]
+                        | ["v1", "workspaces", _, "tags" | "relations"]
+                        | ["v1", "workspaces", _, "relations", _]
+                        | ["v1", "workspaces", _, "evidence", _, "verify"]
+                        | ["v1", "principals", _, "rotate-token" | "revoke"]
+                        | ["v1", "workspaces", _, "grants", _]
+                        | ["v1", "admin", "backup" | "shutdown"]
+                );
             if known {
                 Err(raw(
                     405,
