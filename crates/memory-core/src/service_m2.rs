@@ -1317,6 +1317,41 @@ impl<S: Store> MemoryService<S> {
 
     // ------------------------------------------------------------------ token administration
 
+    /// Limit (or unlimit) how long an AGENT principal's token authenticates. Administrator only,
+    /// so a client cannot extend its own lifetime; rotation does not change the expiry.
+    pub fn set_token_expiry(
+        &self,
+        p: &Principal,
+        principal_id: &str,
+        expires_in_seconds: Option<u64>,
+    ) -> Result<Option<i64>, E> {
+        if !p.is_admin {
+            return Err(E::Forbidden("administrator permission required".into()));
+        }
+        if !is_valid_id(principal_id) {
+            return Err(E::NotFound);
+        }
+        let target = self
+            .store
+            .principal(principal_id)
+            .map_err(map)?
+            .ok_or(E::NotFound)?;
+        if target.kind != PrincipalKind::Agent {
+            return Err(E::invalid("principal_id", "only agent tokens can expire"));
+        }
+        if expires_in_seconds.is_some_and(|s| s > 366 * 24 * 3600) {
+            return Err(E::invalid("expires_in_seconds", "at most one year"));
+        }
+        let at = expires_in_seconds.map(|s| now_us() + s as i64 * 1_000_000);
+        self.store
+            .submit(WriteCommand::SetTokenExpiry {
+                principal_id: principal_id.into(),
+                expires_at_us: at,
+            })
+            .map_err(map)?;
+        Ok(at)
+    }
+
     /// Replace a principal's token; the old token stops working at once. A principal may rotate
     /// its own token; an administrator any token.
     pub fn rotate_token(&self, p: &Principal, principal_id: &str) -> Result<RotatedToken, E> {

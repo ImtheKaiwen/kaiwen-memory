@@ -188,6 +188,11 @@ pub enum WriteCommand {
         new_token_sha256: String,
         now_us: i64,
     },
+    /// After this instant the token no longer authenticates. `None` removes the limit.
+    SetTokenExpiry {
+        principal_id: String,
+        expires_at_us: Option<i64>,
+    },
     /// The principal can no longer authenticate (its history stays).
     DisablePrincipal {
         principal_id: String,

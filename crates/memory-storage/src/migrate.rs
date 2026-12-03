@@ -27,6 +27,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "events_sessions_context",
         include_str!("../migrations/0004_events_sessions_context.sql"),
     ),
+    (
+        5,
+        "token_expiry",
+        include_str!("../migrations/0005_token_expiry.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {

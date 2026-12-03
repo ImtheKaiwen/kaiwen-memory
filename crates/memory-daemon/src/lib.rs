@@ -29,7 +29,7 @@ use memory_protocol::*;
 use memory_storage::{SqliteStore, StoreOptions, VaultConfig, VaultPaths, acquire_daemon_lock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -165,6 +165,35 @@ struct Shared {
     log: Logger,
     served: AtomicU64,
     throttle: AuthThrottle,
+    agent_rate: RateLimit,
+}
+
+/// Requests per minute allowed to one AGENT principal. Users are never limited, so a runaway client
+/// cannot lock the owner out.
+struct RateLimit {
+    per_minute: u32,
+    windows: Mutex<HashMap<String, (Instant, u32)>>,
+}
+
+impl RateLimit {
+    /// `Some(retry_after_seconds)` when this request must be refused.
+    fn exceeded(&self, principal_id: &str) -> Option<u64> {
+        let now = Instant::now();
+        let mut w = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let e = w.entry(principal_id.to_string()).or_insert((now, 0));
+        if now.duration_since(e.0) >= Duration::from_secs(60) {
+            *e = (now, 0);
+        }
+        if e.1 >= self.per_minute {
+            return Some(
+                60u64
+                    .saturating_sub(now.duration_since(e.0).as_secs())
+                    .max(1),
+            );
+        }
+        e.1 += 1;
+        None
+    }
 }
 
 /// Clonable handle that requests a graceful stop (used by the Ctrl+C handler).
@@ -251,6 +280,10 @@ impl Daemon {
                 window: Duration::from_secs(cfg.daemon.auth_window_secs),
                 tarpit: Duration::from_millis(cfg.daemon.auth_tarpit_ms),
                 failures: Mutex::new(VecDeque::new()),
+            },
+            agent_rate: RateLimit {
+                per_minute: cfg.daemon.agent_requests_per_minute,
+                windows: Mutex::new(HashMap::new()),
             },
         });
         // runtime.json is written only AFTER the socket is bound, and never contains a secret.
@@ -589,6 +622,15 @@ fn guard(
         match auth {
             Ok(p) => {
                 *principal_id = Some(p.id.clone());
+                if p.kind == memory_core::model::PrincipalKind::Agent
+                    && let Some(secs) = shared.agent_rate.exceeded(&p.id)
+                {
+                    return Err(Failure::Raw(
+                        429,
+                        Box::new(simple_error("RATE_LIMITED", "too many requests")),
+                        Some(secs),
+                    ));
+                }
                 Some(p)
             }
             Err(ServiceError::Unauthenticated) => {
@@ -1052,6 +1094,18 @@ fn route(
                 },
             )
         }
+        ("POST", ["v1", "principals", pid, "expiry"]) => {
+            set("/v1/principals/{principal_id}/expiry");
+            let r: SetExpiryRequest = parse_json(body)?;
+            let at = svc.set_token_expiry(p, pid, r.expires_in_seconds)?;
+            to_value(
+                200,
+                &ExpiryDto {
+                    principal_id: (*pid).to_string(),
+                    expires_at: at.map(memory_core::time::rfc3339_from_us),
+                },
+            )
+        }
         ("POST", ["v1", "principals", pid, "rotate-token"]) => {
             set("/v1/principals/{principal_id}/rotate-token");
             let r = svc.rotate_token(p, pid)?;
@@ -1140,7 +1194,7 @@ fn route(
                         | ["v1", "workspaces", _, "tags" | "relations"]
                         | ["v1", "workspaces", _, "relations", _]
                         | ["v1", "workspaces", _, "evidence", _, "verify"]
-                        | ["v1", "principals", _, "rotate-token" | "revoke"]
+                        | ["v1", "principals", _, "rotate-token" | "revoke" | "expiry"]
                         | ["v1", "workspaces", _, "grants", _]
                         | ["v1", "admin", "backup" | "shutdown"]
                 );

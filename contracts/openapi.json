@@ -267,6 +267,93 @@
         ]
       }
     },
+    "/v1/principals/{principal_id}/expiry": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set or clear an agent token expiry (administrator).",
+        "operationId": "set_token_expiry",
+        "parameters": [
+          {
+            "name": "principal_id",
+            "in": "path",
+            "description": "principal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetExpiryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/principals/{principal_id}/revoke": {
       "post": {
         "tags": [
@@ -7197,6 +7284,23 @@
           }
         }
       },
+      "ExpiryDto": {
+        "type": "object",
+        "required": [
+          "principal_id"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "principal_id": {
+            "type": "string"
+          }
+        }
+      },
       "FieldChangeDto": {
         "type": "object",
         "required": [
@@ -8709,6 +8813,21 @@
           "privacy": {
             "type": "string",
             "description": "Label for records this agent principal creates from now on."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetExpiryRequest": {
+        "type": "object",
+        "properties": {
+          "expires_in_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds from now; `null` removes the limit.",
+            "minimum": 0
           }
         },
         "additionalProperties": false

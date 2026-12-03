@@ -40,6 +40,8 @@ pub struct DaemonSettings {
     pub auth_window_secs: u64,
     /// Delay applied to throttled failed attempts.
     pub auth_tarpit_ms: u64,
+    /// Requests per minute for one agent principal (users are never limited).
+    pub agent_requests_per_minute: u32,
 }
 
 impl Default for DaemonSettings {
@@ -55,6 +57,7 @@ impl Default for DaemonSettings {
             auth_max_failures: 10,
             auth_window_secs: 60,
             auth_tarpit_ms: 250,
+            agent_requests_per_minute: 600,
         }
     }
 }
@@ -168,6 +171,8 @@ impl VaultConfig {
             || d.auth_max_failures == 0
             || d.auth_window_secs == 0
             || d.auth_tarpit_ms > 5000
+            || d.agent_requests_per_minute == 0
+            || d.agent_requests_per_minute > 100_000
         {
             return Err(StoreError::Invalid(
                 "config: daemon settings out of range".into(),

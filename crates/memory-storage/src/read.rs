@@ -81,8 +81,9 @@ fn record_from(r: &Row) -> rusqlite::Result<MemoryRecord> {
 
 pub fn authenticate(c: &Connection, token_sha256: &str) -> Result<Option<Principal>, StoreError> {
     c.query_row(
-        "SELECT id, name, kind, is_admin FROM principals WHERE token_sha256 = ?1 AND disabled_at_us IS NULL",
-        [token_sha256],
+        "SELECT id, name, kind, is_admin FROM principals WHERE token_sha256 = ?1 AND disabled_at_us IS NULL
+           AND (token_expires_at_us IS NULL OR token_expires_at_us > ?2)",
+        rusqlite::params![token_sha256, memory_core::time::now_us()],
         |r| {
             Ok(Principal {
                 id: r.get(0)?,

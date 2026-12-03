@@ -182,6 +182,21 @@ fn exec_one(
             }
             Ok(WriteOutcome::Done)
         }
+        WriteCommand::SetTokenExpiry {
+            principal_id,
+            expires_at_us,
+        } => {
+            let n = c
+                .execute(
+                    "UPDATE principals SET token_expires_at_us = ?2 WHERE id = ?1 AND disabled_at_us IS NULL",
+                    params![principal_id, expires_at_us],
+                )
+                .map_err(map_write)?;
+            if n == 0 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(WriteOutcome::Done)
+        }
         WriteCommand::DisablePrincipal {
             principal_id,
             now_us,

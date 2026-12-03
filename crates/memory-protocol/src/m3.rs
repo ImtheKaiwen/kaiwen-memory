@@ -538,6 +538,20 @@ impl SetDefaultSharingRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetExpiryRequest {
+    /// Seconds from now; `null` removes the limit.
+    #[serde(default)]
+    pub expires_in_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ExpiryDto {
+    pub principal_id: String,
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PolicyRevisionDto {
     pub revision: u64,
 }
