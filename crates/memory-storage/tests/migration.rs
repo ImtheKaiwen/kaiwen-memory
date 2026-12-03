@@ -635,7 +635,6 @@ fn an_m2_vault_is_migrated_to_m3_and_backup_restore_carries_events_and_receipts(
                 destination: None,
                 include_historical: false,
                 base_context_id: None,
-                known: Vec::new(),
             },
         )
         .unwrap();

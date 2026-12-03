@@ -8,7 +8,7 @@ The changelog records actual repository changes, not features promised by a road
 
 ### Added (M4 consolidation; offline only)
 
-- Marked user statements become unverified records; automatic checkpoints; optional transcript capture for assumed Claude Code 2.1 and Codex 0.167 formats; repeated context named instead of resent (`known`/`referenced` in context requests and receipts); standing instructions to agents. New settings `events.extract_statements`, `auto_checkpoint`, `auto_checkpoint_every`; `connect --transcripts`. ADR-0029 (Proposed).
+- Standing instructions to agents; automatic recovery checkpoints (no summary); marked-statement candidates, opt-in per project (`events.extract_statements_projects`) and `local_only`; experimental transcript capture (`connect --experimental-transcripts`). Context is never replaced by pointers. ADR-0029 (Proposed). [Report](docs/reports/M4-CONSOLIDATION-REPORT.md).
 
 ### Added (M4 live validation preparation)
 

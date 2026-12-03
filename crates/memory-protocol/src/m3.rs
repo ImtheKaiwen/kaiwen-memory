@@ -603,9 +603,6 @@ pub struct CompileRequest {
     /// Ask for a delta against this CONFIRMED context; otherwise a full package is returned.
     #[serde(default)]
     pub base_context_id: Option<String>,
-    /// `id@rev` entries already received in this context epoch: named, not repeated.
-    #[serde(default)]
-    pub known: Vec<String>,
 }
 
 impl CompileRequest {
@@ -623,7 +620,6 @@ impl CompileRequest {
             destination: self.destination,
             include_historical: self.include_historical,
             base_context_id: self.base_context_id,
-            known: self.known.into_iter().take(200).collect(),
         })
     }
 }
@@ -717,8 +713,6 @@ pub struct ReceiptDto {
     pub complete: bool,
     pub items: Vec<ContextItemDto>,
     pub exclusions: Vec<ExclusionDto>,
-    /// Items named without their content, which the caller had already received.
-    pub referenced: Vec<String>,
     pub delta: Option<DeltaDto>,
     pub created_at: String,
     /// Entries were removed because the caller may no longer see them.
@@ -762,7 +756,6 @@ impl ReceiptDto {
                     reason: e.reason.clone(),
                 })
                 .collect(),
-            referenced: r.referenced.clone(),
             delta: r.delta.as_ref().map(Into::into),
             created_at: ts(r.created_at_us),
             redacted,

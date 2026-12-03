@@ -6,9 +6,8 @@
 use super::*;
 use crate::capture::{CaptureError, check_path, read_chunk, source_key};
 use crate::consolidate::statements;
-use crate::context::render_reference;
 use crate::context::*;
-use crate::event::AUTO_CHECKPOINT_TASK;
+use crate::event::RECOVERY_CHECKPOINT_TASK;
 use crate::event::*;
 use crate::inbox::*;
 use crate::redact::{redact, redact_json};
@@ -126,10 +125,6 @@ pub struct CompileInput {
     pub include_historical: bool,
     /// Ask for a delta against this previously CONFIRMED context.
     pub base_context_id: Option<String>,
-    /// `id@rev` entries the caller already received in this context epoch. A full package names
-    /// them without repeating their content; this assumes nothing about delivery, because the
-    /// record stays one `get` away. Mandatory records are always sent in full.
-    pub known: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -640,6 +635,10 @@ impl<S: Store> MemoryService<S> {
         };
         for e in events {
             let mut created: Vec<String> = Vec::new();
+            // records extracted from message text may be pasted material: they stay local_only
+            // until the owner shares them, whatever the principal's default label says
+            let extracted = e.event_type == EventType::UserMessageCaptured
+                && e.payload.as_ref().is_none_or(|p| p["candidates"].is_null());
             let result = self.consolidate(&e).and_then(|(commit, checkpoint)| {
                 created.extend(
                     commit
@@ -662,7 +661,9 @@ impl<S: Store> MemoryService<S> {
             });
             match result {
                 Ok(o) => {
-                    if let Some(p) = self.store.principal(&e.principal_id).map_err(map)? {
+                    if !extracted
+                        && let Some(p) = self.store.principal(&e.principal_id).map_err(map)?
+                    {
                         self.apply_default_label(&p, &e.workspace_id, &created)?;
                     }
                     // best effort: a refused checkpoint never turns a processed event into a failure
@@ -852,10 +853,11 @@ impl<S: Store> MemoryService<S> {
     /// Records for the marked statements not already recorded in this project. The identity comes
     /// from the wording, so repeating a statement, in either client, adds nothing.
     fn statement_commit(&self, e: &EventRecord) -> Result<Option<CommitRequest>, E> {
-        if !self.limits.extract_statements
-            || e.event_type != EventType::UserMessageCaptured
-            || e.source_kind != "hook"
-        {
+        let enabled = e
+            .project_id
+            .as_ref()
+            .is_some_and(|p| self.limits.extract_statements_projects.contains(p));
+        if !enabled || e.event_type != EventType::UserMessageCaptured || e.source_kind != "hook" {
             return Ok(None);
         }
         let Some(text) = e.payload.as_ref().and_then(|p| p["text"].as_str()) else {
@@ -897,8 +899,8 @@ impl<S: Store> MemoryService<S> {
         self.candidate_commit(&p, grant, e, list).map(Some)
     }
 
-    /// A checkpoint of what is actually known: the previous checkpoint of the session carried
-    /// forward, plus a count of the activity since. Nothing is summarised or marked completed.
+    /// A RECOVERY checkpoint: that there was activity, how much, and where the last summary of the
+    /// session is. It copies no task, progress or decisions: nothing newer has been summarised.
     fn auto_checkpoint(&self, e: &EventRecord) -> Result<(), E> {
         let (true, "hook", Some(sid)) = (
             self.limits.auto_checkpoint,
@@ -930,27 +932,29 @@ impl<S: Store> MemoryService<S> {
             return Ok(());
         };
         self.access(&p, ws, Need::Write)?;
-        let previous = self
-            .store
-            .list_checkpoints(ws, Some(sid), None, 1)
-            .map_err(map)?
-            .into_iter()
-            .next();
-        let privacy = previous.as_ref().map(|c| c.privacy);
-        let mut body = previous.map(|c| c.body).unwrap_or_else(|| CheckpointBody {
-            task: AUTO_CHECKPOINT_TASK.into(),
-            ..CheckpointBody::default()
-        });
-        body.decisions
-            .retain(|r| self.get_memory(&p, ws, &r.memory_id).is_ok());
-        const NOTE: &str = "automatic checkpoint (";
-        body.evidence.retain(|s| !s.starts_with(NOTE));
-        body.evidence.truncate(49);
-        body.evidence.push(format!(
-            "{NOTE}{}): {} captured messages or tool results since the previous one; nothing was summarised",
+        let mut evidence = vec![format!(
+            "recovery ({}): {} captured messages or tool results have not been summarised",
             trigger.as_str(),
             session.unsaved_events
-        ));
+        )];
+        let summary = self
+            .store
+            .list_checkpoints(ws, Some(sid), None, 50)
+            .map_err(map)?
+            .into_iter()
+            .find(|c| c.body.task != RECOVERY_CHECKPOINT_TASK);
+        if let Some(c) = summary {
+            evidence.push(format!(
+                "last summary of this session, older than that activity: {}",
+                c.id
+            ));
+        }
+        let body = CheckpointBody {
+            task: RECOVERY_CHECKPOINT_TASK.into(),
+            evidence,
+            ..CheckpointBody::default()
+        };
+        let privacy = None;
         let draft = self.draft(
             &p,
             ws,
@@ -1665,31 +1669,7 @@ impl<S: Store> MemoryService<S> {
         let mut kind = PackKind::Full;
         let mut delta = None;
         let mut fallback = None;
-        let referenced: Vec<String> = selection
-            .items
-            .iter()
-            .filter(|i| !i.mandatory && input.known.contains(&format!("{}@{}", i.memory_id, i.rev)))
-            .map(|i| i.memory_id.clone())
-            .collect();
-        let full: Vec<String> = selection
-            .items
-            .iter()
-            .filter_map(|i| {
-                let r = snap.records.get(&i.memory_id)?;
-                Some(if referenced.contains(&i.memory_id) {
-                    render_reference(&i.memory_id, i.rev, &i.label, &r.body.title)
-                } else {
-                    render_line(
-                        &i.memory_id,
-                        i.rev,
-                        &i.label,
-                        &r.body.title,
-                        &r.body.content,
-                    )
-                })
-            })
-            .collect();
-        let mut text = wrap(&full);
+        let mut text = wrap(&render_items(&selection.items, &snap));
         if let Some(b) = &base {
             let incompatible = if b.state != DeliveryState::Confirmed {
                 Some("baseline_not_acknowledged")
@@ -1755,11 +1735,6 @@ impl<S: Store> MemoryService<S> {
             complete: selection.complete,
             items: selection.items,
             exclusions: selection.exclusions,
-            referenced: if kind == PackKind::Full {
-                referenced
-            } else {
-                Vec::new()
-            },
             delta,
             created_at_us: now_us(),
         };
@@ -1833,7 +1808,6 @@ impl<S: Store> MemoryService<S> {
             }
         }
         r.exclusions.retain(|e| ok(&e.memory_id));
-        r.referenced.retain(|m| ok(m));
         let mut redacted = before != r.items.len() + r.exclusions.len();
         if let Some(d) = &mut r.delta {
             let n = d.invalidated.len() + d.no_longer_selected.len();
@@ -1904,17 +1878,13 @@ impl<S: Store> MemoryService<S> {
             {
                 now_invalid.push(i.memory_id.clone());
             }
-            lines.push(if r.referenced.contains(&i.memory_id) {
-                render_reference(&i.memory_id, i.rev, &i.label, &h.body.title)
-            } else {
-                render_line(
-                    &i.memory_id,
-                    i.rev,
-                    &i.label,
-                    &h.body.title,
-                    &h.body.content,
-                )
-            });
+            lines.push(render_line(
+                &i.memory_id,
+                i.rev,
+                &i.label,
+                &h.body.title,
+                &h.body.content,
+            ));
         }
         if let Some(d) = &r.delta {
             match &base {

@@ -222,7 +222,6 @@ fn req(session: &str) -> CompileInput {
         destination: None,
         include_historical: false,
         base_context_id: None,
-        known: Vec::new(),
     }
 }
 

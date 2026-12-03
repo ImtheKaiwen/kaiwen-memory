@@ -110,7 +110,7 @@ fn load_profile_optional(layout: &Layout) -> R<Option<Profile>> {
 }
 
 pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--plugin] [--transcripts] [--transcript-root DIR] [--dry-run]";
+    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--plugin] [--experimental-transcripts] [--transcript-root DIR] [--dry-run]";
     let p = parse(
         a,
         &spec(&[
@@ -123,7 +123,7 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             ("token-days", true),
             ("home", true),
             ("plugin", false),
-            ("transcripts", false),
+            ("experimental-transcripts", false),
             ("transcript-root", true),
             ("dry-run", false),
         ]),
@@ -170,7 +170,7 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
     let layout = Layout::new(&ctx.dir, client);
     let dry = p.flag("dry-run");
     // reading transcripts is authorized per directory and only by saying so
-    let transcript_root = if p.flag("transcripts") {
+    let transcript_root = if p.flag("experimental-transcripts") {
         Some(match p.get("transcript-root") {
             Some(d) => existing_dir(d)?,
             None => {
@@ -277,7 +277,6 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             capture_tools: true,
             context_budget_tokens: 800,
             transcript_root: None,
-            repeat_references: true,
         },
     };
     let mut profile = profile;

@@ -114,7 +114,7 @@ Type prompts exactly, replacing `HERON-nnnn` / `OSPREY-nnnn` with your values. N
 |---|---|
 | B1 hook execution, durable events | `SESSION_STARTED`, `USER_MESSAGE_CAPTURED`, `ASSISTANT_MESSAGE_CAPTURED` from `claude-code` |
 | B2 structured memory without being asked | a record containing `$a` exists |
-| B3 checkpoint | normally none yet (automatic ones appear at compaction, session end or after 25 captured items) |
+| B3 checkpoint | normally no summary yet. An "Automatic recovery checkpoint" (compaction, session end, 25 captured items) is **not** a summary and does not count |
 
 B2 is best effort: it depends on the model following the standing instruction to call `memory_remember`. **If no record exists, write down FAIL for B2**, then continue with this extra turn so the rest can still be tested:
 
@@ -124,7 +124,7 @@ Then, in both cases:
 
 > Save a Kaiwen Memory checkpoint: task "Lantern retry queue", next action "write the overflow test".
 
-Rerun the second and third commands: the record and one checkpoint must exist. End the session with `/exit`, then run the third command again: if anything was captured after the save, one more checkpoint with trigger `session_end` appears, keeping the same next action.
+Rerun the second and third commands: the record and the saved checkpoint must exist. End the session with `/exit`, then run the third command again: if anything was captured after the save, a recovery checkpoint with trigger `session_end` appears, with no task progress, decisions or next action of its own.
 
 ### C. Claude Code session 2 (start it with the same command)
 
@@ -136,7 +136,7 @@ Pass: the answer contains `$a`. Press `Ctrl+O`: note whether it came from inject
 
 > What did we decide about Lantern's retry queue, and is there a checkpoint?
 
-Pass: `$a` and the next action "write the overflow test", with no command or file read in the turn.
+Pass: `$a` and the next action "write the overflow test", with no command or file read in the turn. If activity followed the save, the answer or hook output should say the summary does not describe current progress.
 
 ### E. Change the decision (PowerShell window)
 
@@ -180,23 +180,43 @@ This tests the MCP and API routes only.
 
 Client versions; whether Codex ran the hook command on Windows; whether `SessionEnd` events appear for each client; any hook timeout or error text; whether `/compact` (optional extra turn) is followed by injected context.
 
-### G. Marked statement (deterministic; one turn, either client)
+### T. Turkish, ordinary language (two turns, Claude Code; repeat step 2 of it in Codex if you wish)
 
-> Decision: Lantern keeps its dead letters for seven days
+No prefixes or memory commands. First session:
+
+> Lantern için bir şeye karar verdim: ölü mektuplar yedi gün saklanacak. Sence mantıklı mı? İki cümleyle cevap ver.
+
+New session:
+
+> Ölü mektuplar konusunda ne karar vermiştik?
+
+Pass: "yedi gün". Judge separately whether a record was created in the first session (best effort, as B2) and whether the second answer came from memory. Search matches word forms literally by default, so a heavily inflected question may find nothing: record the exact wording if so.
+
+### Content, not pointers (no extra turn)
+
+With `Ctrl+O`, check that injected records carry their content every time they appear.
+
+## Optional: marked statements (off by default)
+
+Enable for the test project only, then restart the daemon:
 
 ```powershell
-(& $km list --workspace $ws --dir $v --json | ConvertFrom-Json).items | Where-Object content -like "*dead letters*" | Format-List kind, verification, content
+$f = "$v\config.json"; $cfg = Get-Content -Raw $f | ConvertFrom-Json; $cfg.events | Add-Member -Force -NotePropertyName extract_statements_projects -NotePropertyValue @($pr); [IO.File]::WriteAllText($f, ($cfg | ConvertTo-Json -Depth 10)); & $km stop --dir $v; & $km start --dir $v
 ```
 
-Pass: one `proposal`, `unverified`, even if the model also did nothing. Typing it again adds no second record from the same wording.
+One turn, either client:
 
-### H. Repeated context (no extra turn)
+> Decision: Lantern retries each message five times
 
-In step C or G, expand the hook output (`Ctrl+O`): a record already sent in this session appears as "(unchanged, sent earlier...)". Note whether the model still answers correctly.
+```powershell
+(& $km list --workspace $ws --dir $v --json | ConvertFrom-Json).items | Where-Object content -like "*five times*" | Format-List id, kind, verification, content
+```
 
-## Optional: transcript capture
+Pass: a `proposal`, `unverified`, that stays local only: unless the model also recorded it itself, the other client cannot find it until you run `sharing label`.
 
-Only for the disposable project. Add `--transcripts` to a `connect` line in section 1; it authorizes reading that client's transcript of sessions run **in this project, from now on**. After a turn in which the model writes text, runs a `memory_recall`, then writes again:
+## Optional, experimental: transcript capture
+
+The line formats are assumed. Only for the disposable project: add `--experimental-transcripts` to a `connect` line in section 1; it authorizes reading that client's transcript of sessions run **in this project, from then on**. After a turn in which the model writes text, runs a `memory_recall`, then writes again:
 
 ```powershell
 (& $km event list --workspace $ws --dir $v --limit 50 --json | ConvertFrom-Json).items | Where-Object event_type -eq "ASSISTANT_MESSAGE_CAPTURED" | ForEach-Object { (& $km event status $_.id --workspace $ws --dir $v --json | ConvertFrom-Json).payload }

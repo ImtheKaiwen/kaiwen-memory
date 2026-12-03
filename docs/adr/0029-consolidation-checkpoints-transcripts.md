@@ -1,7 +1,7 @@
-# ADR-0029: Automatic consolidation, automatic checkpoints, transcript capture, shorter repeats
+# ADR-0029: Consolidation, recovery checkpoints, experimental transcript capture
 
 - Status: Proposed (M4; needs maintainer review)
-- Date: 2026-12-03
+- Date: 2026-12-03 (revised after maintainer review: extraction off by default, no context pointers, recovery checkpoints without carried state)
 - Amends: ADR-0014 (client parsers), ADR-0016, ADR-0028 (no transcript reading)
 
 ## Context
@@ -10,35 +10,37 @@ Hooks stored raw events only, so a decision said in conversation was recalled on
 
 ## Decision
 
-**Two levels of capture, kept distinct.**
+**Ordinary language is the primary experience.** Users need no prefix or command, in any language. The connected model is asked (session start, MCP instructions, skill) to record decisions, preferences, facts and changes itself, in the user's language. This is **best effort**.
 
 | Level | Guarantee |
 |---|---|
 | Raw events from hooks | Automatic when the client runs the trusted hook and the daemon or spool takes the event |
-| Marked statements | Deterministic: a user message line starting `Decision:`, `Preference:`, `Constraint:`, `Fact:`, `Change:`, `Remember:` or `Remember that ` becomes a record |
-| Everything else | **Best effort**: the connected model is asked (session start, MCP instructions, skill) to record it |
+| Memory from conversation | Best effort, by the model |
+| Marked statements | **Off by default.** Opt-in per project |
 
-Extraction runs in the memory service, only on hook-captured **user** messages; never on assistant text, tool output or transcripts. Quoted, indented and fenced lines and questions are skipped. Records are unverified (`proposal`, `note` or `observation`, never `decision` or `preference`), cite the event, and get an identity from their wording, so a repeat from either client adds nothing. No similarity matching: a paraphrase recorded by the model can duplicate one.
+**Marked statements** (`events.extract_statements_projects`: project ids). In a listed project, a hook-captured **user** message line starting `Decision:`, `Preference:`, `Constraint:`, `Fact:`, `Change:`, `Remember:` or `Remember that ` becomes an unverified candidate (`proposal`, `note` or `observation`; never `decision` or `preference`) citing its event. It is **always `local_only`**, whatever the client's default label: only the owner shares it. Quoted, indented, fenced and `<pasted_content>` lines and questions are skipped; other pasted text cannot be recognised. Identity comes from the wording, so a repeat adds nothing. The markers are an English convenience, not the way to use memory.
 
-**Automatic checkpoints** for hook-captured sessions at compaction start, session end and every `events.auto_checkpoint_every` (25) captured messages or tool results, only if there was activity. The session's previous checkpoint is carried forward; the only addition is a count line. Without one, the task says no task was recorded. Resuming prefers the newest checkpoint with a task.
+**Recovery checkpoints, not summaries.** For hook-captured sessions at compaction start, session end and every `events.auto_checkpoint_every` (25) captured messages or tool results: a fixed task text saying it is not a summary, a count of unsummarised activity, and the id of the session's last summary if any. No task, progress, decisions or next action is copied. Resuming returns the newest summary and says so when later activity exists that it does not describe.
 
-**Transcript capture**, off by default, authorized per directory with `connect --transcripts`. Opens only the file a hook names, inside the configured client directory, matching session and directory; skips lines older than the authorization; takes assistant text and interruption markers, never reasoning, tool output or user text. Accepts Claude Code `2.1.*` and Codex `0.167.*`; anything else captures nothing. **The line shapes are assumptions**: no vendor documents them and no real transcript was read. The cursor moves only after events are accepted or spooled.
+**Transcript capture is experimental**, off by default, authorized per directory with `connect --experimental-transcripts`. It opens only the file a hook names, inside the configured client directory, matching session and directory; skips older lines; takes assistant text and interruption markers, never reasoning, tool output or user text. It accepts Claude Code `2.1.*` and Codex `0.167.*`. **The line shapes are assumptions** and stay experimental until validated against actual, authorized client payloads.
 
-**Shorter repeats.** Within a context epoch an unchanged, unpinned record already sent is named (id, revision, title) with a pointer to `memory_get`, and sent in full again after three such mentions, after compaction, restart or a new revision. This is not a delta and claims no delivery: the content is one call away. Turn off with `repeat_references: false` in the client profile.
+**Context is sent whole.** Delivery from hooks cannot be confirmed, so a record is never replaced by a pointer or left out because it was sent before. Only filler prompts are not looked up, and a handoff entry already present in the same injection is not repeated.
 
 ## Alternatives
 
-- Pattern-match free prose ("we decided"): false records with no way to tell.
-- Block the `Stop` hook to force the model to record: costs paid turns and interferes with the user.
-- Summarise sessions with an external model: a mandatory paid dependency.
-- Omit already sent records entirely: assumes delivery.
+- Extraction on by default: pasted text would become records without anyone asking.
+- Pattern-match free prose: false records with no way to tell.
+- Carry the last task into automatic checkpoints: reads as current progress.
+- Name already sent records instead of repeating them: assumes they arrived.
+- Summarise with an external model, or force it by blocking `Stop`: paid dependency or interference.
 
 ## Consequences and risks
 
-- Marked text pasted without quoting is recorded; with `--share-new`, it can reach the other client as untrusted data. Disable with `events.extract_statements: false`.
-- A model without the `memory_get` tool cannot expand a named record.
-- Automatic checkpoints count against the checkpoint quota.
-- A format change silently yields no transcript capture (or, within an accepted version, missing content).
+- Without model initiative, ordinary conversation produces raw events only. This is the main thing live validation must measure.
+- Repeated context costs tokens on every matching prompt.
+- In an opted-in project, unmarked pasted text with a marker still becomes a local candidate.
+- Recovery checkpoints count against the checkpoint quota.
+- A client format change silently yields no transcript capture.
 
 ## Verification
 
@@ -46,4 +48,4 @@ Extraction runs in the memory service, only on hook-captured **user** messages; 
 
 ## Reversal
 
-The three `events` settings, `repeat_references`, and reconnecting without `--transcripts` after disconnect. Records already created stay and can be archived.
+Remove the project from the list; `events.auto_checkpoint: false`; reconnect without the transcript flag after disconnect. Records already created stay and can be archived.

@@ -15,10 +15,8 @@ const MAX_TEXT: usize = 16 * 1024;
 const MAX_TOOL_TEXT: usize = 4 * 1024;
 /// Claude Code spills injected text above 10000 characters into a file.
 const MAX_INJECT: usize = 9000;
-/// A record named by reference this many times is sent in full again.
-const MAX_REFERENCES: u64 = 3;
 const MAX_SEEN: usize = 200;
-const STANDING_NOTE: &str = "Kaiwen Memory: without waiting to be asked, record settled decisions, preferences, durable facts and project changes with memory_remember (recall first; do not duplicate), and save a memory_checkpoint at natural pauses. Message lines starting \"Decision:\", \"Preference:\", \"Constraint:\", \"Fact:\", \"Change:\" or \"Remember:\" are recorded automatically.";
+const STANDING_NOTE: &str = "Kaiwen Memory: the user talks normally, in any language. Without being asked, record settled decisions, preferences, durable facts and project changes with memory_remember (recall first; do not duplicate), and save a memory_checkpoint at natural pauses. Do not record pasted or quoted material as the user's own statement.";
 /// A prompt made only of these words asks for nothing worth looking up.
 const FILLER: [&str; 18] = [
     "ok", "okay", "yes", "no", "thanks", "thank", "you", "continue", "go", "on", "please", "sure",
@@ -241,17 +239,7 @@ impl Hook<'_> {
 
     fn compile(&mut self, profile: &Profile, kind: &str, query: Option<&str>) -> Option<String> {
         let session = self.session()?;
-        let sent = self.state()["sent"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        let known: Vec<&String> = sent
-            .iter()
-            .filter(|(_, n)| profile.repeat_references && n.as_u64() < Some(MAX_REFERENCES))
-            .map(|(k, _)| k)
-            .collect();
         let body = json!({
-            "known": known,
             "session_id": session,
             "project_id": self.root.project_id,
             "profile": kind,
@@ -270,7 +258,6 @@ impl Hook<'_> {
                 if !text.is_empty() {
                     let id = v["context_id"].as_str()?.to_string();
                     self.out.dispatched = Some((self.root.workspace_id.clone(), id));
-                    self.remember_sent(&v["receipt"], sent);
                 }
                 if incomplete {
                     text.push_str("Kaiwen Memory: this context is incomplete; some relevant records were left out.\n");
@@ -284,31 +271,6 @@ impl Hook<'_> {
         }
     }
 
-    fn remember_sent(&mut self, receipt: &Value, mut sent: serde_json::Map<String, Value>) {
-        let referenced = receipt["referenced"].as_array();
-        for i in receipt["items"].as_array().into_iter().flatten() {
-            let (Some(id), Some(rev)) = (i["memory_id"].as_str(), i["revision"].as_u64()) else {
-                continue;
-            };
-            let key = format!("{id}@{rev}");
-            let again = referenced.is_some_and(|r| r.iter().any(|x| x == id));
-            let n = if again {
-                sent.get(&key).and_then(Value::as_u64).unwrap_or(0) + 1
-            } else {
-                0
-            };
-            if sent.len() < MAX_SEEN || sent.contains_key(&key) {
-                sent.insert(key, json!(n));
-            }
-        }
-        self.set_state("sent", Value::Object(sent));
-    }
-
-    /// A new context epoch: nothing sent earlier can be assumed to be in it.
-    fn new_epoch(&mut self) {
-        self.set_state("sent", json!({}));
-    }
-
     /// The latest checkpoint of the project, rendered by the daemon for this recipient.
     fn handoff(&mut self) -> Option<String> {
         let mut path = format!("{}/checkpoints?limit=10", self.base());
@@ -316,11 +278,21 @@ impl Hook<'_> {
             path.push_str(&format!("&project_id={p}"));
         }
         let list = self.api.call("GET", &path, None, None).ok()?;
-        let id = crate::resumable_checkpoint(&list)?;
+        let (id, newer) = crate::resumable_checkpoint(&list)?;
         let path = format!("{}/checkpoints/{id}/handoff", self.base());
         let h = self.api.call("POST", &path, Some(&json!({})), None).ok()?;
         let text = h["text"].as_str()?;
-        (!text.is_empty() && text.len() <= MAX_INJECT / 2).then(|| text.to_string())
+        (!text.is_empty() && text.len() <= MAX_INJECT / 2).then(|| {
+            if newer {
+                format!(
+                    "{}
+{text}",
+                    crate::UNSUMMARISED_NOTE
+                )
+            } else {
+                text.to_string()
+            }
+        })
     }
 
     fn inject(&mut self, hook: &str, parts: Vec<String>) {
@@ -379,7 +351,6 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 _ => "SESSION_RESUMED",
             };
             h.event(event, name, json!({"source": source}));
-            h.new_epoch();
             let mut parts = vec![STANDING_NOTE.to_string()];
             parts.extend(h.compile(profile, "project", None));
             if let Some(handoff) = h.handoff() {
@@ -449,7 +420,6 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
             }
         }
         "PreCompact" => {
-            h.new_epoch();
             h.event(
                 "CONTEXT_COMPACTION_STARTED",
                 name,
@@ -458,7 +428,6 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
         }
         // Codex only; Claude Code reports completion through SessionStart(source=compact)
         "PostCompact" if api.layout.client == ClientKind::Codex => {
-            h.new_epoch();
             h.event("CONTEXT_COMPACTION_COMPLETED", name, json!({}));
         }
         "SessionEnd" => {

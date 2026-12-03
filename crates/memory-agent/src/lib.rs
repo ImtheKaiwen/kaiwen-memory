@@ -75,9 +75,6 @@ pub struct Profile {
     /// The client's own transcript directory; nothing outside it is ever opened.
     #[serde(default)]
     pub transcript_root: Option<PathBuf>,
-    /// Name unchanged records instead of repeating them within one context epoch.
-    #[serde(default = "yes")]
-    pub repeat_references: bool,
 }
 
 fn yes() -> bool {
@@ -252,15 +249,18 @@ pub fn unique_id() -> String {
     )
 }
 
-/// The checkpoint to resume from, out of a newest-first list: the newest one that records a task,
-/// else the newest.
-pub fn resumable_checkpoint(list: &Value) -> Option<&str> {
+/// Said when the summary being resumed is older than later captured activity.
+pub const UNSUMMARISED_NOTE: &str = "Kaiwen Memory: there was activity after the last summary (see the newer automatic recovery checkpoint). The summary below does not describe current progress.";
+
+/// The checkpoint to resume from, out of a newest-first list: the newest summary, else the newest
+/// recovery point. The flag is true if a recovery point is newer than the summary returned.
+pub fn resumable_checkpoint(list: &Value) -> Option<(&str, bool)> {
     let items = list["items"].as_array()?;
-    items
+    let summary = items
         .iter()
-        .find(|c| c["task"] != memory_core::event::AUTO_CHECKPOINT_TASK)
-        .or_else(|| items.first())?["id"]
-        .as_str()
+        .position(|c| c["task"] != memory_core::event::RECOVERY_CHECKPOINT_TASK);
+    let id = items.get(summary.unwrap_or(0))?["id"].as_str()?;
+    Some((id, summary.is_some_and(|i| i > 0)))
 }
 
 /// Replace a file atomically (write a sibling, then rename).

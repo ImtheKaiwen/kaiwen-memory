@@ -39,11 +39,19 @@ impl Statement {
     }
 }
 
-/// Quoted, indented and fenced lines are skipped: they are usually pasted material.
+/// Quoted, indented, fenced and `<pasted_content>` lines are skipped: they are usually pasted
+/// material. Unmarked pastes cannot be told apart, which is one reason this is off by default.
 pub fn statements(message: &str) -> Vec<Statement> {
     let mut out: Vec<Statement> = Vec::new();
-    let mut fenced = false;
+    let (mut fenced, mut pasted) = (false, false);
     for raw in message.lines() {
+        if raw.contains("<pasted_content") {
+            pasted = true;
+        }
+        if pasted {
+            pasted = !raw.contains("</pasted_content");
+            continue;
+        }
         if raw.trim_start().starts_with("```") {
             fenced = !fenced;
             continue;
@@ -98,6 +106,7 @@ mod tests {
             > Decision: quoted from someone else\n\
             \x20   Decision: indented paste\n\
             ```\nDecision: inside a code fence\n```\n\
+            <pasted_content id=\"1\">\nDecision: from a pasted document\n</pasted_content id=\"1\">\n\
             We made a decision: not at line start\n\
             Decision: should we use a ring buffer?\n\
             Fact: tiny\n\

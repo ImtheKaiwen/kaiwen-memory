@@ -4,38 +4,41 @@
 - Status: **`READY_FOR_LIVE_VALIDATION`** (offline work only; no client was run for this work)
 - Design: [ADR-0029](../adr/0029-consolidation-checkpoints-transcripts.md) (Proposed)
 
-## Delivered
+## State after maintainer corrections
 
-| Area | Automatic and deterministic | Best effort or unverified |
+| Area | Automatic | Best effort, opt-in or unverified |
 |---|---|---|
 | Capture | raw hook events | whether each client runs the hooks |
-| Consolidation | marked lines of user messages | everything else, through the model |
-| Checkpoints | compaction, session end, every 25 captured items | task content exists only if an agent or user saved it |
-| Transcripts | off by default; path, session, directory, version and time checks | **line formats assumed**, synthetic fixtures only |
-| Context | repeats named instead of resent; filler prompts not looked up; handoff entries already in the package dropped | effect on model answers |
+| Memory from conversation | none guaranteed | the model records it, from ordinary language in any language |
+| Marked statements | off | per project; unverified, `local_only` |
+| Checkpoints | recovery points: activity count only | summaries exist only if an agent or user saved one |
+| Transcripts | off | experimental; **formats assumed**, synthetic fixtures only |
+| Context | full content every time | filler prompts not looked up |
+
+Corrections to the first version (`1ed4b72`): extraction was on for all projects and its records took the client's sharing default; automatic checkpoints carried the older task forward; unchanged records were replaced by a pointer (removed, so repeated context is **not** reduced); the transcript flag is now `--experimental-transcripts`.
 
 ## Not done
 
-- No transcript format was verified against the installed clients.
-- No similarity deduplication between model-written and extracted records.
-- No checkpoint for sessions only marked interrupted by the idle timer.
-- No relevance score threshold was added: no data to choose one.
-- No safe deltas: delivery still cannot be confirmed.
-- The earlier Codex client checks (MCP tools, plugin discovery) were not repeated after these changes.
-
-## Context cost
-
-The standing instruction adds about 360 characters (about 90 tokens) at each session start. A named repeat costs the id, label, title and a fixed sentence; for very short records it is **longer** than the content, so savings appear only with longer records. Not measured on real sessions.
+- No real client was run; no transcript format was verified.
+- Model-initiated recording from ordinary conversation, including Turkish, is unmeasured.
+- Search is literal by default: inflected Turkish questions can miss. The test shows retrieval only where words match.
+- No deduplication by meaning; no recovery checkpoint for sessions only marked interrupted by the idle timer.
+- Earlier Codex client checks (MCP tools, plugin discovery) were not repeated after these changes.
 
 ## Tests
 
-`m4_consolidation.rs` (three end-to-end tests with a real daemon) and a unit test of the extractor; two earlier expectations updated for the new repeat behaviour.
+`m4_consolidation.rs`: extraction off by default with a Turkish question; per-project opt-in, local-only, pasted lines; recovery checkpoint fields and the older-summary warning; full content on repeats; transcript fixtures. Extractor unit test.
 
 ## Verification
 
-Local, Windows: `fmt`, `clippy -D warnings`, rustdoc `-D warnings`, doc links, OpenAPI check and `cargo audit --no-fetch` clean. `cargo test --workspace --locked`: production 179 passed, 2 ignored (smoke measurements); spikes 112 passed. Remote CI has not run.
+Local, Windows: fmt, clippy (`-D warnings`), rustdoc (`-D warnings`), documentation links and OpenAPI drift clean; `cargo audit --no-fetch` exit 0.
+
+- Production tests: 181 passed, 2 ignored (smoke measurements).
+- Spike tests: 112 passed.
+
+The documented `config.json` edit was run once on a temporary vault and the daemon started with it. Remote CI has not run. No performance or token measurement was taken.
 
 ## For the maintainer, when available
 
-1. Review ADR-0029, especially extraction being on by default.
+1. Review ADR-0029.
 2. Run [the live procedure](../M4-LIVE-SMOKE.md).

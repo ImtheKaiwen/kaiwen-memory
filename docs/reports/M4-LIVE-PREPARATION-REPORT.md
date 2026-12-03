@@ -6,7 +6,7 @@
 - Installed clients: Claude Code 2.1.81; Codex Desktop 26.1120.6357.0 (bundled `codex-cli 0.167.0-alpha.4.1`)
 - Procedure: [M4-LIVE-SMOKE](../M4-LIVE-SMOKE.md)
 
-> Updated by [M4 consolidation](M4-CONSOLIDATION-REPORT.md): the statements below that hooks never create memory or checkpoints, that no transcript is read and that context is not deduplicated describe the state before it.
+> Updated by [M4 consolidation](M4-CONSOLIDATION-REPORT.md): the statements below that hooks never create memory or checkpoints, that no transcript is read and that context is not deduplicated describe the state before it. After maintainer corrections, statement extraction is off by default and context is again sent whole.
 
 ## Changes
 

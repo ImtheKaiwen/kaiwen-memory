@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL: &str = "kaiwen.event/0.1";
 pub const MAX_EVENT_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_CANDIDATES: usize = 20;
-/// Task text of an automatic checkpoint that has no recorded task to carry forward.
-pub const AUTO_CHECKPOINT_TASK: &str = "Automatic checkpoint: no task has been recorded";
+/// Task text of every automatic checkpoint. It marks it as a recovery point, not a summary.
+pub const RECOVERY_CHECKPOINT_TASK: &str =
+    "Automatic recovery checkpoint: not a summary of progress";
 
 macro_rules! text_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {

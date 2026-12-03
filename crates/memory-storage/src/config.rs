@@ -76,8 +76,8 @@ pub struct EventSettings {
     /// Recommend a checkpoint after this many captured messages (0 = never).
     pub checkpoint_every: u64,
     pub idle_session_hours: u32,
-    /// Record explicitly marked statements of hook-captured user messages.
-    pub extract_statements: bool,
+    /// Project ids in which marked statements of user messages are recorded. Default: none.
+    pub extract_statements_projects: Vec<String>,
     /// Automatic checkpoints for hook-captured sessions.
     pub auto_checkpoint: bool,
     /// Activity threshold of automatic checkpoints (0 = compaction and session end only).
@@ -94,7 +94,7 @@ impl Default for EventSettings {
             retention_days: 30,
             checkpoint_every: 10,
             idle_session_hours: 24,
-            extract_statements: true,
+            extract_statements_projects: Vec::new(),
             auto_checkpoint: true,
             auto_checkpoint_every: 25,
         }
@@ -247,7 +247,7 @@ impl VaultConfig {
             quotas: self.quotas,
             checkpoint_every: e.checkpoint_every,
             idle_session_hours: e.idle_session_hours,
-            extract_statements: e.extract_statements,
+            extract_statements_projects: e.extract_statements_projects.clone(),
             auto_checkpoint: e.auto_checkpoint,
             auto_checkpoint_every: e.auto_checkpoint_every,
             ..memory_core::Limits::default()

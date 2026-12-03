@@ -147,7 +147,6 @@ fn only_directories_really_inside_a_connected_root_resolve() {
         capture_tools: true,
         context_budget_tokens: 800,
         transcript_root: None,
-        repeat_references: true,
     };
     assert!(resolve_root(&profile, &project.join("sub")).is_some());
     assert!(resolve_root(&profile, &outside).is_none());

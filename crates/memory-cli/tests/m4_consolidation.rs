@@ -1,4 +1,4 @@
-//! Automatic consolidation, automatic checkpoints, transcript capture and shorter repeats: the real
+//! Opt-in statement extraction, recovery checkpoints, experimental transcript capture and context: the real
 //! binary and daemon on a temporary SYNTHETIC vault. Hook payloads and transcripts are hand-written
 //! in the ASSUMED client formats; no client is started and no real transcript is opened.
 
@@ -84,6 +84,46 @@ impl Vault {
         a.extend_from_slice(extra);
         self.w(&a);
     }
+    /// Owner opt-in: record marked statements of these projects. Restarts the daemon.
+    fn enable_extraction(&self, projects: &[&str]) {
+        let path = self.tmp.path().join("vault").join("config.json");
+        let mut config: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        config["events"]["extract_statements_projects"] = json!(projects);
+        self.ok(&["stop"]);
+        std::fs::write(&path, config.to_string()).unwrap();
+        self.ok(&["start"]);
+    }
+    fn project(&self, name: &str) -> String {
+        s(&self.w(&["project", "create", name])["id"])
+    }
+    fn shared(&self, title: &str, content: &str) {
+        let id = s(&self.w(&["remember", "--title", title, "--content", content])["memory"]["id"]);
+        self.w(&["sharing", "label", &id, "shareable"]);
+    }
+    /// One call of the real MCP server over stdio.
+    fn mcp_call(&self, client: &str, cwd: &Path, tool: &str, args: Value) -> String {
+        let input = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
+        ];
+        let mut child = Command::new(BIN)
+            .args(["mcp-serve", client, "--dir"])
+            .arg(self.tmp.path().join("vault"))
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = child.stdin.take().unwrap();
+        for line in input {
+            writeln!(pipe, "{line}").unwrap();
+        }
+        drop(pipe);
+        let o = child.wait_with_output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into()
+    }
     /// Returns the injected context.
     fn hook(&self, client: &str, event: &str, session: &str, cwd: &Path, extra: Value) -> String {
         let mut p = json!({"hook_event_name": event, "session_id": session, "cwd": cwd});
@@ -157,12 +197,15 @@ fn s(v: &Value) -> String {
 }
 
 #[test]
-fn marked_statements_become_unverified_memory_once_and_checkpoints_follow_activity() {
+fn ordinary_language_is_enough_and_extraction_is_off_by_default() {
     let v = Vault::new();
     let project = v.dir("project");
-    v.connect("claude-code", &project, &[]);
-    v.connect("codex", &project, &[]);
-
+    let pr = v.project("demo");
+    v.connect("claude-code", &project, &["--project", &pr]);
+    v.shared(
+        "Yeniden deneme kuyruğu",
+        "Yeniden deneme kuyruğu halka tampon olacak",
+    );
     let start = v.hook(
         "claude-code",
         "SessionStart",
@@ -170,25 +213,62 @@ fn marked_statements_become_unverified_memory_once_and_checkpoints_follow_activi
         &project,
         json!({"source": "startup"}),
     );
-    assert!(start.contains("memory_remember"), "{start}");
+    assert!(
+        start.contains("any language") && !start.contains("Decision:"),
+        "{start}"
+    );
+    // a normal Turkish question, no command or prefix
+    let got = v.prompt(
+        "claude-code",
+        "a",
+        &project,
+        "Yeniden deneme kuyruğu için ne karar vermiştik?",
+    );
+    assert!(got.contains("halka tampon olacak"), "{got}");
     v.prompt(
         "claude-code",
         "a",
         &project,
-        "We talked.\nDecision: the retry queue is a ring buffer\n> Decision: a quoted line",
+        "Decision: nothing is extracted by default",
+    );
+    v.settle();
+    assert_eq!(v.memories().len(), 1);
+}
+
+#[test]
+fn extraction_is_per_project_unverified_and_never_shared_by_itself() {
+    let v = Vault::new();
+    let (on, off) = (v.dir("on"), v.dir("off"));
+    let (pr_on, pr_off) = (v.project("on"), v.project("off"));
+    v.enable_extraction(&[&pr_on]);
+    // other new records of these clients are labelled for trusted agents
+    v.connect("claude-code", &on, &["--project", &pr_on]);
+    v.connect("claude-code", &off, &["--project", &pr_off]);
+    v.connect("codex", &on, &["--project", &pr_on]);
+
+    v.prompt(
+        "claude-code",
+        "a",
+        &on,
+        "Decision: the retry queue is a ring buffer\n> Decision: a quoted line\n<pasted_content id=\"x\">\nDecision: pasted text decides nothing\n</pasted_content id=\"x\">",
     );
     v.hook(
         "claude-code",
         "Stop",
         "a",
-        &project,
+        &on,
         json!({"last_assistant_message": "Decision: the assistant says otherwise"}),
     );
-    // the same statement from the other client adds nothing
+    v.prompt(
+        "claude-code",
+        "b",
+        &off,
+        "Decision: this project did not opt in",
+    );
     v.prompt(
         "codex",
-        "b",
-        &project,
+        "c",
+        &on,
         "decision: The retry queue is a ring   buffer",
     );
     v.settle();
@@ -199,32 +279,80 @@ fn marked_statements_become_unverified_memory_once_and_checkpoints_follow_activi
     assert_eq!(m[0]["content"], "the retry queue is a ring buffer");
     let evidence = v.w(&["evidence", "list", m[0]["id"].as_str().unwrap()]);
     assert!(evidence.to_string().contains("event:evt_"), "{evidence}");
-    assert!(v.checkpoints().is_empty());
+    // local only: no provider receives it until the owner labels it
+    for (client, session) in [("claude-code", "d"), ("codex", "e")] {
+        let got = v.prompt(client, session, &on, "which retry queue ring buffer");
+        assert!(!got.contains("ring buffer"), "{client}: {got}");
+    }
+}
 
-    // ---- compaction and session end checkpoint what is known, without repetition
+#[test]
+fn recovery_checkpoints_summarise_nothing_and_do_not_hide_that_a_summary_is_old() {
+    let v = Vault::new();
+    let project = v.dir("project");
+    v.connect("claude-code", &project, &[]);
+    let latest = || {
+        v.mcp_call(
+            "claude-code",
+            &project,
+            "memory_checkpoint",
+            json!({"action": "latest"}),
+        )
+    };
+    let saved = v.mcp_call(
+        "claude-code",
+        &project,
+        "memory_checkpoint",
+        json!({"action": "save", "task": "wire the retry queue", "next_action": "write the overflow test"}),
+    );
+    assert!(saved.contains("created"), "{saved}");
+    let fresh = latest();
+    assert!(!fresh.contains("after the last summary"), "{fresh}");
+
+    v.prompt(
+        "claude-code",
+        "a",
+        &project,
+        "now something entirely different",
+    );
     v.hook("claude-code", "PreCompact", "a", &project, json!({}));
     v.settle();
-    let c = v.checkpoints();
-    assert_eq!(c.len(), 1, "{c:?}");
-    assert_eq!(c[0]["trigger"], "compaction");
-    assert_eq!(c[0]["completed"], json!([]));
-    assert!(
-        s(&c[0]["task"]).starts_with("Automatic checkpoint"),
-        "{c:?}"
-    );
     v.hook("claude-code", "SessionEnd", "a", &project, json!({}));
     v.settle();
-    assert_eq!(
-        v.checkpoints().len(),
-        1,
-        "nothing happened since the compaction"
+    let c = v.checkpoints();
+    assert_eq!(c.len(), 2, "no repeat without new activity: {c:?}");
+    let recovery = c.iter().find(|c| c["trigger"] == "compaction").unwrap();
+    assert!(s(&recovery["task"]).contains("not a summary"), "{recovery}");
+    for field in ["completed", "remaining", "decisions", "blockers"] {
+        assert_eq!(recovery[field], json!([]), "{field}");
+    }
+    assert_eq!(recovery["next_action"], Value::Null);
+    assert!(
+        recovery["evidence"]
+            .to_string()
+            .contains("not been summarised")
     );
-    // activity threshold (default 25)
+
+    let start = v.hook(
+        "claude-code",
+        "SessionStart",
+        "b",
+        &project,
+        json!({"source": "startup"}),
+    );
+    assert!(
+        start.contains("wire the retry queue") && start.contains("after the last summary"),
+        "{start}"
+    );
+    let stale = latest();
+    assert!(stale.contains("after the last summary"), "{stale}");
+
+    // the activity threshold (default 25), in a session that never saved a summary
     for i in 0..25 {
         v.hook(
-            "codex",
+            "claude-code",
             "PostToolUse",
-            "b",
+            "c",
             &project,
             json!({"tool_name": "Bash", "tool_input": {"n": i}, "tool_response": "ok"}),
         );
@@ -234,41 +362,15 @@ fn marked_statements_become_unverified_memory_once_and_checkpoints_follow_activi
 }
 
 #[test]
-fn repeated_context_is_named_until_the_epoch_changes_or_the_record_does() {
+fn context_content_is_never_replaced_by_a_pointer() {
     let v = Vault::new();
     let project = v.dir("project");
     v.connect("claude-code", &project, &[]);
-    let id = s(&v.w(&[
-        "remember",
-        "--title",
-        "Codec",
-        "--content",
-        "codec ALPHA is chosen",
-    ])["memory"]["id"]);
-    v.w(&["sharing", "label", &id, "shareable"]);
-    let ask = || v.prompt("claude-code", "a", &project, "which codec");
-    assert!(ask().contains("codec ALPHA"));
-    let second = ask();
-    assert!(
-        second.contains(&id) && !second.contains("codec ALPHA"),
-        "{second}"
-    );
-    assert!(second.contains("memory_get"));
-    ask();
-    ask();
-    assert!(ask().contains("codec ALPHA"), "sent in full again");
-    v.hook("claude-code", "PreCompact", "a", &project, json!({}));
-    assert!(ask().contains("codec ALPHA"), "a new epoch");
-    v.w(&[
-        "update",
-        &id,
-        "--expected-revision",
-        "1",
-        "--content",
-        "codec BETA is chosen",
-    ]);
-    assert!(ask().contains("codec BETA"), "a new revision");
-    // filler is not looked up (a checkpoint hint may still be added)
+    v.shared("Codec", "codec ALPHA is chosen");
+    for _ in 0..3 {
+        let got = v.prompt("claude-code", "a", &project, "which codec");
+        assert!(got.contains("codec ALPHA is chosen"), "{got}");
+    }
     let filler = v.prompt("claude-code", "a", &project, "ok thanks");
     assert!(!filler.contains("kaiwen-context"), "{filler}");
 }
@@ -301,7 +403,7 @@ fn authorized_transcripts_add_intermediate_and_interrupted_content_only() {
         "claude-code",
         &project,
         &[
-            "--transcripts",
+            "--experimental-transcripts",
             "--transcript-root",
             store.to_str().unwrap(),
         ],
@@ -433,7 +535,7 @@ fn authorized_transcripts_add_intermediate_and_interrupted_content_only() {
         "codex",
         &project,
         &[
-            "--transcripts",
+            "--experimental-transcripts",
             "--transcript-root",
             store.to_str().unwrap(),
         ],
