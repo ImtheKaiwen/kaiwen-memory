@@ -89,6 +89,15 @@ impl Fx {
             Some(grant),
             200,
         );
+        if kind == "agent" {
+            self.ok(
+                &self.owner,
+                "PUT",
+                &format!("/v1/workspaces/{ws}/sharing/bindings"),
+                Some(json!({"principal_id": id, "destination": "local"})),
+                200,
+            );
+        }
         self.with(&token)
     }
     fn stop(&mut self) {

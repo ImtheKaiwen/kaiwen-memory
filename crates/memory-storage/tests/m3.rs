@@ -646,6 +646,7 @@ fn handoff_between_two_agents_respects_the_recipient() {
     let shared = f.mem("Codec shared", "codec X");
     let private = f.mem("Codec private", "PRIVATE-NOTE codec");
     f.label(&shared, Privacy::TrustedAgents);
+    f.label(&private, Privacy::TrustedAgents);
     let s = f.session(&claude);
     let mut input = checkpoint("port the codec");
     input.body.decisions = [&shared, &private]
@@ -659,6 +660,8 @@ fn handoff_between_two_agents_respects_the_recipient() {
         .create_checkpoint(&claude, &f.ws, &s.id, input)
         .unwrap();
 
+    // the owner withdraws one record after the checkpoint was written
+    f.label(&private, Privacy::LocalOnly);
     // an unbound recipient gets nothing
     let err = f.svc.handoff(&codex, &f.ws, &c.id, None).unwrap_err();
     assert_eq!(err.code(), "SHARING_POLICY_UNKNOWN");

@@ -85,6 +85,12 @@ impl Fx {
         self.svc
             .set_grant(&self.owner, &ws.id, &created.principal.id, grant)
             .unwrap();
+        if kind == PrincipalKind::Agent {
+            // legitimate local access: the owner attests that this agent stays on the machine
+            self.svc
+                .set_binding(&self.owner, &ws.id, &created.principal.id, "local")
+                .unwrap();
+        }
         self.svc.authenticate(&created.token).unwrap()
     }
     fn mem(&self, ws: &Workspace, title: &str, content: &str) -> MemoryRecord {

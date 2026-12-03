@@ -66,6 +66,14 @@ impl Fx {
             Some(grant),
             200,
         );
+        if kind == "agent" {
+            self.ok(
+                "PUT",
+                &format!("/v1/workspaces/{ws}/sharing/bindings"),
+                Some(json!({"principal_id": id, "destination": "local"})),
+                200,
+            );
+        }
         Client::new(self.owner.addr, Some(c["token"].as_str().unwrap().into()))
     }
     fn mem(&self, ws: &str, title: &str) -> String {

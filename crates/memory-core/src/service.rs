@@ -612,6 +612,7 @@ impl<S: Store> MemoryService<S> {
         idem: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
         let grant = self.access(p, ws, Need::Write)?;
+        let vis = self.visibility(p, ws)?;
         let idem = self.idem(idem)?;
         self.check_text(&req.title, &req.content)?;
         self.check_evidence(&req.evidence)?;
@@ -659,17 +660,29 @@ impl<S: Store> MemoryService<S> {
         ops.extend(self.evidence_ops(p, grant, &memory_id, 1, &body.evidence));
         let (outcome, replayed) =
             self.submit_commit(self.commit_request(p, ws, idem, d, message, ops, None))?;
-        self.finish(WriteOutcome::Commit { outcome, replayed })
+        let w = self.finish(WriteOutcome::Commit { outcome, replayed })?;
+        if !w.replayed {
+            self.apply_default_label(p, ws, std::slice::from_ref(&w.value.id))?;
+        }
+        // the default label may have changed what the author can see: decide on the new policy
+        let vis = if w.replayed {
+            self.visibility(p, ws)?
+        } else {
+            vis
+        };
+        vis.written(w)
     }
 
     pub fn get_memory(&self, p: &Principal, ws: &str, id: &str) -> Result<MemoryRecord, E> {
-        self.access(p, ws, Need::Read)?;
+        let vis = self.visibility(p, ws)?;
         if !is_valid_id(id) {
             return Err(E::NotFound);
         }
+        vis.require(id)?;
         self.store
             .get_memory(ws, id)
             .map_err(map)?
+            .map(|r| vis.record(r))
             .ok_or(E::NotFound)
     }
 
@@ -734,7 +747,7 @@ impl<S: Store> MemoryService<S> {
         limit: Option<usize>,
         cursor: Option<&str>,
     ) -> Result<Page<MemoryRecord>, E> {
-        self.access(p, ws, Need::Read)?;
+        let vis = self.visibility(p, ws)?;
         let limit = self.limit(limit)?;
         if let Some(pid) = project_id
             && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
@@ -749,7 +762,23 @@ impl<S: Store> MemoryService<S> {
             limit: limit + 1,
             after,
         };
-        let mut items = self.store.list_memories(ws, &q).map_err(map)?;
+        // withheld records are skipped BEFORE paging, so neither page sizes nor cursors reveal them
+        let mut q = q;
+        let mut items: Vec<MemoryRecord> = Vec::new();
+        loop {
+            let batch = self.store.list_memories(ws, &q).map_err(map)?;
+            let exhausted = batch.len() < q.limit;
+            q.after = batch.last().map(|r| (r.updated_at_us, r.id.clone()));
+            items.extend(
+                batch
+                    .into_iter()
+                    .filter(|r| vis.sees(&r.id))
+                    .map(|r| vis.record(r)),
+            );
+            if exhausted || items.len() > limit {
+                break;
+            }
+        }
         let next_cursor = if items.len() > limit {
             items.truncate(limit);
             items
@@ -783,6 +812,8 @@ impl<S: Store> MemoryService<S> {
         if !is_valid_id(id) {
             return Err(E::NotFound);
         }
+        let vis = self.visibility(p, ws)?;
+        vis.require(id)?;
         let current = self
             .store
             .get_memory(ws, id)
@@ -833,9 +864,10 @@ impl<S: Store> MemoryService<S> {
             body,
         })];
         ops.extend(self.evidence_ops(p, grant, id, expected + 1, &new_evidence));
-        let (outcome, replayed) =
-            self.submit_commit(self.commit_request(p, ws, idem, d, message, ops, impact_token))?;
-        self.finish(WriteOutcome::Commit { outcome, replayed })
+        let (outcome, replayed) = self
+            .submit_commit(self.commit_request(p, ws, idem, d, message, ops, impact_token))
+            .map_err(|e| vis.error(e))?;
+        vis.written(self.finish(WriteOutcome::Commit { outcome, replayed })?)
     }
 
     /// Apply a patch to the current body (shared by `update_memory` and the impact preview).
@@ -988,13 +1020,26 @@ impl<S: Store> MemoryService<S> {
         id: &str,
         include_content: bool,
     ) -> Result<Vec<RevisionEntry>, E> {
-        self.access(p, ws, Need::Read)?;
+        let vis = self.visibility(p, ws)?;
         if !is_valid_id(id) {
             return Err(E::NotFound);
         }
+        vis.require(id)?;
         let mut h = self.store.history(ws, id).map_err(map)?;
         if h.is_empty() {
             return Err(E::NotFound);
+        }
+        if !vis.unrestricted() {
+            for e in &mut h {
+                // a commit message may describe other records the commit touched
+                let whole = match self.store.get_commit(ws, e.commit.seq).map_err(map)? {
+                    Some(c) => self.commit_visible(&vis, &c)?,
+                    None => false,
+                };
+                if !whole {
+                    e.commit.message.clear();
+                }
+            }
         }
         if !include_content {
             for e in &mut h {
@@ -1037,7 +1082,7 @@ impl<S: Store> MemoryService<S> {
         limit: Option<usize>,
         cursor: Option<&str>,
     ) -> Result<Page<SearchHit>, E> {
-        self.access(p, ws, Need::Read)?;
+        let vis = self.visibility(p, ws)?;
         if query.chars().count() > self.limits.max_query_chars {
             return Err(E::invalid(
                 "q",
@@ -1064,10 +1109,37 @@ impl<S: Store> MemoryService<S> {
                 next_cursor: None,
             });
         };
-        let mut hits = self
-            .store
-            .search(ws, &fts, project_id, validity, limit + 1, offset)
-            .map_err(map)?;
+        // the cursor counts DISCLOSED hits only
+        let mut hits: Vec<SearchHit> = Vec::new();
+        if vis.unrestricted() {
+            hits = self
+                .store
+                .search(ws, &fts, project_id, validity, limit + 1, offset)
+                .map_err(map)?;
+        } else {
+            let (mut raw, mut skip) = (0usize, offset);
+            let step = self.limits.max_page + 1;
+            while hits.len() <= limit {
+                let batch = self
+                    .store
+                    .search(ws, &fts, project_id, validity, step, raw)
+                    .map_err(map)?;
+                let exhausted = batch.len() < step;
+                raw += batch.len();
+                for mut h in batch.into_iter().filter(|h| vis.sees(&h.record.id)) {
+                    if skip > 0 {
+                        skip -= 1;
+                    } else {
+                        h.record = vis.record(h.record);
+                        hits.push(h);
+                    }
+                }
+                if exhausted {
+                    break;
+                }
+            }
+            hits.truncate(limit + 1);
+        }
         let next_cursor = if hits.len() > limit {
             hits.truncate(limit);
             Some((offset + limit).to_string())
@@ -1087,19 +1159,22 @@ impl<S: Store> MemoryService<S> {
     }
 
     pub fn storage_status(&self, p: &Principal) -> Result<StorageStatus, E> {
-        if !p.is_admin {
+        if !p.is_admin || p.kind != PrincipalKind::User {
             return Err(E::Forbidden("administrator permission required".into()));
         }
         self.store.status().map_err(map)
     }
 
     pub fn backup(&self, p: &Principal, dest: &std::path::Path) -> Result<BackupInfo, E> {
-        if !p.is_admin {
+        if !p.is_admin || p.kind != PrincipalKind::User {
             return Err(E::Forbidden("administrator permission required".into()));
         }
         self.store.backup_to(dest).map_err(map)
     }
 }
+
+#[path = "service_disclosure.rs"]
+mod disclosure;
 
 #[path = "service_m2.rs"]
 mod m2;

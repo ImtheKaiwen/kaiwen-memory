@@ -182,11 +182,12 @@ impl<S: Store> MemoryService<S> {
         limit: Option<usize>,
         cursor: Option<&str>,
     ) -> Result<Page<CommitSummary>, E> {
-        self.access(p, ws, Need::Read)?;
-        if let Some(m) = memory_id
-            && !is_valid_id(m)
-        {
-            return Err(E::NotFound);
+        let vis = self.visibility(p, ws)?;
+        if let Some(m) = memory_id {
+            if !is_valid_id(m) {
+                return Err(E::NotFound);
+            }
+            vis.require(m)?;
         }
         let limit = self.limit(limit)?;
         let before = cursor
@@ -195,10 +196,24 @@ impl<S: Store> MemoryService<S> {
                     .map_err(|_| E::invalid("cursor", "invalid cursor"))
             })
             .transpose()?;
-        let mut items = self
-            .store
-            .list_commits(ws, memory_id, before, limit + 1)
-            .map_err(map)?;
+        let mut before = before;
+        let mut items: Vec<CommitSummary> = Vec::new();
+        loop {
+            let batch = self
+                .store
+                .list_commits(ws, memory_id, before, limit + 1)
+                .map_err(map)?;
+            let exhausted = batch.len() < limit + 1;
+            before = batch.last().map(|c| c.commit.seq);
+            for c in batch {
+                if self.commit_visible(&vis, &c)? {
+                    items.push(c);
+                }
+            }
+            if exhausted || items.len() > limit {
+                break;
+            }
+        }
         let next_cursor = if items.len() > limit {
             items.truncate(limit);
             items.last().map(|c| c.commit.seq.to_string())
@@ -214,12 +229,17 @@ impl<S: Store> MemoryService<S> {
         ws: &str,
         reference: &str,
     ) -> Result<CommitSummary, E> {
-        self.access(p, ws, Need::Read)?;
+        let vis = self.visibility(p, ws)?;
         let seq = self.resolve(ws, reference)?;
-        self.store
+        let c = self
+            .store
             .get_commit(ws, seq)
             .map_err(map)?
-            .ok_or(E::NotFound)
+            .ok_or(E::NotFound)?;
+        if !self.commit_visible(&vis, &c)? {
+            return Err(E::NotFound);
+        }
+        Ok(c)
     }
 
     pub fn diff_revisions(
@@ -286,6 +306,7 @@ impl<S: Store> MemoryService<S> {
             ));
         }
         let seq = self.resolve(ws, reference.unwrap_or("head"))?;
+        self.show_commit(p, ws, &seq.to_string())?;
         let message = self.message(&message, "tag")?;
         match self
             .store
@@ -305,8 +326,18 @@ impl<S: Store> MemoryService<S> {
     }
 
     pub fn list_tags(&self, p: &Principal, ws: &str) -> Result<Vec<Tag>, E> {
-        self.access(p, ws, Need::Read)?;
-        self.store.list_tags(ws).map_err(map)
+        let vis = self.visibility(p, ws)?;
+        let mut tags = Vec::new();
+        for t in self.store.list_tags(ws).map_err(map)? {
+            let visible = match self.store.get_commit(ws, t.commit_seq).map_err(map)? {
+                Some(c) => self.commit_visible(&vis, &c)?,
+                None => false,
+            };
+            if visible {
+                tags.push(t);
+            }
+        }
+        Ok(tags)
     }
 
     // ------------------------------------------------------------------ evidence
@@ -330,6 +361,8 @@ impl<S: Store> MemoryService<S> {
         if !is_valid_id(memory_id) {
             return Err(E::NotFound);
         }
+        let vis = self.visibility(p, ws)?;
+        vis.require(memory_id)?;
         let cur = self
             .store
             .get_memory(ws, memory_id)
@@ -411,15 +444,9 @@ impl<S: Store> MemoryService<S> {
             state,
             state_by,
         })];
-        let (out, replayed) = self.submit_commit(self.commit_request(
-            p,
-            ws,
-            idem,
-            d,
-            "add evidence".into(),
-            ops,
-            None,
-        ))?;
+        let (out, replayed) = self
+            .submit_commit(self.commit_request(p, ws, idem, d, "add evidence".into(), ops, None))
+            .map_err(|e| vis.error(e))?;
         let ev = out
             .evidence
             .into_iter()
@@ -429,7 +456,7 @@ impl<S: Store> MemoryService<S> {
             value: ev,
             commit: Some(out.commit),
             replayed,
-            validity: out.validity,
+            validity: vis.changes(out.validity),
         })
     }
 
@@ -440,8 +467,11 @@ impl<S: Store> MemoryService<S> {
         memory_id: &str,
         rev: Option<u64>,
     ) -> Result<Vec<EvidenceRecord>, E> {
-        self.access(p, ws, Need::Read)?;
-        if !is_valid_id(memory_id) || self.store.get_memory(ws, memory_id).map_err(map)?.is_none() {
+        let vis = self.visibility(p, ws)?;
+        if !is_valid_id(memory_id)
+            || !vis.sees(memory_id)
+            || self.store.get_memory(ws, memory_id).map_err(map)?.is_none()
+        {
             return Err(E::NotFound);
         }
         self.store
@@ -552,6 +582,10 @@ impl<S: Store> MemoryService<S> {
             return Err(E::invalid("dst", "a memory cannot relate to itself"));
         }
         let unknown = || E::invalid("memory", "unknown memory in this workspace");
+        let vis = self.visibility(p, ws)?;
+        if !vis.sees(&input.src) || !vis.sees(&input.dst) {
+            return Err(unknown());
+        }
         let (mut src, mut dst) = (input.src.clone(), input.dst.clone());
         if input.kind.is_symmetric() && src > dst {
             std::mem::swap(&mut src, &mut dst);
@@ -607,15 +641,17 @@ impl<S: Store> MemoryService<S> {
             dst_rev: d.rev,
             bind_revision: input.kind.is_dependency() && input.track == Track::Revision,
         })];
-        let (out, replayed) = self.submit_commit(self.commit_request(
-            p,
-            ws,
-            idem,
-            dg,
-            format!("add {} relation", input.kind.as_str()),
-            ops,
-            None,
-        ))?;
+        let (out, replayed) = self
+            .submit_commit(self.commit_request(
+                p,
+                ws,
+                idem,
+                dg,
+                format!("add {} relation", input.kind.as_str()),
+                ops,
+                None,
+            ))
+            .map_err(|e| vis.error(e))?;
         let rel = out
             .relations
             .into_iter()
@@ -625,7 +661,7 @@ impl<S: Store> MemoryService<S> {
             value: rel,
             commit: Some(out.commit),
             replayed,
-            validity: out.validity,
+            validity: vis.changes(out.validity),
         })
     }
 
@@ -646,6 +682,9 @@ impl<S: Store> MemoryService<S> {
             .get_relation(ws, relation_id)
             .map_err(map)?
             .ok_or(E::NotFound)?;
+        let vis = self.visibility(p, ws)?;
+        vis.require(&rel.src)?;
+        vis.require(&rel.dst)?;
         if p.kind == PrincipalKind::Agent {
             for id in [&rel.src, &rel.dst] {
                 if let Some(m) = self.store.get_memory(ws, id).map_err(map)?
@@ -665,15 +704,17 @@ impl<S: Store> MemoryService<S> {
         let ops = vec![CommitOp::RemoveRelation {
             relation_id: relation_id.into(),
         }];
-        let (out, replayed) = self.submit_commit(self.commit_request(
-            p,
-            ws,
-            idem,
-            dg,
-            format!("remove {} relation", rel.kind.as_str()),
-            ops,
-            None,
-        ))?;
+        let (out, replayed) = self
+            .submit_commit(self.commit_request(
+                p,
+                ws,
+                idem,
+                dg,
+                format!("remove {} relation", rel.kind.as_str()),
+                ops,
+                None,
+            ))
+            .map_err(|e| vis.error(e))?;
         let rel = out
             .relations
             .into_iter()
@@ -683,7 +724,7 @@ impl<S: Store> MemoryService<S> {
             value: rel,
             commit: Some(out.commit),
             replayed,
-            validity: out.validity,
+            validity: vis.changes(out.validity),
         })
     }
 
@@ -694,15 +735,20 @@ impl<S: Store> MemoryService<S> {
         memory_id: Option<&str>,
         include_removed: bool,
     ) -> Result<Vec<Relation>, E> {
-        self.access(p, ws, Need::Read)?;
+        let vis = self.visibility(p, ws)?;
         if let Some(m) = memory_id
-            && (!is_valid_id(m) || self.store.get_memory(ws, m).map_err(map)?.is_none())
+            && (!is_valid_id(m)
+                || !vis.sees(m)
+                || self.store.get_memory(ws, m).map_err(map)?.is_none())
         {
             return Err(E::NotFound);
         }
-        self.store
+        let mut rels = self
+            .store
             .list_relations(ws, memory_id, include_removed)
-            .map_err(map)
+            .map_err(map)?;
+        rels.retain(|r| vis.sees(&r.src) && vis.sees(&r.dst));
+        Ok(rels)
     }
 
     // ------------------------------------------------------------------ revalidate / revert
@@ -798,6 +844,7 @@ impl<S: Store> MemoryService<S> {
         if !is_valid_id(id) {
             return Err(E::NotFound);
         }
+        self.visibility(p, ws)?.require(id)?;
         let h = self.store.history(ws, id).map_err(map)?;
         let target = h
             .iter()
@@ -847,6 +894,10 @@ impl<S: Store> MemoryService<S> {
             .get_commit(ws, seq)
             .map_err(map)?
             .ok_or(E::NotFound)?;
+        let vis = self.visibility(p, ws)?;
+        if !self.commit_visible(&vis, &target)? {
+            return Err(E::NotFound);
+        }
         if target.changes.is_empty() {
             return Err(E::invalid(
                 "commit",
@@ -1104,6 +1155,14 @@ impl<S: Store> MemoryService<S> {
         id: &str,
         proposal: Proposal,
     ) -> Result<ImpactReport, E> {
+        let vis = self.visibility(p, ws)?;
+        if !is_valid_id(id) {
+            return Err(E::NotFound);
+        }
+        vis.require(id)?;
+        if let Proposal::RevertCommit { reference, .. } = &proposal {
+            self.show_commit(p, ws, reference)?;
+        }
         let mut conflicts = Vec::new();
         let (cur, changes, label, diff) =
             self.planned_changes(p, ws, id, &proposal, &mut conflicts)?;
@@ -1205,6 +1264,27 @@ impl<S: Store> MemoryService<S> {
             .store
             .list_evidence(ws, Some(id), Some(cur.rev))
             .map_err(map)?;
+        // withheld records are absent from the preview, not summarised
+        for list in [&mut direct, &mut transitive] {
+            list.retain(|n| vis.sees(&n.memory_id));
+            for n in list.iter_mut() {
+                if !n.path.iter().all(|x| vis.sees(x)) {
+                    n.path.clear();
+                }
+            }
+        }
+        let changes_v = vis.changes(changes_v);
+        unaffected_support.retain(|u| vis.sees(&u.dependent));
+        for u in &mut unaffected_support {
+            u.supports.retain(|x| vis.sees(x));
+        }
+        let mut unaffected_edges = plan.unaffected.clone();
+        unaffected_edges.retain(|(a, b)| vis.sees(a) && vis.sees(b));
+        conflicts.retain(|c| {
+            vis.unrestricted()
+                || c.split_once(':')
+                    .is_none_or(|(m, _)| !m.starts_with("mem_") || vis.sees(m))
+        });
         Ok(ImpactReport {
             workspace_id: ws.into(),
             memory_id: id.into(),
@@ -1221,7 +1301,7 @@ impl<S: Store> MemoryService<S> {
             proposed_validity_changes: changes_v,
             evidence,
             unaffected_support,
-            unaffected_edges: plan.unaffected.clone(),
+            unaffected_edges,
             conflicts,
             warnings,
             truncated: plan.truncated,

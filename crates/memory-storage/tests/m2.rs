@@ -80,6 +80,11 @@ impl Fx {
         self.svc
             .set_grant(&self.owner, ws, &c.principal.id, g)
             .unwrap();
+        if kind == PrincipalKind::Agent {
+            self.svc
+                .set_binding(&self.owner, ws, &c.principal.id, "local")
+                .unwrap();
+        }
         self.svc.authenticate(&c.token).unwrap()
     }
     fn mem(&self, ws: &str, title: &str, content: &str) -> MemoryRecord {

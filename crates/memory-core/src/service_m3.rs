@@ -212,7 +212,7 @@ fn unknown_destination() -> E {
 }
 
 /// The destination is decided from server-side policy. Agents cannot widen their binding.
-fn destination(
+pub(super) fn destination(
     p: &Principal,
     policy: &SharingPolicy,
     requested: Option<&str>,
@@ -360,6 +360,53 @@ impl<S: Store> MemoryService<S> {
         }
         self.get_memory(p, ws, memory_id)?;
         self.set_policy(p, ws, "label", memory_id, privacy.as_str())
+    }
+
+    /// The label that records CREATED by an agent principal receive. Without one they stay
+    /// `local_only`, so a provider-bound agent cannot read back what it wrote.
+    pub fn set_default_sharing(
+        &self,
+        p: &Principal,
+        ws: &str,
+        principal_id: &str,
+        privacy: Privacy,
+    ) -> Result<u64, E> {
+        let grant = self.access(p, ws, Need::Write)?;
+        if p.kind != PrincipalKind::User || !grant.verify {
+            return Err(E::Forbidden(
+                "only a user with the verify grant may change sharing labels".into(),
+            ));
+        }
+        if !is_valid_id(principal_id) || !self.store.principal_exists(principal_id).map_err(map)? {
+            return Err(E::invalid("principal_id", "unknown principal"));
+        }
+        self.set_policy(
+            p,
+            ws,
+            "label",
+            &format!("default:{principal_id}"),
+            privacy.as_str(),
+        )
+    }
+
+    pub(crate) fn apply_default_label(
+        &self,
+        p: &Principal,
+        ws: &str,
+        created: &[String],
+    ) -> Result<(), E> {
+        if p.kind != PrincipalKind::Agent || created.is_empty() {
+            return Ok(());
+        }
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let default = policy.label(&format!("default:{}", p.id));
+        if default != Privacy::LocalOnly {
+            // written after the commit: a crash in between leaves the record local_only
+            for id in created {
+                self.set_policy(p, ws, "label", id, default.as_str())?;
+            }
+        }
+        Ok(())
     }
 
     pub fn sharing_policy(&self, p: &Principal, ws: &str) -> Result<SharingPolicy, E> {
@@ -560,6 +607,10 @@ impl<S: Store> MemoryService<S> {
         limit: Option<usize>,
     ) -> Result<ProcessReport, E> {
         self.access(p, ws, Need::Write)?;
+        if p.kind != PrincipalKind::User {
+            // the report counts other principals' events
+            return Err(E::Forbidden("a user principal is required".into()));
+        }
         self.process_pending(Some(ws), self.limit(limit)?)
     }
 
@@ -578,7 +629,19 @@ impl<S: Store> MemoryService<S> {
             ..ProcessReport::default()
         };
         for e in events {
+            let mut created: Vec<String> = Vec::new();
             let result = self.consolidate(&e).and_then(|(commit, checkpoint)| {
+                created.extend(
+                    commit
+                        .iter()
+                        .flat_map(|c| &c.ops)
+                        .filter_map(|op| match op {
+                            CommitOp::Memory(MemoryChange::Create { memory_id, .. }) => {
+                                Some(memory_id.clone())
+                            }
+                            _ => None,
+                        }),
+                );
                 self.m3(M3Command::FinishEvent {
                     workspace_id: e.workspace_id.clone(),
                     event_id: e.id.clone(),
@@ -589,6 +652,9 @@ impl<S: Store> MemoryService<S> {
             });
             match result {
                 Ok(o) => {
+                    if let Some(p) = self.store.principal(&e.principal_id).map_err(map)? {
+                        self.apply_default_label(&p, &e.workspace_id, &created)?;
+                    }
                     r.processed += 1;
                     if matches!(o, M3Outcome::Finished(Some(_))) {
                         r.committed += 1;
@@ -1221,7 +1287,11 @@ impl<S: Store> MemoryService<S> {
     pub fn get_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<CheckpointStatus, E> {
         self.access(p, ws, Need::Read)?;
         let c = self.visible_checkpoint(p, ws, id)?;
-        self.status_of(ws, c, |_| true)
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let dest = destination(p, &policy, None).ok();
+        self.status_of(ws, c, |m| {
+            dest.as_ref().is_some_and(|d| d.permits(policy.label(m)))
+        })
     }
 
     pub fn list_checkpoints(
@@ -1469,7 +1539,12 @@ impl<S: Store> MemoryService<S> {
                 Some("baseline_not_acknowledged")
             } else if b.epoch != session.epoch {
                 Some("context_epoch_changed")
-            } else if b.policy_revision != snap.policy.revision || b.destination != dest {
+            } else if b.destination != dest
+                || !b
+                    .items
+                    .iter()
+                    .all(|i| dest.permits(snap.policy.label(&i.memory_id)))
+            {
                 Some("sharing_policy_changed")
             } else if b.grant != grant {
                 Some("authorization_changed")

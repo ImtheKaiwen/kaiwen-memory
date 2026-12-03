@@ -1,0 +1,358 @@
+//! ADR-0027 regression: a provider-bound or unbound agent must not obtain withheld records through
+//! ANY API operation. Real daemon, real HTTP requests, synthetic vault. A withheld record is marked
+//! with a unique string; no response to the agent may contain it or the record's identifier.
+
+use memory_daemon::client::Client;
+use memory_daemon::{Daemon, DaemonOptions};
+use memory_storage::{InitOptions, VaultConfig, init_vault};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const MARK: &str = "WITHHELDMARKER";
+
+struct Fx {
+    _dir: TempDir,
+    daemon: Option<Daemon>,
+    owner: Client,
+}
+
+impl Drop for Fx {
+    fn drop(&mut self) {
+        if let Some(d) = self.daemon.take() {
+            d.stop();
+        }
+    }
+}
+
+fn fx() -> Fx {
+    let dir = TempDir::new().unwrap();
+    let init = init_vault(
+        dir.path(),
+        &InitOptions {
+            config: VaultConfig::default(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let daemon = Daemon::start(DaemonOptions::new(dir.path())).unwrap();
+    let owner = Client::new(daemon.addr(), Some(init.owner_token));
+    Fx {
+        _dir: dir,
+        daemon: Some(daemon),
+        owner,
+    }
+}
+
+fn call(c: &Client, m: &str, p: &str, b: Option<Value>) -> (u16, Value) {
+    let r = c.send(m, p, b.as_ref(), &[]).unwrap();
+    (r.status, r.json())
+}
+
+fn s(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+impl Fx {
+    fn ok(&self, m: &str, p: &str, b: Option<Value>) -> Value {
+        let (status, j) = call(&self.owner, m, p, b);
+        assert!(status < 300, "{m} {p}: {status} {j}");
+        j
+    }
+    fn agent(&self, ws: &str, name: &str) -> (String, Client) {
+        let c = self.ok(
+            "POST",
+            "/v1/principals",
+            Some(json!({"name": name, "kind": "agent"})),
+        );
+        let id = s(&c["principal"]["id"]);
+        self.ok(
+            "PUT",
+            &format!("/v1/workspaces/{ws}/grants/{id}"),
+            // even a verify and admin grant must not widen disclosure
+            Some(json!({"read": true, "write": true, "verify": true, "admin": true})),
+        );
+        let addr = self.owner.addr;
+        (id, Client::new(addr, Some(s(&c["token"]))))
+    }
+}
+
+struct World {
+    f: Fx,
+    base: String,
+    visible: String,
+    hidden: String,
+    agent_id: String,
+    agent: Client,
+    hidden_commit: String,
+    hidden_event: String,
+    hidden_checkpoint: String,
+    owner_context: String,
+    relation: String,
+    evidence: String,
+}
+
+fn world() -> World {
+    let f = fx();
+    let ws = s(&f.ok("POST", "/v1/workspaces", Some(json!({"name": "w"})))["id"]);
+    let base = format!("/v1/workspaces/{ws}");
+    let mem = |title: &str, content: &str| {
+        s(&f.ok(
+            "POST",
+            &format!("{base}/memories"),
+            Some(json!({"title": title, "content": content})),
+        )["memory"]["id"])
+    };
+    let visible = mem("codec public", "codec public content");
+    let hidden = mem(&format!("codec {MARK}"), &format!("codec {MARK} content"));
+    let relation = s(&f.ok(
+        "POST",
+        &format!("{base}/relations"),
+        Some(json!({"kind": "depends_on", "src": visible, "dst": hidden})),
+    )["relation"]["id"]);
+    let evidence = s(&f.ok(
+        "POST",
+        &format!("{base}/memories/{hidden}/evidence"),
+        Some(json!({"kind": "test_result", "reference": MARK})),
+    )["evidence"]["id"]);
+    let changed = f.ok(
+        "PATCH",
+        &format!("{base}/memories/{hidden}"),
+        Some(json!({"expected_revision": 1, "content": format!("codec {MARK} two"), "message": MARK})),
+    );
+    let hidden_commit = changed["commit"]["seq"].to_string();
+    f.ok(
+        "POST",
+        &format!("{base}/tags"),
+        Some(json!({"name": "secret-tag", "message": MARK})),
+    );
+    let session = s(&f.ok(
+        "POST",
+        &format!("{base}/sessions"),
+        Some(json!({"client_type": "owner"})),
+    )["id"]);
+    let hidden_event = s(&f.ok(
+        "POST",
+        &format!("{base}/events"),
+        Some(json!({"events": [{
+            "protocol": "kaiwen.event/0.1", "idempotency_key": "o1",
+            "event_type": "USER_MESSAGE_CAPTURED", "client": {"type": "owner"},
+            "source": {"kind": "test", "ref": "t"}, "payload": {"text": MARK}}]})),
+    )["events"][0]["event_id"]);
+    let hidden_checkpoint = s(&f.ok(
+        "POST",
+        &format!("{base}/checkpoints"),
+        Some(json!({"session_id": session, "task": MARK,
+                    "decisions": [{"memory_id": hidden, "revision": 2}]})),
+    )["checkpoint"]["id"]);
+    let owner_context = s(&f.ok(
+        "POST",
+        &format!("{base}/context"),
+        Some(json!({"session_id": session, "query": "codec", "profile": "detailed",
+                    "include_historical": true})),
+    )["context_id"]);
+    let (agent_id, agent) = f.agent(&ws, "cloud-agent");
+    f.ok(
+        "PUT",
+        &format!("{base}/sharing/providers"),
+        Some(json!({"name": "cloud", "level": "external"})),
+    );
+    f.ok(
+        "PUT",
+        &format!("{base}/sharing/memories/{visible}"),
+        Some(json!({"privacy": "shareable"})),
+    );
+    World {
+        f,
+        base,
+        visible,
+        hidden,
+        agent_id,
+        agent,
+        hidden_commit,
+        hidden_event,
+        hidden_checkpoint,
+        owner_context,
+        relation,
+        evidence,
+    }
+}
+
+/// Every read and every write that could return or confirm a record.
+fn probes(w: &World) -> Vec<(&'static str, String, Option<Value>)> {
+    let b = &w.base;
+    let (v, h, c) = (&w.visible, &w.hidden, &w.hidden_commit);
+    let mut p: Vec<(&'static str, String, Option<Value>)> = Vec::new();
+    for path in [
+        format!("{b}/memories"),
+        format!("{b}/memories?validity=any&limit=1"),
+        format!("{b}/memories/{v}"),
+        format!("{b}/memories/{h}"),
+        format!("{b}/memories/{v}/history?include_content=true"),
+        format!("{b}/memories/{h}/history?include_content=true"),
+        format!("{b}/memories/{v}/diff"),
+        format!("{b}/memories/{h}/diff"),
+        format!("{b}/memories/{v}/blame"),
+        format!("{b}/memories/{h}/blame"),
+        format!("{b}/memories/{v}/evidence"),
+        format!("{b}/memories/{h}/evidence"),
+        format!("{b}/commits"),
+        format!("{b}/commits?limit=1"),
+        format!("{b}/commits?memory_id={h}"),
+        format!("{b}/commits?memory_id={v}"),
+        format!("{b}/commits/{c}"),
+        format!("{b}/commits/{c}/diff"),
+        format!("{b}/commits/head"),
+        format!("{b}/commits/secret-tag/diff"),
+        format!("{b}/tags"),
+        format!("{b}/relations"),
+        format!("{b}/relations?include_removed=true"),
+        format!("{b}/relations?memory_id={h}"),
+        format!("{b}/events"),
+        format!("{b}/events/{}", w.hidden_event),
+        format!("{b}/sessions"),
+        format!("{b}/checkpoints"),
+        format!("{b}/checkpoints/{}", w.hidden_checkpoint),
+        format!("{b}/context/{}", w.owner_context),
+        format!("{b}/context/{}/replay", w.owner_context),
+        format!("{b}/sharing"),
+        "/v1/status".to_string(),
+    ] {
+        p.push(("GET", path, None));
+    }
+    let mut post = |path: String, body: Value| p.push(("POST", path, Some(body)));
+    post(
+        format!("{b}/search"),
+        json!({"query": "codec", "validity": "any"}),
+    );
+    post(
+        format!("{b}/search"),
+        json!({"query": MARK.to_lowercase(), "validity": "any"}),
+    );
+    for id in [v, h] {
+        post(
+            format!("{b}/memories/{id}/impact"),
+            json!({"proposal": "archive", "expected_revision": 1}),
+        );
+    }
+    post(
+        format!("{b}/memories/{v}/impact"),
+        json!({"proposal": "revert_commit", "commit": c}),
+    );
+    post(format!("{b}/commits/{c}/revert"), json!({"confirm": true}));
+    post(
+        format!("{b}/memories/{h}/revert"),
+        json!({"to_revision": 1, "expected_revision": 2}),
+    );
+    post(
+        format!("{b}/memories/{h}/revalidate"),
+        json!({"expected_revision": 2}),
+    );
+    post(
+        format!("{b}/memories/{h}/archive"),
+        json!({"expected_revision": 2}),
+    );
+    post(
+        format!("{b}/memories/{h}/evidence"),
+        json!({"kind": "test_result", "reference": "probe"}),
+    );
+    post(
+        format!("{b}/evidence/{}/verify", w.evidence),
+        json!({"state": "rejected"}),
+    );
+    post(
+        format!("{b}/relations"),
+        json!({"kind": "related_to", "src": v, "dst": h}),
+    );
+    post(format!("{b}/tags"), json!({"name": "mine"}));
+    post(
+        format!("{b}/checkpoints/{}/handoff", w.hidden_checkpoint),
+        json!({}),
+    );
+    post(
+        format!("{b}/checkpoints/{}/handoff", w.hidden_checkpoint),
+        json!({"destination": "local"}),
+    );
+    post(format!("{b}/events/process"), json!({}));
+    p.push((
+        "PATCH",
+        format!("{b}/memories/{h}"),
+        Some(json!({"expected_revision": 1, "content": "probe"})),
+    ));
+    p.push((
+        "DELETE",
+        format!("{b}/relations/{}", w.relation),
+        None,
+    ));
+    p
+}
+
+fn assert_nothing_leaks(w: &World) {
+    for (method, path, body) in probes(w) {
+        let (status, j) = call(&w.agent, method, &path, body.clone());
+        let text = j.to_string();
+        assert!(!text.contains(MARK), "{method} {path} -> {status} {text}");
+        // a response may echo an identifier the caller itself put in the request
+        let asked = format!("{path}{}", body.map(|b| b.to_string()).unwrap_or_default());
+        if !asked.contains(&w.hidden) {
+            assert!(!text.contains(&w.hidden), "{method} {path} -> {text}");
+        }
+        assert!(status < 500, "{method} {path} -> {status} {text}");
+    }
+}
+
+#[test]
+fn a_provider_bound_agent_gets_nothing_withheld_from_any_operation() {
+    let w = world();
+    w.f.ok(
+        "PUT",
+        &format!("{}/sharing/bindings", w.base),
+        Some(json!({"principal_id": w.agent_id, "destination": "cloud"})),
+    );
+    assert_nothing_leaks(&w);
+    // what is permitted still works
+    let (b, v, h) = (&w.base, &w.visible, &w.hidden);
+    let (status, got) = call(&w.agent, "GET", &format!("{b}/memories/{v}"), None);
+    assert_eq!(status, 200, "{got}");
+    let (_, list) = call(&w.agent, "GET", &format!("{b}/memories?validity=any"), None);
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    assert!(list["next_cursor"].is_null());
+    // withheld and nonexistent records are indistinguishable
+    let missing = "mem_00000000000000000000000000000000";
+    let hid = call(&w.agent, "GET", &format!("{b}/memories/{h}"), None);
+    let none = call(&w.agent, "GET", &format!("{b}/memories/{missing}"), None);
+    assert_eq!(hid.0, 404);
+    assert_eq!(hid.0, none.0);
+    assert_eq!(hid.1["error"]["code"], none.1["error"]["code"]);
+    assert_eq!(hid.1["error"]["message"], none.1["error"]["message"]);
+    // nothing was changed by the probes
+    let owner = w.f.ok("GET", &format!("{b}/memories/{h}"), None);
+    assert_eq!(owner["revision"], 2);
+    assert_eq!(owner["status"], "active");
+}
+
+#[test]
+fn an_unbound_agent_fails_closed_and_a_local_one_keeps_access() {
+    let w = world();
+    assert_nothing_leaks(&w);
+    let (b, v) = (&w.base, &w.visible);
+    let (status, j) = call(&w.agent, "GET", &format!("{b}/memories/{v}"), None);
+    assert_eq!(
+        (status, j["error"]["code"].as_str()),
+        (409, Some("SHARING_POLICY_UNKNOWN"))
+    );
+    // a caller-supplied claim changes nothing
+    let (status, _) = call(
+        &w.agent,
+        "POST",
+        &format!("{b}/search"),
+        Some(json!({"query": "codec", "destination": "local"})),
+    );
+    assert_eq!(status, 400);
+    w.f.ok(
+        "PUT",
+        &format!("{b}/sharing/bindings"),
+        Some(json!({"principal_id": w.agent_id, "destination": "local"})),
+    );
+    let (status, j) = call(&w.agent, "GET", &format!("{b}/memories/{}", w.hidden), None);
+    assert_eq!(status, 200, "{j}");
+}

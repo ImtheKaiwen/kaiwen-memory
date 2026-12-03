@@ -646,6 +646,14 @@ fn principals_and_grants_via_cli_enforce_workspace_isolation() {
         "--write",
         "--verify",
     ]);
+    v.ok(&[
+        "sharing",
+        "bind",
+        ap["principal_id"].as_str().unwrap(),
+        "local",
+        "--workspace",
+        &w1,
+    ]);
     let forged = v.run(&[
         "remember",
         "--workspace",
