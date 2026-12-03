@@ -64,7 +64,7 @@ pub fn http_status(e: &ServiceError) -> u16 {
             ..
         } => 422,
         ServiceError::Blocked {
-            code: "EVENT_QUOTA_EXCEEDED",
+            code: "EVENT_QUOTA_EXCEEDED" | "QUOTA_EXCEEDED",
             ..
         } => 429,
         ServiceError::Blocked { .. } => 409,

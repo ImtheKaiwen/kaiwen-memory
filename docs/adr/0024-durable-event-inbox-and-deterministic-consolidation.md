@@ -1,6 +1,6 @@
 # ADR-0024: Production event inbox and deterministic consolidation
 
-- Status: Proposed (M3; needs maintainer review)
+- Status: Accepted (M3 conditional acceptance by the maintainer; reviewed at M3 closure 2026-12-03)
 - Date: 2026-12-03
 - Builds on: ADR-0013, ADR-0014
 
@@ -24,7 +24,7 @@ Transcript capture reads one named file inside a configured root (default: none)
 
 ## Trade-offs
 
-Clients must supply structure. Event rows are never deleted (retention only drops payloads of finished events), so the table grows. Quarantined payloads are kept until an administrator decides.
+Clients must supply structure. Event rows are never deleted (retention only drops payloads of finished events), so the table grows; it is bounded by the event quotas. Processing on request requires a user principal. Quarantined payloads are kept until an administrator decides.
 
 ## Verification
 

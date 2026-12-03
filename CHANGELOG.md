@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### Changed (M3 closure)
+
+- **Breaking:** one disclosure gate applies the sharing policy to every operation; agent principals need an owner-set binding (ADR-0027). New `sharing default` and `PUT .../sharing/defaults`. Quotas for sessions, checkpoints and receipts (`QUOTA_EXCEEDED`). Deterministic fix of the flaky queue-saturation spike test. ADRs 0024-0027 accepted.
+
 ### Added (M3: automatic memory and context compiler; branch `feat/m3-automatic-memory-context`)
 
 - Durable event inbox with quarantine, bounded retries, recovery, quotas and retention; incremental transcript capture from authorized directories; deterministic consolidation of explicit candidates; sessions, checkpoints and handoff; sharing firewall; context compiler with profiles, budgets, receipts, delivery states, delta and replay. Migration 4 (existing tables unchanged). New API operations and OpenAPI; CLI `event capture session checkpoint handoff context sharing`; config sections `events` and `capture`; a background processor in the daemon. ADRs 0024-0026 (Proposed). No new third-party dependency. [M3 report](docs/reports/M3-AUTOMATIC-MEMORY-CONTEXT-COMPILER-REPORT.md).

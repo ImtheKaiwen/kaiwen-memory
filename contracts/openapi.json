@@ -5203,6 +5203,93 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/sharing/defaults": {
+      "put": {
+        "tags": [
+          "sharing"
+        ],
+        "summary": "Label for records an agent creates.",
+        "operationId": "set_default_sharing",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDefaultSharingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyRevisionDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/sharing/memories/{memory_id}": {
       "put": {
         "tags": [
@@ -8605,6 +8692,23 @@
           },
           "principal_id": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetDefaultSharingRequest": {
+        "type": "object",
+        "required": [
+          "principal_id",
+          "privacy"
+        ],
+        "properties": {
+          "principal_id": {
+            "type": "string"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "Label for records this agent principal creates from now on."
           }
         },
         "additionalProperties": false

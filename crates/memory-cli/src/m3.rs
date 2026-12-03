@@ -390,7 +390,7 @@ pub fn cmd_handoff(ctx: &Ctx, a: &[String]) -> R {
 // ----------------------------------------------------------------------------- sharing
 
 pub fn cmd_sharing(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "sharing show | provider <name> trusted|external|none | bind <principal> local|<provider>|none | label <memory> local_only|trusted_agents|shareable";
+    const U: &str = "sharing show | provider <name> trusted|external|none | bind <principal> local|<provider>|none | label <memory> local_only|trusted_agents|shareable | default <principal> local_only|trusted_agents|shareable";
     let p = parse(a, &spec(&[("workspace", true)]))?;
     let action = sub(&p, U)?;
     let ws = id_arg(p.require("workspace")?, "--workspace")?;
@@ -427,6 +427,15 @@ pub fn cmd_sharing(ctx: &Ctx, a: &[String]) -> R {
                 "PUT",
                 &format!("{base}/memories/{id}"),
                 Some(json!({"privacy": p.positional[2]})),
+                None,
+            )?
+        }
+        "default" => {
+            arity(&p, 3, U)?;
+            ctx.api(
+                "PUT",
+                &format!("{base}/defaults"),
+                Some(json!({"principal_id": p.positional[1], "privacy": p.positional[2]})),
                 None,
             )?
         }

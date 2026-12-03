@@ -1,6 +1,6 @@
 # ADR-0025: Sharing firewall and server-side destination binding
 
-- Status: Proposed (M3; needs maintainer review)
+- Status: Accepted (M3 conditional acceptance by the maintainer; reviewed at M3 closure 2026-12-03)
 - Date: 2026-12-03
 
 ## Decision
@@ -17,7 +17,7 @@ The firewall is applied to compile, delta, handoff, checkpoint reads, receipts a
 ## Trade-offs and limits
 
 - The binding is the owner's attestation. The daemon cannot observe where text goes.
-- **Direct memory, search, history and diff APIs are not filtered by sharing labels.** An agent with a read grant can still read `local_only` records through them. The firewall governs context packaging, not access control. Closing this belongs to the M4 design of what an MCP client may call.
+- Direct reads were not filtered when this was first written. [ADR-0027](0027-central-disclosure-gate-and-operational-quotas.md) closed that: one gate applies the policy to every operation.
 - New memories are `local_only`, so provider-bound context stays empty until labelled.
 
 ## Verification

@@ -181,6 +181,14 @@ fn session_effect(c: &Connection, e: &EventRecord) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// `existing` is the count BEFORE the insert; checked inside the writer transaction.
+fn within_quota(existing: u64, max: u64, message: &str) -> Result<(), StoreError> {
+    if existing >= max {
+        return Err(blocked("QUOTA_EXCEEDED", message));
+    }
+    Ok(())
+}
+
 fn accept(
     c: &Connection,
     events: &[EventRecord],
@@ -306,6 +314,15 @@ fn create_checkpoint(c: &Connection, d: &CheckpointDraft) -> Result<M3Outcome, S
         }
     }
     if created {
+        within_quota(
+            count(
+                c,
+                "SELECT COUNT(*) FROM checkpoints WHERE workspace_id = ?1",
+                &[ws],
+            )?,
+            d.quota,
+            "the workspace checkpoint quota is reached (quotas.max_checkpoints_per_workspace)",
+        )?;
         c.execute(
             &format!("INSERT INTO checkpoints({CHECKPOINT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"),
             params![
@@ -492,7 +509,25 @@ pub(crate) fn exec(
             .map_err(map_write)?;
             M3Outcome::Count(n as u64)
         }
-        M3Command::CreateSession(s) => {
+        M3Command::CreateSession(s, quotas) => {
+            within_quota(
+                count(
+                    c,
+                    "SELECT COUNT(*) FROM sessions WHERE workspace_id = ?1 AND principal_id = ?2 AND state = 'active'",
+                    &[&s.workspace_id, &s.principal_id],
+                )?,
+                quotas.max_active_sessions_per_principal,
+                "too many active sessions for this principal: end some first",
+            )?;
+            within_quota(
+                count(
+                    c,
+                    "SELECT COUNT(*) FROM sessions WHERE workspace_id = ?1",
+                    &[&s.workspace_id],
+                )?,
+                quotas.max_sessions_per_workspace,
+                "the workspace session quota is reached (quotas.max_sessions_per_workspace)",
+            )?;
             c.execute(
                 &format!("INSERT INTO sessions({SESSION_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)"),
                 params![
@@ -549,7 +584,16 @@ pub(crate) fn exec(
             .map_err(map_write)?;
             M3Outcome::Policy(rev as u64)
         }
-        M3Command::SaveReceipt(r) => {
+        M3Command::SaveReceipt(r, quota) => {
+            within_quota(
+                count(
+                    c,
+                    "SELECT COUNT(*) FROM context_receipts WHERE workspace_id = ?1",
+                    &[&r.workspace_id],
+                )?,
+                *quota,
+                "the workspace receipt quota is reached (quotas.max_receipts_per_workspace)",
+            )?;
             c.execute(
                 "INSERT INTO context_receipts(workspace_id, id, principal_id, session_id, epoch, state, created_at_us, receipt_json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![r.workspace_id, r.id, r.principal_id, r.session_id, r.epoch as i64, r.state.as_str(), r.created_at_us, serde_json::to_string(r).map_err(json_err)?],

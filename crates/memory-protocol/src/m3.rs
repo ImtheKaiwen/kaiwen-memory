@@ -524,6 +524,20 @@ impl SetSharingRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetDefaultSharingRequest {
+    pub principal_id: String,
+    /// Label for records this agent principal creates from now on.
+    pub privacy: String,
+}
+
+impl SetDefaultSharingRequest {
+    pub fn privacy(&self) -> Result<Privacy, ServiceError> {
+        privacy(&self.privacy)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PolicyRevisionDto {
     pub revision: u64,
 }

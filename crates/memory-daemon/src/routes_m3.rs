@@ -42,7 +42,13 @@ pub(super) fn known(segs: &[&str]) -> bool {
                 "resume" | "end" | "reset-context"
             ]
             | ["v1", "workspaces", _, "checkpoints", _, "handoff"]
-            | ["v1", "workspaces", _, "sharing", "providers" | "bindings"]
+            | [
+                "v1",
+                "workspaces",
+                _,
+                "sharing",
+                "providers" | "bindings" | "defaults"
+            ]
             | ["v1", "workspaces", _, "sharing", "memories", _]
             | ["v1", "workspaces", _, "context", _, "delivery" | "replay"]
     )
@@ -238,6 +244,14 @@ pub(super) fn route(
             Box::new(move || {
                 let r: SetBindingRequest = parse_json(body)?;
                 let revision = svc.set_binding(p, ws, &r.principal_id, &r.destination)?;
+                to_value(200, &PolicyRevisionDto { revision })
+            }),
+        ),
+        ("PUT", ["sharing", "defaults"]) => (
+            "sharing/defaults",
+            Box::new(move || {
+                let r: SetDefaultSharingRequest = parse_json(body)?;
+                let revision = svc.set_default_sharing(p, ws, &r.principal_id, r.privacy()?)?;
                 to_value(200, &PolicyRevisionDto { revision })
             }),
         ),

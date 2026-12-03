@@ -116,6 +116,7 @@ pub struct VaultConfig {
     pub daemon: DaemonSettings,
     pub events: EventSettings,
     pub capture: CaptureSettings,
+    pub quotas: memory_core::event::Quotas,
 }
 
 impl Default for VaultConfig {
@@ -126,6 +127,7 @@ impl Default for VaultConfig {
             daemon: DaemonSettings::default(),
             events: EventSettings::default(),
             capture: CaptureSettings::default(),
+            quotas: Default::default(),
         }
     }
 }
@@ -186,6 +188,20 @@ impl VaultConfig {
                 "config: events settings out of range".into(),
             ));
         }
+        let q = &self.quotas;
+        if [
+            q.max_active_sessions_per_principal,
+            q.max_sessions_per_workspace,
+            q.max_checkpoints_per_workspace,
+            q.max_receipts_per_workspace,
+        ]
+        .iter()
+        .any(|n| *n == 0 || *n > 10_000_000)
+        {
+            return Err(StoreError::Invalid(
+                "config: quotas must be between 1 and 10000000".into(),
+            ));
+        }
         if self
             .capture
             .allowed_roots
@@ -214,6 +230,7 @@ impl VaultConfig {
                 assistant_messages: self.capture.assistant_messages,
                 tool_results: self.capture.tool_results,
             },
+            quotas: self.quotas,
             checkpoint_every: e.checkpoint_every,
             idle_session_hours: e.idle_session_hours,
             ..memory_core::Limits::default()

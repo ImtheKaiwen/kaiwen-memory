@@ -27,6 +27,7 @@ pub struct Limits {
     /// Bounds of one dependency evaluation; exceeding them refuses the write (fail safe).
     pub dependency: DependencyLimits,
     pub events: crate::event::EventLimits,
+    pub quotas: crate::event::Quotas,
     pub capture: CapturePolicy,
     pub priorities: crate::context::Priorities,
     /// Recommend a checkpoint after this many captured messages (0 = never).
@@ -49,6 +50,7 @@ impl Default for Limits {
             max_search_offset: 5000,
             dependency: DependencyLimits::default(),
             events: Default::default(),
+            quotas: Default::default(),
             capture: CapturePolicy::default(),
             priorities: Default::default(),
             checkpoint_every: 10,

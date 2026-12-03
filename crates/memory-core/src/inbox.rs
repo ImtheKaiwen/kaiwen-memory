@@ -19,6 +19,8 @@ pub struct CursorAdvance {
 
 #[derive(Clone, Debug)]
 pub struct CheckpointDraft {
+    /// Per-workspace checkpoint quota.
+    pub quota: u64,
     pub workspace_id: String,
     pub id: String,
     pub session_id: String,
@@ -76,7 +78,7 @@ pub enum M3Command {
         idle_before_us: i64,
         now_us: i64,
     },
-    CreateSession(Session),
+    CreateSession(Session, Quotas),
     /// Resume, end or reset the context of a session. Always bumps the session revision.
     UpdateSession {
         workspace_id: String,
@@ -94,7 +96,8 @@ pub enum M3Command {
         changed_by: String,
         now_us: i64,
     },
-    SaveReceipt(Box<Receipt>),
+    /// The number is the per-workspace receipt quota.
+    SaveReceipt(Box<Receipt>, u64),
     SetReceiptState {
         workspace_id: String,
         context_id: String,

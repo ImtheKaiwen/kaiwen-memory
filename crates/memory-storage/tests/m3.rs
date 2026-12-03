@@ -955,3 +955,133 @@ fn the_workspace_retention_limit_and_event_isolation_hold() {
             .is_empty()
     );
 }
+
+// ----------------------------------------------------------------------------- M3 closure
+
+fn pinned(f: &Fx, title: &str, content: &str) -> String {
+    let new = NewMemory {
+        title: title.into(),
+        content: content.into(),
+        pinned: Some(true),
+        ..Default::default()
+    };
+    f.svc
+        .create_memory(&f.owner, &f.ws, new, None)
+        .unwrap()
+        .value
+        .id
+}
+
+fn depends(f: &Fx, src: &str, dst: &str) {
+    let input = memory_core::RelationInput {
+        kind: memory_core::validity::RelationKind::DependsOn,
+        src: src.into(),
+        dst: dst.into(),
+        track: memory_core::Track::Revision,
+    };
+    f.svc.add_relation(&f.owner, &f.ws, input, None).unwrap();
+}
+
+#[test]
+fn an_undeliverable_pinned_record_is_reported_and_the_context_is_incomplete() {
+    let f = fx();
+    // matches no query: pinned records are mandatory anyway
+    let rule = pinned(&f, "House rule", "always label synthetic data");
+    let base = f.mem("Foundation", "foundation text");
+    depends(&f, &rule, &base);
+    f.mem("codec note", "codec text");
+    let s = f.session(&f.owner);
+    let whole = f.compile(&f.owner, req(&s.id));
+    assert!(whole.receipt.complete && whole.text.contains(&rule) && whole.text.contains(&base));
+    f.confirm(&f.owner, &whole.receipt.id);
+
+    f.edit(&base, "foundation changed");
+    assert_eq!(f.get(&rule).validity, Validity::NeedsReview);
+    let mut next = req(&s.id);
+    next.base_context_id = Some(whole.receipt.id.clone());
+    for input in [req(&s.id), next] {
+        let c = f.compile(&f.owner, input);
+        assert!(!c.receipt.complete, "a stale pinned record was left out");
+        assert!(
+            c.receipt
+                .exclusions
+                .iter()
+                .any(|e| e.memory_id == rule && e.reason == "needs_review")
+        );
+        let view = f
+            .svc
+            .inspect_receipt(&f.owner, &f.ws, &c.receipt.id)
+            .unwrap();
+        assert!(!view.receipt.complete);
+    }
+}
+
+#[test]
+fn a_pinned_record_whose_support_is_withheld_is_incomplete_and_names_only_what_is_visible() {
+    let f = fx();
+    let rule = pinned(&f, "House rule", "always label synthetic data");
+    let base = f.mem("Foundation", "foundation text");
+    depends(&f, &rule, &base);
+    f.label(&rule, Privacy::Shareable);
+    let agent = f.agent("a");
+    f.bind(&agent, "cloud", "external");
+    let s = f.session(&agent);
+    let c = f.compile(&agent, req(&s.id));
+    assert!(!c.receipt.complete && !c.text.contains(&rule));
+    assert!(
+        c.receipt
+            .exclusions
+            .iter()
+            .any(|e| e.memory_id == rule && e.reason == "required_support_unavailable")
+    );
+    assert!(!format!("{}{:?}", c.text, c.receipt).contains(&base));
+}
+
+#[test]
+fn quotas_refuse_new_work_explicitly_and_keep_everything_acknowledged() {
+    let limits = Limits {
+        quotas: Quotas {
+            max_active_sessions_per_principal: 2,
+            max_sessions_per_workspace: 3,
+            max_checkpoints_per_workspace: 1,
+            max_receipts_per_workspace: 2,
+        },
+        ..Limits::default()
+    };
+    let f = fx_with(limits);
+    f.mem("codec note", "codec text");
+    let s1 = f.session(&f.owner);
+    let s2 = f.session(&f.owner);
+    let open = || f.svc.create_session(&f.owner, &f.ws, None, "x");
+    assert_eq!(open().unwrap_err().code(), "QUOTA_EXCEEDED");
+    // ending one frees an active slot, until the workspace total is reached
+    f.svc.end_session(&f.owner, &f.ws, &s1.id, false).unwrap();
+    let s3 = open().unwrap();
+    f.svc.end_session(&f.owner, &f.ws, &s3.id, false).unwrap();
+    assert_eq!(open().unwrap_err().code(), "QUOTA_EXCEEDED");
+    assert_eq!(f.count("sessions"), 3);
+
+    let make = |task: &str| {
+        f.svc
+            .create_checkpoint(&f.owner, &f.ws, &s2.id, checkpoint(task))
+    };
+    let (first, created) = make("one").unwrap();
+    assert!(created);
+    // an unchanged checkpoint stores nothing and so is still answered
+    let (again, created) = make("one").unwrap();
+    assert!(!created && again.id == first.id);
+    assert_eq!(make("two").unwrap_err().code(), "QUOTA_EXCEEDED");
+    assert_eq!(f.count("checkpoints"), 1);
+
+    let a = f.compile(&f.owner, req(&s2.id));
+    f.compile(&f.owner, req(&s2.id));
+    let err = f
+        .svc
+        .compile_context(&f.owner, &f.ws, req(&s2.id))
+        .unwrap_err();
+    assert_eq!(err.code(), "QUOTA_EXCEEDED");
+    assert_eq!(f.count("context_receipts"), 2);
+    f.svc
+        .inspect_receipt(&f.owner, &f.ws, &a.receipt.id)
+        .unwrap();
+}

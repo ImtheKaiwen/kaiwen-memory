@@ -1,6 +1,6 @@
 # ADR-0026: Context compiler dacc-1, receipts, delta and replay
 
-- Status: Proposed (M3; needs maintainer review)
+- Status: Accepted (M3 conditional acceptance by the maintainer; reviewed at M3 closure 2026-12-03)
 - Date: 2026-12-03
 - Builds on: ADR-0015
 
@@ -10,7 +10,7 @@ Deterministic, model-free selection over one SQLite read snapshot: sharing firew
 
 Pinned records and their supports are mandatory: if they do not fit, compilation **fails** with `CONTEXT_BUDGET_INSUFFICIENT` and the needed size. A pinned record that cannot be delivered for another reason (not current, unavailable support) is listed as an exclusion and the receipt says `complete: false`.
 
-Receipts store ids, revisions, reasons, versions, hashes and budgets; neither rendered text nor query text. Delivery: `compiled -> dispatched | unknown`, `dispatched -> confirmed | unknown`, reported by the client. A delta is produced only against a confirmed baseline with the same epoch, policy revision, destination, grant, profile, project and compiler; otherwise a full package with `fallback_reason`. Replay re-renders from immutable revisions under current sharing policy and reports `exact` (hash verified), `partial` or `unavailable`.
+Receipts store ids, revisions, reasons, versions, hashes and budgets; neither rendered text nor query text. Delivery: `compiled -> dispatched | unknown`, `dispatched -> confirmed | unknown`, reported by the client. A delta is produced only against a confirmed baseline with the same epoch, destination (and every base item still permitted), grant, profile, project and compiler; otherwise a full package with `fallback_reason`. Replay re-renders from immutable revisions under current sharing policy and reports `exact` (hash verified), `partial` or `unavailable`.
 
 ## Alternatives
 

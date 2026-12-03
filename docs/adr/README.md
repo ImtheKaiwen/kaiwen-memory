@@ -29,6 +29,7 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0021](0021-version-evidence-relation-and-validity-model.md) | Version engine, evidence registry, typed relations and validity model (M2) | Accepted |
 | [0022](0022-migration-protection-credential-files-and-token-lifecycle.md) | Migration protection, credential-file protection and token lifecycle | Accepted |
 | [0023](0023-m2-closure-conditions-and-credential-backup-policy.md) | M2 closure conditions and credential/backup policy | Accepted |
-| [0024](0024-durable-event-inbox-and-deterministic-consolidation.md) | Production event inbox and deterministic consolidation | Proposed |
-| [0025](0025-sharing-firewall-and-destination-binding.md) | Sharing firewall and server-side destination binding | Proposed |
-| [0026](0026-context-compiler-receipts-and-delta.md) | Context compiler, receipts, delta and replay | Proposed |
+| [0024](0024-durable-event-inbox-and-deterministic-consolidation.md) | Production event inbox and deterministic consolidation | Accepted (M3 closure) |
+| [0025](0025-sharing-firewall-and-destination-binding.md) | Sharing firewall and server-side destination binding | Accepted (M3 closure) |
+| [0026](0026-context-compiler-receipts-and-delta.md) | Context compiler, receipts, delta and replay | Accepted (M3 closure) |
+| [0027](0027-central-disclosure-gate-and-operational-quotas.md) | Central disclosure gate and operational quotas | Accepted (M3 closure) |

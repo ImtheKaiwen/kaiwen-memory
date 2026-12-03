@@ -67,6 +67,10 @@ Open (not defects in the M3 scope, but a reviewer must accept them):
 
 No independent security review was performed.
 
+### Closure addendum (2026-12-03)
+
+The direct-read finding above is **closed** by [ADR-0027](../adr/0027-central-disclosure-gate-and-operational-quotas.md); a further leak found while closing it (`commit revert` could name a withheld dependent) is fixed with a regression test. Pinned-omission/completeness now has dedicated tests. Sessions, checkpoints and receipts have quotas. The flaky M0 test `queue_saturation_gives_backpressure_and_never_drops_acknowledged_writes` was a test-assumption race (the writer could free a queue slot between filling and probing), not a product defect; it now holds an outside write lock, and passed 50 of 50 isolated runs. The limitations below that mention quotas predate this addendum. M3 closure gates: 277+ tests pass, 2 ignored, locally on Windows; remote CI has not run.
+
 ## 8. Limitations
 
 Synthetic transcript schema only; consolidation needs structured input from the client; token counts are estimates; no tokenizer, vector or quality evaluation; candidate queries are not project-filtered before their cut-off; a client that never confirms never gets deltas, and no known client documents confirmation; handoff creates no receipt; receipts, checkpoints, sessions and policy entries have no quota or retention; checkpoint lists are filtered after the page limit; quarantined payloads are kept until resolved; hard links are not detected; rollback after migration means restoring the pre-migration backup.

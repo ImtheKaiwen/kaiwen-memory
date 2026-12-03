@@ -120,6 +120,28 @@ impl Default for EventLimits {
     }
 }
 
+/// Upper bounds on stored operational records. Reaching one REFUSES new work; nothing already
+/// acknowledged is ever deleted to make room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Quotas {
+    pub max_active_sessions_per_principal: u64,
+    pub max_sessions_per_workspace: u64,
+    pub max_checkpoints_per_workspace: u64,
+    pub max_receipts_per_workspace: u64,
+}
+
+impl Default for Quotas {
+    fn default() -> Self {
+        Self {
+            max_active_sessions_per_principal: 200,
+            max_sessions_per_workspace: 10_000,
+            max_checkpoints_per_workspace: 20_000,
+            max_receipts_per_workspace: 100_000,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub workspace_id: String,

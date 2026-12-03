@@ -180,7 +180,7 @@ checkpoint create --session S (--file F | --stdin) | get <id> | list
 handoff <checkpoint> [--destination D]
 context compile --session S [--query Q] [--profile NAME] [--budget-tokens N] [--max-bytes N]
 context delta --base <context> --session S | receipt <id> | replay <id> | delivery <id> --state S
-sharing show | provider <name> trusted|external|none | bind <principal> <destination> | label <memory> <label>
+sharing show | provider <name> trusted|external|none | bind <principal> <destination> | label <memory> <label> | default <principal> <label>
 ```
 
 All need `--workspace W`; add `--json` for machine output. Sessions belong to the principal that created them.
@@ -197,3 +197,5 @@ Event file (one object, an array, or `{"events": [...]}`):
 ```
 
 `config.json` (all optional): `"events": {"auto_process_ms": 500, "max_pending_per_principal": 2000, "max_retained_per_workspace": 50000, "max_attempts": 3, "retention_days": 30, "checkpoint_every": 10, "idle_session_hours": 24}` and `"capture": {"allowed_roots": [], "assistant_messages": true, "tool_results": true}`. Restart the daemon after editing.
+
+**Agents need a binding (changed at M3 closure).** An agent principal reads nothing until the owner runs `sharing bind <principal> local|<provider>`. `sharing default <principal> <label>` labels what that agent creates; without it new records stay `local_only`. `config.json` section `quotas`: `max_active_sessions_per_principal` (200), `max_sessions_per_workspace` (10000), `max_checkpoints_per_workspace` (20000), `max_receipts_per_workspace` (100000).

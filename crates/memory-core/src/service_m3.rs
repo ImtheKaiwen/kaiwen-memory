@@ -1010,7 +1010,7 @@ impl<S: Store> MemoryService<S> {
             return Err(E::invalid("client_type", "1-64 printable characters"));
         }
         let now = now_us();
-        match self.m3(M3Command::CreateSession(Session {
+        let session = Session {
             workspace_id: ws.into(),
             id: new_id("ses"),
             principal_id: p.id.clone(),
@@ -1023,7 +1023,8 @@ impl<S: Store> MemoryService<S> {
             checkpoint_requested: false,
             created_at_us: now,
             last_activity_us: now,
-        }))? {
+        };
+        match self.m3(M3Command::CreateSession(session, self.limits.quotas))? {
             M3Outcome::Session(s) => Ok(s),
             _ => Err(E::Internal("unexpected outcome".into())),
         }
@@ -1175,6 +1176,7 @@ impl<S: Store> MemoryService<S> {
                 .as_bytes(),
         );
         Ok(CheckpointDraft {
+            quota: self.limits.quotas.max_checkpoints_per_workspace,
             workspace_id: ws.into(),
             id: new_id("ckp"),
             session_id: session_id.into(),
@@ -1602,7 +1604,10 @@ impl<S: Store> MemoryService<S> {
             delta,
             created_at_us: now_us(),
         };
-        self.m3(M3Command::SaveReceipt(Box::new(receipt.clone())))?;
+        self.m3(M3Command::SaveReceipt(
+            Box::new(receipt.clone()),
+            self.limits.quotas.max_receipts_per_workspace,
+        ))?;
         Ok(Compiled { receipt, text })
     }
 
