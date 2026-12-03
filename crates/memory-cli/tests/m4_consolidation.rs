@@ -568,3 +568,67 @@ fn authorized_transcripts_add_intermediate_and_interrupted_content_only() {
     codex("c", &unknown);
     assert_eq!(v.assistant_texts().len(), 6);
 }
+
+#[test]
+fn transcript_text_survives_partial_lines_turkish_duplicates_and_replacement() {
+    let v = Vault::new();
+    let project = v.dir("project");
+    let store = v.dir("client-store");
+    v.connect(
+        "codex",
+        &project,
+        &[
+            "--experimental-transcripts",
+            "--transcript-root",
+            store.to_str().unwrap(),
+        ],
+    );
+    let item =
+        |kind: &str, payload: Value| json!({"type": kind, "timestamp": LATER, "payload": payload});
+    let meta = item(
+        "session_meta",
+        json!({"id": "t", "cwd": project, "cli_version": "0.171.0-alpha.13.2"}),
+    );
+    let said = |phase: &str, t: &str| {
+        item(
+            "response_item",
+            json!({"type": "message", "role": "assistant", "phase": phase,
+                "content": [{"type": "output_text", "text": t}]}),
+        )
+    };
+    let file = store.join("t.jsonl");
+    let early = "Önce ölü mektupları inceliyorum: ığüşöç İ.";
+    lines(&file, &[meta.clone(), said("commentary", early)]);
+    // a line still being written
+    let late = said("final_answer", "Yedi gün saklanacak.").to_string();
+    let (head, tail) = late.split_at(late.len() / 2);
+    let append = |t: &str| {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        f.write_all(t.as_bytes()).unwrap();
+    };
+    append(head);
+    let hook = |extra: Value| {
+        let mut e = json!({"transcript_path": file});
+        e.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v.hook("codex", "Stop", "t", &project, e);
+    };
+    hook(json!({}));
+    assert_eq!(v.assistant_texts(), [(early.to_string(), false)]);
+    append(&format!("{tail}\n"));
+    // the Stop hook carries the same final message: stored once
+    hook(json!({"last_assistant_message": "Yedi gün saklanacak."}));
+    hook(json!({"last_assistant_message": "Yedi gün saklanacak."}));
+    assert_eq!(v.assistant_texts().len(), 2);
+    // replaced by a shorter file: identified again, nothing taken twice
+    std::fs::remove_file(&file).unwrap();
+    lines(&file, &[meta, said("commentary", "Yeni dosya.")]);
+    hook(json!({}));
+    let texts = v.assistant_texts();
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    assert!(texts.iter().any(|t| t.0 == "Yeni dosya."), "{texts:?}");
+}

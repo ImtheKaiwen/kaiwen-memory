@@ -161,6 +161,9 @@ pub struct EvidenceDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMemoryRequest {
+    /// The caller's own session; links the record to its latest user message.
+    #[serde(default)]
+    pub origin_session_id: Option<String>,
     #[serde(default)]
     pub project_id: Option<String>,
     /// `decision`, `preference`, `observation`, `proposal`, `verified_result`, `note`,
@@ -199,6 +202,8 @@ pub(crate) fn double_option<'de, D: Deserializer<'de>>(
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateMemoryRequest {
+    #[serde(default)]
+    pub origin_session_id: Option<String>,
     /// Required: the revision this change is based on (no blind overwrite).
     pub expected_revision: u64,
     #[serde(default)]

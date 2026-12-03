@@ -18,8 +18,12 @@ Setup is the user's decision. Explain each step; never edit client settings by h
 4. After explicit approval, run it without `--dry-run`. Existing settings are preserved and
    backed up; a conflict or a malformed file stops it.
 5. The user approves the project, MCP server and hooks inside the client. Never bypass a trust or
-   permission prompt.
+   permission prompt. Codex asks again when a hook is added or changed.
 6. Remove with `kaiwen-memory disconnect <client> --project-dir <dir>`. Memory is kept.
 
 `--scope user` installs into the home configuration; capture still happens only inside connected
-directories. Codex has no generated plugin package; Antigravity is not supported.
+directories. For Codex, `connect codex --plugin` with `integration package codex` produces a local
+plugin instead of project configuration; use one or the other. Antigravity is not supported.
+
+Options that limit a client's other settings (such as `--setting-sources`) isolate configuration,
+not the machine: clients run as the same OS user and can read what that user can read.

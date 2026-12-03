@@ -3,6 +3,7 @@
 //! token is read from a protected file; it is never an argument, never written to client
 //! configuration and never printed.
 
+pub mod binding;
 pub mod hooks;
 pub mod install;
 pub mod mcp;

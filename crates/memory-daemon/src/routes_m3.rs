@@ -220,7 +220,9 @@ pub(super) fn route(
             "checkpoints/{checkpoint_id}/handoff",
             Box::new(move || {
                 let r: HandoffRequest = parse_json(body)?;
-                let h = svc.handoff(p, ws, id, r.destination.as_deref())?;
+                let purpose = r.purpose.as_deref().unwrap_or("handoff");
+                let delivery = r.session_id.as_deref().map(|s| (s, purpose));
+                let h = svc.handoff_for(p, ws, id, r.destination.as_deref(), delivery)?;
                 to_value(200, &HandoffDto::from(&h))
             }),
         ),

@@ -1085,3 +1085,107 @@ fn quotas_refuse_new_work_explicitly_and_keep_everything_acknowledged() {
         .inspect_receipt(&f.owner, &f.ws, &a.receipt.id)
         .unwrap();
 }
+
+// ----------------------------------------------------------------------------- M4 live defects
+
+#[test]
+fn a_query_matching_an_invalidated_dependent_never_returns_it_as_current() {
+    let f = fx();
+    let (decision, dependent) = dependent_pair(&f);
+    let s = f.session(&f.owner);
+    let mut by_title = req(&s.id);
+    by_title.query = Some("Codec token format".into());
+    // positive control: the query matches the dependent record while it is current
+    assert!(
+        f.compile(&f.owner, by_title.clone())
+            .text
+            .contains(&dependent)
+    );
+    f.edit(&decision, "codec Y is chosen");
+    assert_eq!(f.get(&dependent).validity, Validity::NeedsReview);
+    let after = f.compile(&f.owner, by_title);
+    assert!(!after.text.contains(&dependent), "{}", after.text);
+    assert!(after.receipt.items.iter().all(|i| i.memory_id != dependent));
+}
+
+#[test]
+fn a_summary_that_cannot_be_checked_is_withheld_after_memory_changes() {
+    let f = fx();
+    let (decision, dependent) = dependent_pair(&f);
+    let s = f.session(&f.owner);
+    let handoff = |input: CheckpointInput| {
+        let (c, _) = f
+            .svc
+            .create_checkpoint(&f.owner, &f.ws, &s.id, input)
+            .unwrap();
+        c.id
+    };
+    let mut unreferenced = checkpoint("OLDWORDS no references");
+    unreferenced.body.next_action = Some("OLDWORDS next".into());
+    let unreferenced = handoff(unreferenced);
+    let mut named = checkpoint("OLDWORDS depends");
+    named.body.completed = vec![format!("OLDWORDS see {dependent}@1")];
+    let named = handoff(named);
+    let get = |id: &str| f.svc.handoff(&f.owner, &f.ws, id, None).unwrap();
+    assert_eq!(get(&unreferenced).status.freshness, "current");
+    assert!(get(&named).text.contains("OLDWORDS see"));
+
+    f.edit(&decision, "codec Y is chosen");
+    let h = get(&unreferenced);
+    assert_eq!(h.status.freshness, "needs_review");
+    assert!(
+        h.status.outdated && !h.text.contains("OLDWORDS"),
+        "{}",
+        h.text
+    );
+    // a reference found only in the text, whose record was invalidated by its support
+    let h = get(&named);
+    assert_ne!(h.status.freshness, "current");
+    assert!(!h.text.contains("OLDWORDS"), "{}", h.text);
+    assert!(
+        h.text.contains(&format!("INVALID {dependent}")),
+        "{}",
+        h.text
+    );
+    // the historical checkpoint itself is untouched
+    let kept = f.svc.get_checkpoint(&f.owner, &f.ws, &named).unwrap();
+    assert_eq!(kept.checkpoint.body.task, "OLDWORDS depends");
+}
+
+#[test]
+fn an_agent_cannot_cite_events_or_sessions_as_its_origin() {
+    let f = fx();
+    let agent = f.agent("synthetic-agent");
+    f.bind(&agent, "vendor-a", "trusted");
+    for (reference, allowed) in [
+        ("https://example.invalid/synthetic", true),
+        ("event:evt_forged", false),
+        ("session:ses_forged", false),
+    ] {
+        let input = NewMemory {
+            title: "t".into(),
+            content: "c".into(),
+            kind: Some(MemoryKind::Note),
+            evidence: vec![Evidence {
+                kind: "transcript".into(),
+                reference: reference.into(),
+                note: None,
+            }],
+            ..Default::default()
+        };
+        let r = f.svc.create_memory(&agent, &f.ws, input, None);
+        assert_eq!(r.is_ok(), allowed, "{reference}: {:?}", r.err());
+    }
+    // nor name another principal's session as the origin of a record
+    let other = f.session(&f.owner);
+    let input = NewMemory {
+        title: "t2".into(),
+        content: "c".into(),
+        kind: Some(MemoryKind::Note),
+        ..Default::default()
+    };
+    let r = f
+        .svc
+        .create_memory_from(&agent, &f.ws, input, None, Some(&other.id));
+    assert!(r.is_err());
+}

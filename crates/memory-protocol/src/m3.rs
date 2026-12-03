@@ -367,6 +367,7 @@ impl CreateCheckpointRequest {
                     git_branch: self.git_branch,
                     git_commit: self.git_commit,
                     next_action: self.next_action,
+                    references: Vec::new(),
                 },
             },
         ))
@@ -393,6 +394,8 @@ pub struct CheckpointDto {
     pub git_branch: Option<String>,
     pub git_commit: Option<String>,
     pub next_action: Option<String>,
+    /// Every memory revision the summary names, found by the service.
+    pub references: Vec<MemoryRefDto>,
     pub created_at: String,
 }
 
@@ -425,6 +428,14 @@ impl From<&Checkpoint> for CheckpointDto {
             git_branch: b.git_branch.clone(),
             git_commit: b.git_commit.clone(),
             next_action: b.next_action.clone(),
+            references: b
+                .references
+                .iter()
+                .map(|r| MemoryRefDto {
+                    memory_id: r.memory_id.clone(),
+                    revision: r.rev,
+                })
+                .collect(),
             created_at: ts(c.created_at_us),
         }
     }
@@ -442,6 +453,8 @@ pub struct CheckpointStatusDto {
     pub checkpoint: CheckpointDto,
     pub outdated: bool,
     pub reasons: Vec<String>,
+    /// `current`, `stale` or `needs_review`.
+    pub freshness: String,
 }
 
 impl From<&CheckpointStatus> for CheckpointStatusDto {
@@ -450,6 +463,7 @@ impl From<&CheckpointStatus> for CheckpointStatusDto {
             checkpoint: (&s.checkpoint).into(),
             outdated: s.outdated,
             reasons: s.reasons.clone(),
+            freshness: s.freshness.into(),
         }
     }
 }
@@ -464,6 +478,12 @@ pub struct CheckpointList {
 pub struct HandoffRequest {
     #[serde(default)]
     pub destination: Option<String>,
+    /// With `purpose`, leaves a receipt for what is delivered into this session.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// `startup`, `resume` or `handoff` (default).
+    #[serde(default)]
+    pub purpose: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -476,6 +496,9 @@ pub struct HandoffDto {
     /// Contextual data only: it authorises nothing.
     pub text: String,
     pub context_sha256: String,
+    pub freshness: String,
+    /// The delivery receipt, if a session was named.
+    pub context_id: Option<String>,
 }
 
 impl From<&Handoff> for HandoffDto {
@@ -488,6 +511,8 @@ impl From<&Handoff> for HandoffDto {
             incomplete: h.incomplete,
             text: h.text.clone(),
             context_sha256: h.context_sha256.clone(),
+            freshness: h.status.freshness.into(),
+            context_id: h.context_id.clone(),
         }
     }
 }

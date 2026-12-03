@@ -99,6 +99,9 @@ pub struct CheckpointStatus {
     pub outdated: bool,
     /// Why, naming only records the caller may see.
     pub reasons: Vec<String>,
+    /// `current`, `stale` (a referenced record changed) or `needs_review` (nothing to check the
+    /// summary against, and memory changed).
+    pub freshness: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +113,8 @@ pub struct Handoff {
     pub context_sha256: String,
     /// Some referenced records are not available to this recipient.
     pub incomplete: bool,
+    /// The receipt, when the handoff was requested for a session.
+    pub context_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1273,6 +1278,23 @@ impl<S: Store> MemoryService<S> {
                 return Err(E::invalid("decisions", "unknown revision"));
             }
         }
+        let given = std::mem::take(&mut b.references);
+        let mut named: Vec<(String, Option<u64>)> = given
+            .into_iter()
+            .map(|r| (r.memory_id, Some(r.rev)))
+            .collect();
+        named.extend(b.named_in_text());
+        for (id, rev) in named {
+            // an id the author cannot read is left as text and not recorded
+            let Ok(m) = self.get_memory(p, ws, &id) else {
+                continue;
+            };
+            let rev = rev.filter(|r| (1..=m.rev).contains(r)).unwrap_or(m.rev);
+            let known = |r: &MemoryRef| r.memory_id == id && r.rev == rev;
+            if b.references.len() < 50 && !b.decisions.iter().chain(&b.references).any(known) {
+                b.references.push(MemoryRef { memory_id: id, rev });
+            }
+        }
         let clean = |s: &mut String| *s = redact(s).0;
         clean(&mut b.task);
         for list in [
@@ -1315,7 +1337,13 @@ impl<S: Store> MemoryService<S> {
             id: new_id("ckp"),
             session_id: session_id.into(),
             principal_id: p.id.clone(),
-            trigger: input.trigger,
+            // only a user principal can make a checkpoint "manual"
+            trigger: match (p.kind, input.trigger) {
+                (PrincipalKind::Agent, CheckpointTrigger::Manual) => {
+                    CheckpointTrigger::AgentInitiated
+                }
+                (_, t) => t,
+            },
             privacy,
             digest_sha256: digest,
             body: b,
@@ -1332,6 +1360,9 @@ impl<S: Store> MemoryService<S> {
         input: CheckpointInput,
     ) -> Result<(Checkpoint, bool), E> {
         self.access(p, ws, Need::Write)?;
+        if p.kind == PrincipalKind::Agent {
+            self.warranted(p, ws, &input.body)?;
+        }
         let d = self.draft(p, ws, session_id, input)?;
         match self.m3(M3Command::CreateCheckpoint(d))? {
             M3Outcome::Checkpoint {
@@ -1340,6 +1371,41 @@ impl<S: Store> MemoryService<S> {
             } => Ok((*checkpoint, created)),
             _ => Err(E::Internal("unexpected outcome".into())),
         }
+    }
+
+    /// An agent summary must carry progress: open work, a decision, or a memory change since its
+    /// last summary. Answering a question is none of these.
+    fn warranted(&self, p: &Principal, ws: &str, b: &CheckpointBody) -> Result<(), E> {
+        if !(b.remaining.is_empty()
+            && b.blockers.is_empty()
+            && b.decisions.is_empty()
+            && b.next_action.is_none())
+        {
+            return Ok(());
+        }
+        let since = self
+            .store
+            .list_checkpoints(ws, None, None, 100)
+            .map_err(map)?
+            .into_iter()
+            .filter(|c| c.principal_id == p.id && !c.body.is_recovery())
+            .map(|c| c.memory_commit_seq)
+            .max()
+            .unwrap_or(0);
+        let changed = self
+            .store
+            .list_commits(ws, None, None, 100)
+            .map_err(map)?
+            .iter()
+            .any(|c| c.commit.seq > since && c.commit.author == p.id);
+        if changed {
+            return Ok(());
+        }
+        Err(E::Blocked {
+            code: "CHECKPOINT_NOT_WARRANTED",
+            message: "nothing to resume: give remaining work, blockers, decisions or a next action, or save after memory changed. Do not checkpoint a question you only answered".into(),
+            items: Vec::new(),
+        })
     }
 
     /// The author always sees it; others only if the firewall permits their destination.
@@ -1362,10 +1428,12 @@ impl<S: Store> MemoryService<S> {
     fn filtered(p: &Principal, policy: &SharingPolicy, mut c: Checkpoint) -> Checkpoint {
         if c.principal_id != p.id {
             let dest = destination(p, policy, None).ok();
-            c.body.decisions.retain(|r| {
+            let permitted = |r: &MemoryRef| {
                 dest.as_ref()
                     .is_some_and(|d| d.permits(policy.label(&r.memory_id)))
-            });
+            };
+            c.body.decisions.retain(permitted);
+            c.body.references.retain(permitted);
         }
         c
     }
@@ -1393,17 +1461,20 @@ impl<S: Store> MemoryService<S> {
         if head > c.memory_commit_seq {
             reasons.push("memory changed after the checkpoint".into());
         }
-        let mut outdated = latest.first().is_some_and(|l| l.number > c.number);
-        for r in &c.body.decisions {
-            if !visible(&r.memory_id) {
+        let (mut changed, mut checked) = (false, false);
+        for r in Self::checkpoint_refs(&c) {
+            if !visible(&r.0) {
                 continue;
             }
-            let Some(m) = self.store.get_memory(ws, &r.memory_id).map_err(map)? else {
+            let Some(m) = self.store.get_memory(ws, &r.0).map_err(map)? else {
                 continue;
             };
-            if m.rev != r.rev || m.validity != Validity::Current || m.body.status != Status::Active
-            {
-                outdated = true;
+            checked = true;
+            // text that names no revision is judged by when the record last changed
+            let moved =
+                r.1.map_or(m.updated_at_us > c.created_at_us, |rev| m.rev != rev);
+            if moved || m.validity != Validity::Current || m.body.status != Status::Active {
+                changed = true;
                 reasons.push(format!(
                     "referenced record {} is now revision {} ({}, {})",
                     m.id,
@@ -1413,11 +1484,41 @@ impl<S: Store> MemoryService<S> {
                 ));
             }
         }
+        // a recovery checkpoint states nothing that could be out of date
+        let freshness = if c.body.is_recovery() {
+            "current"
+        } else if changed {
+            "stale"
+        } else if !checked && head > c.memory_commit_seq {
+            "needs_review"
+        } else {
+            "current"
+        };
+        let outdated =
+            freshness != "current" || latest.first().is_some_and(|l| l.number > c.number);
         Ok(CheckpointStatus {
             checkpoint: c,
             outdated,
             reasons,
+            freshness,
         })
+    }
+
+    /// Structured references, then ids that older records only name in their text.
+    fn checkpoint_refs(c: &Checkpoint) -> Vec<(String, Option<u64>)> {
+        let mut refs: Vec<(String, Option<u64>)> = c
+            .body
+            .decisions
+            .iter()
+            .chain(&c.body.references)
+            .map(|r| (r.memory_id.clone(), Some(r.rev)))
+            .collect();
+        for (id, rev) in c.body.named_in_text() {
+            if !refs.iter().any(|r| r.0 == id) {
+                refs.push((id, rev));
+            }
+        }
+        refs
     }
 
     pub fn get_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<CheckpointStatus, E> {
@@ -1458,7 +1559,20 @@ impl<S: Store> MemoryService<S> {
         checkpoint_id: &str,
         requested: Option<&str>,
     ) -> Result<Handoff, E> {
-        self.access(p, ws, Need::Read)?;
+        self.handoff_for(p, ws, checkpoint_id, requested, None)
+    }
+
+    /// A handoff delivered into a session (`startup`, `resume` or `handoff`) also leaves a
+    /// receipt: identifiers and hashes, never the text.
+    pub fn handoff_for(
+        &self,
+        p: &Principal,
+        ws: &str,
+        checkpoint_id: &str,
+        requested: Option<&str>,
+        delivery: Option<(&str, &str)>,
+    ) -> Result<Handoff, E> {
+        let grant = self.access(p, ws, Need::Read)?;
         let policy = self.store.sharing_policy(ws).map_err(map)?;
         let dest = destination(p, &policy, requested)?;
         let c = self
@@ -1467,47 +1581,61 @@ impl<S: Store> MemoryService<S> {
             .map_err(map)?
             .filter(|c| dest.permits(c.privacy))
             .ok_or(E::NotFound)?;
+        let session = match delivery {
+            None => None,
+            Some((sid, purpose)) => {
+                if !["startup", "resume", "handoff"].contains(&purpose) {
+                    return Err(E::invalid("purpose", "startup, resume or handoff"));
+                }
+                Some((self.own_session(p, ws, sid)?, purpose))
+            }
+        };
+        let refs = Self::checkpoint_refs(&c);
         let snap = self
             .store
             .context_snapshot(
                 ws,
                 &SnapshotQuery {
-                    ids: c
-                        .body
-                        .decisions
-                        .iter()
-                        .map(|r| r.memory_id.clone())
-                        .collect(),
+                    ids: refs.iter().map(|r| r.0.clone()).collect(),
                     ..SnapshotQuery::default()
                 },
             )
             .map_err(map)?;
         let permitted = |id: &str| dest.permits(snap.policy.label(id));
+        let status = self.status_of(ws, c.clone(), permitted)?;
         let b = &c.body;
         let mut lines = vec![format!("HANDOFF checkpoint {} #{}\n", c.id, c.number)];
-        lines.push(format!("task: {}\n", clean_text(&b.task)));
-        for (name, list) in [
-            ("completed", &b.completed),
-            ("remaining", &b.remaining),
-            ("blocker", &b.blockers),
-            ("evidence", &b.evidence),
-        ] {
-            for item in list {
-                lines.push(format!("{name}: {}\n", clean_text(item)));
+        if status.freshness == "current" {
+            lines.push(format!("task: {}\n", clean_text(&b.task)));
+            for (name, list) in [
+                ("completed", &b.completed),
+                ("remaining", &b.remaining),
+                ("blocker", &b.blockers),
+                ("evidence", &b.evidence),
+            ] {
+                for item in list {
+                    lines.push(format!("{name}: {}\n", clean_text(item)));
+                }
             }
-        }
-        for (name, v) in [
-            ("git_branch", &b.git_branch),
-            ("git_commit", &b.git_commit),
-            ("suggested_next_action", &b.next_action),
-        ] {
-            if let Some(v) = v {
-                lines.push(format!("{name}: {}\n", clean_text(v)));
+            for (name, v) in [
+                ("git_branch", &b.git_branch),
+                ("git_commit", &b.git_commit),
+                ("suggested_next_action", &b.next_action),
+            ] {
+                if let Some(v) = v {
+                    lines.push(format!("{name}: {}\n", clean_text(v)));
+                }
             }
+        } else {
+            lines.push(format!(
+                "{}: memory changed since this summary was written, so its text is withheld. It is not the current state. Current records, if any, follow.\n",
+                status.freshness.to_uppercase()
+            ));
         }
         let mut incomplete = false;
-        for r in &b.decisions {
-            let Some(m) = snap.records.get(&r.memory_id).filter(|m| permitted(&m.id)) else {
+        let mut items = Vec::new();
+        for r in &refs {
+            let Some(m) = snap.records.get(&r.0).filter(|m| permitted(&m.id)) else {
                 incomplete = true;
                 continue;
             };
@@ -1521,18 +1649,31 @@ impl<S: Store> MemoryService<S> {
                 lines.push(format!(
                     "- INVALID {}@{}: {} {}. Do not rely on it.\n",
                     m.id,
-                    r.rev,
+                    r.1.unwrap_or(m.rev),
                     m.validity.as_str(),
                     m.body.status.as_str()
                 ));
             } else if !supports_ok {
                 incomplete = true;
             } else {
-                let label = if m.rev == r.rev {
-                    format!("{} current", m.body.kind.as_str())
-                } else {
-                    format!("{} CHANGED since revision {}", m.body.kind.as_str(), r.rev)
+                let trust = format!(
+                    "{} {} by_{}",
+                    m.body.kind.as_str(),
+                    m.body.verification.as_str(),
+                    m.body.source_kind.as_str()
+                );
+                let label = match r.1 {
+                    Some(rev) if rev != m.rev => format!("{trust} CHANGED since revision {rev}"),
+                    _ => format!("{trust} current"),
                 };
+                items.push(Item {
+                    memory_id: m.id.clone(),
+                    rev: m.rev,
+                    label: label.clone(),
+                    reason: "checkpoint_reference".into(),
+                    mandatory: false,
+                    supports: Vec::new(),
+                });
                 lines.push(render_line(
                     &m.id,
                     m.rev,
@@ -1545,7 +1686,6 @@ impl<S: Store> MemoryService<S> {
         if incomplete {
             lines.push("note: some referenced records are not available to you\n".into());
         }
-        let status = self.status_of(ws, c, permitted)?;
         if status.outdated {
             lines.push("warning: this checkpoint is outdated\n".into());
         }
@@ -1555,7 +1695,52 @@ impl<S: Store> MemoryService<S> {
                 "the handoff package is too large".into(),
             ));
         }
+        let context_id = match session {
+            None => None,
+            Some((session, purpose)) => {
+                let receipt = Receipt {
+                    workspace_id: ws.into(),
+                    id: new_id("ctx"),
+                    principal_id: p.id.clone(),
+                    session_id: session.id,
+                    epoch: session.epoch,
+                    state: DeliveryState::Compiled,
+                    kind: PackKind::Full,
+                    base_context_id: None,
+                    fallback_reason: Some(format!("{purpose}:{}", status.freshness)),
+                    profile: Profile::Handoff,
+                    destination: dest.clone(),
+                    project_id: c.project_id.clone(),
+                    query_sha256: None,
+                    head_seq: snap.head_seq,
+                    policy_revision: snap.policy.revision,
+                    grant: grant_label(grant),
+                    compiler_version: COMPILER_VERSION.into(),
+                    policy_version: POLICY_VERSION.into(),
+                    budget_tokens: Profile::Handoff.default_budget(),
+                    max_bytes: HARD_MAX_BYTES,
+                    estimated_tokens: estimate_tokens(text.len()),
+                    estimator: ESTIMATOR.into(),
+                    bytes: text.len(),
+                    context_sha256: sha256_hex(text.as_bytes()),
+                    latency_us: 0,
+                    complete: !incomplete,
+                    items,
+                    exclusions: Vec::new(),
+                    delta: None,
+                    created_at_us: now_us(),
+                    checkpoint_id: Some(c.id.clone()),
+                };
+                let id = receipt.id.clone();
+                self.m3(M3Command::SaveReceipt(
+                    Box::new(receipt),
+                    self.limits.quotas.max_receipts_per_workspace,
+                ))?;
+                Some(id)
+            }
+        };
         Ok(Handoff {
+            context_id,
             status,
             destination: dest.label(),
             context_sha256: sha256_hex(text.as_bytes()),
@@ -1572,6 +1757,9 @@ impl<S: Store> MemoryService<S> {
         ws: &str,
         input: CompileInput,
     ) -> Result<Compiled, E> {
+        if input.profile == Profile::Handoff {
+            return Err(E::invalid("profile", "unknown profile"));
+        }
         let started = Instant::now();
         let grant = self.access(p, ws, Need::Read)?;
         let session = self.own_session(p, ws, &input.session_id)?;
@@ -1737,6 +1925,7 @@ impl<S: Store> MemoryService<S> {
             exclusions: selection.exclusions,
             delta,
             created_at_us: now_us(),
+            checkpoint_id: None,
         };
         self.m3(M3Command::SaveReceipt(
             Box::new(receipt.clone()),
@@ -1833,6 +2022,15 @@ impl<S: Store> MemoryService<S> {
         let r = self.receipt(p, ws, id)?;
         let policy = self.store.sharing_policy(ws).map_err(map)?;
         let mine = destination(p, &policy, None)?;
+        if r.profile == Profile::Handoff {
+            return Ok(Replay {
+                context_id: r.id,
+                fidelity: "unavailable",
+                text: String::new(),
+                reasons: vec!["a handoff is not replayed: read the checkpoint".into()],
+                now_invalid: Vec::new(),
+            });
+        }
         if r.compiler_version != COMPILER_VERSION || r.policy_version != POLICY_VERSION {
             return Ok(Replay {
                 context_id: r.id,

@@ -67,7 +67,7 @@ The daemon implements the event, session, checkpoint, handoff and context operat
 
 ## Implemented client integration (M4, offline verified only)
 
-Decision record: [ADR-0028](adr/0028-agent-integration-architecture.md). Live verification: [procedure](M4-LIVE-SMOKE.md), **not yet run**.
+Decision record: [ADR-0028](adr/0028-agent-integration-architecture.md). Live verification: [procedure](M4-LIVE-SMOKE.md); [first run](reports/M4-LIVE-VALIDATION-REPORT.md) found defects whose [fixes](reports/M4-REMEDIATION-REPORT.md) are **not yet retested live**.
 
 Commands: `connect|disconnect claude-code|codex --project-dir DIR [--scope project|user] [--dry-run]`; `connect` also takes `--workspace`, `--project`, `--trust external|trusted`, `--share-new`, `--token-days`. `integration doctor|rotate|package`. `mcp-serve` and `agent-hook` are started by the client.
 
@@ -77,6 +77,7 @@ Commands: `connect|disconnect claude-code|codex --project-dir DIR [--scope proje
 | SessionStart (resume, clear) | SESSION_RESUMED | same |
 | SessionStart (compact) | CONTEXT_COMPACTION_COMPLETED | same |
 | UserPromptSubmit | USER_MESSAGE_CAPTURED | task context, checkpoint hint |
+| PreToolUse (Kaiwen tools only) | none: binds the next MCP call to the conversation ([ADR-0030](adr/0030-session-binding-and-checkpoint-freshness.md)) | none |
 | PostToolUse | TOOL_RESULT_CAPTURED | none |
 | PostToolUseFailure (Claude Code) | TOOL_RESULT_CAPTURED, `failed: true` | none |
 | Stop | ASSISTANT_MESSAGE_CAPTURED | none |

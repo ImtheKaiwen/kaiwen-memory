@@ -77,6 +77,13 @@ Codex saved a third checkpoint unprompted (`ckp_dc1bcbd3dd0814093d21f5687f485bc5
 
 No implementation was changed during this test.
 
+## Corrections added after the run
+
+The text above is the original record. Checked later against the preserved test conversations:
+
+- **Issue 7, user-level hook.** `/hooks` listed the maintainer's user-level `Stop` hook, but every `stop_hook_summary` entry in the two Claude conversations shows `hookCount: 1`, the Kaiwen hook only. It was **listed but did not run** in those sessions. This was observed, not designed or documented by Kaiwen, and may change with the client. The hook was not modified. Codex was not checked.
+- **Assistant capture.** The missing text exists in the Claude conversation file; transcript capture was off in this run.
+
 ## Deviations from the procedure
 
 - Codex ran `Get-Content` on its installed skill file in all three conversations. No other command was captured or recorded in the conversation files.

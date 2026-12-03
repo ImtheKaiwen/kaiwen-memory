@@ -616,6 +616,52 @@ impl<S: Store> MemoryService<S> {
             .collect()
     }
 
+    /// The turn a record came from: the session's latest captured user message. A link to follow,
+    /// never evidence that the assertion is true: its state stays `asserted`.
+    fn origin(&self, p: &Principal, ws: &str, session_id: &str) -> Result<Evidence, E> {
+        let session = self
+            .store
+            .get_session(ws, session_id)
+            .map_err(map)?
+            .filter(|s| s.principal_id == p.id)
+            .ok_or_else(|| E::invalid("origin_session_id", "unknown session of this principal"))?;
+        let message = self
+            .store
+            .list_events(ws, Some(&p.id), None, 500)
+            .map_err(map)?
+            .into_iter()
+            .find(|e| {
+                e.session_id.as_deref() == Some(&session.id)
+                    && e.event_type == crate::event::EventType::UserMessageCaptured
+            });
+        Ok(Evidence {
+            kind: "transcript".into(),
+            reference: match message {
+                Some(e) => format!("event:{}", e.id),
+                None => format!("session:{}", session.id),
+            },
+            note: Some(format!(
+                "originating turn in {}; related, not proof",
+                session.id
+            )),
+        })
+    }
+
+    /// An agent cannot write a link to an event or session: only the service does.
+    fn check_links(p: &Principal, new: &[Evidence], existing: &[Evidence]) -> Result<(), E> {
+        let link = |e: &&Evidence| {
+            e.reference.trim_start().starts_with("event:")
+                || e.reference.trim_start().starts_with("session:")
+        };
+        if p.kind == PrincipalKind::Agent && new.iter().filter(link).any(|e| !existing.contains(e))
+        {
+            return Err(E::Forbidden(
+                "links to events and sessions are written by the service".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn create_memory(
         &self,
         p: &Principal,
@@ -623,12 +669,25 @@ impl<S: Store> MemoryService<S> {
         req: NewMemory,
         idem: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
+        self.create_memory_from(p, ws, req, idem, None)
+    }
+
+    /// [`Self::create_memory`], linked to the session the record came from.
+    pub fn create_memory_from(
+        &self,
+        p: &Principal,
+        ws: &str,
+        req: NewMemory,
+        idem: Option<&str>,
+        origin_session: Option<&str>,
+    ) -> Result<Written<MemoryRecord>, E> {
         let grant = self.access(p, ws, Need::Write)?;
         let vis = self.visibility(p, ws)?;
         let idem = self.idem(idem)?;
         self.check_text(&req.title, &req.content)?;
         self.check_evidence(&req.evidence)?;
         self.check_evidence_authority(p, &req.evidence)?;
+        Self::check_links(p, &req.evidence, &[])?;
         self.check_validity(&req.valid_from, &req.valid_to)?;
         let importance = req.importance.unwrap_or(50);
         if importance > 100 {
@@ -649,7 +708,7 @@ impl<S: Store> MemoryService<S> {
             ));
         }
         let message = self.message(&req.message, "create memory")?;
-        let body = RevisionBody {
+        let mut body = RevisionBody {
             project_id: req.project_id,
             kind,
             title: req.title.trim().to_string(),
@@ -663,7 +722,11 @@ impl<S: Store> MemoryService<S> {
             valid_from: req.valid_from,
             valid_to: req.valid_to,
         };
+        // computed before the link, so a retry after another message is still the same request
         let d = digest("create", ws, &body);
+        if let Some(sid) = origin_session {
+            body.evidence.push(self.origin(p, ws, sid)?);
+        }
         let memory_id = new_id("mem");
         let mut ops = vec![CommitOp::Memory(MemoryChange::Create {
             memory_id: memory_id.clone(),
@@ -915,6 +978,7 @@ impl<S: Store> MemoryService<S> {
         if let Some(ev) = &patch.evidence {
             self.check_evidence(ev)?;
             self.check_evidence_authority(p, ev)?;
+            Self::check_links(p, ev, &cur.body.evidence)?;
             b.evidence = ev.clone();
             new_evidence = ev.clone();
         }
@@ -947,6 +1011,22 @@ impl<S: Store> MemoryService<S> {
         patch: MemoryPatch,
         idem: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
+        self.update_memory_from(p, ws, id, patch, idem, None)
+    }
+
+    /// [`Self::update_memory`], linking the new revision to the session it came from.
+    pub fn update_memory_from(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        patch: MemoryPatch,
+        idem: Option<&str>,
+        origin_session: Option<&str>,
+    ) -> Result<Written<MemoryRecord>, E> {
+        let origin = origin_session
+            .map(|sid| self.origin(p, ws, sid))
+            .transpose()?;
         if patch.expected_revision == 0 {
             return Err(E::invalid(
                 "expected_revision",
@@ -974,7 +1054,17 @@ impl<S: Store> MemoryService<S> {
             "update memory",
             ChangeOp::Update,
             token,
-            |cur, grant| self.patched_body(&principal, grant, cur, &patch),
+            |cur, grant| {
+                let (mut body, mut evidence) = self.patched_body(&principal, grant, cur, &patch)?;
+                if let Some(link) = &origin
+                    && !body.evidence.contains(link)
+                    && body.evidence.len() < self.limits.max_evidence
+                {
+                    body.evidence.push(link.clone());
+                    evidence.push(link.clone());
+                }
+                Ok((body, evidence))
+            },
             req,
         )
     }

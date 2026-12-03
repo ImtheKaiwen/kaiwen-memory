@@ -125,6 +125,7 @@ impl Target {
             ClientKind::ClaudeCode => &[
                 ("SessionStart", 15),
                 ("UserPromptSubmit", 15),
+                ("PreToolUse", 10),
                 ("PostToolUse", 10),
                 ("PostToolUseFailure", 10),
                 ("Stop", 10),
@@ -134,6 +135,7 @@ impl Target {
             ClientKind::Codex => &[
                 ("SessionStart", 15),
                 ("UserPromptSubmit", 15),
+                ("PreToolUse", 10),
                 ("PostToolUse", 10),
                 ("Stop", 10),
                 ("PreCompact", 10),
@@ -265,6 +267,15 @@ fn change_json(
     }))
 }
 
+/// The pre-tool hook only identifies calls to our own MCP server, so it runs for nothing else.
+fn group(event: &str, handler: Value) -> Value {
+    if event == "PreToolUse" {
+        json!({"matcher": "mcp__.*kaiwen.*", "hooks": [handler]})
+    } else {
+        json!({"hooks": [handler]})
+    }
+}
+
 fn hooks_change(t: &Target, install: bool) -> Result<Option<Change>, String> {
     let command = t.hook_command()?;
     change_json(t.hooks_file(), |path, root| {
@@ -287,7 +298,7 @@ fn hooks_change(t: &Target, install: bool) -> Result<Option<Change>, String> {
                 .or_insert_with(|| json!([]))
                 .as_array_mut()
                 .ok_or_else(|| bad_shape(path))?
-                .push(json!({"hooks": [handler]}));
+                .push(group(event, handler));
         }
         Ok(())
     })
@@ -554,7 +565,7 @@ fn plugin_files(t: &Target, root: &Path) -> Result<Vec<(PathBuf, String)>, Strin
             if t.client == ClientKind::Codex && cfg!(windows) {
                 handler["commandWindows"] = json!(command);
             }
-            (e.to_string(), json!([{"hooks": [handler]}]))
+            (e.to_string(), json!([group(e, handler)]))
         })
         .collect();
     let mut files = vec![

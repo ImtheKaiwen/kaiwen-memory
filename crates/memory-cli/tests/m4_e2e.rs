@@ -646,3 +646,132 @@ fn a_codex_plugin_needs_no_client_files_and_failed_tools_are_captured() {
     );
     assert_eq!(v.count("TOOL_RESULT_CAPTURED"), 1);
 }
+
+/// The live-run defects: MCP calls made their own session, memories had no origin, a lookup
+/// produced a checkpoint, and a stale summary was injected after the decision changed.
+#[test]
+fn concurrent_conversations_keep_their_identity_origin_and_current_handoff() {
+    let v = Vault::new();
+    let project = v.project("shared");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    let o = v.connect("claude-code", &project, &flags);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let settings = json_file(&project.join(".claude").join("settings.local.json"));
+    assert_eq!(
+        settings["hooks"]["PreToolUse"][0]["matcher"],
+        "mcp__.*kaiwen.*"
+    );
+
+    let hook = |native: &str, event: &str, extra: Value| {
+        v.hook("claude-code", payload(event, native, &project, extra))
+    };
+    let announce = |native: &str, name: &str, args: &Value| {
+        let o = hook(
+            native,
+            "PreToolUse",
+            json!({"tool_name": format!("mcp__kaiwen-memory__{name}"), "tool_input": args}),
+        );
+        assert!(
+            o.stdout.is_empty(),
+            "never a permission decision: {}",
+            o.stdout
+        );
+    };
+    for (native, prompt) in [("conv-a", "prompt of A"), ("conv-b", "prompt of B")] {
+        hook(native, "SessionStart", json!({"source": "startup"}));
+        hook(native, "UserPromptSubmit", json!({"prompt": prompt}));
+    }
+    let prompted = |text: &str| {
+        let e = v
+            .events()
+            .into_iter()
+            .find(|e| e["payload"]["text"] == text)
+            .unwrap_or_else(|| panic!("no event for {text}"));
+        (s(&e["session_id"]), s(&e["id"]))
+    };
+    let (session_a, event_a) = prompted("prompt of A");
+    let (session_b, event_b) = prompted("prompt of B");
+    assert_ne!(session_a, session_b);
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let decision = rt.block_on(async {
+        let m = mcp(&v, "claude-code", &project).await;
+        let remember =
+            |t: &str| json!({"title": t, "content": format!("{t}: ring ALPHA"), "kind": "note"});
+        let (from_a, from_b) = (remember("Queue of A"), remember("Queue of B"));
+        // announced in one order, called in the other
+        announce("conv-a", "memory_remember", &from_a);
+        announce("conv-b", "memory_remember", &from_b);
+        let mut ids = Vec::new();
+        for (args, event) in [(from_b, &event_b), (from_a, &event_a)] {
+            let r = parsed(&tool(&m, "memory_remember", args).await);
+            assert_eq!(r["binding"], "conversation", "{r}");
+            assert_eq!(r["memory"]["verification"], "unverified");
+            let evidence = &r["memory"]["evidence"][0];
+            assert_eq!(evidence["kind"], "transcript", "{r}");
+            assert_eq!(evidence["reference"], format!("event:{event}"), "{r}");
+            ids.push(s(&r["memory"]["id"]));
+        }
+        let decision = ids.pop().unwrap();
+
+        // nothing announced: no conversation is guessed
+        let r = parsed(&tool(&m, "memory_remember", remember("Unannounced")).await);
+        assert_eq!(r["binding"], "unbound", "{r}");
+        assert_eq!(r["memory"]["evidence"], json!([]), "{r}");
+
+        // the same call from two conversations cannot be told apart
+        let same = json!({"action": "save", "task": "same words", "remaining": ["x"]});
+        announce("conv-a", "memory_checkpoint", &same);
+        announce("conv-b", "memory_checkpoint", &same);
+        let r = parsed(&tool(&m, "memory_checkpoint", same).await);
+        assert_eq!(r["binding"], "unbound", "{r}");
+        let owner = s(&r["checkpoint"]["session_id"]);
+        assert!(owner != session_a && owner != session_b, "{r}");
+
+        let save = json!({"action": "save", "task": "retry queue",
+            "completed": [format!("ring ALPHA recorded in {decision}@1")],
+            "next_action": "write the overflow test"});
+        announce("conv-a", "memory_checkpoint", &save);
+        let r = parsed(&tool(&m, "memory_checkpoint", save).await);
+        assert_eq!(r["checkpoint"]["session_id"], session_a, "{r}");
+        assert_eq!(r["checkpoint"]["trigger"], "agent", "{r}");
+        assert_eq!(
+            r["checkpoint"]["references"][0]["memory_id"], decision,
+            "{r}"
+        );
+
+        let lookup =
+            json!({"action": "save", "task": "answered a question", "completed": ["looked it up"]});
+        announce("conv-a", "memory_checkpoint", &lookup);
+        let r = tool(&m, "memory_checkpoint", lookup).await;
+        assert!(r.0 && r.1.contains("CHECKPOINT_NOT_WARRANTED"), "{}", r.1);
+
+        let latest = json!({"action": "latest"});
+        announce("conv-b", "memory_checkpoint", &latest);
+        let r = parsed(&tool(&m, "memory_checkpoint", latest).await);
+        assert_eq!(r["freshness"], "current", "{r}");
+        let receipt = v.w(&["context", "receipt", &s(&r["context_id"])]);
+        assert_eq!(receipt["session_id"], session_b, "{receipt}");
+        assert_eq!(receipt["profile"], "handoff", "{receipt}");
+        assert!(!receipt.to_string().contains("ALPHA"), "{receipt}");
+        m.cancel().await.unwrap();
+        decision
+    });
+
+    v.w(&[
+        "update",
+        &decision,
+        "--expected-revision",
+        "1",
+        "--content",
+        "linked list BETA",
+    ]);
+    let start = injected(&hook(
+        "conv-c",
+        "SessionStart",
+        json!({"source": "startup"}),
+    ));
+    assert!(start.contains("linked list BETA"), "{start}");
+    assert!(!start.contains("ring ALPHA recorded"), "{start}");
+    assert!(!start.contains("write the overflow test"), "{start}");
+}

@@ -528,9 +528,10 @@ pub fn cmd_hook(ctx: &Ctx, a: &[String]) -> R {
         if writeln!(stdout, "{out}")
             .and_then(|_| stdout.flush())
             .is_ok()
-            && let Some((ws, id)) = &r.dispatched
         {
-            hooks::report_dispatched(&a_, ws, id);
+            for (ws, id) in &r.dispatched {
+                hooks::report_dispatched(&a_, ws, id);
+            }
         }
     }
     Ok(())

@@ -1,8 +1,10 @@
 //! Version-aware reading of the client transcript of ONE hook session, to capture what hooks do not
 //! deliver: assistant text between tool calls and interrupted turns (ADR-0029).
 //!
-//! Off unless the owner authorized it for a directory. Neither vendor documents these formats: they
-//! are ASSUMED shapes, tested only with synthetic fixtures. An unknown version or shape captures
+//! Off unless the owner authorized it for a directory. Neither vendor documents these formats: the
+//! shapes are inferred. Assistant text and ids were checked against the synthetic M4 live-test
+//! transcripts of Claude Code 2.1.81 and Codex 0.171.0-alpha.13.2; interrupted turns, and Codex
+//! 0.167, only against synthetic fixtures. An unknown version or shape captures
 //! nothing. Only the file a hook names is opened, inside the configured transcript root, and it
 //! must belong to that session and directory. Reasoning, tool output and user messages are never
 //! taken (hooks already deliver the latter two).
@@ -16,7 +18,7 @@ use std::path::Path;
 
 /// `major.minor.` prefixes whose assumed shape the parser accepts.
 pub const CLAUDE_VERSIONS: &[&str] = &["2.1."];
-pub const CODEX_VERSIONS: &[&str] = &["0.167."];
+pub const CODEX_VERSIONS: &[&str] = &["0.167.", "0.171."];
 const MAX_TEXT: usize = 16 * 1024;
 const INTERRUPTED: &str = "[Request interrupted by user";
 

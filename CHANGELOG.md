@@ -1,10 +1,14 @@
 # Changelog
 
-> **Status:** M4 `READY_FOR_LIVE_VALIDATION` · **Date:** 2026-12-03
+> **Status:** M4 open, retest pending · **Date:** 2026-12-03
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
 ## [Unreleased] — 2026-12-03
+
+### Fixed (M4-R, after the live run; offline only)
+
+- MCP calls are bound to their conversation by a new `PreToolUse` hook, or reported unbound. Agent memories record their originating message. Agent checkpoints have trigger `agent`, carry structured references and are refused for pure lookups. Stale or unverifiable checkpoint text is withheld at handoff; handoffs are receipted. Transcript parser accepts Codex 0.171. API gains optional fields; no migration. ADR-0030 (Proposed). [Report](docs/reports/M4-REMEDIATION-REPORT.md).
 
 ### Added (M4 consolidation; offline only)
 

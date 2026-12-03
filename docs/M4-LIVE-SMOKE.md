@@ -2,7 +2,7 @@
 
 Needs you at the computer. Nothing here has to be prepared in advance.
 
-Written for **Claude Code 2.1.81** and **Codex Desktop 26.1120.6357.0** (bundled `codex-cli 0.167.0-alpha.4.1`) on Windows. A client update can change any step.
+Written for **Claude Code 2.1.81** and **Codex Desktop 26.1120.6357.0** on Windows. Its test conversations record `cli_version` 0.171.0-alpha.13.2 (the bundled `codex.exe` reported 0.167.0-alpha.4.1). A client update can change any step.
 
 It uses paid model turns: 6 to 8 short ones. Do not start them until you have decided to.
 
@@ -77,14 +77,14 @@ Expected: every doctor line `ok` except `client runtime unverified`; `kaiwen-mem
 cd C:\kaiwen-test\km-live\project; $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"; claude --setting-sources project,local --strict-mcp-config --mcp-config .mcp.json --disallowedTools "Bash,PowerShell,Read,Grep,Glob,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent"
 ```
 
-Approve workspace trust. In `/hooks` expect seven events; in `/mcp` expect `kaiwen-memory` connected. When asked, allow only `kaiwen-memory` tools.
+Approve workspace trust. In `/hooks` expect eight events from this project (it may also list your user-level hooks, even with `--setting-sources project,local`); in `/mcp` expect `kaiwen-memory` connected. When asked, allow only `kaiwen-memory` tools.
 
 **Codex Desktop** (later, step D):
 
 1. Open the folder `C:\kaiwen-test\km-live\project` and trust it.
-2. Open **Review hooks** (composer, or Settings > Hooks) and trust the seven `kaiwen-memory` hooks. Untrusted hooks do not run.
+2. Open **Review hooks** (composer, or Settings > Hooks) and trust the eight `kaiwen-memory` hooks. Untrusted hooks do not run.
 3. Check that `kaiwen-memory` appears among the MCP servers, and that Codex's own Memories setting is off.
-4. Use the most restrictive permission mode. **Refuse every command or file request**: Codex's shell cannot be switched off here, so a turn that ran a command does not count.
+4. Use the most restrictive permission mode. **Refuse every command or file request**: Codex's shell cannot be switched off here, so a turn that ran a command does not count. Exception: Codex reads an installed skill file through its shell; record it, it is not contamination.
 
 UI labels come from current documentation and may differ in this build.
 

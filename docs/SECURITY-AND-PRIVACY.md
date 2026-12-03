@@ -76,3 +76,5 @@ Limits: **a coding agent with shell access runs as the same OS user and can read
 ### Consolidation and transcript capture (M4)
 
 Extraction of marked statements is off by default and opt-in per project; its candidates are unverified and `local_only` until the owner shares them ([ADR-0029](adr/0029-consolidation-checkpoints-transcripts.md)). A model can still record pasted material itself despite instructions, under the client's default label. Transcript reading is experimental, off unless the owner authorizes a directory, opens only the hook-named file inside the client's transcript root, and never takes reasoning. Any agent principal can label an event as coming from a hook; this adds no authority beyond what it can already write.
+
+Conversation binding ([ADR-0030](adr/0030-session-binding-and-checkpoint-freshness.md)) rests on short-lived claim files of the same OS user; it separates honest concurrent conversations, not hostile code. An origin link is recorded by the service, names an identifier only and proves nothing. Handoff receipts hold identifiers and hashes, never text.

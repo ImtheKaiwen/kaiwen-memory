@@ -16,7 +16,7 @@ const MAX_TOOL_TEXT: usize = 4 * 1024;
 /// Claude Code spills injected text above 10000 characters into a file.
 const MAX_INJECT: usize = 9000;
 const MAX_SEEN: usize = 200;
-const STANDING_NOTE: &str = "Kaiwen Memory: the user talks normally, in any language. Without being asked, record settled decisions, preferences, durable facts and project changes with memory_remember (recall first; do not duplicate), and save a memory_checkpoint at natural pauses. Do not record pasted or quoted material as the user's own statement.";
+const STANDING_NOTE: &str = "Kaiwen Memory: the user talks normally, in any language. Without being asked, record settled decisions, preferences, durable facts and project changes with memory_remember (recall first; do not duplicate), and save a memory_checkpoint after meaningful progress, a changed decision, finished work or when the user asks (not after only answering a question). Keep an agent assertion, an unverified record and a needs_review record distinct from a user decision. Do not record pasted or quoted material as the user's own statement.";
 /// A prompt made only of these words asks for nothing worth looking up.
 const FILLER: [&str; 18] = [
     "ok", "okay", "yes", "no", "thanks", "thank", "you", "continue", "go", "on", "please", "sure",
@@ -57,8 +57,8 @@ pub struct HookResult {
     pub stdout: Option<String>,
     /// For stderr: never contains captured content or secrets.
     pub notes: Vec<String>,
-    /// `(workspace, context id)` to report as dispatched AFTER stdout has been written.
-    pub dispatched: Option<(String, String)>,
+    /// `(workspace, context id)` pairs to report as dispatched AFTER stdout has been written.
+    pub dispatched: Vec<(String, String)>,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -257,7 +257,9 @@ impl Hook<'_> {
                 }
                 if !text.is_empty() {
                     let id = v["context_id"].as_str()?.to_string();
-                    self.out.dispatched = Some((self.root.workspace_id.clone(), id));
+                    self.out
+                        .dispatched
+                        .push((self.root.workspace_id.clone(), id));
                 }
                 if incomplete {
                     text.push_str("Kaiwen Memory: this context is incomplete; some relevant records were left out.\n");
@@ -272,7 +274,7 @@ impl Hook<'_> {
     }
 
     /// The latest checkpoint of the project, rendered by the daemon for this recipient.
-    fn handoff(&mut self) -> Option<String> {
+    fn handoff(&mut self, purpose: &str) -> Option<String> {
         let mut path = format!("{}/checkpoints?limit=10", self.base());
         if let Some(p) = &self.root.project_id {
             path.push_str(&format!("&project_id={p}"));
@@ -280,9 +282,19 @@ impl Hook<'_> {
         let list = self.api.call("GET", &path, None, None).ok()?;
         let (id, newer) = crate::resumable_checkpoint(&list)?;
         let path = format!("{}/checkpoints/{id}/handoff", self.base());
-        let h = self.api.call("POST", &path, Some(&json!({})), None).ok()?;
+        // with a session the daemon keeps a receipt of what was handed over
+        let body = match self.session() {
+            Some(s) => json!({"session_id": s, "purpose": purpose}),
+            None => json!({}),
+        };
+        let h = self.api.call("POST", &path, Some(&body), None).ok()?;
         let text = h["text"].as_str()?;
         (!text.is_empty() && text.len() <= MAX_INJECT / 2).then(|| {
+            if let Some(id) = h["context_id"].as_str() {
+                self.out
+                    .dispatched
+                    .push((self.root.workspace_id.clone(), id.to_string()));
+            }
             if newer {
                 format!(
                     "{}
@@ -298,6 +310,8 @@ impl Hook<'_> {
     fn inject(&mut self, hook: &str, parts: Vec<String>) {
         let text = parts.join("\n");
         if text.is_empty() || text.len() > MAX_INJECT {
+            // nothing is handed to the client, so nothing was dispatched
+            self.out.dispatched.clear();
             return;
         }
         self.out.stdout = Some(
@@ -353,7 +367,12 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
             h.event(event, name, json!({"source": source}));
             let mut parts = vec![STANDING_NOTE.to_string()];
             parts.extend(h.compile(profile, "project", None));
-            if let Some(handoff) = h.handoff() {
+            let purpose = if source == "startup" && !resumed {
+                "startup"
+            } else {
+                "resume"
+            };
+            if let Some(handoff) = h.handoff(purpose) {
                 let present = parts.concat();
                 parts.push(without_entries(&handoff, &present));
             }
@@ -383,6 +402,26 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 }
             }
             h.inject(name, parts);
+        }
+        // announces which conversation is about to call our MCP server; prints nothing, so the
+        // client's own permission decision is untouched
+        "PreToolUse" => {
+            let full = v["tool_name"].as_str().unwrap_or_default();
+            let tool = full.rsplit("__").next().unwrap_or_default();
+            if full.contains("kaiwen")
+                && tool.starts_with("memory_")
+                && let Some(session) = h.session()
+                && let Err(e) = crate::binding::claim(
+                    &api.layout,
+                    &root.workspace_id,
+                    &session,
+                    tool,
+                    &v["tool_input"],
+                    v["tool_use_id"].as_str(),
+                )
+            {
+                h.out.notes.push(format!("tool call stays unbound: {e}"));
+            }
         }
         "PostToolUse" if profile.capture_tools => {
             let tool = v["tool_name"].as_str().unwrap_or("unknown");

@@ -793,7 +793,8 @@ fn route(
         ("POST", ["v1", "workspaces", ws, "memories"]) => {
             set("/v1/workspaces/{workspace_id}/memories");
             let r: CreateMemoryRequest = parse_json(body)?;
-            let w = svc.create_memory(p, ws, r.into_core()?, idem)?;
+            let origin = r.origin_session_id.clone();
+            let w = svc.create_memory_from(p, ws, r.into_core()?, idem, origin.as_deref())?;
             to_value(
                 if w.replayed { 200 } else { 201 },
                 &MemoryWriteResponse::from(&w),
@@ -841,7 +842,9 @@ fn route(
         ("PATCH", ["v1", "workspaces", ws, "memories", id]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}");
             let r: UpdateMemoryRequest = parse_json(body)?;
-            let w = svc.update_memory(p, ws, id, r.into_core()?, idem)?;
+            let origin = r.origin_session_id.clone();
+            let patch = r.into_core()?;
+            let w = svc.update_memory_from(p, ws, id, patch, idem, origin.as_deref())?;
             to_value(200, &MemoryWriteResponse::from(&w))
         }
         ("POST", ["v1", "workspaces", ws, "memories", id, "archive"]) => {

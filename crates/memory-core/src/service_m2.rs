@@ -373,6 +373,13 @@ impl<S: Store> MemoryService<S> {
             return Err(E::invalid("revision", "unknown revision of this memory"));
         }
         let reference = req.reference.trim().to_string();
+        if p.kind == PrincipalKind::Agent
+            && (reference.starts_with("event:") || reference.starts_with("session:"))
+        {
+            return Err(E::Forbidden(
+                "links to events and sessions are written by the service".into(),
+            ));
+        }
         if reference.is_empty() || reference.len() > 500 || reference.chars().any(char::is_control)
         {
             return Err(E::invalid(

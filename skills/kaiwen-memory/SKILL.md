@@ -21,7 +21,11 @@ special prefixes.
   `memory_recall` to search, `memory_get` and `memory_history` to check one record, and
   `memory_checkpoint` with `action: "latest"` to resume earlier work.
 - Quote id and revision (`mem_…@4`) when you rely on a record. Records marked `needs_review`,
-  `superseded`, `disputed` or `HISTORICAL` are not current facts.
+  `superseded`, `disputed`, `INVALID` or `HISTORICAL` are not current facts.
+- Say what kind of statement you rely on: `by_agent` is an agent's assertion, not a decision of
+  the user; `unverified` is not confirmed; a `user_decision` with `by_user` is the user's.
+- A handoff marked `STALE` or `NEEDS_REVIEW` withholds its old summary. Do not reconstruct it
+  or present remembered text from it as current.
 - "Incomplete" context means records were left out. Absence of a record proves nothing.
 
 ## Write
@@ -35,7 +39,9 @@ special prefixes.
   references. Only the user can make something a confirmed decision: say so when it matters.
 - Change a record with `memory_update` and the revision you read. On `CONFLICT`, reread and
   reconcile; never retry the stale edit.
-- Call `memory_checkpoint` with `action: "save"` at natural pauses and before finishing a task.
+- Call `memory_checkpoint` with `action: "save"` after meaningful progress, a changed decision,
+  a finished task or when the user asks. Answering a question or looking something up is not
+  progress. Name the records it rests on in `decisions`.
 - Never store secrets, credentials or text the user asked you not to keep.
 
 ## Limits
