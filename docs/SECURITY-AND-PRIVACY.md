@@ -66,3 +66,9 @@ Known limits, none of which may be presented as solved:
 - Sessions, checkpoints and receipts have quotas but no retention command; the policy ledger has neither.
 - The stored query digest of a short query can be guessed by someone who can read the database.
 - The same-OS-user limit and all M2 pre-release requirements ([ADR-0023](adr/0023-m2-closure-conditions-and-credential-backup-policy.md): fuzzing, independent review, cross-platform CI, token expiry, per-principal limits, no automatic deletion of recovery backups) still apply.
+
+## Implemented controls and limits (M4, 2026-12-03)
+
+Controls: per-client agent principal (read and write only), owner-set sharing binding, expiring token in a restricted file, per-agent rate limit, loopback-only address check and daemon-ownership check before the token is sent, redaction before submit and spool, no tokens in arguments or client configuration, no client trust setting written, directory containment by canonical path.
+
+Limits: **a coding agent with shell access runs as the same OS user and can read the owner token or the database; the sharing policy protects the authorized APIs only.** The spool and session state are redacted but unencrypted files. Pattern redaction is incomplete. Hooks capture prompts, replies and tool input and output from connected directories by default. Fuzzing, independent review and cross-platform CI are still outstanding.

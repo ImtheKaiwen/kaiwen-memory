@@ -1,10 +1,14 @@
 # Changelog
 
-> **Status:** M3 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M4 `READY_FOR_LIVE_VALIDATION` · **Date:** 2026-12-03
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
 ## [Unreleased] — 2026-12-03
+
+### Added (M4: agent integrations; branch `feat/m4-agent-integrations`; live behavior unverified)
+
+- `memory-agent`: stdio MCP server with ten tools, Claude Code and Codex hook adapters, bounded spool, reversible installer, doctor, generated skills and a local Claude Code plugin. Agent token expiry (migration 5) and per-agent rate limit (`daemon.agent_requests_per_minute`). Skills rewritten for the real tools. Test-only dependencies `rmcp`, `tokio`. ADR-0028 (Proposed). [M4 report](docs/reports/M4-PRODUCTION-INTEGRATIONS-REPORT.md).
 
 ### Changed (M3 closure)
 

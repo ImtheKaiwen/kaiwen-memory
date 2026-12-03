@@ -522,6 +522,22 @@ fn unsafe_or_conflicting_configuration_stops_the_installer_without_changes() {
     assert!(!project2.join(".claude").exists());
     assert!(o.stdout.contains("claude mcp add --scope user"));
 
+    // shared user configuration survives until the last directory is disconnected
+    let project3 = v.project("p3");
+    let user = ["--scope", "user", "--home", home.to_str().unwrap()];
+    assert_eq!(v.connect("claude-code", &project3, &user).code, 0);
+    let installed = read(&home.join(".claude/settings.json"));
+    let disconnect = |project: &Path| {
+        let mut a = vec!["disconnect", "claude-code", "--project-dir"];
+        a.push(project.to_str().unwrap());
+        a.extend(user);
+        v.ok(&a)
+    };
+    disconnect(&project2);
+    assert_eq!(read(&home.join(".claude/settings.json")), installed);
+    disconnect(&project3);
+    assert!(!home.join(".claude/settings.json").exists());
+
     // a local plugin package is generated from the same sources
     let out = v.tmp.path().join("plugin");
     v.ok(&[

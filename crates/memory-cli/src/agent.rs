@@ -280,7 +280,14 @@ pub fn cmd_disconnect(ctx: &Ctx, a: &[String]) -> R {
         Scope::User => home(p.get("home"))?,
     };
     let t = target(ctx, client, scope, base)?;
-    let plan = install::plan(&t, false).map_err(err1)?;
+    let mut plan = install::plan(&t, false).map_err(err1)?;
+    // user-scope configuration is shared: it stays while other directories are still connected
+    if scope == Scope::User
+        && load_profile_optional(&Layout::new(&ctx.dir, client))?
+            .is_some_and(|p| p.roots.iter().any(|r| r.dir != dir))
+    {
+        plan = install::Plan::default();
+    }
     let dry = p.flag("dry-run");
     let mut report =
         json!({"dry_run": dry, "changes": describe(&plan.changes), "manual": plan.manual});

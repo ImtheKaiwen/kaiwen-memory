@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status:** M0, M1 and M2 closed; M3 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M0, M1 and M2 closed; M3 closed; M4 `READY_FOR_LIVE_VALIDATION` · **Date:** 2026-12-03
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted (remediation closed in M2); M2 is `READY_FOR_REVIEW` ([report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md)); no other milestone is started.
 
@@ -48,3 +48,7 @@ Do not advance a milestone with open critical security, data loss, scope leakage
 ## M3 status (2026-12-03)
 
 M3 is `READY_FOR_REVIEW` ([report](docs/reports/M3-AUTOMATIC-MEMORY-CONTEXT-COMPILER-REPORT.md)); this supersedes the M3 entry in the "preserved for later" list above. **Not started / later:** M4 production MCP, live hooks, client configuration, real history import, per-client conformance; M5 branch/merge, temporal queries, vectors; M6 UI (including a receipt debugger), SDKs; cloud sync, permanent erasure, user-authored memory unit testing, performance certification (M7).
+
+## M4 status (2026-12-03)
+
+`READY_FOR_LIVE_VALIDATION` ([report](docs/reports/M4-PRODUCTION-INTEGRATIONS-REPORT.md)). Acceptance needs live Claude Code and Codex runs. M3 is conditionally accepted and closed. M5 has not started. M7 security and performance requirements are unchanged.

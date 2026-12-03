@@ -64,3 +64,25 @@ Source: [M0-C report](reports/M0-C-INTEGRATION-VALIDATION-REPORT.md). Fixture, d
 ## Implemented server contract (M3)
 
 The daemon implements the event, session, checkpoint, handoff and context operations (`contracts/openapi.json`); the envelope version is `kaiwen.event/0.1`. **No client adapter, hook, MCP server or installer exists**, and no Claude Code, Codex or Antigravity behaviour has been verified against these endpoints; tests use synthetic principals and synthetic files. An adapter (M4) must: supply stable idempotency keys; treat the submit response as acceptance only; supply structured candidates if anything should become memory; report `dispatched`/`confirmed` honestly (without confirmation it will always receive full packages); and treat returned context as untrusted data.
+
+## Implemented client integration (M4, offline verified only)
+
+Decision record: [ADR-0028](adr/0028-agent-integration-architecture.md). Live verification: [procedure](M4-LIVE-SMOKE.md), **not yet run**.
+
+Commands: `connect|disconnect claude-code|codex --project-dir DIR [--scope project|user] [--dry-run]`; `connect` also takes `--workspace`, `--project`, `--trust external|trusted`, `--share-new`, `--token-days`. `integration doctor|rotate|package`. `mcp-serve` and `agent-hook` are started by the client.
+
+| Native hook | Canonical event | Injection |
+|---|---|---|
+| SessionStart (startup) | SESSION_STARTED | project context, latest permitted checkpoint |
+| SessionStart (resume, clear) | SESSION_RESUMED | same |
+| SessionStart (compact) | CONTEXT_COMPACTION_COMPLETED | same |
+| UserPromptSubmit | USER_MESSAGE_CAPTURED | task context, checkpoint hint |
+| PostToolUse | TOOL_RESULT_CAPTURED | none |
+| Stop | ASSISTANT_MESSAGE_CAPTURED | none |
+| PreCompact | CONTEXT_COMPACTION_STARTED | none |
+| PostCompact (Codex) | CONTEXT_COMPACTION_COMPLETED | none |
+| SessionEnd | SESSION_ENDED | none |
+
+MCP tools: memory_recall, memory_get, memory_remember, memory_update, memory_link, memory_context, memory_checkpoint, memory_history, memory_batch (atomic, asynchronous), memory_status.
+
+Not supported: transcript parsing for either client; context deltas from hooks; delivery confirmation; the MCP 2026-07-28 stateless protocol; a Codex plugin package; Antigravity; a checkpoint written by an agent reaching an `external` provider.
