@@ -111,7 +111,11 @@ Implemented-vs-deferred is listed per feature above. Not implemented by design: 
 
 ## 9. Final commit
 
-The code is at `1340c05` plus the working-tree commits listed by `git log --oneline 8ba083f..HEAD`; the commit that adds this report is the branch tip and cannot contain its own SHA: read it with `git rev-parse HEAD` on `feat/m2-version-dependency` (also given in the hand-off message).
+Correction (M2 closure): the M2 branch tip reviewed by the maintainer is `b5c0828951c2f67ed8e7fcb6af7d6287284628e0`, which added this report, the ADRs and the offline `token reset-owner`. The earlier statement that the code was at `1340c05` was wrong: `1340c05` is the previous commit. The commits since the M1 base `8ba083f` are `f9dbb1b`, `1340c05`, `b5c0828`. The M2 closure commit is recorded in the CHANGELOG and the hand-off message.
+
+## 9a. Conditional acceptance and closure items
+
+The maintainer accepted M2 conditionally (see [ADR-0023](../adr/0023-m2-closure-conditions-and-credential-backup-policy.md)): the custom `std::net` transport is retained only under its documented limits; OR groups of alternative support are **not implemented**; oversized dependency changes stay fail-closed; propagation and preview performance (per-mark cost, preview per-node lookups) are M7 optimisation items; fuzzing, independent security review and cross-platform CI are mandatory pre-release validation.
 
 ## 10. Recommended M3 scope
 

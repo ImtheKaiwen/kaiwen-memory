@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### M2 closure (conditional acceptance)
+
+- Corrected the M2 report's final-commit reference (tip was `b5c0828`, not `1340c05`); ADR-0023 records the conditional acceptance of the custom transport, token-expiry / per-principal-limit / backup-retention policy, and mandatory pre-release fuzzing, independent review and cross-platform CI. Added transport regression tests (fragmentation, malformed lines/headers, conflicting `Content-Length`, `Transfer-Encoding`, body boundary, dribbling body). OR groups remain unimplemented; dependency performance is an M7 item.
+
 ### Added (M2: version, evidence and dependency engine; branch `feat/m2-version-dependency`)
 
 - Version engine: commit log and inspection, structured revision/commit diffs, field-level blame, immutable tags, safe revert of a memory or a commit as a new commit (expected revisions, idempotency, structured `REVERT_CONFLICT`).

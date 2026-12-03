@@ -405,6 +405,215 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_but_timely_requests_are_reassembled() {
+        let wire: &'static [u8] =
+            b"POST /v1/x HTTP/1.1\r\nHost: h\r\nContent-Length: 6\r\n\r\nabcdef";
+        for step in [1usize, 2, 3, 7] {
+            let r = roundtrip(move |c| {
+                for part in wire.chunks(step) {
+                    c.write_all(part).unwrap();
+                    c.flush().unwrap();
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+            .unwrap();
+            assert_eq!(r.body, b"abcdef", "step {step}");
+            assert_eq!(r.target, "/v1/x");
+        }
+        // the CRLF CRLF terminator split across writes, and header/body split exactly on it
+        let r = roundtrip(|c| {
+            c.write_all(b"GET / HTTP/1.1\r\nHost: h\r").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            c.write_all(b"\n\r").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            c.write_all(b"\n").unwrap();
+        })
+        .unwrap();
+        assert_eq!(r.method, "GET");
+    }
+
+    #[test]
+    fn malformed_lines_headers_and_conflicting_lengths_are_rejected() {
+        let cases: Vec<(&'static [u8], ReadError)> = vec![
+            // conflicting (not merely repeated) Content-Length values, either order
+            (
+                b"POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nxx",
+                ReadError::Malformed("duplicate Content-Length"),
+            ),
+            (
+                b"POST / HTTP/1.1\r\ncontent-length: 2\r\nCONTENT-LENGTH: 1\r\n\r\nx",
+                ReadError::Malformed("duplicate Content-Length"),
+            ),
+            // comma list, negative, hex, empty, overflow-sized values
+            (
+                b"POST / HTTP/1.1\r\nContent-Length: 1, 1\r\n\r\nx",
+                ReadError::Malformed("invalid Content-Length"),
+            ),
+            (
+                b"POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n",
+                ReadError::Malformed("invalid Content-Length"),
+            ),
+            (
+                b"POST / HTTP/1.1\r\nContent-Length: 0x10\r\n\r\n",
+                ReadError::Malformed("invalid Content-Length"),
+            ),
+            (
+                b"POST / HTTP/1.1\r\nContent-Length:\r\n\r\n",
+                ReadError::Malformed("invalid Content-Length"),
+            ),
+            (
+                b"POST / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n",
+                ReadError::Malformed("invalid Content-Length"),
+            ),
+            // Transfer-Encoding in any spelling, alone or combined with Content-Length
+            (
+                b"POST / HTTP/1.1\r\ntransfer-encoding: chunked\r\nContent-Length: 3\r\n\r\nabc",
+                ReadError::Unsupported("Transfer-Encoding is not supported"),
+            ),
+            (
+                b"POST / HTTP/1.1\r\nTransfer-Encoding: identity\r\n\r\n",
+                ReadError::Unsupported("Transfer-Encoding is not supported"),
+            ),
+            (
+                b"GET / HTTP/1.1\r\nUpgrade: websocket\r\n\r\n",
+                ReadError::Unsupported("Expect and Upgrade are not supported"),
+            ),
+            // request line shapes
+            (
+                b"GET  / HTTP/1.1\r\n\r\n",
+                ReadError::Malformed("malformed request line"),
+            ),
+            (
+                b"GET / HTTP/1.1 extra\r\n\r\n",
+                ReadError::Malformed("malformed request line"),
+            ),
+            (
+                b"GET\r\n\r\n",
+                ReadError::Malformed("malformed request line"),
+            ),
+            (
+                b"G(T / HTTP/1.1\r\n\r\n",
+                ReadError::Malformed("malformed request line"),
+            ),
+            (
+                b"GET /a\x01b HTTP/1.1\r\n\r\n",
+                ReadError::Malformed("malformed request line"),
+            ),
+            (
+                b"GET * HTTP/1.1\r\n\r\n",
+                ReadError::Malformed("malformed request line"),
+            ),
+            (
+                b"GET / http/1.1\r\n\r\n",
+                ReadError::Malformed("unsupported HTTP version"),
+            ),
+            // header shapes: no colon, obsolete folding, space before colon, NUL/CTL, empty name
+            (
+                b"GET / HTTP/1.1\r\nNoColon\r\n\r\n",
+                ReadError::Malformed("malformed header"),
+            ),
+            (
+                b"GET / HTTP/1.1\r\nA: 1\r\n folded: 2\r\n\r\n",
+                ReadError::Malformed("malformed header name"),
+            ),
+            (
+                b"GET / HTTP/1.1\r\nHost : h\r\n\r\n",
+                ReadError::Malformed("malformed header name"),
+            ),
+            (
+                b"GET / HTTP/1.1\r\n: v\r\n\r\n",
+                ReadError::Malformed("malformed header name"),
+            ),
+            (
+                b"GET / HTTP/1.1\r\nX: a\x00b\r\n\r\n",
+                ReadError::Malformed("control character in header"),
+            ),
+            (
+                b"GET / HTTP/1.1\r\nX: a\x7fb\r\n\r\n",
+                ReadError::Malformed("control character in header"),
+            ),
+            (
+                b"GET / HTTP/1.1\r\nX: \xff\xfe\r\n\r\n",
+                ReadError::Malformed("request head is not UTF-8"),
+            ),
+            // too many headers (limit is 8 in this test configuration)
+            (
+                b"GET / HTTP/1.1\r\nA: 1\r\nB: 1\r\nC: 1\r\nD: 1\r\nE: 1\r\nF: 1\r\nG: 1\r\nH: 1\r\nI: 1\r\n\r\n",
+                ReadError::HeadersTooLarge,
+            ),
+            // a request that is cut off mid-body or mid-head
+            (
+                b"GET / HTTP/1.1\r\nHost: h\r\n",
+                ReadError::Malformed("incomplete request"),
+            ),
+        ];
+        for (raw, want) in cases {
+            let r = roundtrip(move |c| {
+                c.write_all(raw).unwrap();
+                // half-close so truncated requests are seen as closed, not as slow
+                let _ = c.shutdown(std::net::Shutdown::Write);
+            });
+            assert_eq!(r.unwrap_err(), want, "{:?}", String::from_utf8_lossy(raw));
+        }
+        // an immediately closed connection is "Closed", not a parse error
+        let r = roundtrip(|c| {
+            let _ = c.shutdown(std::net::Shutdown::Both);
+        });
+        assert_eq!(r.unwrap_err(), ReadError::Closed);
+    }
+
+    #[test]
+    fn body_limit_is_enforced_before_reading_and_at_the_boundary() {
+        // exactly at the limit is accepted
+        let ok = roundtrip(|c| {
+            let mut w = b"POST / HTTP/1.1\r\nContent-Length: 64\r\n\r\n".to_vec();
+            w.extend(std::iter::repeat_n(b'a', 64));
+            c.write_all(&w).unwrap();
+        })
+        .unwrap();
+        assert_eq!(ok.body.len(), 64);
+        // one over is refused from the header alone: no body bytes are ever sent here
+        let (r, took) = roundtrip_timed(|c| {
+            c.write_all(b"POST / HTTP/1.1\r\nContent-Length: 65\r\n\r\n")
+                .unwrap();
+        });
+        assert_eq!(r.unwrap_err(), ReadError::BodyTooLarge);
+        assert!(
+            took < Duration::from_millis(250),
+            "refused without waiting: {took:?}"
+        );
+        // a lying small Content-Length cannot smuggle a bigger body
+        let r = roundtrip(|c| {
+            let mut w = b"POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n".to_vec();
+            w.extend(std::iter::repeat_n(b'a', 500));
+            let _ = c.write_all(&w);
+        });
+        assert_eq!(
+            r.unwrap_err(),
+            ReadError::Malformed("unexpected bytes after the request")
+        );
+    }
+
+    #[test]
+    fn a_dribbling_body_cannot_extend_the_deadline() {
+        let (r, took) = roundtrip_timed(|c| {
+            c.write_all(b"POST / HTTP/1.1\r\nContent-Length: 60\r\n\r\n")
+                .unwrap();
+            for _ in 0..60 {
+                if c.write_all(b"a").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        assert_eq!(r.unwrap_err(), ReadError::Timeout);
+        assert!(
+            took < Duration::from_millis(550),
+            "body deadline is absolute: {took:?}"
+        );
+    }
+
+    #[test]
     fn slow_headers_and_slow_bodies_hit_a_real_deadline() {
         // never completes the header block, dripping one byte at a time faster than the deadline
         let (r, took) = roundtrip_timed(|c| {

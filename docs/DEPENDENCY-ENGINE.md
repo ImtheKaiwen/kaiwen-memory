@@ -84,4 +84,4 @@ Cycles among dependency edges are rejected at creation (`RELATION_CYCLE`); the t
 
 ### Not implemented
 
-OR-groups / alternative evidence sets, dirty-epoch barrier with asynchronous recomputation, automatic semantic dependency discovery, per-branch validity (M5), graph-expansion retrieval, cross-memory evidence lineage.
+OR-groups / alternative evidence sets (**not implemented**: a dependent with several supports is flagged when any one becomes invalid; oversized changes stay fail-closed and are refused), propagation and preview performance (per-mark cost, per-node preview lookups: M7 optimisation items), dirty-epoch barrier with asynchronous recomputation, automatic semantic dependency discovery, per-branch validity (M5), graph-expansion retrieval, cross-memory evidence lineage.

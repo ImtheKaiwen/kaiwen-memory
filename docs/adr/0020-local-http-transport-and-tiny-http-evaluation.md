@@ -47,6 +47,10 @@ Replace `tiny_http` with `memory-daemon/src/transport.rs` (about 350 lines with 
 - Slow clients still cost one thread each until their deadline (bounded by `max_connections`).
 - Ctrl+C handling is exercised through the same `StopHandle` path in tests; the OS signal delivery itself is not automatically tested on Windows.
 
+## M2 review outcome (2026-12-03)
+
+The maintainer accepted this transport **conditionally**: it stays minimal (not a general HTTP framework), and fuzzing, an independent security review and cross-platform CI are mandatory pre-release validation ([ADR-0023](0023-m2-closure-conditions-and-credential-backup-policy.md)). The closure review added regression tests for fragmented requests, malformed request lines and headers, conflicting `Content-Length`, `Transfer-Encoding`, boundary body limits and a dribbling body; no transport defect was found.
+
 ## Reversal
 
 If the transport needs keep-alive/TLS/HTTP-2, or if its maintenance cost exceeds a vetted dependency's, move to Hyper (option 2) behind `route()`; the limits above become the acceptance tests.
