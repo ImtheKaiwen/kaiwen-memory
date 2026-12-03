@@ -645,7 +645,15 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
     };
     let w = || Value::from(ws.to_string());
     let id_col = |r: &Row| r.get::<_, String>(0);
-    let mut ids: Vec<String> = q.ids.clone();
+    // pinned records are mandatory context: they are loaded first and never silently cut off
+    let pinned = rows(
+        c,
+        "SELECT memory_id FROM current_state WHERE workspace_id = ?1 AND pinned = 1 AND status = 'active' ORDER BY updated_at_us DESC, memory_id LIMIT ?2",
+        vec![w(), (MAX_SNAPSHOT_RECORDS as i64 + 1).into()],
+        id_col,
+    )?;
+    let mut ids: Vec<String> = pinned.clone();
+    ids.extend(q.ids.iter().cloned());
     if let Some(fts) = &q.fts {
         let hits = rows(
             c,
@@ -661,12 +669,6 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
             snap.scores.insert(id, -score);
         }
     }
-    ids.extend(rows(
-        c,
-        "SELECT memory_id FROM current_state WHERE workspace_id = ?1 AND pinned = 1 AND status = 'active' ORDER BY updated_at_us DESC, memory_id LIMIT 50",
-        vec![w()],
-        id_col,
-    )?);
     for k in &q.kinds {
         ids.extend(rows(
             c,
@@ -704,6 +706,11 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
                     .ok_or_else(|| StoreError::Internal("corrupt relation kind".into()))?,
             });
         }
+    }
+    if pinned.iter().any(|id| !snap.records.contains_key(id)) {
+        return Err(StoreError::Invalid(
+            "too many pinned records to guarantee complete mandatory context: unpin some".into(),
+        ));
     }
     Ok(snap)
 }

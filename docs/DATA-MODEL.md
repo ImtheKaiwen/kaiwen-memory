@@ -71,3 +71,16 @@ Migrations (`crates/memory-storage/migrations`, checksummed, applied in one tran
 | `commit_changes` | rebuilt to allow ops `revalidate` and `revert` |
 
 Everything is workspace-scoped by composite keys. History tables are immutable by trigger. Evidence in a revision body (`evidence_json`) is the legacy reference list supplied with the revision; the registry is authoritative for verification and every reference supplied with a revision is also registered (state `asserted`, or `user_approved` for a user decision from a verifier) in the same commit. Not implemented: blobs, event inbox tables (M3), embeddings, branch refs (M5).
+
+## Implemented schema (M3, migration 4 `events_sessions_context`)
+
+| Table | Purpose |
+|---|---|
+| `events` | inbox; unique `(workspace, principal, idempotency_key)`; identity immutable, never deleted, `processed`/`rejected` terminal; payload nullable after retention |
+| `capture_cursors` | per `(workspace, principal, hashed source)` offset and fingerprints; the path is not stored |
+| `sessions` | state, revision, context epoch, unsaved-event counter |
+| `checkpoints` | immutable, numbered per session, with memory commit head and digest |
+| `sharing_policy` | append-only ledger of providers, bindings and labels |
+| `context_receipts` | immutable receipt body; only the delivery state changes |
+
+Existing tables are not modified. An M2 vault (schema 3) is backed up, verified and migrated on first open; the M2 build cannot open the migrated vault, so rollback means restoring the pre-migration backup (events and sessions created afterwards are not in it).

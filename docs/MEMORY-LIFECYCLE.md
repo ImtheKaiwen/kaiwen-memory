@@ -45,3 +45,14 @@ Raw capture defaults to opt-in per workspace and limited retention (30 days prop
 - **Durable event acceptance is not a memory commit and not semantic extraction** (ADR-0008, ADR-0014): offsets advance only with the same transaction that stores the events.
 - Transcript ingestion contract validated on synthetic files: complete-record reads, partial tails, dedupe by (source, offset, line hash), truncation/replacement detection, durable quarantine, redaction before storage.
 - Clients without a native event need the documented fallbacks (for example Antigravity SESSION_ENDED inferred from Stop `fullyIdle` plus transcript quiescence).
+
+## Implemented behaviour (M3)
+
+Authoritative detail: [ADR-0024](adr/0024-durable-event-inbox-and-deterministic-consolidation.md).
+
+- **Acknowledgement:** `accepted` (committed to the inbox), `processed` and a memory commit (`processed_commit_seq`) are separate facts. The daemon processes accepted events every `events.auto_process_ms` (default 500 ms; 0 = only on `event process`).
+- **Consolidation:** only explicit `payload.candidates` (`key`, `kind`, `title`, `content`, `importance`, `depends_on`; at most 20) become memory, always `unverified`, with evidence `event:<id>`. Plain messages and tool results are stored as events and nothing else. No summaries are generated.
+- **Capture:** `kaiwen-memory capture <file> --session S`; synthetic neutral JSONL schema only; disabled until `capture.allowed_roots` is set. Partial lines wait; truncation or replacement restarts from zero (duplicates are recognised); malformed lines are stored quarantined. Raw tool output is not retained. Nothing is discovered or watched.
+- **Sessions:** `active`, `completed`, `interrupted`; resume, compaction completion and explicit reset start a new context epoch; idle sessions are marked interrupted.
+- **Checkpoints:** immutable, client-supplied; identical state with the same memory head returns the previous one. `checkpoint_recommended` is only a hint (`events.checkpoint_every`, or a `CHECKPOINT_REQUESTED` event).
+- **Retention:** after `events.retention_days` payloads of processed and rejected events are removed; rows remain so retries are still recognised.

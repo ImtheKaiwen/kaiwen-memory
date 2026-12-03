@@ -43,3 +43,19 @@ Use client tokenizer if supported and licensed; otherwise conservative estimator
 - No client documents delivery confirmation: receipts may record `attempted` and `handed_to_client`, never `confirmed`, for Claude Code, Codex and Antigravity.
 - Mandatory context larger than the budget is an error, not a silent drop. `local_only` records are withheld from external destinations by default.
 - Injected text must be rendered as untrusted data with neutralised delimiters; this is a mitigation, not a guarantee.
+
+## Implemented behaviour (M3, compiler `dacc-1`)
+
+Authoritative detail: [ADR-0026](adr/0026-context-compiler-receipts-and-delta.md) and [ADR-0025](adr/0025-sharing-firewall-and-destination-binding.md).
+
+| Profile | Default estimated tokens | Candidates besides pinned records |
+|---|---|---|
+| `bootstrap` | 800 | none |
+| `preferences` | 500 | preferences |
+| `project` | 1200 | decisions and verified results |
+| `task` (default) | 1500 | full-text matches of the query (top 30) |
+| `detailed` | 4000 | full-text matches (top 60); optional labelled history |
+
+Candidates plus their supports are read in one snapshot (at most 400 records). Output is hard-limited to `max_bytes` (default 16 KiB, maximum 64 KiB). Order: pinned, user decisions, decisions/verified results, evidenced, ordinary; then relevance; then id. Exclusion reasons: `archived`, the validity state, `required_support_unavailable`, `duplicate`, `budget`. Records the destination may not see are never listed.
+
+Limits: full-text and per-kind candidate queries are not project-filtered before their cut-off, so records of other projects can crowd out candidates (they are never returned); history is not searched by full text for archived records; no tokenizer, vector or graph retrieval; no quality evaluation.

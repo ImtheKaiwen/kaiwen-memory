@@ -52,3 +52,17 @@ Tests cover access denial, graph scope traversal, permission changes, cache leak
 Policy (ADR-0023): token expiry and per-principal quotas are mandatory pre-release items; pre-migration backups are never deleted automatically (pruning only by an explicit owner command); the custom HTTP transport requires fuzzing, an independent review and Windows/Linux/macOS CI before release.
 
 Open: per-principal rate limits, token expiry, OS keychain/DPAPI, encrypted backups, fuzzing of the HTTP parser, redaction and the event inbox (M3), external security review (M7).
+
+## Implemented controls and limits (M3, 2026-12-03)
+
+Controls: identity from authentication only (unknown request fields are refused); agent input is always unverified; sharing firewall with server-side destination binding that fails closed ([ADR-0025](adr/0025-sharing-firewall-and-destination-binding.md)); receipts and replay re-check the current policy; stored context is delimited as untrusted data with delimiter neutralisation; pattern-based secret redaction of event payloads, checkpoint text and rendered context; capture limited to configured directories, user principals, regular files, with traversal, link and sensitive-name refusal; bounded payloads, batches and inbox.
+
+Known limits, none of which may be presented as solved:
+- Sharing labels do **not** restrict direct memory/search/history reads by an agent holding a read grant.
+- The destination binding is an attestation; the daemon cannot verify where text goes.
+- Redaction catches known patterns only; delimiting does not prevent prompt injection.
+- Memory content written through M1/M2 operations is not redacted at rest.
+- Hard links inside an authorized root cannot be detected; capture is not race-free against a hostile process of the same OS user.
+- Receipts, checkpoints, sessions and the policy ledger have no quota or retention.
+- The stored query digest of a short query can be guessed by someone who can read the database.
+- The same-OS-user limit and all M2 pre-release requirements ([ADR-0023](adr/0023-m2-closure-conditions-and-credential-backup-policy.md): fuzzing, independent review, cross-platform CI, token expiry, per-principal limits, no automatic deletion of recovery backups) still apply.

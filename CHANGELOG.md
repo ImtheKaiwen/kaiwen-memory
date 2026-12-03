@@ -1,10 +1,14 @@
 # Changelog
 
-> **Status:** M2 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M3 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
 ## [Unreleased] — 2026-12-03
+
+### Added (M3: automatic memory and context compiler; branch `feat/m3-automatic-memory-context`)
+
+- Durable event inbox with quarantine, bounded retries, recovery, quotas and retention; incremental transcript capture from authorized directories; deterministic consolidation of explicit candidates; sessions, checkpoints and handoff; sharing firewall; context compiler with profiles, budgets, receipts, delivery states, delta and replay. Migration 4 (existing tables unchanged). New API operations and OpenAPI; CLI `event capture session checkpoint handoff context sharing`; config sections `events` and `capture`; a background processor in the daemon. ADRs 0024-0026 (Proposed). No new third-party dependency. [M3 report](docs/reports/M3-AUTOMATIC-MEMORY-CONTEXT-COMPILER-REPORT.md).
 
 ### M2 closure (conditional acceptance)
 

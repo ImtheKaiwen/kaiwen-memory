@@ -60,3 +60,7 @@ Source: [M0-C report](reports/M0-C-INTEGRATION-VALIDATION-REPORT.md). Fixture, d
 - **Antigravity** injects through `injectSteps`, uses camelCase payloads, a 30 s default timeout, and exposes `transcriptPath`; its skills directory `.agents/skills` is shared with Codex.
 - **Installation:** dry run, managed marker, backups, fail-closed quoting (ADR-0017). Skills from one canonical source (ADR-0016).
 - Open: runtime verification, the hook-to-daemon authentication mechanism, per-client transcript parsers.
+
+## Implemented server contract (M3)
+
+The daemon implements the event, session, checkpoint, handoff and context operations (`contracts/openapi.json`); the envelope version is `kaiwen.event/0.1`. **No client adapter, hook, MCP server or installer exists**, and no Claude Code, Codex or Antigravity behaviour has been verified against these endpoints; tests use synthetic principals and synthetic files. An adapter (M4) must: supply stable idempotency keys; treat the submit response as acceptance only; supply structured candidates if anything should become memory; report `dispatched`/`confirmed` honestly (without confirmation it will always receive full packages); and treat returned context as untrusted data.

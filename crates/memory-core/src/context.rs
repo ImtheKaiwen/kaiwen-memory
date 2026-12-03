@@ -342,6 +342,10 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
             continue;
         };
         if !is_current(r) && !historical {
+            // a pinned record that cannot be delivered makes the package incomplete
+            if r.body.pinned && r.body.status == Status::Active {
+                complete = false;
+            }
             let why = if r.body.status != Status::Active {
                 "archived".to_string()
             } else {

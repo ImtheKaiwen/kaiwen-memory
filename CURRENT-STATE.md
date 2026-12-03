@@ -1,8 +1,12 @@
 # Current state
 
-> **Status:** M2 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M3 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
-**Stage:** **M0 is closed.** **M1 is accepted** (with the maintainer's remediation, completed in M2: [M2 report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md) section 2). **M2 (version, evidence and dependency engine) is `READY_FOR_REVIEW`** on local branch `feat/m2-version-dependency` (base `8ba083f`). **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/` (production never depends on them). No licence applied; nothing pushed, merged or published; **remote CI has not run**.
+**Stage:** **M0 is closed, M1 and M2 are accepted** (M2 conditionally, [ADR-0023](docs/adr/0023-m2-closure-conditions-and-credential-backup-policy.md)). **M3 (automatic memory and context compiler) is `READY_FOR_REVIEW`** on local branch `feat/m3-automatic-memory-context` (base `b9c1b03`). M4 has not started. **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/`. No licence applied; nothing pushed, merged or published; **remote CI has not run**.
+
+## M3 capabilities and evidence
+
+Working today (built from source): durable event inbox, explicit-candidate consolidation, transcript capture of a synthetic JSONL schema from configured directories, sessions, checkpoints, handoff, sharing firewall, context compiler with receipts, delta and replay; HTTP API and CLI. 267 tests pass (155 production, 112 spike), 2 ignored, on Windows, including a real-binary end-to-end scenario with synthetic agent principals. **Not implemented:** any live client integration, hooks, MCP, installer, semantic extraction, vectors, UI, SDKs. **Important limit:** sharing labels govern context packaging, not direct read APIs. Details: [M3 report](docs/reports/M3-AUTOMATIC-MEMORY-CONTEXT-COMPILER-REPORT.md). The M2 and M1 sections below describe those milestones as delivered.
 
 ## Decision ledger
 

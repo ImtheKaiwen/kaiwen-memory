@@ -169,3 +169,31 @@ kaiwen-memory revert $CODEC --workspace $W --to 1 --expected-revision 2   # a ne
 * Upgrading an existing vault: the first start of a newer build backs the vault up into `backups/` (verified), then migrates in one transaction; on failure nothing changes and the error names the backup (`kaiwen-memory restore <backup> --to <new dir>`). Backups hold memory content: keep `backups/` private; they are never deleted automatically.
 * Lost tokens: `kaiwen-memory stop`, then `kaiwen-memory token reset-owner`.
 * Limits: 500 affected memories / depth 16 per change (larger changes are refused, previews report it); ids, evidence references (500 characters) and digests are validated; evidence content for an integrity check is capped at the memory content limit and is never stored.
+
+## 10. M3 additions: events, sessions, context
+
+```
+event submit (--file F | --stdin) | status <id> | list | process | resolve <id> --action retry|reject
+capture <file> --session S
+session create [--project P] [--client-type T] | list | get|resume|reset <id> | end <id> [--interrupted]
+checkpoint create --session S (--file F | --stdin) | get <id> | list
+handoff <checkpoint> [--destination D]
+context compile --session S [--query Q] [--profile NAME] [--budget-tokens N] [--max-bytes N]
+context delta --base <context> --session S | receipt <id> | replay <id> | delivery <id> --state S
+sharing show | provider <name> trusted|external|none | bind <principal> <destination> | label <memory> <label>
+```
+
+All need `--workspace W`; add `--json` for machine output. Sessions belong to the principal that created them.
+
+API: under `/v1/workspaces/{workspace_id}/`: `events`, `capture`, `sessions`, `checkpoints`, `sharing`, `context` (see `contracts/openapi.json`).
+
+Event file (one object, an array, or `{"events": [...]}`):
+
+```json
+{"protocol": "kaiwen.event/0.1", "idempotency_key": "example-1",
+ "event_type": "TOOL_RESULT_CAPTURED", "client": {"type": "example"},
+ "source": {"kind": "manual", "ref": "example"},
+ "payload": {"candidates": [{"key": "a", "title": "Synthetic fact", "content": "Example only."}]}}
+```
+
+`config.json` (all optional): `"events": {"auto_process_ms": 500, "max_pending_per_principal": 2000, "max_retained_per_workspace": 50000, "max_attempts": 3, "retention_days": 30, "checkpoint_every": 10, "idle_session_hours": 24}` and `"capture": {"allowed_roots": [], "assistant_messages": true, "tool_results": true}`. Restart the daemon after editing.
