@@ -11,6 +11,7 @@ use crate::event::RECOVERY_CHECKPOINT_TASK;
 use crate::event::*;
 use crate::inbox::*;
 use crate::redact::{redact, redact_json};
+use crate::search::{Expansion, build_prefix_query, expansion_terms};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -1832,11 +1833,18 @@ impl<S: Store> MemoryService<S> {
             ),
         };
         let searching = matches!(input.profile, Profile::Task | Profile::Detailed);
+        let searched = query.as_deref().filter(|_| searching);
         let snap_query = SnapshotQuery {
-            fts: query
-                .as_deref()
-                .filter(|_| searching)
-                .and_then(|q| build_fts_query(q, self.search, ws)),
+            fts: searched.and_then(|q| match self.search.expansion {
+                Expansion::Prefix5 => build_prefix_query(q, self.search, ws),
+                _ => build_fts_query(q, self.search, ws),
+            }),
+            expansions: match (searched, self.search.expansion) {
+                (Some(q), Expansion::Hybrid | Expansion::Fallback) => {
+                    expansion_terms(q, self.search, ws)
+                }
+                _ => Vec::new(),
+            },
             fts_limit: if input.profile == Profile::Detailed {
                 60
             } else {
@@ -1852,7 +1860,8 @@ impl<S: Store> MemoryService<S> {
                 .map(|b| b.items.iter().map(|i| i.memory_id.clone()).collect())
                 .unwrap_or_default(),
         };
-        let snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
+        let mut snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
+        snap.expand_uncovered_only = self.search.expansion == Expansion::Fallback;
         // a policy change between the two reads must not widen what is sent
         let dest = if snap.policy.revision == policy.revision {
             dest

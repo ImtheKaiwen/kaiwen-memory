@@ -42,3 +42,14 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Kaiwen Memory vault and client integration artifacts. Test fixtures are tracked explicitly.
+*.token
+credentials/
+integrations/
+*.jsonl
+*.kwbackup
+*.log
+.mcp.json
+.codex/
+.claude/

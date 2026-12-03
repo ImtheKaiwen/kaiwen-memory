@@ -126,7 +126,17 @@ pub struct Snapshot {
     pub records: BTreeMap<String, MemoryRecord>,
     /// Full-text relevance of query matches (higher is better).
     pub scores: HashMap<String, f64>,
+    /// Per expandable query term: exact matches, and prefix matches with their relevance.
+    pub term_hits: Vec<TermHits>,
+    /// Expand only the terms that no deliverable record matches exactly.
+    pub expand_uncovered_only: bool,
     pub dependencies: Vec<DepLink>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TermHits {
+    pub exact: Vec<String>,
+    pub prefix: Vec<(String, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -267,12 +277,38 @@ fn class(r: &MemoryRecord, p: &Priorities) -> u8 {
     }
 }
 
-fn wanted(r: &MemoryRecord, spec: &CompileSpec, snap: &Snapshot) -> Option<&'static str> {
+/// Exact scores, plus prefix-only matches in `(-1, 0)` so that they rank below every exact match
+/// of their class. Whether a term is covered is judged only on records this destination may
+/// receive: a withheld record must not change what is selected.
+fn relevance(spec: &CompileSpec, snap: &Snapshot) -> HashMap<String, f64> {
+    let mut scores = snap.scores.clone();
+    let deliverable = |id: &String| {
+        snap.records.get(id).is_some_and(|r| {
+            spec.destination.permits(snap.policy.label(id))
+                && in_scope(r, spec.project_id.as_deref())
+                && is_current(r)
+        })
+    };
+    for t in &snap.term_hits {
+        if snap.expand_uncovered_only && t.exact.iter().any(deliverable) {
+            continue;
+        }
+        for (id, s) in &t.prefix {
+            let low = -1.0 / (1.0 + s.max(0.0));
+            let have = scores.entry(id.clone()).or_insert(low);
+            if *have < 0.0 && *have < low {
+                *have = low;
+            }
+        }
+    }
+    scores
+}
+
+fn wanted(r: &MemoryRecord, spec: &CompileSpec, hit: bool) -> Option<&'static str> {
     let b = &r.body;
     if b.pinned {
         return Some("pinned");
     }
-    let hit = snap.scores.contains_key(&r.id);
     match spec.profile {
         Profile::Bootstrap | Profile::Handoff => None,
         Profile::Preferences => (b.kind == MemoryKind::Preference).then_some("preference"),
@@ -329,6 +365,7 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
         include_historical: historical,
         ..spec.clone()
     };
+    let scores = relevance(spec, snap);
     let mut exclusions = Vec::new();
     let mut complete = true;
     // (class, relevance, id, reason)
@@ -340,7 +377,7 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
         {
             continue;
         }
-        let Some(reason) = wanted(r, spec, snap) else {
+        let Some(reason) = wanted(r, spec, scores.contains_key(&r.id)) else {
             continue;
         };
         if !is_current(r) && !historical {
@@ -361,7 +398,7 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
         }
         cands.push((
             class(r, &spec.priorities),
-            snap.scores.get(&r.id).copied().unwrap_or(0.0),
+            scores.get(&r.id).copied().unwrap_or(0.0),
             &r.id,
             reason,
         ));

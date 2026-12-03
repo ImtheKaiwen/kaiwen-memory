@@ -46,6 +46,84 @@ pub struct SearchConfig {
     pub normalization: Normalization,
     /// 0 = exact terms only. N >= 4: terms of 4+ characters match on their first N characters.
     pub prefix_len: u8,
+    /// EXPERIMENTAL five-character prefix retrieval for context compilation. Default: off.
+    #[serde(default)]
+    pub expansion: Expansion,
+}
+
+/// How context compilation widens the exact-token query (which stays the default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Expansion {
+    #[default]
+    Off,
+    /// Every eligible term matches on its first five characters; one ranking.
+    Prefix5,
+    /// Exact matches first; records found only by prefix rank below all of them.
+    Hybrid,
+    /// Like hybrid, but only for terms that no deliverable record matches exactly.
+    Fallback,
+}
+
+impl Expansion {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(Self::Off),
+            "prefix5" => Some(Self::Prefix5),
+            "hybrid" => Some(Self::Hybrid),
+            "fallback" => Some(Self::Fallback),
+            _ => None,
+        }
+    }
+}
+
+const PREFIX_CHARS: usize = 5;
+const MAX_EXPANDED_TERMS: usize = 24;
+
+/// `(exact, prefix)` expressions per expandable term. Not expanded: quoted phrases, identifiers
+/// (anything with a digit or inner punctuation) and words under four characters. A suffix after an
+/// apostrophe is dropped (`Lantern'da` is searched as `lantern*`).
+pub fn expansion_terms(text: &str, cfg: SearchConfig, workspace_id: &str) -> Vec<(String, String)> {
+    let scope = quote(&scope_token(workspace_id));
+    let wrap = |clause: String| format!("scope:{scope} AND ({clause})");
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (i, seg) in text.split('"').enumerate() {
+        if i % 2 == 1 {
+            continue;
+        }
+        for word in normalize(seg, cfg.normalization).split_whitespace() {
+            let word = word.split(['\'', '\u{2019}']).next().unwrap_or_default();
+            let toks = subtokens(word);
+            let [t] = toks.as_slice() else { continue };
+            if t.chars().count() < 4 || t.chars().any(char::is_numeric) {
+                continue;
+            }
+            let stem: String = t.chars().take(PREFIX_CHARS).collect();
+            let pair = (wrap(quote(t)), wrap(format!("{}*", quote(&stem))));
+            if out.len() < MAX_EXPANDED_TERMS && !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+    }
+    out
+}
+
+/// The `prefix5` strategy: the exact expression with every expandable term also as a prefix.
+pub fn build_prefix_query(text: &str, cfg: SearchConfig, workspace_id: &str) -> Option<String> {
+    let exact = build_fts_query(text, cfg, workspace_id);
+    let scope = format!("scope:{} AND (", quote(&scope_token(workspace_id)));
+    let prefixes: Vec<String> = expansion_terms(text, cfg, workspace_id)
+        .iter()
+        .filter_map(|(_, p)| Some(p.strip_prefix(&scope)?.strip_suffix(')')?.to_string()))
+        .collect();
+    match exact {
+        Some(e) if !prefixes.is_empty() => Some(format!(
+            "{} OR {})",
+            e.strip_suffix(')')?,
+            prefixes.join(" OR ")
+        )),
+        other => other,
+    }
 }
 
 impl Default for SearchConfig {
@@ -53,6 +131,7 @@ impl Default for SearchConfig {
         Self {
             normalization: Normalization::None,
             prefix_len: 0,
+            expansion: Expansion::Off,
         }
     }
 }
@@ -164,6 +243,7 @@ mod tests {
     const PLAIN: SearchConfig = SearchConfig {
         normalization: Normalization::None,
         prefix_len: 0,
+        expansion: Expansion::Off,
     };
 
     #[test]
@@ -215,6 +295,7 @@ mod tests {
         let fold = SearchConfig {
             normalization: Normalization::TurkicAscii,
             prefix_len: 5,
+            expansion: Expansion::Off,
         };
         let q = build_fts_query("veritabanlarının ışık", fold, "ws_x").unwrap();
         assert!(q.contains("\"verit\"*") && q.contains("\"isik\"*"), "{q}");

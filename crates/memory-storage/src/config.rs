@@ -1,7 +1,7 @@
 //! `config.json` of a vault. Missing keys take defaults. Search normalisation is EXPERIMENTAL.
 
 use memory_core::StoreError;
-use memory_core::search::{Normalization, SearchConfig};
+use memory_core::search::{Expansion, Normalization, SearchConfig};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -12,6 +12,8 @@ pub struct SearchSettings {
     pub normalization: String,
     /// 0 = exact terms. 4..=12: prefix matching on the first N characters (experimental).
     pub prefix_len: u8,
+    /// `off` (default), `prefix5`, `hybrid` or `fallback`: EXPERIMENTAL context retrieval.
+    pub expansion: String,
 }
 
 impl Default for SearchSettings {
@@ -19,6 +21,7 @@ impl Default for SearchSettings {
         Self {
             normalization: "none".into(),
             prefix_len: 0,
+            expansion: "off".into(),
         }
     }
 }
@@ -160,6 +163,11 @@ impl VaultConfig {
         Ok(SearchConfig {
             normalization,
             prefix_len: self.search.prefix_len,
+            expansion: Expansion::parse(&self.search.expansion).ok_or_else(|| {
+                StoreError::Invalid(
+                    "config: search.expansion must be off, prefix5, hybrid or fallback".into(),
+                )
+            })?,
         })
     }
 

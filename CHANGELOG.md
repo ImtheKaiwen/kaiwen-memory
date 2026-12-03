@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### Added (M4-R2; experimental, off by default)
+
+- `search.expansion`: `prefix5`, `hybrid`, `fallback` for context compilation; end-to-end Turkish evaluation. ADR-0032, ADR-0033 (Proposed). [Report](docs/reports/M4-R2-RETRIEVAL-EVALUATION.md).
+
 ### Security (M4-R2; offline only)
 
 - **Breaking:** nothing is captured until the owner allows the session (`consent`); tool results are metadata only by default; MCP writes need call-id binding. Owner `session purge` (migration 6). Revision attribution. Fixed a Windows race in claim consumption. ADR-0031 (Proposed). [Report](docs/reports/M4-R2-PRIVACY-REMEDIATION-REPORT.md).

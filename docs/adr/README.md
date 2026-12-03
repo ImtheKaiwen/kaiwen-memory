@@ -37,3 +37,5 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0029](0029-consolidation-checkpoints-transcripts.md) | Consolidation, recovery checkpoints, experimental transcript capture | Proposed |
 | [0030](0030-session-binding-and-checkpoint-freshness.md) | Conversation binding, memory origin and checkpoint freshness | Proposed |
 | [0031](0031-capture-authorization-and-session-purge.md) | Per-session capture authorization, call-id binding, session purge | Proposed |
+| [0032](0032-experimental-prefix-retrieval.md) | Experimental prefix retrieval for context compilation | Proposed |
+| [0033](0033-owner-redaction-of-immutable-history.md) | Owner redaction of immutable history | Proposed |

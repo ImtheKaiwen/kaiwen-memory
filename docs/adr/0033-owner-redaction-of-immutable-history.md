@@ -1,0 +1,32 @@
+# ADR-0033: Owner redaction of immutable history (completing purge)
+
+- Status: Proposed. Not implemented.
+- Date: 2026-12-04
+
+## Context
+
+Session purge leaves derived memories, revision history and backups. Revisions are immutable by trigger.
+
+## Decision (proposed)
+
+Redaction is the single, explicit exception to immutability: it removes text, never rows, order or identity.
+
+1. `redaction` ledger (migration): who, when, which memory revisions, original content digest, reason code. Append-only, no content.
+2. Revision triggers permit an update only of title, content, evidence note and reference, only to the fixed redaction marker, and only for a revision listed in the ledger in the same transaction. All other columns stay immutable. The stored digest is replaced and the original kept in the ledger, so integrity checks distinguish redaction from tampering.
+3. Plan first (dry run): memories found by cited events, by processing commit and by origin session; dependants; checkpoints naming them. Memories without a traceable link are listed for the owner to choose, never guessed.
+4. Apply in one commit: redact all chosen revisions, drop their search rows, mark dependants `needs_review`, blank checkpoints that quote them.
+5. Purge revokes the session's consent and records the client conversation so it cannot be allowed again.
+6. Backups: list those older than the redaction. Deleting them is a separate confirmed command; restoring one warns and replays the ledger.
+7. Then truncate the log and run `VACUUM` with the daemon stopped.
+
+## Alternatives
+
+Delete rows (breaks history and references); encrypt per memory and destroy keys (large change, key backups); delete the whole vault (current only complete option).
+
+## Trade-offs
+
+History is no longer a faithful copy of what was written, and says so. Ledger digests of short texts could be guessed.
+
+## Verification plan
+
+Migration test; trigger tests that any other update still fails; marker absent from database, log and index after redaction; dependency and replay behaviour; restore-then-replay. Still not forensic erasure.

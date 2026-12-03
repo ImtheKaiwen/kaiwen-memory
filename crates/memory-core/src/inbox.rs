@@ -148,6 +148,8 @@ pub struct SnapshotQuery {
     /// Safe FTS5 expression from `search::build_fts_query`.
     pub fts: Option<String>,
     pub fts_limit: usize,
+    /// `(exact, prefix)` expressions from `search::expansion_terms`.
+    pub expansions: Vec<(String, String)>,
     /// Also include records of these kinds (bounded, newest first).
     pub kinds: Vec<crate::model::MemoryKind>,
     /// Always include these (a previous baseline or a checkpoint's references).

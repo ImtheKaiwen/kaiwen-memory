@@ -8,7 +8,7 @@ use crate::read;
 use crate::write::{Faults, exec_commit, map_write};
 use memory_core::StoreError;
 use memory_core::capture::Cursor;
-use memory_core::context::{DeliveryState, DepLink, Receipt, Snapshot};
+use memory_core::context::{DeliveryState, DepLink, Receipt, Snapshot, TermHits};
 use memory_core::event::RECOVERY_CHECKPOINT_TASK;
 use memory_core::event::*;
 use memory_core::inbox::*;
@@ -805,6 +805,26 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
             ids.push(id.clone());
             snap.scores.insert(id, -score);
         }
+    }
+    for (exact, prefix) in &q.expansions {
+        let run = |fts: &str| {
+            rows(
+                c,
+                "SELECT s.memory_id, bm25(memory_fts, 0.0, 4.0, 1.0) AS score
+                 FROM memory_fts JOIN current_state s ON s.rid = memory_fts.rowid
+                 WHERE memory_fts MATCH ?1 AND s.workspace_id = ?2 AND s.status = 'active'
+                 ORDER BY score, s.memory_id LIMIT ?3",
+                vec![fts.to_string().into(), w(), (q.fts_limit as i64).into()],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
+            )
+        };
+        let hits = TermHits {
+            exact: run(exact)?.into_iter().map(|h| h.0).collect(),
+            prefix: run(prefix)?.into_iter().map(|h| (h.0, -h.1)).collect(),
+        };
+        ids.extend(hits.exact.iter().cloned());
+        ids.extend(hits.prefix.iter().map(|h| h.0.clone()));
+        snap.term_hits.push(hits);
     }
     for k in &q.kinds {
         ids.extend(rows(

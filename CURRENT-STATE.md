@@ -6,6 +6,8 @@
 
 ## M4 status
 
+**Retrieval experiment (2026-12-04):** configurable expansion added, default unchanged ([evaluation](docs/reports/M4-R2-RETRIEVAL-EVALUATION.md)). Nothing has been pushed: the GitHub repository found is public.
+
 **M4-R2 (2026-12-04): NO_GO until live acceptance.** Capture authorization, data minimization, session binding, purge and revision attribution are implemented and verified offline ([report](docs/reports/M4-R2-PRIVACY-REMEDIATION-REPORT.md)). The retrieval miss is diagnosed, not fixed. The contaminated test vault was deleted (ordinary deletion) and both test environments are disconnected; see [cleanup and acceptance preparation](docs/reports/M4-R2-CLEANUP-ACCEPTANCE-PREP.md).
 
 **M4 is open (2026-12-03).** A [first live run](docs/reports/M4-LIVE-VALIDATION-REPORT.md) with Claude Code and Codex Desktop showed the shared-memory workflow working and found defects. Corrections are in the [remediation report](docs/reports/M4-REMEDIATION-REPORT.md); a [targeted live retest](docs/reports/M4-TARGETED-ACCEPTANCE-REPORT.md) mostly passed and found new defects, including capture of a Codex background session. M4 remains open. The paragraph below predates the run.
