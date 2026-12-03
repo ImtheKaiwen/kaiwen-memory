@@ -225,7 +225,7 @@ fn session_line(x: &Value) -> String {
 }
 
 pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "session create|list|get|resume|end|reset <id> --workspace W";
+    const U: &str = "session create|list|get|resume|end|reset|purge <id> --workspace W [--dry-run]";
     let p = parse(
         a,
         &spec(&[
@@ -233,6 +233,7 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
             ("project", true),
             ("client-type", true),
             ("interrupted", false),
+            ("dry-run", false),
             ("limit", true),
         ]),
     )?;
@@ -253,6 +254,23 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
             let qs = query(&p, &[("limit", "limit")]);
             let r = ctx.api("GET", &format!("{base}{qs}"), None, None)?;
             ctx.print(&r, || lines(&r["items"], session_line));
+            return Ok(());
+        }
+        "purge" => {
+            arity(&p, 2, U)?;
+            let (_, id) = ws_and_id(&p, "session id")?;
+            let body = json!({"dry_run": p.flag("dry-run")});
+            let r = ctx.api("POST", &format!("{base}/{id}/purge"), Some(body), None)?;
+            ctx.print(&r, || {
+                format!(
+                    "{}: {} event payloads, {} checkpoints, write-ahead log emptied: {}\nmemories NOT removed (immutable history): {}",
+                    if r["dry_run"] == json!(true) { "would purge" } else { "purged" },
+                    r["events"],
+                    r["checkpoints"],
+                    r["wal_emptied"],
+                    r["derived_memories"]
+                )
+            });
             return Ok(());
         }
         "get" | "resume" | "end" | "reset" => {

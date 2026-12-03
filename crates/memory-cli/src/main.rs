@@ -47,6 +47,16 @@ impl From<UsageError> for CliError {
     }
 }
 
+/// "agent", or "agent, revised by user".
+fn attribution(m: &serde_json::Value) -> String {
+    let (origin, last) = (s(&m["source_kind"]), s(&m["revision_author_kind"]));
+    if last.is_empty() || last == origin {
+        origin.to_string()
+    } else {
+        format!("{origin}, revised by {last}")
+    }
+}
+
 fn fail<T>(m: impl Into<String>) -> Result<T, CliError> {
     Err(CliError {
         message: m.into(),
@@ -252,7 +262,7 @@ fn memory_human(m: &Value) -> String {
         m["importance"],
         if m["pinned"] == true { ", pinned" } else { "" },
         s(&m["verification"]),
-        s(&m["source_kind"]),
+        attribution(m),
         s(&m["validity"]),
         m["validity_marks"]
             .as_array()
@@ -1062,7 +1072,7 @@ fn cmd_recall(ctx: &Ctx, a: &[String]) -> R {
                 s(&m["id"]),
                 s(&m["kind"]),
                 s(&m["verification"]),
-                s(&m["source_kind"]),
+                attribution(m),
                 one_line(s(&m["title"]), 60),
                 one_line(s(&m["content"]), 100)
             )
@@ -1157,6 +1167,7 @@ Tokens:     token rotate [--principal ID] [--token-out FILE] | token reset-owner
             principal revoke <id>
 
 Agents:     connect|disconnect claude-code|codex ... [--dry-run]
+            consent list|allow|revoke claude-code|codex [SESSION]   (nothing is captured until allowed)
             integration doctor|rotate|package claude-code|codex
 Global:     --dir <path>   --json   --token-file <path>
 Environment: KAIWEN_MEMORY_DIR, KAIWEN_MEMORY_TOKEN
@@ -1243,6 +1254,7 @@ fn run() -> R {
         "connect" => agent::cmd_connect(&ctx, rest),
         "disconnect" => agent::cmd_disconnect(&ctx, rest),
         "integration" => agent::cmd_integration(&ctx, rest),
+        "consent" => agent::cmd_consent(&ctx, rest),
         "agent-hook" => agent::cmd_hook(&ctx, rest),
         "mcp-serve" => agent::cmd_mcp(&ctx, rest),
         other => Err(UsageError(format!(

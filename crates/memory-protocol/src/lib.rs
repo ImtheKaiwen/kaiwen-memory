@@ -366,6 +366,8 @@ pub struct MemoryDto {
     pub verification: String,
     /// Who asserted this: `user` or `agent`.
     pub source_kind: String,
+    /// Who wrote this revision; `source_kind` is who originally asserted the memory.
+    pub revision_author_kind: String,
     pub evidence: Vec<EvidenceDto>,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
@@ -408,6 +410,7 @@ impl From<&MemoryRecord> for MemoryDto {
             pinned: r.body.pinned,
             verification: r.body.verification.as_str().into(),
             source_kind: r.body.source_kind.as_str().into(),
+            revision_author_kind: r.author_kind.as_str().into(),
             evidence: r.body.evidence.iter().map(evidence_dto).collect(),
             valid_from: r.body.valid_from.clone(),
             valid_to: r.body.valid_to.clone(),
@@ -517,6 +520,8 @@ pub struct RevisionDto {
     pub pinned: bool,
     pub verification: String,
     pub source_kind: String,
+    /// Who wrote this revision; `source_kind` is who originally asserted the memory.
+    pub revision_author_kind: String,
     pub evidence: Vec<EvidenceDto>,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
@@ -539,6 +544,7 @@ impl From<&RevisionEntry> for RevisionDto {
             pinned: e.body.pinned,
             verification: e.body.verification.as_str().into(),
             source_kind: e.body.source_kind.as_str().into(),
+            revision_author_kind: e.author_kind.as_str().into(),
             evidence: e.body.evidence.iter().map(evidence_dto).collect(),
             valid_from: e.body.valid_from.clone(),
             valid_to: e.body.valid_to.clone(),

@@ -32,6 +32,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "token_expiry",
         include_str!("../migrations/0005_token_expiry.sql"),
     ),
+    (
+        6,
+        "session_purge",
+        include_str!("../migrations/0006_session_purge.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -147,6 +152,29 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n as usize, MIGRATIONS.len());
+    }
+
+    #[test]
+    fn the_purge_migration_upgrades_and_keeps_checkpoints_immutable() {
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_with(&mut c, &MIGRATIONS[..5]).unwrap();
+        let mut broken = MIGRATIONS[..5].to_vec();
+        broken.push((
+            6,
+            "broken",
+            "CREATE TABLE leftover(x); SELECT * FROM missing;",
+        ));
+        assert!(apply_with(&mut c, &broken).is_err());
+        assert_eq!(current_version(&c).unwrap(), 5);
+        assert_eq!(apply(&mut c).unwrap(), 6);
+        let count: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('purged_sessions', 'checkpoints_immutable_update', 'events_not_into_purged', 'checkpoints_not_into_purged')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 4);
     }
 
     #[test]

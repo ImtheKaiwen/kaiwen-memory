@@ -171,6 +171,14 @@ pub(super) fn route(
                 to_value(200, &SessionDto::new(&s, svc.limits().checkpoint_every))
             }),
         ),
+        ("POST", ["sessions", id, "purge"]) => (
+            "sessions/{session_id}/purge",
+            Box::new(move || {
+                let r: PurgeRequest = parse_json(body)?;
+                let (report, wal_emptied) = svc.purge_session(p, ws, id, r.dry_run)?;
+                to_value(200, &PurgeDto::new(report, wal_emptied))
+            }),
+        ),
         ("POST", ["sessions", id, "reset-context"]) => (
             "sessions/{session_id}/reset-context",
             Box::new(move || {

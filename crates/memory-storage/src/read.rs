@@ -9,7 +9,7 @@ use memory_core::store::ListQuery;
 use memory_core::validity::{EvidenceSummary, Validity, ValidityFilter};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
-const STATE_COLS: &str = "s.workspace_id, s.memory_id, s.project_id, s.rev, s.kind, s.title, s.content, s.status, s.importance, s.pinned, s.verification, s.source_kind, s.evidence_json, s.valid_from, s.valid_to, s.author_principal, s.created_at_us, s.updated_at_us, s.content_sha256, c.commit_id";
+const STATE_COLS: &str = "s.workspace_id, s.memory_id, s.project_id, s.rev, s.kind, s.title, s.content, s.status, s.importance, s.pinned, s.verification, s.source_kind, s.evidence_json, s.valid_from, s.valid_to, s.author_principal, s.created_at_us, s.updated_at_us, s.content_sha256, c.commit_id, (SELECT pa.kind FROM principals pa WHERE pa.id = s.author_principal)";
 
 fn parse<T>(v: Option<T>, what: &str) -> rusqlite::Result<T> {
     v.ok_or_else(|| {
@@ -73,6 +73,7 @@ fn record_from(r: &Row) -> rusqlite::Result<MemoryRecord> {
         updated_at_us: r.get(17)?,
         content_sha256: r.get(18)?,
         commit_id: r.get(19)?,
+        author_kind: parse(SourceKind::parse(&r.get::<_, String>(20)?), "author kind")?,
         validity: Validity::Current,
         marks: Vec::new(),
         evidence_summary: EvidenceSummary::default(),
@@ -249,7 +250,8 @@ pub fn history(c: &Connection, ws: &str, id: &str) -> Result<Vec<RevisionEntry>,
     let mut st = c
         .prepare_cached(
             "SELECT r.rev, x.op, x.before_rev, c.commit_id, c.seq, p.commit_id, c.principal_id, c.message, c.created_at_us, c.workspace_id,
-                    r.project_id, r.kind, r.title, r.content, r.status, r.importance, r.pinned, r.verification, r.source_kind, r.evidence_json, r.valid_from, r.valid_to, r.content_sha256
+                    r.project_id, r.kind, r.title, r.content, r.status, r.importance, r.pinned, r.verification, r.source_kind, r.evidence_json, r.valid_from, r.valid_to, r.content_sha256,
+                    (SELECT pa.kind FROM principals pa WHERE pa.id = c.principal_id)
              FROM memory_revisions r
              JOIN commit_changes x ON x.workspace_id = r.workspace_id AND x.commit_seq = r.commit_seq AND x.memory_id = r.memory_id
              JOIN commits c ON c.workspace_id = r.workspace_id AND c.seq = r.commit_seq
@@ -274,6 +276,7 @@ pub fn history(c: &Connection, ws: &str, id: &str) -> Result<Vec<RevisionEntry>,
                 },
                 body: body_from(r, 10)?,
                 content_sha256: r.get(22)?,
+                author_kind: parse(SourceKind::parse(&r.get::<_, String>(23)?), "author kind")?,
             })
         })
         .map_err(db_err)?;
@@ -318,7 +321,7 @@ pub fn search(
         .query_map(params_from_iter(args.iter()), |r| {
             Ok(SearchHit {
                 record: record_from(r)?,
-                score: -r.get::<_, f64>(20)?,
+                score: -r.get::<_, f64>(21)?,
             })
         })
         .map_err(db_err)?;

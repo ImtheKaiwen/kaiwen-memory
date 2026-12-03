@@ -220,10 +220,10 @@ pub fn wrap(lines: &[String]) -> String {
 fn label_of(r: &MemoryRecord) -> String {
     let b = &r.body;
     let mut s = format!(
-        "{} {} by_{}",
+        "{} {} {}",
         b.kind.as_str(),
         b.verification.as_str(),
-        b.source_kind.as_str()
+        crate::model::attribution(b.source_kind, r.author_kind)
     );
     let e = &r.evidence_summary;
     if e.total > 0 {

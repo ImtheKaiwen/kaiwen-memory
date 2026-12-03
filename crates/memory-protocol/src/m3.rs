@@ -473,6 +473,36 @@ pub struct CheckpointList {
     pub items: Vec<CheckpointDto>,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PurgeRequest {
+    /// Only report what would be destroyed.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PurgeDto {
+    pub dry_run: bool,
+    pub events: u64,
+    pub checkpoints: u64,
+    /// Memories citing the session's events. Their text is NOT removed.
+    pub derived_memories: Vec<String>,
+    pub wal_emptied: bool,
+}
+
+impl PurgeDto {
+    pub fn new(r: memory_core::inbox::PurgeReport, wal_emptied: bool) -> Self {
+        Self {
+            dry_run: r.dry_run,
+            events: r.events,
+            checkpoints: r.checkpoints,
+            derived_memories: r.derived_memories,
+            wal_emptied,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffRequest {

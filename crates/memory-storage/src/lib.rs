@@ -251,6 +251,15 @@ fn writer_loop(
 }
 
 impl Store for SqliteStore {
+    fn truncate_wal(&self) -> Result<bool, StoreError> {
+        let c = rusqlite::Connection::open(self.paths.db()).map_err(migrate::db_err)?;
+        c.busy_timeout(self.opts.busy_timeout)
+            .map_err(migrate::db_err)?;
+        let busy: i64 = c
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .map_err(migrate::db_err)?;
+        Ok(busy == 0)
+    }
     fn authenticate(&self, token_sha256: &str) -> Result<Option<Principal>, StoreError> {
         read::authenticate(self.readers.get()?.conn(), token_sha256)
     }

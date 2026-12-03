@@ -1189,3 +1189,179 @@ fn an_agent_cannot_cite_events_or_sessions_as_its_origin() {
         .create_memory_from(&agent, &f.ws, input, None, Some(&other.id));
     assert!(r.is_err());
 }
+
+#[test]
+fn an_owner_purge_destroys_session_content_and_nothing_returns_to_it() {
+    const MARK: &str = "SYNTHETICPURGEMARKER";
+    let f = fx();
+    let agent = f.agent("capture");
+    let s = f.session(&agent);
+    let kept = f.session(&agent);
+    let event = |key: &str, session: &Session| {
+        ev(
+            key,
+            EventType::UserMessageCaptured,
+            Some(&session.id),
+            json!({"text": format!("{MARK} {key}")}),
+        )
+    };
+    let gone = f.submit(&agent, event("a", &s));
+    f.process();
+    let unprocessed = f.submit(&agent, event("b", &s));
+    let other = f.submit(&agent, event("c", &kept));
+    f.svc
+        .create_checkpoint(&agent, &f.ws, &s.id, {
+            let mut c = checkpoint(&format!("{MARK} task"));
+            c.body.next_action = Some("continue".into());
+            c
+        })
+        .unwrap();
+
+    assert!(matches!(
+        f.svc.purge_session(&agent, &f.ws, &s.id, false),
+        Err(E::Forbidden(_))
+    ));
+    let (dry, _) = f.svc.purge_session(&f.owner, &f.ws, &s.id, true).unwrap();
+    assert_eq!((dry.events, dry.checkpoints), (2, 1));
+    assert!(
+        f.event(&gone).payload.is_some(),
+        "a dry run changes nothing"
+    );
+
+    let (done, wal_emptied) = f.svc.purge_session(&f.owner, &f.ws, &s.id, false).unwrap();
+    assert_eq!((done.events, done.checkpoints), (2, 1));
+    assert!(wal_emptied);
+    for id in [&gone, &unprocessed] {
+        assert!(f.event(id).payload.is_none(), "{id}");
+    }
+    assert!(f.event(&other).payload.is_some());
+    let c = f
+        .svc
+        .list_checkpoints(&f.owner, &f.ws, Some(&s.id), None, None)
+        .unwrap();
+    assert!(!format!("{c:?}").contains(MARK) && c[0].body.is_recovery());
+    // neither a retry nor a new record comes back into the session
+    let again = f.svc.submit_events(&agent, &f.ws, vec![event("a", &s)]);
+    assert!(again.is_ok_and(|r| r[0].duplicate));
+    assert!(f.event(&gone).payload.is_none());
+    assert!(
+        f.svc
+            .submit_events(&agent, &f.ws, vec![event("late", &s)])
+            .is_err()
+    );
+    f.process();
+    // the bytes are gone from the database and its log (the other session's text remains)
+    for name in ["vault.db", "vault.db-wal"] {
+        let bytes = std::fs::read(f.dir.path().join(name)).unwrap_or_default();
+        for needle in [
+            format!("{MARK} a"),
+            format!("{MARK} b"),
+            format!("{MARK} task"),
+        ] {
+            assert!(
+                !bytes.windows(needle.len()).any(|w| w == needle.as_bytes()),
+                "{needle} left in {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_owner_revision_of_an_agent_memory_is_attributed_and_not_verified() {
+    let f = fx();
+    let agent = f.agent("author");
+    f.bind(&agent, "synthetic-provider", "trusted");
+    let id = f
+        .svc
+        .create_memory(
+            &agent,
+            &f.ws,
+            NewMemory {
+                title: "codec".into(),
+                content: "codec ALPHA".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    let origin = |m: &MemoryRecord| (m.body.source_kind, m.author_kind);
+    assert_eq!(origin(&f.get(&id)), (SourceKind::Agent, SourceKind::Agent));
+    f.label(&id, Privacy::Shareable);
+    f.edit(&id, "codec BETA");
+    let m = f.get(&id);
+    assert_eq!(origin(&m), (SourceKind::Agent, SourceKind::User));
+    assert_eq!(m.body.verification, Verification::Unverified);
+    let s = f.session(&f.owner);
+    let compiled = f.compile(&f.owner, req(&s.id));
+    assert!(format!("{compiled:?}").contains("by_agent revised_by_user"));
+    let patch = MemoryPatch {
+        expected_revision: 2,
+        content: Some("codec GAMMA".into()),
+        ..Default::default()
+    };
+    f.svc
+        .update_memory(&agent, &f.ws, &id, patch, None)
+        .unwrap();
+    assert_eq!(origin(&f.get(&id)), (SourceKind::Agent, SourceKind::Agent));
+    let history = f.svc.history(&f.owner, &f.ws, &id, true).unwrap();
+    let kinds: Vec<_> = history.iter().map(|e| e.author_kind).collect();
+    assert_eq!(
+        kinds,
+        [SourceKind::Agent, SourceKind::User, SourceKind::Agent]
+    );
+}
+
+/// The live miss (conversation C): synthetic records and the exact prompt of the retest.
+fn lantern(f: &Fx) -> (String, String) {
+    let a = f.mem(
+        "Lantern: retry queue — HERON-1492 halka tampon kararları",
+        "Kullanıcı kararları:\n- Lantern servisinin yeniden deneme kuyruğu HERON-1492 adlı bir halka tampon (ring buffer).\n- Kapasite: 128 slot.\n- Taşma politikası: dolunca en eski girdi silinir (overwrite oldest).\n- Taşma testinin adı: TERN-2433.\nSıradaki adım: TERN-2433 testini yazmak.",
+    );
+    let b = f.mem(
+        "Lantern: ölü mektup arşivi — OSPREY-5127, 7 gün saklama, gece 03:00 temizleme işi",
+        "Kullanıcı kararı: Lantern servisinde işlenemeyen ölü mektuplar OSPREY-5127 adlı arşivde yedi gün saklanacak. Silme mekanizması TTL değil, her gece 03:00'te çalışan aktif bir temizleme işi (cron job) olacak. Sıradaki adım: bu temizleme işinin testini yazmak.",
+    );
+    (a, b)
+}
+
+fn selected(f: &Fx, query: &str) -> Vec<String> {
+    let s = f.session(&f.owner);
+    let mut r = req(&s.id);
+    r.query = Some(query.into());
+    r.budget_tokens = Some(800);
+    f.compile(&f.owner, r)
+        .receipt
+        .items
+        .iter()
+        .map(|i| i.memory_id.clone())
+        .collect()
+}
+
+#[test]
+fn multi_topic_queries_select_every_topic_whose_words_match_exactly() {
+    let f = fx();
+    let (a, b) = lantern(&f);
+    let got = selected(&f, "ölü mektuplar ve kapasite");
+    assert!(got.contains(&a) && got.contains(&b), "{got:?}");
+}
+
+/// Known defect, cause established: matching is by exact token. The prompt says `kuyruk`,
+/// `kapasitesi` and `Lantern'da` (searched as the phrase "lantern da"); the record says `kuyruğu`,
+/// `Kapasite` and `Lantern servisinin`. Not one term matches, so it is never a candidate: ranking,
+/// budget and deduplication are not involved.
+#[test]
+fn the_observed_miss_is_a_candidate_retrieval_miss() {
+    let f = fx();
+    let (a, b) = lantern(&f);
+    let prompt = "Lantern'da ölü mektuplar nasıl siliniyor ve kuyruk kapasitesi kaç?";
+    assert_eq!(selected(&f, prompt), [b]);
+    // each suffix form alone explains it
+    for term in ["kuyruk", "kapasitesi", "Lantern'da"] {
+        assert!(!selected(&f, term).contains(&a), "{term}");
+    }
+    for term in ["kuyruğu", "kapasite", "Lantern"] {
+        assert!(selected(&f, term).contains(&a), "{term}");
+    }
+}

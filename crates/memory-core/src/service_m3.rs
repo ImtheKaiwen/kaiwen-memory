@@ -985,6 +985,34 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
+    /// Owner-only. An application-level purge, not forensic erasure: file-system snapshots,
+    /// earlier backups and copies outside this database are not touched. The second value says
+    /// whether the write-ahead log was emptied.
+    pub fn purge_session(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        dry_run: bool,
+    ) -> Result<(PurgeReport, bool), E> {
+        let grant = self.access(p, ws, Need::Write)?;
+        if p.kind != PrincipalKind::User || !grant.verify {
+            return Err(E::Forbidden("only the owner may purge a session".into()));
+        }
+        let M3Outcome::Purged(report) = self.m3(M3Command::PurgeSession {
+            workspace_id: ws.into(),
+            session_id: session_id.into(),
+            by: p.id.clone(),
+            dry_run,
+            now_us: now_us(),
+        })?
+        else {
+            return Err(E::Internal("unexpected outcome".into()));
+        };
+        let emptied = !dry_run && self.store.truncate_wal().map_err(map)?;
+        Ok((report, emptied))
+    }
+
     /// Retention (payloads of finished events only) and idle-session marking.
     pub fn maintain(&self, now: i64) -> Result<u64, E> {
         let hour = 3_600_000_000i64;
@@ -1657,10 +1685,10 @@ impl<S: Store> MemoryService<S> {
                 incomplete = true;
             } else {
                 let trust = format!(
-                    "{} {} by_{}",
+                    "{} {} {}",
                     m.body.kind.as_str(),
                     m.body.verification.as_str(),
-                    m.body.source_kind.as_str()
+                    crate::model::attribution(m.body.source_kind, m.author_kind)
                 );
                 let label = match r.1 {
                     Some(rev) if rev != m.rev => format!("{trust} CHANGED since revision {rev}"),

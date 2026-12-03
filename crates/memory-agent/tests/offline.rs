@@ -3,7 +3,7 @@
 
 use memory_agent::install::{Change, apply, config_path};
 use memory_agent::spool::{self, Delivery};
-use memory_agent::{Api, ClientKind, Layout, Profile, Root, mcp, resolve_root};
+use memory_agent::{Api, ClientKind, Layout, Profile, Root, consent, mcp, resolve_root};
 use serde_json::{Value, json};
 use std::io::Cursor;
 use std::path::Path;
@@ -29,7 +29,7 @@ fn root(dir: &Path) -> Root {
 
 fn exchange(input: String) -> Vec<Value> {
     let tmp = TempDir::new().unwrap();
-    let server = mcp::Server::new(down_api(tmp.path()), root(tmp.path()));
+    let server = mcp::Server::new(down_api(tmp.path()), root(tmp.path()), "pr_test".into());
     let mut out = Vec::new();
     mcp::serve(server, Cursor::new(input.into_bytes()), &mut out).unwrap();
     String::from_utf8(out)
@@ -82,14 +82,29 @@ fn a_full_spool_refuses_new_events_and_keeps_old_ones() {
     let tmp = TempDir::new().unwrap();
     let api = down_api(tmp.path());
     let event = |i: usize| json!({"idempotency_key": format!("k{i}"), "payload": {"text": "t"}});
+    // nothing waits on disk for a session the owner did not allow
+    assert!(matches!(
+        spool::deliver(&api, "ws", "unknown", event(0)),
+        Delivery::Lost(_)
+    ));
+    assert_eq!(spool::len(&api.layout.spool()), 0);
+    consent::note_pending(&api.layout, "ws", "native");
+    let key = consent::allow(&api.layout, "native").unwrap().code;
     for i in 0..spool::MAX_ENTRIES {
-        assert_eq!(spool::deliver(&api, "ws", event(i)), Delivery::Spooled);
+        assert_eq!(
+            spool::deliver(&api, "ws", &key, event(i)),
+            Delivery::Spooled
+        );
     }
     assert!(matches!(
-        spool::deliver(&api, "ws", event(9999)),
+        spool::deliver(&api, "ws", &key, event(9999)),
         Delivery::Lost(_)
     ));
     assert_eq!(spool::len(&api.layout.spool()), spool::MAX_ENTRIES);
+    // withdrawn authorization: waiting events are destroyed, not delivered later
+    consent::revoke(&api.layout, "native").unwrap();
+    let _ = spool::flush(&api);
+    assert_eq!(spool::len(&api.layout.spool()), 0);
 }
 
 #[test]
@@ -145,6 +160,7 @@ fn only_directories_really_inside_a_connected_root_resolve() {
         capture_prompts: true,
         capture_assistant: true,
         capture_tools: true,
+        tool_content: Vec::new(),
         context_budget_tokens: 800,
         transcript_root: None,
     };

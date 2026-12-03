@@ -14,6 +14,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_kaiwen-memory");
 struct Vault {
     tmp: TempDir,
     ws: String,
+    allowed: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 impl Drop for Vault {
@@ -27,6 +28,7 @@ impl Vault {
         let mut v = Vault {
             tmp: TempDir::new().unwrap(),
             ws: String::new(),
+            allowed: Default::default(),
         };
         v.ok(&["init"]);
         v.ok(&["start"]);
@@ -102,10 +104,27 @@ impl Vault {
         self.w(&["sharing", "label", &id, "shareable"]);
     }
     /// One call of the real MCP server over stdio.
+    /// A call announced by an allowed conversation, then made with the same call id.
+    fn mcp_call_from(&self, session: &str, cwd: &Path, tool: &str, args: Value) -> String {
+        let id = "toolu_synthetic_1";
+        let extra = json!({"tool_name": format!("mcp__kaiwen-memory__{tool}"), "tool_input": args,
+            "tool_use_id": id});
+        self.hook("claude-code", "PreToolUse", session, cwd, extra);
+        self.rpc(
+            "claude-code",
+            cwd,
+            tool,
+            args,
+            json!({"claudecode/toolUseId": id}),
+        )
+    }
     fn mcp_call(&self, client: &str, cwd: &Path, tool: &str, args: Value) -> String {
+        self.rpc(client, cwd, tool, args, json!({}))
+    }
+    fn rpc(&self, client: &str, cwd: &Path, tool: &str, args: Value, meta: Value) -> String {
         let input = [
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
-            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args, "_meta": meta}}),
         ];
         let mut child = Command::new(BIN)
             .args(["mcp-serve", client, "--dir"])
@@ -124,8 +143,28 @@ impl Vault {
         let o = child.wait_with_output().unwrap();
         String::from_utf8_lossy(&o.stdout).into()
     }
+    /// The owner allows each conversation the first time it appears.
+    fn allow(&self, client: &str, session: &str, cwd: &Path) {
+        if self
+            .allowed
+            .borrow()
+            .contains(&format!("{client} {session} {cwd:?}"))
+        {
+            return;
+        }
+        let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": session, "cwd": cwd,
+            "prompt": "unseen"});
+        let (_, out, _) = self.run(&["agent-hook", client], Some(&p.to_string()));
+        if out.contains("not capturing") {
+            self.ok(&["consent", "allow", client, session]);
+            self.allowed
+                .borrow_mut()
+                .insert(format!("{client} {session} {cwd:?}"));
+        }
+    }
     /// Returns the injected context.
     fn hook(&self, client: &str, event: &str, session: &str, cwd: &Path, extra: Value) -> String {
+        self.allow(client, session, cwd);
         let mut p = json!({"hook_event_name": event, "session_id": session, "cwd": cwd});
         p.as_object_mut()
             .unwrap()
@@ -299,8 +338,8 @@ fn recovery_checkpoints_summarise_nothing_and_do_not_hide_that_a_summary_is_old(
             json!({"action": "latest"}),
         )
     };
-    let saved = v.mcp_call(
-        "claude-code",
+    let saved = v.mcp_call_from(
+        "saver",
         &project,
         "memory_checkpoint",
         json!({"action": "save", "task": "wire the retry queue", "next_action": "write the overflow test"}),

@@ -131,6 +131,9 @@ pub fn apply_pragmas(conn: &Connection, busy: Duration, read_only: bool) -> Resu
         }
         conn.pragma_update(None, "synchronous", "FULL")
             .map_err(db_err)?;
+        // deleted and overwritten content is zeroed in the database file
+        conn.pragma_update(None, "secure_delete", "ON")
+            .map_err(db_err)?;
     }
     Ok(())
 }

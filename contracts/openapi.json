@@ -4984,6 +4984,102 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/sessions/{session_id}/purge": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Owner only: destroy the captured content of a session.",
+        "operationId": "purge_session",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/sessions/{session_id}/reset-context": {
       "post": {
         "tags": [
@@ -7788,6 +7884,7 @@
           "pinned",
           "verification",
           "source_kind",
+          "revision_author_kind",
           "evidence",
           "author",
           "created_at",
@@ -7847,6 +7944,10 @@
             "format": "int64",
             "description": "Current revision number, starting at 1.",
             "minimum": 0
+          },
+          "revision_author_kind": {
+            "type": "string",
+            "description": "Who wrote this revision; `source_kind` is who originally asserted the memory."
           },
           "source_kind": {
             "type": "string",
@@ -8107,6 +8208,51 @@
             }
           }
         }
+      },
+      "PurgeDto": {
+        "type": "object",
+        "required": [
+          "dry_run",
+          "events",
+          "checkpoints",
+          "derived_memories",
+          "wal_emptied"
+        ],
+        "properties": {
+          "checkpoints": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "derived_memories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Memories citing the session's events. Their text is NOT removed."
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "wal_emptied": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PurgeRequest": {
+        "type": "object",
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only report what would be destroyed."
+          }
+        },
+        "additionalProperties": false
       },
       "ReceiptDto": {
         "type": "object",
@@ -8583,6 +8729,7 @@
           "pinned",
           "verification",
           "source_kind",
+          "revision_author_kind",
           "evidence",
           "content_sha256"
         ],
@@ -8636,6 +8783,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "revision_author_kind": {
+            "type": "string",
+            "description": "Who wrote this revision; `source_kind` is who originally asserted the memory."
           },
           "source_kind": {
             "type": "string"

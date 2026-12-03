@@ -36,3 +36,4 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0028](0028-agent-integration-architecture.md) | Agent integration architecture (MCP, hooks, installer) | Proposed |
 | [0029](0029-consolidation-checkpoints-transcripts.md) | Consolidation, recovery checkpoints, experimental transcript capture | Proposed |
 | [0030](0030-session-binding-and-checkpoint-freshness.md) | Conversation binding, memory origin and checkpoint freshness | Proposed |
+| [0031](0031-capture-authorization-and-session-purge.md) | Per-session capture authorization, call-id binding, session purge | Proposed |

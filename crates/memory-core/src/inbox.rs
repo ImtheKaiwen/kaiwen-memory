@@ -17,6 +17,15 @@ pub struct CursorAdvance {
     pub next: Cursor,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PurgeReport {
+    pub dry_run: bool,
+    pub events: u64,
+    pub checkpoints: u64,
+    /// Memories citing events of the session. Their text is NOT removed.
+    pub derived_memories: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CheckpointDraft {
     /// Per-workspace checkpoint quota.
@@ -78,6 +87,16 @@ pub enum M3Command {
         idle_before_us: i64,
         now_us: i64,
     },
+    /// Owner purge of one session: event payloads and checkpoint text are destroyed, unprocessed
+    /// events are rejected and nothing can be added to the session again. Memories are immutable
+    /// and only reported.
+    PurgeSession {
+        workspace_id: String,
+        session_id: String,
+        by: String,
+        dry_run: bool,
+        now_us: i64,
+    },
     CreateSession(Session, Quotas),
     /// Resume, end or reset the context of a session. Always bumps the session revision.
     UpdateSession {
@@ -114,6 +133,7 @@ pub enum M3Outcome {
     /// Commit sequence produced by processing, if any.
     Finished(Option<u64>),
     Count(u64),
+    Purged(PurgeReport),
     Session(Session),
     Checkpoint {
         checkpoint: Box<Checkpoint>,

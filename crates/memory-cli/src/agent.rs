@@ -5,7 +5,9 @@
 use crate::args::{UsageError, parse};
 use crate::{Ctx, R, err1, fail, spec};
 use memory_agent::install::{self, Change, Scope, Target};
-use memory_agent::{Api, ClientKind, Layout, Profile, Root, hooks, mcp, resolve_root, spool};
+use memory_agent::{
+    Api, ClientKind, Layout, Profile, Root, consent, hooks, mcp, resolve_root, spool,
+};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -110,7 +112,7 @@ fn load_profile_optional(layout: &Layout) -> R<Option<Profile>> {
 }
 
 pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--plugin] [--experimental-transcripts] [--transcript-root DIR] [--dry-run]";
+    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--plugin] [--experimental-transcripts] [--transcript-root DIR] [--capture-tool-content TOOL]... [--dry-run]";
     let p = parse(
         a,
         &spec(&[
@@ -125,6 +127,7 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             ("plugin", false),
             ("experimental-transcripts", false),
             ("transcript-root", true),
+            ("capture-tool-content", true),
             ("dry-run", false),
         ]),
     )?;
@@ -275,6 +278,7 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             capture_prompts: true,
             capture_assistant: true,
             capture_tools: true,
+            tool_content: Vec::new(),
             context_budget_tokens: 800,
             transcript_root: None,
         },
@@ -283,6 +287,8 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
     if transcript_root.is_some() {
         profile.transcript_root = transcript_root;
     }
+    // exactly what this command names: leaving the option out turns content capture off again
+    profile.tool_content = p.all("capture-tool-content");
     let text = serde_json::to_string_pretty(&profile).map_err(err1)?;
     memory_agent::write_atomic(&layout.profile(), text.as_bytes()).map_err(err1)?;
     let backups = install::apply(&plan.changes, &ctx.dir.join("integrations").join("backups"))
@@ -537,6 +543,57 @@ pub fn cmd_hook(ctx: &Ctx, a: &[String]) -> R {
     Ok(())
 }
 
+/// The owner decides which client sessions are captured. This needs no daemon and no token.
+pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
+    const U: &str =
+        "consent list claude-code|codex | consent allow|revoke claude-code|codex SESSION";
+    let p = parse(a, &spec(&[]))?;
+    let action = p.positional.first().cloned().unwrap_or_default();
+    let client = client_kind(p.positional.get(1), U)?;
+    let layout = Layout::new(&ctx.dir, client);
+    let which = p.positional.get(2);
+    match (action.as_str(), which) {
+        ("list", None) => {
+            let (pending, allowed) = (consent::pending(&layout), consent::allowed(&layout));
+            ctx.print(&json!({"pending": pending, "authorized": allowed}), || {
+                let line = |state: &str, e: &consent::Entry| {
+                    format!(
+                        "{state}  {}  session {}  first seen {}",
+                        &e.code[..12],
+                        e.native_session,
+                        e.first_seen
+                    )
+                };
+                let mut out: Vec<String> = pending.iter().map(|e| line("pending   ", e)).collect();
+                out.extend(allowed.iter().map(|e| line("authorized", e)));
+                out.join(
+                    "
+",
+                )
+            });
+        }
+        ("allow" | "revoke", Some(which)) => {
+            let done = if action == "allow" {
+                consent::allow(&layout, which)
+            } else {
+                consent::revoke(&layout, which)
+            };
+            let entry = match done {
+                Ok(e) => e,
+                Err(e) => return fail(&e),
+            };
+            if action == "revoke" {
+                spool::discard_unauthorized(&api(ctx, client, Duration::from_secs(2)));
+            }
+            ctx.print(&json!({"action": action, "session": entry}), || {
+                format!("{action}: session {}", entry.native_session)
+            });
+        }
+        _ => return Err(UsageError(U.into()).into()),
+    }
+    Ok(())
+}
+
 pub fn cmd_mcp(ctx: &Ctx, a: &[String]) -> R {
     let Some(client) = a.first().and_then(|n| ClientKind::parse(n)) else {
         return Err(UsageError("mcp-serve claude-code|codex".into()).into());
@@ -550,7 +607,7 @@ pub fn cmd_mcp(ctx: &Ctx, a: &[String]) -> R {
     let Some(root) = resolve_root(&profile, &cwd) else {
         return fail("this directory is not connected to Kaiwen Memory");
     };
-    let server = mcp::Server::new(a_, root.clone());
+    let server = mcp::Server::new(a_, root.clone(), profile.principal_id.clone());
     mcp::serve(
         server,
         std::io::BufReader::new(std::io::stdin()),

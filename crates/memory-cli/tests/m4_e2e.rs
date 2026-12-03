@@ -125,6 +125,23 @@ impl Vault {
         assert_eq!(o.code, 0, "a hook must never fail the client: {}", o.stderr);
         o
     }
+    /// What the owner does once per conversation: see it, then allow it.
+    fn allow(&self, client: &str, native: &str, project: &Path) {
+        let first = payload(
+            "UserPromptSubmit",
+            native,
+            project,
+            json!({"prompt": "unseen"}),
+        );
+        let o = self.hook(client, first);
+        assert!(
+            o.stdout.contains("not capturing"),
+            "{} {}",
+            o.stdout,
+            o.stderr
+        );
+        self.ok(&["consent", "allow", client, native]);
+    }
     fn events(&self) -> Vec<Value> {
         self.w(&["event", "list", "--limit", "200"])["items"]
             .as_array()
@@ -181,9 +198,38 @@ async fn mcp(v: &Vault, client: &str, project: &Path) -> Mcp {
         .expect("MCP initialization")
 }
 
+/// The `PreToolUse` hook of one conversation announcing a call.
+fn announce(
+    v: &Vault,
+    client: &str,
+    project: &Path,
+    native: &str,
+    name: &str,
+    args: &Value,
+    id: &str,
+) {
+    let extra = json!({"tool_name": format!("mcp__kaiwen-memory__{name}"), "tool_input": args,
+        "tool_use_id": id});
+    let o = v.hook(client, payload("PreToolUse", native, project, extra));
+    assert!(
+        o.stdout.is_empty(),
+        "never a permission decision: {}",
+        o.stdout
+    );
+}
+
 /// `(is_error, result as text)`.
 async fn tool(m: &Mcp, name: &'static str, args: Value) -> (bool, String) {
-    let params = CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone());
+    tool_as(m, name, args, None).await
+}
+
+/// A call carrying the client's call id in `_meta`, as Claude Code sends it.
+async fn tool_as(m: &Mcp, name: &'static str, args: Value, id: Option<&str>) -> (bool, String) {
+    let mut params =
+        CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone());
+    if let Some(id) = id {
+        params.meta = serde_json::from_value(json!({"claudecode/toolUseId": id})).unwrap();
+    }
     let r = m.call_tool(params).await.expect("protocol-level success");
     let v = serde_json::to_value(&r).unwrap();
     (v["isError"] == json!(true), s(&v["content"][0]["text"]))
@@ -254,6 +300,7 @@ fn install_capture_recall_handoff_and_uninstall() {
     }
 
     // ---- lifecycle hooks
+    v.allow("claude-code", "native-1", &project);
     let hook = |event: &str, extra: Value| {
         v.hook("claude-code", payload(event, "native-1", &project, extra))
     };
@@ -325,6 +372,11 @@ fn install_capture_recall_handoff_and_uninstall() {
             .is_file()
     );
 
+    v.allow("claude-code", "native-2", &project);
+    v.allow("codex", "codex-1", &project);
+    let say = |name: &str, args: &Value, id: &str| {
+        announce(&v, "claude-code", &project, "native-2", name, args, id)
+    };
     let rt = tokio::runtime::Runtime::new().unwrap();
     let made = rt.block_on(async {
         let claude = mcp(&v, "claude-code", &project).await;
@@ -363,22 +415,34 @@ fn install_capture_recall_handoff_and_uninstall() {
         assert!(claude.call_tool(bad).await.is_err());
         assert!(claude.call_tool(CallToolRequestParams::new("shell")).await.is_err());
         // an agent cannot author a user decision
-        let r = tool(&claude, "memory_remember", json!({"title": "t", "content": "c", "kind": "decision"})).await;
-        assert!(r.0, "{}", r.1);
+        let args = json!({"title": "t", "content": "c", "kind": "decision"});
+        say("memory_remember", &args, "call-decision");
+        let r = tool_as(&claude, "memory_remember", args, Some("call-decision")).await;
+        assert!(r.0 && !r.1.contains("CAPTURE_NOT_AUTHORIZED"), "{}", r.1);
 
-        let made = parsed(&tool(&claude, "memory_remember",
-            json!({"title": "Codec follow-up", "content": "codec ALPHA needs a fuzz test", "kind": "proposal"})).await);
+        let args = json!({"title": "Codec follow-up", "content": "codec ALPHA needs a fuzz test", "kind": "proposal"});
+        // without a proven conversation nothing is written
+        let r = tool(&claude, "memory_remember", args.clone()).await;
+        assert!(r.0 && r.1.contains("CAPTURE_NOT_AUTHORIZED"), "{}", r.1);
+        say("memory_remember", &args, "call-made");
+        let made = parsed(&tool_as(&claude, "memory_remember", args, Some("call-made")).await);
         let made = s(&made["memory"]["id"]);
-        let batch = parsed(&tool(&claude, "memory_batch", json!({"items": [
+        let args = json!({"items": [
             {"key": "a", "title": "Batch base", "content": "batch base"},
             {"key": "b", "title": "Batch dependent", "content": "batch dependent", "depends_on": ["a"]}
-        ]})).await);
+        ]});
+        say("memory_batch", &args, "call-batch");
+        let batch = parsed(&tool_as(&claude, "memory_batch", args, Some("call-batch")).await);
         assert_eq!(batch["events"][0]["state"], "accepted");
-        let saved = parsed(&tool(&claude, "memory_checkpoint", json!({"action": "save",
+        let args = json!({"action": "save",
             "task": "wire the codec", "remaining": ["fuzz test"], "next_action": "write the fuzz test",
-            "decisions": [{"memory_id": decision, "revision": 1}]})).await);
+            "decisions": [{"memory_id": decision, "revision": 1}]});
+        say("memory_checkpoint", &args, "call-save");
+        let saved = parsed(&tool_as(&claude, "memory_checkpoint", args, Some("call-save")).await);
         assert_eq!(saved["created"], true);
-        let stale = tool(&claude, "memory_update", json!({"memory_id": made, "expected_revision": 9, "content": "x"})).await;
+        let args = json!({"memory_id": made, "expected_revision": 9, "content": "x"});
+        say("memory_update", &args, "call-stale");
+        let stale = tool_as(&claude, "memory_update", args, Some("call-stale")).await;
         assert!(stale.0 && stale.1.contains("CONFLICT"), "{}", stale.1);
         claude.cancel().await.unwrap();
 
@@ -423,6 +487,7 @@ fn install_capture_recall_handoff_and_uninstall() {
     assert!(next.contains(&made) && !next.contains(SECRET));
 
     // ---- daemon down: nothing is claimed as stored; events arrive after recovery
+    v.allow("claude-code", "native-3", &project);
     let before = v.count("USER_MESSAGE_CAPTURED");
     assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
     let started = Instant::now();
@@ -635,6 +700,7 @@ fn a_codex_plugin_needs_no_client_files_and_failed_tools_are_captured() {
         payload("PostToolUseFailure", "n", &project, json!({})),
     );
     assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    v.allow("claude-code", "n", &project);
     v.hook(
         "claude-code",
         payload(
@@ -665,18 +731,12 @@ fn concurrent_conversations_keep_their_identity_origin_and_current_handoff() {
     let hook = |native: &str, event: &str, extra: Value| {
         v.hook("claude-code", payload(event, native, &project, extra))
     };
-    let announce = |native: &str, name: &str, args: &Value| {
-        let o = hook(
-            native,
-            "PreToolUse",
-            json!({"tool_name": format!("mcp__kaiwen-memory__{name}"), "tool_input": args}),
-        );
-        assert!(
-            o.stdout.is_empty(),
-            "never a permission decision: {}",
-            o.stdout
-        );
+    let say = |native: &str, name: &str, args: &Value, id: &str| {
+        announce(&v, "claude-code", &project, native, name, args, id)
     };
+    for native in ["conv-a", "conv-b", "conv-c"] {
+        v.allow("claude-code", native, &project);
+    }
     for (native, prompt) in [("conv-a", "prompt of A"), ("conv-b", "prompt of B")] {
         hook(native, "SessionStart", json!({"source": "startup"}));
         hook(native, "UserPromptSubmit", json!({"prompt": prompt}));
@@ -700,11 +760,14 @@ fn concurrent_conversations_keep_their_identity_origin_and_current_handoff() {
             |t: &str| json!({"title": t, "content": format!("{t}: ring ALPHA"), "kind": "note"});
         let (from_a, from_b) = (remember("Queue of A"), remember("Queue of B"));
         // announced in one order, called in the other
-        announce("conv-a", "memory_remember", &from_a);
-        announce("conv-b", "memory_remember", &from_b);
+        say("conv-a", "memory_remember", &from_a, "call-id-a");
+        say("conv-b", "memory_remember", &from_b, "call-id-b");
         let mut ids = Vec::new();
-        for (args, event) in [(from_b, &event_b), (from_a, &event_a)] {
-            let r = parsed(&tool(&m, "memory_remember", args).await);
+        for (args, event, id) in [
+            (from_b, &event_b, "call-id-b"),
+            (from_a, &event_a, "call-id-a"),
+        ] {
+            let r = parsed(&tool_as(&m, "memory_remember", args, Some(id)).await);
             assert_eq!(r["binding"], "conversation", "{r}");
             assert_eq!(r["memory"]["verification"], "unverified");
             let evidence = &r["memory"]["evidence"][0];
@@ -714,25 +777,23 @@ fn concurrent_conversations_keep_their_identity_origin_and_current_handoff() {
         }
         let decision = ids.pop().unwrap();
 
-        // nothing announced: no conversation is guessed
-        let r = parsed(&tool(&m, "memory_remember", remember("Unannounced")).await);
-        assert_eq!(r["binding"], "unbound", "{r}");
-        assert_eq!(r["memory"]["evidence"], json!([]), "{r}");
-
-        // the same call from two conversations cannot be told apart
+        // a leftover claim of one conversation is not inherited by an identical call
         let same = json!({"action": "save", "task": "same words", "remaining": ["x"]});
-        announce("conv-a", "memory_checkpoint", &same);
-        announce("conv-b", "memory_checkpoint", &same);
-        let r = parsed(&tool(&m, "memory_checkpoint", same).await);
-        assert_eq!(r["binding"], "unbound", "{r}");
-        let owner = s(&r["checkpoint"]["session_id"]);
-        assert!(owner != session_a && owner != session_b, "{r}");
+        say("conv-b", "memory_checkpoint", &same, "call-leftover");
+        for id in [None, Some("call-other")] {
+            let r = tool_as(&m, "memory_checkpoint", same.clone(), id).await;
+            assert!(r.0 && r.1.contains("CAPTURE_NOT_AUTHORIZED"), "{}", r.1);
+        }
+        // identical calls of two conversations are told apart by their ids only
+        say("conv-a", "memory_checkpoint", &same, "call-same-a");
+        let r = parsed(&tool_as(&m, "memory_checkpoint", same, Some("call-same-a")).await);
+        assert_eq!(r["checkpoint"]["session_id"], session_a, "{r}");
 
         let save = json!({"action": "save", "task": "retry queue",
             "completed": [format!("ring ALPHA recorded in {decision}@1")],
             "next_action": "write the overflow test"});
-        announce("conv-a", "memory_checkpoint", &save);
-        let r = parsed(&tool(&m, "memory_checkpoint", save).await);
+        say("conv-a", "memory_checkpoint", &save, "call-retry");
+        let r = parsed(&tool_as(&m, "memory_checkpoint", save, Some("call-retry")).await);
         assert_eq!(r["checkpoint"]["session_id"], session_a, "{r}");
         assert_eq!(r["checkpoint"]["trigger"], "agent", "{r}");
         assert_eq!(
@@ -742,13 +803,13 @@ fn concurrent_conversations_keep_their_identity_origin_and_current_handoff() {
 
         let lookup =
             json!({"action": "save", "task": "answered a question", "completed": ["looked it up"]});
-        announce("conv-a", "memory_checkpoint", &lookup);
-        let r = tool(&m, "memory_checkpoint", lookup).await;
+        say("conv-a", "memory_checkpoint", &lookup, "call-lookup");
+        let r = tool_as(&m, "memory_checkpoint", lookup, Some("call-lookup")).await;
         assert!(r.0 && r.1.contains("CHECKPOINT_NOT_WARRANTED"), "{}", r.1);
 
         let latest = json!({"action": "latest"});
-        announce("conv-b", "memory_checkpoint", &latest);
-        let r = parsed(&tool(&m, "memory_checkpoint", latest).await);
+        say("conv-b", "memory_checkpoint", &latest, "call-latest");
+        let r = parsed(&tool_as(&m, "memory_checkpoint", latest, Some("call-latest")).await);
         assert_eq!(r["freshness"], "current", "{r}");
         let receipt = v.w(&["context", "receipt", &s(&r["context_id"])]);
         assert_eq!(receipt["session_id"], session_b, "{receipt}");
@@ -774,4 +835,94 @@ fn concurrent_conversations_keep_their_identity_origin_and_current_handoff() {
     assert!(start.contains("linked list BETA"), "{start}");
     assert!(!start.contains("ring ALPHA recorded"), "{start}");
     assert!(!start.contains("write the overflow test"), "{start}");
+}
+
+/// The incident: a background session of a trusted directory had its connector results stored.
+#[test]
+fn a_session_the_owner_did_not_allow_leaves_no_content_anywhere() {
+    const PRIVATE: &str = "SYNTHETICPRIVATEMARKER";
+    let v = Vault::new();
+    let project = v.project("p");
+    let o = v.connect(
+        "codex",
+        &project,
+        &[
+            "--experimental-transcripts",
+            "--transcript-root",
+            project.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let connector = json!({"tool_name": "mcp__codex_apps__mail_search",
+        "tool_input": {"q": PRIVATE}, "tool_use_id": "call-mail",
+        "tool_response": {"nested": [{"body": PRIVATE.repeat(5000)}]}});
+    let background =
+        |event: &str, extra: Value| v.hook("codex", payload(event, "background", &project, extra));
+    let files = |v: &Vault| {
+        let mut stack = vec![v.dir()];
+        while let Some(d) = stack.pop() {
+            for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+                if p.is_dir() {
+                    stack.push(p);
+                } else if let Ok(bytes) = std::fs::read(&p) {
+                    assert!(
+                        !bytes
+                            .windows(PRIVATE.len())
+                            .any(|w| w == PRIVATE.as_bytes()),
+                        "content in {}",
+                        p.display()
+                    );
+                }
+            }
+        }
+    };
+    let drive = || {
+        background("PostToolUse", connector.clone());
+        background(
+            "PreToolUse",
+            json!({"tool_name": "mcp__kaiwen-memory__memory_recall",
+            "tool_input": {"query": PRIVATE}, "tool_use_id": "call-recall"}),
+        );
+        background("Stop", json!({"last_assistant_message": PRIVATE}));
+        background("PreCompact", json!({"trigger": "auto"}));
+        background("SessionEnd", json!({"reason": "other"}));
+    };
+    // daemon up, then down (nothing may wait in the spool either)
+    drive();
+    assert_eq!(v.events().len(), 0);
+    files(&v);
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    drive();
+    files(&v);
+    v.start();
+    assert_eq!(v.events().len(), 0);
+
+    // an allowed conversation: connector and shell results are metadata only by default,
+    // and a subagent's events are not the allowed conversation
+    v.allow("codex", "chat", &project);
+    let mut own = connector.clone();
+    own["tool_use_id"] = json!("call-own");
+    v.hook(
+        "codex",
+        payload("PostToolUse", "chat", &project, own.clone()),
+    );
+    own["agent_id"] = json!("sub-1");
+    v.hook("codex", payload("PostToolUse", "chat", &project, own));
+    assert_eq!(v.count("TOOL_RESULT_CAPTURED"), 1);
+    let event = v.events().pop().unwrap();
+    assert_eq!(event["payload"]["content"], "not captured", "{event}");
+    files(&v);
+
+    // content only for a tool named exactly
+    let allow_one = ["--capture-tool-content", "mcp__synthetic__read"];
+    assert_eq!(v.connect("codex", &project, &allow_one).code, 0);
+    for (tool, text) in [
+        ("mcp__synthetic__read", "KEPT"),
+        ("mcp__synthetic__read2", PRIVATE),
+    ] {
+        let extra = json!({"tool_name": tool, "tool_input": {}, "tool_response": text});
+        v.hook("codex", payload("PostToolUse", "chat", &project, extra));
+    }
+    assert!(format!("{:?}", v.events()).contains("KEPT"));
+    files(&v);
 }

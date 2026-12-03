@@ -27,14 +27,15 @@ pub fn len(dir: &Path) -> usize {
     entries(dir).len()
 }
 
-fn push(dir: &Path, workspace_id: &str, event: &Value) -> Result<(), String> {
+fn push(dir: &Path, workspace_id: &str, consent: &str, event: &Value) -> Result<(), String> {
     let have = entries(dir);
     let bytes: u64 = have
         .iter()
         .filter_map(|p| p.metadata().ok())
         .map(|m| m.len())
         .sum();
-    let text = json!({"workspace_id": workspace_id, "event": event}).to_string();
+    let text =
+        json!({"workspace_id": workspace_id, "consent": consent, "event": event}).to_string();
     if have.len() >= MAX_ENTRIES || bytes + text.len() as u64 > MAX_BYTES {
         return Err("the spool is full".into());
     }
@@ -53,11 +54,31 @@ fn submit(api: &Api, workspace_id: &str, event: &Value) -> Result<(), ApiError> 
     .map(|_| ())
 }
 
+/// Authorization is checked again before anything leaves the spool: every waiting or refused
+/// entry without a current authorization is destroyed.
+pub fn discard_unauthorized(api: &Api) {
+    let dir = api.layout.spool();
+    for path in entries(&dir)
+        .into_iter()
+        .chain(entries(&dir.join("refused")))
+    {
+        let allowed = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["consent"].as_str().map(str::to_string))
+            .is_some_and(|k| crate::consent::is_allowed(&api.layout, &k));
+        if !allowed {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Send spooled events in arrival order. Stops at the first transient failure. An event the daemon
 /// permanently refuses is moved to `refused/` (bounded) so it cannot block the rest.
 pub fn flush(api: &Api) -> Result<usize, ApiError> {
     let dir = api.layout.spool();
     let mut sent = 0;
+    discard_unauthorized(api);
     for path in entries(&dir).into_iter().take(FLUSH_BATCH) {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue; // another process took it
@@ -103,7 +124,10 @@ pub enum Delivery {
 }
 
 /// Submit one event, preserving order behind anything already waiting.
-pub fn deliver(api: &Api, workspace_id: &str, mut event: Value) -> Delivery {
+pub fn deliver(api: &Api, workspace_id: &str, consent: &str, mut event: Value) -> Delivery {
+    if !crate::consent::is_allowed(&api.layout, consent) {
+        return Delivery::Lost("CAPTURE_NOT_AUTHORIZED".into());
+    }
     memory_core::redact::redact_json(&mut event["payload"]);
     let dir = api.layout.spool();
     let backlog = flush(api).is_err() || !entries(&dir).is_empty();
@@ -114,7 +138,7 @@ pub fn deliver(api: &Api, workspace_id: &str, mut event: Value) -> Delivery {
             Err(_) => {}
         }
     }
-    match push(&dir, workspace_id, &event) {
+    match push(&dir, workspace_id, consent, &event) {
         Ok(()) => Delivery::Spooled,
         Err(e) => Delivery::Lost(e),
     }

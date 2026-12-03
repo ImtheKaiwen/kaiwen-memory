@@ -80,6 +80,8 @@ struct Hook<'a> {
     api: &'a Api,
     root: &'a Root,
     native_session: String,
+    /// The authorization key of this session; the session is known to be authorized.
+    consent: String,
     out: HookResult,
 }
 
@@ -181,7 +183,8 @@ impl Hook<'_> {
 
     /// False if the event was neither accepted nor spooled.
     fn send(&mut self, event_type: &str, event: Value) -> bool {
-        let (stored, note) = match deliver(self.api, &self.root.workspace_id, event) {
+        let (stored, note) = match deliver(self.api, &self.root.workspace_id, &self.consent, event)
+        {
             Delivery::Accepted => (true, None),
             Delivery::Spooled => (
                 true,
@@ -197,10 +200,19 @@ impl Hook<'_> {
     /// once every record is accepted or spooled; a repeated read is deduplicated by its key.
     fn sync_transcript(&mut self, profile: &Profile, path: &str) {
         let state = self.state();
+        // what was said before the session was allowed stays out
+        let mut root = self.root.clone();
+        let allowed_at = crate::consent::authorized_at(&self.api.layout, &self.consent);
+        let Some(allowed_at) = allowed_at else {
+            return;
+        };
+        if root.transcripts_since.is_some() {
+            root.transcripts_since = root.transcripts_since.max(Some(allowed_at));
+        }
         let source = Source {
             client: self.api.layout.client,
             profile,
-            root: self.root,
+            root: &root,
             native_session: &self.native_session,
         };
         let prior = cursor_from_json(&state["transcript"]["cursor"]);
@@ -340,10 +352,29 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
     let Some(root) = resolve_root(profile, Path::new(cwd)) else {
         return none;
     };
+    // A subagent is not the conversation the user allowed.
+    if !v["agent_id"].is_null() {
+        return none;
+    }
+    // Fail closed, before anything is stored, spooled, read or injected.
+    let consent = crate::consent::key(&root.workspace_id, native);
+    if !crate::consent::is_allowed(&api.layout, &consent) {
+        if matches!(name, "SessionStart" | "UserPromptSubmit") {
+            let code = crate::consent::note_pending(&api.layout, &root.workspace_id, native);
+            let message = format!(
+                "Kaiwen Memory is not capturing this conversation. To allow it: kaiwen-memory consent allow {} {}",
+                api.layout.client.as_str(),
+                &code[..12]
+            );
+            none.stdout = Some(json!({"systemMessage": message}).to_string());
+        }
+        return none;
+    }
     let mut h = Hook {
         api,
         root,
         native_session: native.to_string(),
+        consent,
         out: HookResult::default(),
     };
     let text = |key: &str| v[key].as_str().filter(|s| !s.is_empty());
@@ -403,48 +434,60 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
             }
             h.inject(name, parts);
         }
-        // announces which conversation is about to call our MCP server; prints nothing, so the
-        // client's own permission decision is untouched
+        // announces which session is about to make which call to our MCP server; prints
+        // nothing, so the client's own permission decision is untouched
         "PreToolUse" => {
             let full = v["tool_name"].as_str().unwrap_or_default();
             let tool = full.rsplit("__").next().unwrap_or_default();
             if full.contains("kaiwen")
                 && tool.starts_with("memory_")
                 && let Some(session) = h.session()
-                && let Err(e) = crate::binding::claim(
+            {
+                let scope = crate::binding::Scope {
+                    workspace_id: &root.workspace_id,
+                    project_id: root.project_id.as_deref(),
+                    principal_id: &profile.principal_id,
+                };
+                if let Err(e) = crate::binding::claim(
                     &api.layout,
-                    &root.workspace_id,
+                    scope,
                     &session,
+                    &h.consent,
                     tool,
                     &v["tool_input"],
                     v["tool_use_id"].as_str(),
-                )
-            {
-                h.out.notes.push(format!("tool call stays unbound: {e}"));
+                ) {
+                    h.out.notes.push(format!("tool call stays unbound: {e}"));
+                }
             }
         }
-        "PostToolUse" if profile.capture_tools => {
+        // Claude Code reports a failed call through PostToolUseFailure
+        "PostToolUse" | "PostToolUseFailure" => {
             let tool = v["tool_name"].as_str().unwrap_or("unknown");
             // our own tools would only echo memory back into memory
-            if !tool.contains("kaiwen") {
-                let payload = json!({
-                    "tool": clip(tool, 200),
-                    "input": clip(&v["tool_input"].to_string(), MAX_TOOL_TEXT),
-                    "text": clip(&v["tool_response"].to_string(), MAX_TOOL_TEXT),
-                });
-                h.event("TOOL_RESULT_CAPTURED", name, payload);
-            }
-        }
-        // Claude Code reports a failed tool call here instead of through PostToolUse
-        "PostToolUseFailure" if profile.capture_tools => {
-            let tool = v["tool_name"].as_str().unwrap_or("unknown");
-            if !tool.contains("kaiwen") {
-                let payload = json!({
-                    "tool": clip(tool, 200),
-                    "input": clip(&v["tool_input"].to_string(), MAX_TOOL_TEXT),
-                    "text": clip(v["error"].as_str().unwrap_or_default(), MAX_TOOL_TEXT),
-                    "failed": true,
-                });
+            if tool.contains("kaiwen") {
+                crate::binding::release(&api.layout, None, v["tool_use_id"].as_str());
+            } else if profile.capture_tools {
+                let failed = name == "PostToolUseFailure";
+                let response = if failed {
+                    v["error"].as_str().unwrap_or_default().to_string()
+                } else {
+                    v["tool_response"].to_string()
+                };
+                let input = v["tool_input"].to_string();
+                let mut payload = json!({"tool": clip(tool, 200)});
+                if profile.tool_content.iter().any(|t| t == tool) {
+                    payload["input"] = json!(clip(&input, MAX_TOOL_TEXT));
+                    payload["text"] = json!(clip(&response, MAX_TOOL_TEXT));
+                } else {
+                    // metadata only: nothing taken from the input or the result
+                    payload["content"] = json!("not captured");
+                    payload["input_bytes"] = json!(input.len());
+                    payload["response_bytes"] = json!(response.len());
+                }
+                if failed {
+                    payload["failed"] = json!(true);
+                }
                 h.event("TOOL_RESULT_CAPTURED", name, payload);
             }
         }
@@ -470,6 +513,9 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
             h.event("CONTEXT_COMPACTION_COMPLETED", name, json!({}));
         }
         "SessionEnd" => {
+            if let Some(s) = h.known_session() {
+                crate::binding::release(&api.layout, Some(&s), None);
+            }
             h.event(
                 "SESSION_ENDED",
                 name,

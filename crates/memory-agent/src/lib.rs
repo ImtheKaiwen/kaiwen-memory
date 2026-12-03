@@ -4,6 +4,7 @@
 //! configuration and never printed.
 
 pub mod binding;
+pub mod consent;
 pub mod hooks;
 pub mod install;
 pub mod mcp;
@@ -71,6 +72,10 @@ pub struct Profile {
     pub capture_assistant: bool,
     #[serde(default = "yes")]
     pub capture_tools: bool,
+    /// Exact tool names whose input and output may be stored. Empty (the default): only the tool
+    /// name and sizes are recorded. Connector results can hold private account data.
+    #[serde(default)]
+    pub tool_content: Vec<String>,
     #[serde(default = "budget")]
     pub context_budget_tokens: usize,
     /// The client's own transcript directory; nothing outside it is ever opened.

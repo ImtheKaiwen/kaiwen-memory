@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### Security (M4-R2; offline only)
+
+- **Breaking:** nothing is captured until the owner allows the session (`consent`); tool results are metadata only by default; MCP writes need call-id binding. Owner `session purge` (migration 6). Revision attribution. Fixed a Windows race in claim consumption. ADR-0031 (Proposed). [Report](docs/reports/M4-R2-PRIVACY-REMEDIATION-REPORT.md).
+
 ### Fixed (M4-R, after the live run; offline only)
 
 - MCP calls are bound to their conversation by a new `PreToolUse` hook, or reported unbound. Agent memories record their originating message. Agent checkpoints have trigger `agent`, carry structured references and are refused for pure lookups. Stale or unverifiable checkpoint text is withheld at handoff; handoffs are receipted. Transcript parser accepts Codex 0.171. API gains optional fields; no migration. ADR-0030 (Proposed). [Report](docs/reports/M4-REMEDIATION-REPORT.md).

@@ -24,6 +24,9 @@ special prefixes.
   `superseded`, `disputed`, `INVALID` or `HISTORICAL` are not current facts.
 - Say what kind of statement you rely on: `by_agent` is an agent's assertion, not a decision of
   the user; `unverified` is not confirmed; a `user_decision` with `by_user` is the user's.
+- `revised_by_user` means the user rewrote the text; it is still not verified. Say "unverified",
+  "historical" or "needs_review" whenever you repeat such a record.
+- Ask for non-current records (`include_non_current`) only when the user asks about the past.
 - A handoff marked `STALE` or `NEEDS_REVIEW` withholds its old summary. Do not reconstruct it
   or present remembered text from it as current.
 - "Incomplete" context means records were left out. Absence of a record proves nothing.
@@ -45,6 +48,9 @@ special prefixes.
 - Never store secrets, credentials or text the user asked you not to keep.
 
 ## Limits
+
+Nothing is captured, and nothing can be written, until the user allows the conversation.
+On `CAPTURE_NOT_AUTHORIZED`, say so once and carry on; **never run `consent allow` yourself**.
 
 You see only what the user allowed this client to receive. A record that is missing or "not
 found" may be withheld: do not try to work around that. If a tool reports

@@ -19,7 +19,10 @@ Setup is the user's decision. Explain each step; never edit client settings by h
    backed up; a conflict or a malformed file stops it.
 5. The user approves the project, MCP server and hooks inside the client. Never bypass a trust or
    permission prompt. Codex asks again when a hook is added or changed.
-6. Remove with `kaiwen-memory disconnect <client> --project-dir <dir>`. Memory is kept.
+6. Each conversation is captured only after the user runs
+   `kaiwen-memory consent allow <client> <code>` (see `consent list`). Never run it for them.
+   Tool results are metadata only unless a tool is named with `--capture-tool-content`.
+7. Remove with `kaiwen-memory disconnect <client> --project-dir <dir>`. Memory is kept.
 
 `--scope user` installs into the home configuration; capture still happens only inside connected
 directories. For Codex, `connect codex --plugin` with `integration package codex` produces a local
