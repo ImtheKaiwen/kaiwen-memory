@@ -22,6 +22,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "version_evidence_dependency",
         include_str!("../migrations/0003_version_evidence_dependency.sql"),
     ),
+    (
+        4,
+        "events_sessions_context",
+        include_str!("../migrations/0004_events_sessions_context.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {

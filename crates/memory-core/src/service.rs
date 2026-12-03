@@ -26,6 +26,13 @@ pub struct Limits {
     pub max_search_offset: usize,
     /// Bounds of one dependency evaluation; exceeding them refuses the write (fail safe).
     pub dependency: DependencyLimits,
+    pub events: crate::event::EventLimits,
+    pub capture: CapturePolicy,
+    pub priorities: crate::context::Priorities,
+    /// Recommend a checkpoint after this many captured messages (0 = never).
+    pub checkpoint_every: u64,
+    /// Active sessions idle longer than this are marked interrupted.
+    pub idle_session_hours: u32,
 }
 
 impl Default for Limits {
@@ -41,6 +48,11 @@ impl Default for Limits {
             max_page: 200,
             max_search_offset: 5000,
             dependency: DependencyLimits::default(),
+            events: Default::default(),
+            capture: CapturePolicy::default(),
+            priorities: Default::default(),
+            checkpoint_every: 10,
+            idle_session_hours: 24,
         }
     }
 }
@@ -1091,6 +1103,11 @@ impl<S: Store> MemoryService<S> {
 
 #[path = "service_m2.rs"]
 mod m2;
+
+#[path = "service_m3.rs"]
+mod m3;
+
+pub use m3::*;
 
 pub use m2::{
     CommitDiff, CommitResult, EvidenceInput, ImpactNode, ImpactReport, MemoryDiff, Proposal,

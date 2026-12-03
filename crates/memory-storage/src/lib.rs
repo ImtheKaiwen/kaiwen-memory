@@ -9,6 +9,7 @@
 
 pub mod acl;
 pub mod config;
+mod inbox;
 pub mod migrate;
 mod read;
 pub mod vault;

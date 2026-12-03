@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "search": {
+    "normalization": "none",
+    "prefix_len": 0
+  },
+  "daemon": {
+    "port": 0,
+    "max_body_bytes": 1048576,
+    "queue_capacity": 256,
+    "request_timeout_ms": 10000,
+    "workers": 8,
+    "readers": 4,
+    "max_connections": 64,
+    "auth_max_failures": 10,
+    "auth_window_secs": 60,
+    "auth_tarpit_ms": 250
+  }
+}

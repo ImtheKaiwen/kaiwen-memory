@@ -227,6 +227,7 @@ fn exec_one(
             }))
         }
         WriteCommand::Commit(m) => exec_commit(c, m, cfg, faults),
+        WriteCommand::M3(m) => crate::inbox::exec(c, m, cfg, faults),
     }
 }
 
@@ -884,7 +885,7 @@ fn preview_seeds(c: &Connection, m: &CommitRequest) -> Result<Vec<Seed>, StoreEr
     Ok(out)
 }
 
-fn exec_commit(
+pub(crate) fn exec_commit(
     c: &Connection,
     m: &CommitRequest,
     cfg: SearchConfig,

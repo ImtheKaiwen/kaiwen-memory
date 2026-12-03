@@ -808,7 +808,9 @@ pub fn digest_of(s: &str) -> String {
 
 // ------------------------------------------------------------------------------ safe schema upgrade
 
-const COUNTED_TABLES: [&str; 10] = [
+/// Every table whose rows a backup must preserve. Tables that do not exist yet (older schema
+/// versions) are skipped.
+const COUNTED_TABLES: [&str; 21] = [
     "principals",
     "workspaces",
     "grants",
@@ -819,17 +821,37 @@ const COUNTED_TABLES: [&str; 10] = [
     "commit_changes",
     "current_state",
     "operations",
+    "evidence",
+    "relations",
+    "validity_marks",
+    "commit_events",
+    "tags",
+    "events",
+    "capture_cursors",
+    "sessions",
+    "checkpoints",
+    "sharing_policy",
+    "context_receipts",
 ];
 
 fn table_counts(conn: &Connection) -> Result<Vec<(String, i64)>, StoreError> {
-    COUNTED_TABLES
-        .iter()
-        .map(|t| {
-            conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
-                .map(|n| (t.to_string(), n))
-                .map_err(db_err)
-        })
-        .collect()
+    let mut out = Vec::new();
+    for t in COUNTED_TABLES {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [t],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if exists {
+            let n = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                .map_err(db_err)?;
+            out.push((t.to_string(), n));
+        }
+    }
+    Ok(out)
 }
 
 /// Check that a backup is complete and consistent with the vault it was taken from: manifest

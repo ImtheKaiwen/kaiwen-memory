@@ -1,11 +1,16 @@
 //! Kaiwen Memory core: domain model, validation and authorization rules, the application service
 //! and the storage port. This crate has no SQLite, HTTP or CLI dependency.
 
+pub mod capture;
+pub mod context;
 pub mod deps;
 pub mod diff;
 pub mod error;
+pub mod event;
 pub mod ids;
+pub mod inbox;
 pub mod model;
+pub mod redact;
 pub mod search;
 pub mod service;
 pub mod store;
@@ -15,6 +20,10 @@ pub mod validity;
 pub use error::ServiceError;
 pub use model::*;
 pub use search::{Normalization, SearchConfig};
+pub use service::{
+    CapturePolicy, CaptureReport, CheckpointInput, CheckpointStatus, CompileInput, Compiled,
+    EventAck, EventInput, Handoff, ProcessReport, ReceiptView, Replay,
+};
 pub use service::{
     CommitDiff, CommitResult, EvidenceInput, ImpactNode, ImpactReport, Limits, MemoryDiff,
     MemoryPatch, MemoryService, Need, NewMemory, PrincipalCreated, Proposal, RelationInput,

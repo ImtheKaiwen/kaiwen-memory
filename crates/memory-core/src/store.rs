@@ -202,12 +202,15 @@ pub enum WriteCommand {
         now_us: i64,
     },
     Commit(CommitRequest),
+    /// Events, sessions, checkpoints, policy and receipts (M3).
+    M3(Box<crate::inbox::M3Command>),
 }
 
 #[derive(Clone, Debug)]
 // Each value crosses the writer queue exactly once; boxing variants would only add noise.
 #[allow(clippy::large_enum_variant)]
 pub enum WriteOutcome {
+    M3(crate::inbox::M3Outcome),
     Workspace(Workspace),
     Project(Project),
     Principal(Principal),
@@ -243,7 +246,7 @@ pub struct BackupInfo {
     pub schema_version: u32,
 }
 
-pub trait Store: Send + Sync + 'static {
+pub trait Store: crate::inbox::InboxReads + Send + Sync + 'static {
     fn authenticate(&self, token_sha256: &str) -> Result<Option<Principal>, StoreError>;
     fn workspace(&self, id: &str) -> Result<Option<Workspace>, StoreError>;
     fn grant(&self, principal_id: &str, workspace_id: &str) -> Result<Option<Grant>, StoreError>;

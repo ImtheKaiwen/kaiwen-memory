@@ -81,7 +81,7 @@ fn an_m1_vault_is_backed_up_verified_and_migrated_with_all_data_intact() {
         b[0].file_name()
             .unwrap()
             .to_string_lossy()
-            .starts_with("pre-migration-v1-to-v3-")
+            .starts_with(&format!("pre-migration-v1-to-v{}-", migrate::latest()))
     );
     let bc = Connection::open(&b[0]).unwrap();
     assert_eq!(

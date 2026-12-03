@@ -1,0 +1,1689 @@
+//! M3 operations: durable event inbox, transcript capture, consolidation of explicit candidates,
+//! sessions, checkpoints, handoff, the sharing firewall, context compilation, receipts and replay.
+//! Same rules as every other operation: access check first, validation, trust rules, atomic writes
+//! through the storage port. Nothing here calls a model, a network or a tool.
+
+use super::*;
+use crate::capture::{CaptureError, check_path, read_chunk, source_key};
+use crate::context::*;
+use crate::event::*;
+use crate::inbox::*;
+use crate::redact::{redact, redact_json};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::time::Instant;
+
+const MAX_BATCH: usize = 100;
+const MAX_CHUNKS_PER_CALL: usize = 20;
+
+#[derive(Clone, Debug)]
+pub struct CapturePolicy {
+    /// Only files inside these directories can be captured. Empty = capture disabled.
+    pub allowed_roots: Vec<PathBuf>,
+    pub assistant_messages: bool,
+    pub tool_results: bool,
+}
+
+impl Default for CapturePolicy {
+    fn default() -> Self {
+        Self {
+            allowed_roots: Vec::new(),
+            assistant_messages: true,
+            tool_results: true,
+        }
+    }
+}
+
+/// What a client submits. Identity and workspace are NOT part of it.
+#[derive(Clone, Debug)]
+pub struct EventInput {
+    pub protocol: String,
+    pub idempotency_key: String,
+    pub event_type: EventType,
+    pub session_id: Option<String>,
+    pub project_id: Option<String>,
+    pub client_type: String,
+    pub client_version: Option<String>,
+    pub event_ts: Option<String>,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub source_offset: Option<u64>,
+    pub privacy: Option<Privacy>,
+    pub payload: serde_json::Value,
+}
+
+/// Durable acceptance: the event is committed. It says nothing about processing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventAck {
+    pub event_id: String,
+    pub state: EventState,
+    pub duplicate: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProcessReport {
+    pub claimed: u32,
+    pub processed: u32,
+    /// Processed events that produced a structured-memory commit.
+    pub committed: u32,
+    pub retried: u32,
+    pub quarantined: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CaptureReport {
+    pub accepted: u64,
+    pub duplicates: u64,
+    pub quarantined: u64,
+    pub skipped_by_policy: u64,
+    pub offset: u64,
+    pub unread_bytes: u64,
+    /// `truncated` or `replaced` when reading restarted from the beginning.
+    pub reset: Option<String>,
+    pub more: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct CheckpointInput {
+    pub body: CheckpointBody,
+    pub trigger: CheckpointTrigger,
+    pub privacy: Option<Privacy>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CheckpointStatus {
+    pub checkpoint: Checkpoint,
+    pub outdated: bool,
+    /// Why, naming only records the caller may see.
+    pub reasons: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Handoff {
+    pub status: CheckpointStatus,
+    pub destination: String,
+    /// Deterministic data package. It grants no permission and requests no action.
+    pub text: String,
+    pub context_sha256: String,
+    /// Some referenced records are not available to this recipient.
+    pub incomplete: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompileInput {
+    pub session_id: String,
+    pub query: Option<String>,
+    pub project_id: Option<String>,
+    pub profile: Profile,
+    pub budget_tokens: Option<usize>,
+    pub max_bytes: Option<usize>,
+    /// `local` or a registered provider name; can only narrow an agent's binding.
+    pub destination: Option<String>,
+    pub include_historical: bool,
+    /// Ask for a delta against this previously CONFIRMED context.
+    pub base_context_id: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Compiled {
+    pub receipt: Receipt,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReceiptView {
+    pub receipt: Receipt,
+    /// Entries were removed because the caller may no longer see them.
+    pub redacted: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Replay {
+    pub context_id: String,
+    /// `exact` (byte-identical, hash verified), `partial` or `unavailable`.
+    pub fidelity: &'static str,
+    pub text: String,
+    pub reasons: Vec<String>,
+    /// Replayed records that are no longer current. Historical output is not current fact.
+    pub now_invalid: Vec<String>,
+}
+
+/// One structured memory candidate supplied inside an event payload.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Candidate {
+    key: String,
+    kind: Option<String>,
+    title: String,
+    content: String,
+    importance: Option<u8>,
+    /// Keys of earlier candidates in the same event, or existing memory ids.
+    #[serde(default)]
+    depends_on: Vec<String>,
+}
+
+fn printable(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s.bytes().all(|b| (0x21..0x7f).contains(&b))
+}
+
+fn derived(prefix: &str, parts: &[&str]) -> String {
+    let joined = serde_json::to_string(parts).unwrap_or_default();
+    format!("{prefix}_{}", &sha256_hex(joined.as_bytes())[..32])
+}
+
+fn grant_label(g: Grant) -> String {
+    [
+        (g.read, 'r'),
+        (g.write, 'w'),
+        (g.verify, 'v'),
+        (g.admin, 'a'),
+    ]
+    .iter()
+    .map(|(on, c)| if *on { *c } else { '-' })
+    .collect()
+}
+
+fn level(d: &Destination) -> u8 {
+    match d {
+        Destination::Local => 2,
+        Destination::Trusted(_) => 1,
+        Destination::External(_) => 0,
+    }
+}
+
+fn provider(policy: &SharingPolicy, name: &str) -> Option<Destination> {
+    if name == "local" {
+        return Some(Destination::Local);
+    }
+    match policy.providers.get(name).map(String::as_str) {
+        Some("trusted") => Some(Destination::Trusted(name.into())),
+        Some("external") => Some(Destination::External(name.into())),
+        _ => None,
+    }
+}
+
+fn unknown_destination() -> E {
+    E::Blocked {
+        code: "SHARING_POLICY_UNKNOWN",
+        message: "the destination or its sharing policy is unknown: nothing is shared until the workspace owner configures it".into(),
+        items: Vec::new(),
+    }
+}
+
+/// The destination is decided from server-side policy. Agents cannot widen their binding.
+fn destination(
+    p: &Principal,
+    policy: &SharingPolicy,
+    requested: Option<&str>,
+) -> Result<Destination, E> {
+    let bound = match p.kind {
+        PrincipalKind::User => Destination::Local,
+        PrincipalKind::Agent => policy
+            .bindings
+            .get(&p.id)
+            .and_then(|b| provider(policy, b))
+            .ok_or_else(unknown_destination)?,
+    };
+    let Some(r) = requested else {
+        return Ok(bound);
+    };
+    let wanted = provider(policy, r).ok_or_else(unknown_destination)?;
+    if wanted == bound || level(&wanted) < level(&bound) {
+        Ok(wanted)
+    } else {
+        Err(E::Forbidden(
+            "the requested destination is wider than the one bound to this principal".into(),
+        ))
+    }
+}
+
+/// A permanent failure quarantines an event at once; anything else is retried a bounded number of
+/// times.
+fn permanent(e: &E) -> bool {
+    !matches!(
+        e,
+        E::Conflict { .. } | E::QueueFull | E::Timeout | E::Internal(_)
+    )
+}
+
+impl<S: Store> MemoryService<S> {
+    fn m3(&self, cmd: M3Command) -> Result<M3Outcome, E> {
+        match self
+            .store
+            .submit(WriteCommand::M3(Box::new(cmd)))
+            .map_err(map)?
+        {
+            WriteOutcome::M3(o) => Ok(o),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    fn project_in(&self, ws: &str, project: Option<&str>) -> Result<(), E> {
+        if let Some(pid) = project
+            && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
+        {
+            return Err(E::invalid(
+                "project_id",
+                "unknown project in this workspace",
+            ));
+        }
+        Ok(())
+    }
+
+    fn own_session(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
+        if !is_valid_id(id) {
+            return Err(E::NotFound);
+        }
+        self.store
+            .get_session(ws, id)
+            .map_err(map)?
+            .filter(|s| s.principal_id == p.id)
+            .ok_or(E::NotFound)
+    }
+
+    fn user_admin(&self, p: &Principal, ws: &str) -> Result<(), E> {
+        self.access(p, ws, Need::Admin)?;
+        if p.kind != PrincipalKind::User {
+            return Err(E::Forbidden("a user principal is required".into()));
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ sharing policy
+
+    fn set_policy(
+        &self,
+        p: &Principal,
+        ws: &str,
+        subject_kind: &'static str,
+        subject: &str,
+        value: &str,
+    ) -> Result<u64, E> {
+        match self.m3(M3Command::SetPolicy {
+            workspace_id: ws.into(),
+            subject_kind,
+            subject: subject.into(),
+            value: value.into(),
+            changed_by: p.id.clone(),
+            now_us: now_us(),
+        })? {
+            M3Outcome::Policy(rev) => Ok(rev),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    /// Register a provider as `trusted` or `external` (or `none` to forget it).
+    pub fn set_provider(&self, p: &Principal, ws: &str, name: &str, lvl: &str) -> Result<u64, E> {
+        self.user_admin(p, ws)?;
+        if !printable(name, 64) || name == "local" {
+            return Err(E::invalid("name", "1-64 printable characters, not `local`"));
+        }
+        if !["trusted", "external", "none"].contains(&lvl) {
+            return Err(E::invalid("level", "trusted, external or none"));
+        }
+        self.set_policy(p, ws, "provider", name, lvl)
+    }
+
+    /// Attest where a principal's context goes: `local`, a registered provider, or `none`.
+    pub fn set_binding(
+        &self,
+        p: &Principal,
+        ws: &str,
+        principal_id: &str,
+        target: &str,
+    ) -> Result<u64, E> {
+        self.user_admin(p, ws)?;
+        if !is_valid_id(principal_id) || !self.store.principal_exists(principal_id).map_err(map)? {
+            return Err(E::invalid("principal_id", "unknown principal"));
+        }
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        if target != "none" && provider(&policy, target).is_none() {
+            return Err(E::invalid("destination", "register the provider first"));
+        }
+        self.set_policy(p, ws, "binding", principal_id, target)
+    }
+
+    /// Label what may leave the machine for one memory. Only a user with the verify grant.
+    pub fn set_sharing(
+        &self,
+        p: &Principal,
+        ws: &str,
+        memory_id: &str,
+        privacy: Privacy,
+    ) -> Result<u64, E> {
+        let grant = self.access(p, ws, Need::Write)?;
+        if p.kind != PrincipalKind::User || !grant.verify {
+            return Err(E::Forbidden(
+                "only a user with the verify grant may change sharing labels".into(),
+            ));
+        }
+        self.get_memory(p, ws, memory_id)?;
+        self.set_policy(p, ws, "label", memory_id, privacy.as_str())
+    }
+
+    pub fn sharing_policy(&self, p: &Principal, ws: &str) -> Result<SharingPolicy, E> {
+        self.user_admin(p, ws)?;
+        self.store.sharing_policy(ws).map_err(map)
+    }
+
+    // ------------------------------------------------------------------ event inbox
+
+    fn event_record(&self, p: &Principal, ws: &str, i: EventInput) -> Result<EventRecord, E> {
+        if i.protocol != PROTOCOL {
+            return Err(E::invalid("protocol", "unsupported event protocol"));
+        }
+        if !printable(&i.idempotency_key, 128) {
+            return Err(E::invalid(
+                "idempotency_key",
+                "1-128 printable ASCII characters",
+            ));
+        }
+        for (f, v, max) in [
+            ("client.type", &i.client_type, 64),
+            ("source.kind", &i.source_kind, 32),
+            ("source.ref", &i.source_ref, 256),
+        ] {
+            if !printable(v, max) {
+                return Err(E::invalid(f, "printable ASCII, bounded length"));
+            }
+        }
+        if i.client_version.as_ref().is_some_and(|v| !printable(v, 64)) {
+            return Err(E::invalid("client.version", "printable ASCII"));
+        }
+        if i.event_ts.as_ref().is_some_and(|t| !is_rfc3339_utc(t)) {
+            return Err(E::invalid("event_ts", "RFC 3339 UTC timestamp required"));
+        }
+        self.project_in(ws, i.project_id.as_deref())?;
+        let mut project = i.project_id.clone();
+        if let Some(sid) = &i.session_id {
+            let s = self
+                .own_session(p, ws, sid)
+                .map_err(|_| E::invalid("session_id", "unknown session of this principal"))?;
+            if project.is_some() && s.project_id != project {
+                return Err(E::invalid(
+                    "project_id",
+                    "differs from the session's project",
+                ));
+            }
+            project = s.project_id;
+        }
+        if !i.payload.is_object() {
+            return Err(E::invalid("payload", "must be an object"));
+        }
+        if i.payload.to_string().len() > MAX_EVENT_PAYLOAD_BYTES {
+            return Err(E::PayloadTooLarge(format!(
+                "event payload exceeds {MAX_EVENT_PAYLOAD_BYTES} bytes"
+            )));
+        }
+        let mut payload = i.payload;
+        redact_json(&mut payload);
+        let privacy = i.privacy.unwrap_or(Privacy::LocalOnly);
+        let sha = sha256_hex(
+            serde_json::json!({
+                "type": i.event_type.as_str(), "session": i.session_id, "project": i.project_id,
+                "client": [&i.client_type, &i.client_version], "ts": i.event_ts,
+                "source": [&i.source_kind, &i.source_ref, i.source_offset.map(|o| o.to_string())],
+                "privacy": privacy.as_str(), "payload": payload,
+            })
+            .to_string()
+            .as_bytes(),
+        );
+        let now = now_us();
+        Ok(EventRecord {
+            workspace_id: ws.into(),
+            id: derived("evt", &[ws, &p.id, &i.idempotency_key]),
+            principal_id: p.id.clone(),
+            project_id: project,
+            session_id: i.session_id,
+            protocol: i.protocol,
+            event_type: i.event_type,
+            client_type: i.client_type,
+            client_version: i.client_version,
+            event_ts: i
+                .event_ts
+                .unwrap_or_else(|| crate::time::rfc3339_from_us(now)),
+            ingested_at_us: now,
+            source_kind: i.source_kind,
+            source_ref: i.source_ref,
+            source_offset: i.source_offset,
+            privacy,
+            idempotency_key: i.idempotency_key,
+            payload_sha256: sha,
+            payload: Some(payload),
+            state: EventState::Accepted,
+            attempts: 0,
+            reason: None,
+            processed_commit_seq: None,
+        })
+    }
+
+    fn accept(
+        &self,
+        events: Vec<EventRecord>,
+        cursor: Option<CursorAdvance>,
+    ) -> Result<Vec<EventAck>, E> {
+        match self.m3(M3Command::AcceptEvents {
+            events,
+            cursor,
+            limits: self.limits.events,
+        })? {
+            M3Outcome::Accepted(v) => Ok(v
+                .into_iter()
+                .map(|(event_id, state, duplicate)| EventAck {
+                    event_id,
+                    state,
+                    duplicate,
+                })
+                .collect()),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    /// Returns only after the events are committed. The batch is all-or-nothing.
+    pub fn submit_events(
+        &self,
+        p: &Principal,
+        ws: &str,
+        inputs: Vec<EventInput>,
+    ) -> Result<Vec<EventAck>, E> {
+        self.access(p, ws, Need::Write)?;
+        if inputs.is_empty() || inputs.len() > MAX_BATCH {
+            return Err(E::invalid("events", "1-100 events"));
+        }
+        let records = inputs
+            .into_iter()
+            .map(|i| self.event_record(p, ws, i))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.accept(records, None)
+    }
+
+    /// Own events; a user workspace administrator sees all.
+    pub fn get_event(&self, p: &Principal, ws: &str, id: &str) -> Result<EventRecord, E> {
+        self.access(p, ws, Need::Read)?;
+        let all = self.user_admin(p, ws).is_ok();
+        self.store
+            .get_event(ws, id)
+            .map_err(map)?
+            .filter(|e| all || e.principal_id == p.id)
+            .ok_or(E::NotFound)
+    }
+
+    pub fn list_events(
+        &self,
+        p: &Principal,
+        ws: &str,
+        state: Option<EventState>,
+        limit: Option<usize>,
+    ) -> Result<Vec<EventRecord>, E> {
+        self.access(p, ws, Need::Read)?;
+        let all = self.user_admin(p, ws).is_ok();
+        self.store
+            .list_events(
+                ws,
+                (!all).then_some(p.id.as_str()),
+                state,
+                self.limit(limit)?,
+            )
+            .map_err(map)
+    }
+
+    /// Operator decision on a quarantined event: retry it or discard it for good.
+    pub fn resolve_quarantine(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        retry: bool,
+    ) -> Result<EventRecord, E> {
+        self.user_admin(p, ws)?;
+        self.get_event(p, ws, id)?;
+        self.m3(M3Command::TransitionEvent {
+            workspace_id: ws.into(),
+            event_id: id.into(),
+            from: EventState::Quarantined,
+            to: if retry {
+                EventState::Accepted
+            } else {
+                EventState::Rejected
+            },
+            reason: (!retry).then(|| "discarded by an administrator".into()),
+            now_us: now_us(),
+        })?;
+        self.get_event(p, ws, id)
+    }
+
+    pub fn process_events(
+        &self,
+        p: &Principal,
+        ws: &str,
+        limit: Option<usize>,
+    ) -> Result<ProcessReport, E> {
+        self.access(p, ws, Need::Write)?;
+        self.process_pending(Some(ws), self.limit(limit)?)
+    }
+
+    /// Process accepted events, each under the authority its SUBMITTER has now.
+    pub fn process_pending(&self, ws: Option<&str>, limit: usize) -> Result<ProcessReport, E> {
+        let M3Outcome::Claimed(events) = self.m3(M3Command::ClaimEvents {
+            workspace_id: ws.map(str::to_string),
+            limit,
+            now_us: now_us(),
+        })?
+        else {
+            return Err(E::Internal("unexpected outcome".into()));
+        };
+        let mut r = ProcessReport {
+            claimed: events.len() as u32,
+            ..ProcessReport::default()
+        };
+        for e in events {
+            let result = self.consolidate(&e).and_then(|(commit, checkpoint)| {
+                self.m3(M3Command::FinishEvent {
+                    workspace_id: e.workspace_id.clone(),
+                    event_id: e.id.clone(),
+                    commit,
+                    checkpoint,
+                    now_us: now_us(),
+                })
+            });
+            match result {
+                Ok(o) => {
+                    r.processed += 1;
+                    if matches!(o, M3Outcome::Finished(Some(_))) {
+                        r.committed += 1;
+                    }
+                }
+                Err(err) => {
+                    let give_up = permanent(&err) || e.attempts >= self.limits.events.max_attempts;
+                    let to = if give_up {
+                        r.quarantined += 1;
+                        EventState::Quarantined
+                    } else {
+                        r.retried += 1;
+                        EventState::Accepted
+                    };
+                    let reason: String = redact(&format!("{}: {err}", err.code()))
+                        .0
+                        .chars()
+                        .take(200)
+                        .collect();
+                    self.m3(M3Command::TransitionEvent {
+                        workspace_id: e.workspace_id.clone(),
+                        event_id: e.id.clone(),
+                        from: EventState::Processing,
+                        to,
+                        reason: Some(reason),
+                        now_us: now_us(),
+                    })?;
+                }
+            }
+        }
+        Ok(r)
+    }
+
+    /// Deterministic consolidation: only EXPLICIT structured candidates become memory. No text is
+    /// interpreted and nothing is inferred.
+    fn consolidate(
+        &self,
+        e: &EventRecord,
+    ) -> Result<(Option<CommitRequest>, Option<CheckpointDraft>), E> {
+        let Some(payload) = &e.payload else {
+            return Ok((None, None));
+        };
+        let has_candidates = !payload["candidates"].is_null();
+        let has_checkpoint =
+            e.event_type == EventType::CheckpointRequested && !payload["checkpoint"].is_null();
+        if !has_candidates && !has_checkpoint {
+            return Ok((None, None));
+        }
+        let p = self
+            .store
+            .principal(&e.principal_id)
+            .map_err(map)?
+            .ok_or_else(|| E::Forbidden("the submitting principal is revoked".into()))?;
+        let ws = e.workspace_id.as_str();
+        let grant = self.access(&p, ws, Need::Write)?;
+        let commit = if has_candidates {
+            Some(self.candidate_commit(&p, grant, e, &payload["candidates"])?)
+        } else {
+            None
+        };
+        let checkpoint = if has_checkpoint {
+            let sid = e
+                .session_id
+                .as_deref()
+                .ok_or_else(|| E::invalid("session_id", "a checkpoint needs a session"))?;
+            let body: CheckpointBody = serde_json::from_value(payload["checkpoint"].clone())
+                .map_err(|_| E::invalid("checkpoint", "does not match the checkpoint shape"))?;
+            Some(self.draft(
+                &p,
+                ws,
+                sid,
+                CheckpointInput {
+                    body,
+                    trigger: CheckpointTrigger::StateChange,
+                    privacy: None,
+                },
+            )?)
+        } else {
+            None
+        };
+        Ok((commit, checkpoint))
+    }
+
+    fn candidate_commit(
+        &self,
+        p: &Principal,
+        grant: Grant,
+        e: &EventRecord,
+        raw: &serde_json::Value,
+    ) -> Result<CommitRequest, E> {
+        let ws = e.workspace_id.as_str();
+        let list: Vec<Candidate> = serde_json::from_value(raw.clone())
+            .map_err(|_| E::invalid("candidates", "does not match the candidate shape"))?;
+        if list.is_empty() || list.len() > MAX_CANDIDATES {
+            return Err(E::invalid("candidates", "1-20 candidates"));
+        }
+        let evidence_kind = if e.event_type == EventType::ToolResultCaptured {
+            "tool_result"
+        } else {
+            "other"
+        };
+        let mut ops = Vec::new();
+        let mut keys: Vec<(String, String)> = Vec::new();
+        for c in list {
+            if !printable(&c.key, 64) || keys.iter().any(|(k, _)| *k == c.key) {
+                return Err(E::invalid("candidates.key", "unique printable keys"));
+            }
+            let kind = match &c.kind {
+                Some(k) => MemoryKind::parse(k)
+                    .ok_or_else(|| E::invalid("candidates.kind", "unknown kind"))?,
+                None => MemoryKind::Observation,
+            };
+            self.check_text(&c.title, &c.content)?;
+            let importance = c.importance.unwrap_or(50);
+            if importance > 100 || c.depends_on.len() > 20 {
+                return Err(E::invalid("candidates", "importance or dependency bounds"));
+            }
+            let evidence = vec![Evidence {
+                kind: evidence_kind.into(),
+                reference: format!("event:{}", e.id),
+                note: None,
+            }];
+            // an event never confirms anything: always unverified
+            self.check_trust(p, grant, kind, Verification::Unverified, &evidence)?;
+            let id = derived("mem", &[&e.id, &c.key]);
+            let body = RevisionBody {
+                project_id: e.project_id.clone(),
+                kind,
+                title: c.title.trim().to_string(),
+                content: c.content,
+                status: Status::Active,
+                importance,
+                pinned: false,
+                verification: Verification::Unverified,
+                source_kind: Self::source(p),
+                evidence,
+                valid_from: None,
+                valid_to: None,
+            };
+            ops.push(CommitOp::Memory(MemoryChange::Create {
+                memory_id: id.clone(),
+                body: body.clone(),
+            }));
+            ops.extend(self.evidence_ops(p, grant, &id, 1, &body.evidence));
+            for d in &c.depends_on {
+                let (dst, dst_rev) = match keys.iter().find(|(k, _)| k == d) {
+                    Some((_, created)) => (created.clone(), 1),
+                    None => {
+                        let m = self
+                            .get_memory(p, ws, d)
+                            .map_err(|_| E::invalid("depends_on", "unknown dependency"))?;
+                        if m.body.status != Status::Active || m.validity != Validity::Current {
+                            return Err(E::invalid("depends_on", "the support is not current"));
+                        }
+                        (m.id, m.rev)
+                    }
+                };
+                ops.push(CommitOp::AddRelation(NewRelation {
+                    id: derived("rel", &[&id, &dst]),
+                    kind: RelationKind::DependsOn,
+                    src: id.clone(),
+                    dst,
+                    src_rev: 1,
+                    dst_rev,
+                    bind_revision: true,
+                }));
+            }
+            keys.push((c.key, id));
+        }
+        Ok(self.commit_request(
+            p,
+            ws,
+            Some(format!("event:{}", e.id)),
+            e.payload_sha256.clone(),
+            format!("consolidate event {}", e.id),
+            ops,
+            None,
+        ))
+    }
+
+    /// Startup recovery: events left in `processing` by a crash are retried (bounded).
+    pub fn recover_events(&self) -> Result<u64, E> {
+        match self.m3(M3Command::RecoverProcessing {
+            max_attempts: self.limits.events.max_attempts,
+            now_us: now_us(),
+        })? {
+            M3Outcome::Count(n) => Ok(n),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    /// Retention (payloads of finished events only) and idle-session marking.
+    pub fn maintain(&self, now: i64) -> Result<u64, E> {
+        let hour = 3_600_000_000i64;
+        match self.m3(M3Command::Maintain {
+            purge_before_us: now - i64::from(self.limits.events.retention_days) * 24 * hour,
+            idle_before_us: now - i64::from(self.limits.idle_session_hours) * hour,
+            now_us: now,
+        })? {
+            M3Outcome::Count(n) => Ok(n),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    // ------------------------------------------------------------------ transcript capture
+
+    /// Capture new complete records of ONE file inside an authorized directory.
+    pub fn capture(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        path: &std::path::Path,
+    ) -> Result<CaptureReport, E> {
+        self.access(p, ws, Need::Write)?;
+        if p.kind != PrincipalKind::User {
+            return Err(E::Forbidden(
+                "only a user principal may ask the daemon to read files".into(),
+            ));
+        }
+        let session = self.own_session(p, ws, session_id)?;
+        let roots = &self.limits.capture.allowed_roots;
+        if roots.is_empty() {
+            return Err(E::Forbidden(
+                "capture is disabled: no authorized source directory is configured".into(),
+            ));
+        }
+        let fail = |e: CaptureError| match e {
+            CaptureError::Denied(why) => E::Forbidden(format!("capture denied: {why}")),
+            CaptureError::Missing => E::NotFound,
+            CaptureError::Io(k) => E::Internal(format!("capture i/o: {k}")),
+        };
+        let canonical = check_path(path, roots).map_err(fail)?;
+        let key = source_key(&canonical);
+        let mut report = CaptureReport::default();
+        for _ in 0..MAX_CHUNKS_PER_CALL {
+            let prior = self.store.capture_cursor(ws, &p.id, &key).map_err(map)?;
+            let chunk = read_chunk(&canonical, prior.as_ref()).map_err(fail)?;
+            let make = |offset: u64,
+                        line_sha: &str,
+                        event_type: EventType,
+                        ts: Option<String>,
+                        payload: serde_json::Value| {
+                let idem = derived("tx", &[&key, &offset.to_string(), line_sha]);
+                let now = now_us();
+                EventRecord {
+                    workspace_id: ws.into(),
+                    id: derived("evt", &[ws, &p.id, &idem]),
+                    principal_id: p.id.clone(),
+                    project_id: session.project_id.clone(),
+                    session_id: Some(session.id.clone()),
+                    protocol: PROTOCOL.into(),
+                    event_type,
+                    client_type: session.client_type.clone(),
+                    client_version: None,
+                    event_ts: ts.unwrap_or_else(|| crate::time::rfc3339_from_us(now)),
+                    ingested_at_us: now,
+                    source_kind: "transcript".into(),
+                    source_ref: key.clone(),
+                    source_offset: Some(offset),
+                    privacy: Privacy::LocalOnly,
+                    idempotency_key: idem,
+                    // identity of the source line, independent of the capturing session
+                    payload_sha256: line_sha.into(),
+                    payload: Some(payload),
+                    state: EventState::Accepted,
+                    attempts: 0,
+                    reason: None,
+                    processed_commit_seq: None,
+                }
+            };
+            let mut events = Vec::new();
+            let mut skipped = 0;
+            for r in &chunk.records {
+                let wanted = match r.event_type {
+                    EventType::AssistantMessageCaptured => self.limits.capture.assistant_messages,
+                    EventType::ToolResultCaptured => self.limits.capture.tool_results,
+                    _ => true,
+                };
+                if wanted {
+                    events.push(make(
+                        r.offset,
+                        &r.line_sha256,
+                        r.event_type,
+                        r.event_ts.clone(),
+                        r.payload.clone(),
+                    ));
+                } else {
+                    skipped += 1;
+                }
+            }
+            for r in &chunk.rejections {
+                let mut e = make(
+                    r.offset,
+                    &r.line_sha256,
+                    EventType::UserMessageCaptured,
+                    None,
+                    serde_json::json!({"rejected_record": r.excerpt}),
+                );
+                e.source_kind = "transcript_rejected".into();
+                e.state = EventState::Quarantined;
+                e.reason = Some(format!("capture: {}", r.reason));
+                events.push(e);
+            }
+            let advanced = prior.as_ref() != Some(&chunk.next);
+            if !events.is_empty() || advanced {
+                let acks = self.accept(
+                    events,
+                    Some(CursorAdvance {
+                        workspace_id: ws.into(),
+                        principal_id: p.id.clone(),
+                        source_key: key.clone(),
+                        expected: prior,
+                        next: chunk.next.clone(),
+                    }),
+                )?;
+                for a in acks {
+                    if a.duplicate {
+                        report.duplicates += 1;
+                    } else if a.state == EventState::Quarantined {
+                        report.quarantined += 1;
+                    } else {
+                        report.accepted += 1;
+                    }
+                }
+            }
+            report.skipped_by_policy += skipped;
+            report.offset = chunk.next.offset;
+            report.unread_bytes = chunk.unread_bytes;
+            report.more = chunk.more;
+            if let Some(r) = chunk.reset {
+                report.reset = Some(r.into());
+            }
+            if !chunk.more {
+                break;
+            }
+        }
+        Ok(report)
+    }
+
+    // ------------------------------------------------------------------ sessions
+
+    pub fn create_session(
+        &self,
+        p: &Principal,
+        ws: &str,
+        project_id: Option<&str>,
+        client_type: &str,
+    ) -> Result<Session, E> {
+        self.access(p, ws, Need::Write)?;
+        self.project_in(ws, project_id)?;
+        if !printable(client_type, 64) {
+            return Err(E::invalid("client_type", "1-64 printable characters"));
+        }
+        let now = now_us();
+        match self.m3(M3Command::CreateSession(Session {
+            workspace_id: ws.into(),
+            id: new_id("ses"),
+            principal_id: p.id.clone(),
+            project_id: project_id.map(str::to_string),
+            client_type: client_type.into(),
+            state: SessionState::Active,
+            revision: 1,
+            epoch: 0,
+            unsaved_events: 0,
+            checkpoint_requested: false,
+            created_at_us: now,
+            last_activity_us: now,
+        }))? {
+            M3Outcome::Session(s) => Ok(s),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    pub fn get_session(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
+        self.access(p, ws, Need::Read)?;
+        let all = self.user_admin(p, ws).is_ok();
+        self.store
+            .get_session(ws, id)
+            .map_err(map)?
+            .filter(|s| all || s.principal_id == p.id)
+            .ok_or(E::NotFound)
+    }
+
+    pub fn list_sessions(
+        &self,
+        p: &Principal,
+        ws: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<Session>, E> {
+        self.access(p, ws, Need::Read)?;
+        let all = self.user_admin(p, ws).is_ok();
+        self.store
+            .list_sessions(ws, (!all).then_some(p.id.as_str()), self.limit(limit)?)
+            .map_err(map)
+    }
+
+    fn update_session(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        state: Option<SessionState>,
+        new_epoch: bool,
+    ) -> Result<Session, E> {
+        self.access(p, ws, Need::Write)?;
+        self.own_session(p, ws, id)?;
+        match self.m3(M3Command::UpdateSession {
+            workspace_id: ws.into(),
+            session_id: id.into(),
+            state,
+            new_epoch,
+            now_us: now_us(),
+        })? {
+            M3Outcome::Session(s) => Ok(s),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    /// Resume: what the client still holds is unknown, so a new context epoch starts.
+    pub fn resume_session(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
+        self.update_session(p, ws, id, Some(SessionState::Active), true)
+    }
+
+    pub fn end_session(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        interrupted: bool,
+    ) -> Result<Session, E> {
+        let state = if interrupted {
+            SessionState::Interrupted
+        } else {
+            SessionState::Completed
+        };
+        self.update_session(p, ws, id, Some(state), false)
+    }
+
+    /// Compaction or an explicit reset: start a new context epoch.
+    pub fn reset_context(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
+        self.update_session(p, ws, id, None, true)
+    }
+
+    // ------------------------------------------------------------------ checkpoints and handoff
+
+    fn draft(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        input: CheckpointInput,
+    ) -> Result<CheckpointDraft, E> {
+        self.own_session(p, ws, session_id)?;
+        let mut b = input.body;
+        let bad = || E::invalid("checkpoint", "text or list bounds exceeded");
+        if b.task.trim().is_empty() || b.task.len() > 2000 {
+            return Err(E::invalid("task", "1-2000 bytes"));
+        }
+        for list in [&b.completed, &b.remaining, &b.blockers, &b.evidence] {
+            if list.len() > 50 || list.iter().any(|s| s.len() > 500) {
+                return Err(bad());
+            }
+        }
+        if b.decisions.len() > 50
+            || b.next_action.as_ref().is_some_and(|s| s.len() > 500)
+            || b.git_branch.as_ref().is_some_and(|s| !printable(s, 200))
+        {
+            return Err(bad());
+        }
+        if b.git_commit.as_ref().is_some_and(|c| {
+            !(7..=64).contains(&c.len()) || !c.bytes().all(|x| x.is_ascii_hexdigit())
+        }) {
+            return Err(E::invalid("git_commit", "7-64 hexadecimal characters"));
+        }
+        for r in &b.decisions {
+            let m = self
+                .get_memory(p, ws, &r.memory_id)
+                .map_err(|_| E::invalid("decisions", "unknown memory reference"))?;
+            if r.rev == 0 || r.rev > m.rev {
+                return Err(E::invalid("decisions", "unknown revision"));
+            }
+        }
+        let clean = |s: &mut String| *s = redact(s).0;
+        clean(&mut b.task);
+        for list in [
+            &mut b.completed,
+            &mut b.remaining,
+            &mut b.blockers,
+            &mut b.evidence,
+        ] {
+            list.iter_mut().for_each(clean);
+        }
+        b.next_action.iter_mut().for_each(clean);
+        // an agent cannot widen sharing beyond what its binding already exposes
+        let privacy = match p.kind {
+            PrincipalKind::User => input.privacy.unwrap_or(Privacy::LocalOnly),
+            PrincipalKind::Agent => {
+                let policy = self.store.sharing_policy(ws).map_err(map)?;
+                let max = match destination(p, &policy, None) {
+                    Ok(Destination::Trusted(_) | Destination::External(_)) => {
+                        Privacy::TrustedAgents
+                    }
+                    _ => Privacy::LocalOnly,
+                };
+                let wanted = input.privacy.unwrap_or(max);
+                if wanted.rank() > max.rank() {
+                    return Err(E::Forbidden(
+                        "an agent cannot widen the sharing of a checkpoint".into(),
+                    ));
+                }
+                wanted
+            }
+        };
+        let digest = sha256_hex(
+            serde_json::json!({"body": b, "privacy": privacy.as_str()})
+                .to_string()
+                .as_bytes(),
+        );
+        Ok(CheckpointDraft {
+            workspace_id: ws.into(),
+            id: new_id("ckp"),
+            session_id: session_id.into(),
+            principal_id: p.id.clone(),
+            trigger: input.trigger,
+            privacy,
+            digest_sha256: digest,
+            body: b,
+            now_us: now_us(),
+        })
+    }
+
+    /// `(checkpoint, created)`; `created` is false when nothing changed since the last one.
+    pub fn create_checkpoint(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        input: CheckpointInput,
+    ) -> Result<(Checkpoint, bool), E> {
+        self.access(p, ws, Need::Write)?;
+        let d = self.draft(p, ws, session_id, input)?;
+        match self.m3(M3Command::CreateCheckpoint(d))? {
+            M3Outcome::Checkpoint {
+                checkpoint,
+                created,
+            } => Ok((*checkpoint, created)),
+            _ => Err(E::Internal("unexpected outcome".into())),
+        }
+    }
+
+    /// The author always sees it; others only if the firewall permits their destination.
+    fn may_see(&self, p: &Principal, policy: &SharingPolicy, c: &Checkpoint) -> bool {
+        c.principal_id == p.id || destination(p, policy, None).is_ok_and(|d| d.permits(c.privacy))
+    }
+
+    fn visible_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<Checkpoint, E> {
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        self.store
+            .get_checkpoint(ws, id)
+            .map_err(map)?
+            .filter(|c| self.may_see(p, &policy, c))
+            .ok_or(E::NotFound)
+    }
+
+    fn status_of(
+        &self,
+        ws: &str,
+        c: Checkpoint,
+        visible: impl Fn(&str) -> bool,
+    ) -> Result<CheckpointStatus, E> {
+        let mut reasons = Vec::new();
+        let latest = self
+            .store
+            .list_checkpoints(ws, Some(&c.session_id), None, 1)
+            .map_err(map)?;
+        if latest.first().is_some_and(|l| l.number > c.number) {
+            reasons.push("a newer checkpoint exists for this session".to_string());
+        }
+        let head = self
+            .store
+            .list_commits(ws, None, None, 1)
+            .map_err(map)?
+            .first()
+            .map_or(0, |s| s.commit.seq);
+        if head > c.memory_commit_seq {
+            reasons.push("memory changed after the checkpoint".into());
+        }
+        let mut outdated = latest.first().is_some_and(|l| l.number > c.number);
+        for r in &c.body.decisions {
+            if !visible(&r.memory_id) {
+                continue;
+            }
+            let Some(m) = self.store.get_memory(ws, &r.memory_id).map_err(map)? else {
+                continue;
+            };
+            if m.rev != r.rev || m.validity != Validity::Current || m.body.status != Status::Active
+            {
+                outdated = true;
+                reasons.push(format!(
+                    "referenced record {} is now revision {} ({}, {})",
+                    m.id,
+                    m.rev,
+                    m.validity.as_str(),
+                    m.body.status.as_str()
+                ));
+            }
+        }
+        Ok(CheckpointStatus {
+            checkpoint: c,
+            outdated,
+            reasons,
+        })
+    }
+
+    pub fn get_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<CheckpointStatus, E> {
+        self.access(p, ws, Need::Read)?;
+        let c = self.visible_checkpoint(p, ws, id)?;
+        self.status_of(ws, c, |_| true)
+    }
+
+    pub fn list_checkpoints(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: Option<&str>,
+        project_id: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Vec<Checkpoint>, E> {
+        self.access(p, ws, Need::Read)?;
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let mut v = self
+            .store
+            .list_checkpoints(ws, session_id, project_id, self.limit(limit)?)
+            .map_err(map)?;
+        v.retain(|c| self.may_see(p, &policy, c));
+        Ok(v)
+    }
+
+    /// The canonical handoff for the RECIPIENT `p`, filtered by the recipient's permissions.
+    pub fn handoff(
+        &self,
+        p: &Principal,
+        ws: &str,
+        checkpoint_id: &str,
+        requested: Option<&str>,
+    ) -> Result<Handoff, E> {
+        self.access(p, ws, Need::Read)?;
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let dest = destination(p, &policy, requested)?;
+        let c = self
+            .store
+            .get_checkpoint(ws, checkpoint_id)
+            .map_err(map)?
+            .filter(|c| dest.permits(c.privacy))
+            .ok_or(E::NotFound)?;
+        let snap = self
+            .store
+            .context_snapshot(
+                ws,
+                &SnapshotQuery {
+                    ids: c
+                        .body
+                        .decisions
+                        .iter()
+                        .map(|r| r.memory_id.clone())
+                        .collect(),
+                    ..SnapshotQuery::default()
+                },
+            )
+            .map_err(map)?;
+        let permitted = |id: &str| dest.permits(snap.policy.label(id));
+        let b = &c.body;
+        let mut lines = vec![format!("HANDOFF checkpoint {} #{}\n", c.id, c.number)];
+        lines.push(format!("task: {}\n", clean_text(&b.task)));
+        for (name, list) in [
+            ("completed", &b.completed),
+            ("remaining", &b.remaining),
+            ("blocker", &b.blockers),
+            ("evidence", &b.evidence),
+        ] {
+            for item in list {
+                lines.push(format!("{name}: {}\n", clean_text(item)));
+            }
+        }
+        for (name, v) in [
+            ("git_branch", &b.git_branch),
+            ("git_commit", &b.git_commit),
+            ("suggested_next_action", &b.next_action),
+        ] {
+            if let Some(v) = v {
+                lines.push(format!("{name}: {}\n", clean_text(v)));
+            }
+        }
+        let mut incomplete = false;
+        for r in &b.decisions {
+            let Some(m) = snap.records.get(&r.memory_id).filter(|m| permitted(&m.id)) else {
+                incomplete = true;
+                continue;
+            };
+            // a reference is only as good as its supports
+            let supports_ok = snap
+                .dependencies
+                .iter()
+                .filter(|d| d.src == m.id)
+                .all(|d| permitted(&d.dst));
+            if m.validity != Validity::Current || m.body.status != Status::Active {
+                lines.push(format!(
+                    "- INVALID {}@{}: {} {}. Do not rely on it.\n",
+                    m.id,
+                    r.rev,
+                    m.validity.as_str(),
+                    m.body.status.as_str()
+                ));
+            } else if !supports_ok {
+                incomplete = true;
+            } else {
+                let label = if m.rev == r.rev {
+                    format!("{} current", m.body.kind.as_str())
+                } else {
+                    format!("{} CHANGED since revision {}", m.body.kind.as_str(), r.rev)
+                };
+                lines.push(render_line(
+                    &m.id,
+                    m.rev,
+                    &label,
+                    &m.body.title,
+                    &m.body.content,
+                ));
+            }
+        }
+        if incomplete {
+            lines.push("note: some referenced records are not available to you\n".into());
+        }
+        let status = self.status_of(ws, c, permitted)?;
+        if status.outdated {
+            lines.push("warning: this checkpoint is outdated\n".into());
+        }
+        let text = wrap(&lines);
+        if text.len() > HARD_MAX_BYTES {
+            return Err(E::PayloadTooLarge(
+                "the handoff package is too large".into(),
+            ));
+        }
+        Ok(Handoff {
+            status,
+            destination: dest.label(),
+            context_sha256: sha256_hex(text.as_bytes()),
+            text,
+            incomplete,
+        })
+    }
+
+    // ------------------------------------------------------------------ context compiler
+
+    pub fn compile_context(
+        &self,
+        p: &Principal,
+        ws: &str,
+        input: CompileInput,
+    ) -> Result<Compiled, E> {
+        let started = Instant::now();
+        let grant = self.access(p, ws, Need::Read)?;
+        let session = self.own_session(p, ws, &input.session_id)?;
+        self.project_in(ws, input.project_id.as_deref())?;
+        if session.project_id.is_some()
+            && input.project_id.is_some()
+            && session.project_id != input.project_id
+        {
+            return Err(E::invalid(
+                "project_id",
+                "differs from the session's project",
+            ));
+        }
+        let project = session.project_id.clone().or(input.project_id);
+        let query = input.query.filter(|q| !q.trim().is_empty());
+        if query
+            .as_ref()
+            .is_some_and(|q| q.chars().count() > self.limits.max_query_chars)
+        {
+            return Err(E::invalid("query", "too long"));
+        }
+        let budget = input
+            .budget_tokens
+            .unwrap_or_else(|| input.profile.default_budget());
+        if !(50..=32_000).contains(&budget) {
+            return Err(E::invalid("budget_tokens", "50-32000"));
+        }
+        let max_bytes = input.max_bytes.unwrap_or(DEFAULT_MAX_BYTES);
+        if !(256..=HARD_MAX_BYTES).contains(&max_bytes) {
+            return Err(E::invalid("max_bytes", "256-65536"));
+        }
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let dest = destination(p, &policy, input.destination.as_deref())?;
+        let base = match &input.base_context_id {
+            None => None,
+            Some(id) => Some(
+                self.store
+                    .get_receipt(ws, id)
+                    .map_err(map)?
+                    .filter(|r| r.principal_id == p.id && r.session_id == session.id)
+                    .ok_or(E::NotFound)?,
+            ),
+        };
+        let searching = matches!(input.profile, Profile::Task | Profile::Detailed);
+        let snap_query = SnapshotQuery {
+            fts: query
+                .as_deref()
+                .filter(|_| searching)
+                .and_then(|q| build_fts_query(q, self.search, ws)),
+            fts_limit: if input.profile == Profile::Detailed {
+                60
+            } else {
+                30
+            },
+            kinds: match input.profile {
+                Profile::Preferences => vec![MemoryKind::Preference],
+                Profile::Project => vec![MemoryKind::Decision, MemoryKind::VerifiedResult],
+                _ => Vec::new(),
+            },
+            ids: base
+                .as_ref()
+                .map(|b| b.items.iter().map(|i| i.memory_id.clone()).collect())
+                .unwrap_or_default(),
+        };
+        let snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
+        // a policy change between the two reads must not widen what is sent
+        let dest = if snap.policy.revision == policy.revision {
+            dest
+        } else {
+            destination(p, &snap.policy, input.destination.as_deref())?
+        };
+        let spec = CompileSpec {
+            profile: input.profile,
+            project_id: project.clone(),
+            destination: dest.clone(),
+            budget_tokens: budget,
+            max_bytes,
+            include_historical: input.include_historical,
+            priorities: self.limits.priorities,
+        };
+        let selection = select(&spec, &snap).map_err(|e| match e {
+            CompileError::BudgetInsufficient {
+                needed_tokens,
+                needed_bytes,
+            } => E::Blocked {
+                code: "CONTEXT_BUDGET_INSUFFICIENT",
+                message: "mandatory context does not fit the budget: request a larger one".into(),
+                items: vec![
+                    format!("needed_tokens={needed_tokens}"),
+                    format!("needed_bytes={needed_bytes}"),
+                ],
+            },
+        })?;
+        let grant = grant_label(grant);
+        let mut kind = PackKind::Full;
+        let mut delta = None;
+        let mut fallback = None;
+        let mut text = wrap(&render_items(&selection.items, &snap));
+        if let Some(b) = &base {
+            let incompatible = if b.state != DeliveryState::Confirmed {
+                Some("baseline_not_acknowledged")
+            } else if b.epoch != session.epoch {
+                Some("context_epoch_changed")
+            } else if b.policy_revision != snap.policy.revision || b.destination != dest {
+                Some("sharing_policy_changed")
+            } else if b.grant != grant {
+                Some("authorization_changed")
+            } else if b.profile != input.profile || b.project_id != project {
+                Some("request_shape_changed")
+            } else if b.compiler_version != COMPILER_VERSION || b.policy_version != POLICY_VERSION {
+                Some("compiler_changed")
+            } else {
+                None
+            };
+            match incompatible {
+                Some(why) => fallback = Some(why.to_string()),
+                None => {
+                    let d = Delta::between(&b.items, &selection.items, &snap);
+                    let t = wrap(&d.render(&selection.items, &b.items, &snap));
+                    if t.len() <= max_bytes && estimate_tokens(t.len()) <= budget {
+                        text = t;
+                        kind = PackKind::Delta;
+                        delta = Some(d);
+                    } else {
+                        fallback = Some("delta_exceeds_budget".into());
+                    }
+                }
+            }
+        }
+        let receipt = Receipt {
+            workspace_id: ws.into(),
+            id: new_id("ctx"),
+            principal_id: p.id.clone(),
+            session_id: session.id.clone(),
+            epoch: session.epoch,
+            state: DeliveryState::Compiled,
+            kind,
+            base_context_id: input.base_context_id,
+            fallback_reason: fallback,
+            profile: input.profile,
+            destination: dest,
+            project_id: project,
+            query_sha256: query.map(|q| sha256_hex(format!("{ws}\0{q}").as_bytes())),
+            head_seq: snap.head_seq,
+            policy_revision: snap.policy.revision,
+            grant,
+            compiler_version: COMPILER_VERSION.into(),
+            policy_version: POLICY_VERSION.into(),
+            budget_tokens: budget,
+            max_bytes,
+            estimated_tokens: estimate_tokens(text.len()),
+            estimator: ESTIMATOR.into(),
+            bytes: text.len(),
+            context_sha256: sha256_hex(text.as_bytes()),
+            latency_us: started.elapsed().as_micros() as u64,
+            complete: selection.complete,
+            items: selection.items,
+            exclusions: selection.exclusions,
+            delta,
+            created_at_us: now_us(),
+        };
+        self.m3(M3Command::SaveReceipt(Box::new(receipt.clone())))?;
+        Ok(Compiled { receipt, text })
+    }
+
+    /// The compiling principal, or a user workspace administrator.
+    fn receipt(&self, p: &Principal, ws: &str, id: &str) -> Result<Receipt, E> {
+        self.access(p, ws, Need::Read)?;
+        let admin = self.user_admin(p, ws).is_ok();
+        self.store
+            .get_receipt(ws, id)
+            .map_err(map)?
+            .filter(|r| admin || r.principal_id == p.id)
+            .ok_or(E::NotFound)
+    }
+
+    /// Report what happened to a compiled context. `confirmed` means the client reported that it
+    /// received the text, not that a model read or understood it.
+    pub fn report_delivery(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        to: DeliveryState,
+    ) -> Result<ReceiptView, E> {
+        let r = self.receipt(p, ws, id)?;
+        if r.principal_id != p.id {
+            return Err(E::Forbidden(
+                "only the compiling principal reports delivery".into(),
+            ));
+        }
+        use DeliveryState as D;
+        let allowed = matches!(
+            (r.state, to),
+            (D::Compiled, D::Dispatched | D::Unknown) | (D::Dispatched, D::Confirmed | D::Unknown)
+        );
+        if !allowed {
+            return Err(E::Blocked {
+                code: "DELIVERY_STATE_CONFLICT",
+                message: "compiled -> dispatched|unknown, dispatched -> confirmed|unknown".into(),
+                items: vec![r.state.as_str().into()],
+            });
+        }
+        self.m3(M3Command::SetReceiptState {
+            workspace_id: ws.into(),
+            context_id: id.into(),
+            from: r.state,
+            to,
+        })?;
+        self.inspect_receipt(p, ws, id)
+    }
+
+    pub fn inspect_receipt(&self, p: &Principal, ws: &str, id: &str) -> Result<ReceiptView, E> {
+        let mut r = self.receipt(p, ws, id)?;
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let dest = destination(p, &policy, None).ok();
+        let ok = |m: &str| dest.as_ref().is_some_and(|d| d.permits(policy.label(m)));
+        let before = r.items.len() + r.exclusions.len();
+        r.items.retain(|i| ok(&i.memory_id));
+        for i in &mut r.items {
+            i.supports.retain(|s| ok(s));
+            if let Some((_, root)) = i.reason.split_once("dependency_of:")
+                && !ok(root)
+            {
+                i.reason = "dependency".into();
+            }
+        }
+        r.exclusions.retain(|e| ok(&e.memory_id));
+        let mut redacted = before != r.items.len() + r.exclusions.len();
+        if let Some(d) = &mut r.delta {
+            let n = d.invalidated.len() + d.no_longer_selected.len();
+            for v in [
+                &mut d.added,
+                &mut d.updated,
+                &mut d.no_longer_selected,
+                &mut d.changed_dependencies,
+            ] {
+                v.retain(|m| ok(m));
+            }
+            d.invalidated.retain(|e| ok(&e.memory_id));
+            redacted |= n != d.invalidated.len() + d.no_longer_selected.len();
+        }
+        Ok(ReceiptView {
+            receipt: r,
+            redacted,
+        })
+    }
+
+    /// Rebuild the text from immutable revisions, under CURRENT authorization.
+    pub fn replay_context(&self, p: &Principal, ws: &str, id: &str) -> Result<Replay, E> {
+        let r = self.receipt(p, ws, id)?;
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let mine = destination(p, &policy, None)?;
+        if r.compiler_version != COMPILER_VERSION || r.policy_version != POLICY_VERSION {
+            return Ok(Replay {
+                context_id: r.id,
+                fidelity: "unavailable",
+                text: String::new(),
+                reasons: vec!["compiler or policy version is no longer available".into()],
+                now_invalid: Vec::new(),
+            });
+        }
+        let permitted = |m: &str| {
+            let l = policy.label(m);
+            mine.permits(l) && r.destination.permits(l)
+        };
+        let base = match (&r.delta, &r.base_context_id) {
+            (Some(_), Some(b)) => self.store.get_receipt(ws, b).map_err(map)?,
+            _ => None,
+        };
+        let mut reasons = BTreeSet::new();
+        let mut now_invalid = Vec::new();
+        let mut lines = Vec::new();
+        for i in &r.items {
+            if r.delta.as_ref().is_some_and(|d| !d.changed(&i.memory_id)) {
+                continue;
+            }
+            if !permitted(&i.memory_id) {
+                reasons.insert("entries withheld by current sharing policy".to_string());
+                continue;
+            }
+            let history = self.store.history(ws, &i.memory_id).map_err(map)?;
+            let Some(h) = history.iter().find(|h| h.rev == i.rev) else {
+                reasons.insert("a source revision is unavailable".into());
+                continue;
+            };
+            if self
+                .store
+                .get_memory(ws, &i.memory_id)
+                .map_err(map)?
+                .is_none_or(|m| {
+                    m.rev != i.rev
+                        || m.validity != Validity::Current
+                        || m.body.status != Status::Active
+                })
+            {
+                now_invalid.push(i.memory_id.clone());
+            }
+            lines.push(render_line(
+                &i.memory_id,
+                i.rev,
+                &i.label,
+                &h.body.title,
+                &h.body.content,
+            ));
+        }
+        if let Some(d) = &r.delta {
+            match &base {
+                Some(b) => {
+                    let mut d = d.clone();
+                    let n = d.invalidated.len() + d.no_longer_selected.len();
+                    d.invalidated.retain(|e| permitted(&e.memory_id));
+                    d.no_longer_selected.retain(|m| permitted(m));
+                    if n != d.invalidated.len() + d.no_longer_selected.len() {
+                        reasons.insert("entries withheld by current sharing policy".into());
+                    }
+                    lines.extend(d.notices(&b.items));
+                }
+                None => {
+                    reasons.insert("the delta baseline is unavailable".into());
+                }
+            }
+        }
+        let text = wrap(&lines);
+        let exact = reasons.is_empty() && sha256_hex(text.as_bytes()) == r.context_sha256;
+        if !exact && reasons.is_empty() {
+            reasons.insert("the reconstructed text does not match the recorded hash".into());
+        }
+        Ok(Replay {
+            context_id: r.id,
+            fidelity: if exact { "exact" } else { "partial" },
+            text,
+            reasons: reasons.into_iter().collect(),
+            now_invalid,
+        })
+    }
+}
