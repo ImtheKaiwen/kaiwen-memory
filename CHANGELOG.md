@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### Added (M4 consolidation; offline only)
+
+- Marked user statements become unverified records; automatic checkpoints; optional transcript capture for assumed Claude Code 2.1 and Codex 0.167 formats; repeated context named instead of resent (`known`/`referenced` in context requests and receipts); standing instructions to agents. New settings `events.extract_statements`, `auto_checkpoint`, `auto_checkpoint_every`; `connect --transcripts`. ADR-0029 (Proposed).
+
 ### Added (M4 live validation preparation)
 
 - `integration package codex` (local Codex plugin), `connect --plugin`, capture of Claude Code `PostToolUseFailure`. Live procedure rewritten for the installed versions; [report](docs/reports/M4-LIVE-PREPARATION-REPORT.md).

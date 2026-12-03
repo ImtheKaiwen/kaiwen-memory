@@ -2,6 +2,7 @@
 //! and the storage port. This crate has no SQLite, HTTP or CLI dependency.
 
 pub mod capture;
+pub mod consolidate;
 pub mod context;
 pub mod deps;
 pub mod diff;

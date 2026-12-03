@@ -1,9 +1,10 @@
-//! Lifecycle hooks of Claude Code and Codex, mapped to the canonical event protocol. Uses only
-//! documented stdin fields; transcript files are never opened (neither client documents a stable
-//! transcript format). A hook never blocks the client: it does bounded work, writes at most one
-//! JSON object to stdout and always succeeds. No model is invoked.
+//! Lifecycle hooks of Claude Code and Codex, mapped to the canonical event protocol. Uses the
+//! documented stdin fields; a transcript is read only where the owner authorized it (see
+//! `transcript`). A hook never blocks the client: it does bounded work, writes at most one JSON
+//! object to stdout and always succeeds. No model is invoked.
 
 use crate::spool::{Delivery, deliver};
+use crate::transcript::{Source, cursor_from_json, cursor_to_json};
 use crate::{Api, ClientKind, Profile, Root, resolve_root, unique_id, write_atomic};
 use memory_core::ids::sha256_hex;
 use serde_json::{Value, json};
@@ -14,6 +15,43 @@ const MAX_TEXT: usize = 16 * 1024;
 const MAX_TOOL_TEXT: usize = 4 * 1024;
 /// Claude Code spills injected text above 10000 characters into a file.
 const MAX_INJECT: usize = 9000;
+/// A record named by reference this many times is sent in full again.
+const MAX_REFERENCES: u64 = 3;
+const MAX_SEEN: usize = 200;
+const STANDING_NOTE: &str = "Kaiwen Memory: without waiting to be asked, record settled decisions, preferences, durable facts and project changes with memory_remember (recall first; do not duplicate), and save a memory_checkpoint at natural pauses. Message lines starting \"Decision:\", \"Preference:\", \"Constraint:\", \"Fact:\", \"Change:\" or \"Remember:\" are recorded automatically.";
+/// A prompt made only of these words asks for nothing worth looking up.
+const FILLER: [&str; 18] = [
+    "ok", "okay", "yes", "no", "thanks", "thank", "you", "continue", "go", "on", "please", "sure",
+    "great", "good", "do", "it", "next", "proceed",
+];
+
+fn trivial(prompt: &str) -> bool {
+    prompt
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .all(|w| FILLER.contains(&w.to_lowercase().as_str()))
+}
+
+/// The `id@rev` of a rendered entry line.
+fn entry_key(line: &str) -> Option<&str> {
+    line.strip_prefix("- [mem_")?;
+    line[3..].split([' ', ']']).next()
+}
+
+/// Drop entries (with their continuation lines) already present earlier in the same injection.
+fn without_entries(text: &str, present: &str) -> String {
+    let mut skipping = false;
+    text.split_inclusive('\n')
+        .filter(|line| {
+            if let Some(key) = entry_key(line) {
+                skipping = present.contains(&format!("- [{key} "));
+            } else if !line.starts_with("    ") {
+                skipping = false;
+            }
+            !skipping
+        })
+        .collect()
+}
 
 #[derive(Default, Debug)]
 pub struct HookResult {
@@ -36,6 +74,10 @@ fn clip(s: &str, max: usize) -> String {
     format!("{} [truncated]", &s[..end])
 }
 
+fn text_key(text: &str) -> String {
+    sha256_hex(text.trim().as_bytes())[..24].to_string()
+}
+
 struct Hook<'a> {
     api: &'a Api,
     root: &'a Root,
@@ -56,10 +98,42 @@ impl Hook<'_> {
             .join(format!("{}.json", &sha256_hex(key.as_bytes())[..32]))
     }
 
+    fn state(&self) -> Value {
+        std::fs::read_to_string(self.state_file())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}))
+    }
+
+    fn set_state(&mut self, key: &str, value: Value) {
+        let mut state = self.state();
+        state[key] = value;
+        if let Err(e) = write_atomic(&self.state_file(), state.to_string().as_bytes()) {
+            self.out
+                .notes
+                .push(format!("cannot save session state: {e}"));
+        }
+    }
+
     fn known_session(&self) -> Option<String> {
-        let v: Value =
-            serde_json::from_str(&std::fs::read_to_string(self.state_file()).ok()?).ok()?;
-        v["session_id"].as_str().map(str::to_string)
+        self.state()["session_id"].as_str().map(str::to_string)
+    }
+
+    /// The same message can come from both the `Stop` hook and the transcript: remember what is
+    /// already stored or spooled.
+    fn seen(&self, text: &str) -> bool {
+        let sha = text_key(text);
+        self.state()["seen"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == sha.as_str()))
+    }
+
+    fn mark_seen(&mut self, text: &str) {
+        let mut seen: Vec<Value> = self.state()["seen"].as_array().cloned().unwrap_or_default();
+        seen.push(json!(text_key(text)));
+        let from = seen.len().saturating_sub(MAX_SEEN);
+        self.set_state("seen", json!(seen[from..]));
     }
 
     /// The Kaiwen session of this native session, created on first use. `None` while the daemon is
@@ -76,12 +150,7 @@ impl Hook<'_> {
         match self.api.call("POST", &path, Some(&body), None) {
             Ok(v) => {
                 let id = v["id"].as_str()?.to_string();
-                let state = json!({"session_id": id}).to_string();
-                if let Err(e) = write_atomic(&self.state_file(), state.as_bytes()) {
-                    self.out
-                        .notes
-                        .push(format!("cannot save session state: {e}"));
-                }
+                self.set_state("session_id", json!(id));
                 Some(id)
             }
             Err(e) => {
@@ -91,34 +160,98 @@ impl Hook<'_> {
         }
     }
 
-    fn event(&mut self, event_type: &str, hook: &str, payload: Value) {
+    fn envelope(&mut self, event_type: &str, source: Value, key: String, payload: Value) -> Value {
         let session = self.session();
-        let event = json!({
+        json!({
             "protocol": "kaiwen.event/0.1",
-            "idempotency_key": format!("hk-{}", unique_id()),
+            "idempotency_key": key,
             "event_type": event_type,
             "session_id": session,
             "project_id": self.root.project_id,
             "client": {"type": self.api.layout.client.as_str()},
-            "source": {"kind": "hook", "ref": hook},
+            "source": source,
             "payload": payload,
-        });
-        match deliver(self.api, &self.root.workspace_id, event) {
-            Delivery::Accepted => {}
-            Delivery::Spooled => self
-                .out
-                .notes
-                .push(format!("{event_type} spooled, not yet accepted")),
-            Delivery::Lost(why) => self
-                .out
-                .notes
-                .push(format!("{event_type} was NOT stored: {why}")),
+        })
+    }
+
+    fn event(&mut self, event_type: &str, hook: &str, payload: Value) -> bool {
+        let source = json!({"kind": "hook", "ref": hook});
+        let key = format!("hk-{}", unique_id());
+        let event = self.envelope(event_type, source, key, payload);
+        self.send(event_type, event)
+    }
+
+    /// False if the event was neither accepted nor spooled.
+    fn send(&mut self, event_type: &str, event: Value) -> bool {
+        let (stored, note) = match deliver(self.api, &self.root.workspace_id, event) {
+            Delivery::Accepted => (true, None),
+            Delivery::Spooled => (
+                true,
+                Some(format!("{event_type} spooled, not yet accepted")),
+            ),
+            Delivery::Lost(why) => (false, Some(format!("{event_type} was NOT stored: {why}"))),
+        };
+        self.out.notes.extend(note);
+        stored
+    }
+
+    /// Capture what the authorized transcript holds beyond the hook payloads. The cursor moves only
+    /// once every record is accepted or spooled; a repeated read is deduplicated by its key.
+    fn sync_transcript(&mut self, profile: &Profile, path: &str) {
+        let state = self.state();
+        let source = Source {
+            client: self.api.layout.client,
+            profile,
+            root: self.root,
+            native_session: &self.native_session,
+        };
+        let prior = cursor_from_json(&state["transcript"]["cursor"]);
+        let verified = state["transcript"]["verified"] == json!(true);
+        let batch = match source.read(Path::new(path), prior.as_ref(), verified) {
+            Ok(Some(b)) => b,
+            Ok(None) => return,
+            Err(e) => {
+                self.out.notes.push(e);
+                return;
+            }
+        };
+        let file = sha256_hex(path.as_bytes())[..16].to_string();
+        for r in batch.records {
+            let interrupted = r.payload["interrupted"] == json!(true);
+            let text = r.payload["text"].as_str().unwrap_or_default();
+            if !profile.capture_assistant || (!interrupted && self.seen(text)) {
+                continue;
+            }
+            let text = text.to_string();
+            let key = format!("tr-{file}-{}-{}", r.offset, &r.line_sha256[..16]);
+            let origin = json!({"kind": "transcript", "ref": file, "offset": r.offset});
+            let event = self.envelope(r.event_type.as_str(), origin, key, r.payload);
+            if !self.send(r.event_type.as_str(), event) {
+                return;
+            }
+            if !interrupted {
+                self.mark_seen(&text);
+            }
         }
+        self.set_state(
+            "transcript",
+            json!({"cursor": cursor_to_json(&batch.cursor), "verified": batch.verified}),
+        );
     }
 
     fn compile(&mut self, profile: &Profile, kind: &str, query: Option<&str>) -> Option<String> {
         let session = self.session()?;
+        let sent = self.state()["sent"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let known: Vec<&String> = sent
+            .iter()
+            .filter(|(_, n)| profile.repeat_references && n.as_u64() < Some(MAX_REFERENCES))
+            .map(|(k, _)| k)
+            .collect();
         let body = json!({
+            "known": known,
             "session_id": session,
             "project_id": self.root.project_id,
             "profile": kind,
@@ -137,6 +270,7 @@ impl Hook<'_> {
                 if !text.is_empty() {
                     let id = v["context_id"].as_str()?.to_string();
                     self.out.dispatched = Some((self.root.workspace_id.clone(), id));
+                    self.remember_sent(&v["receipt"], sent);
                 }
                 if incomplete {
                     text.push_str("Kaiwen Memory: this context is incomplete; some relevant records were left out.\n");
@@ -150,14 +284,39 @@ impl Hook<'_> {
         }
     }
 
+    fn remember_sent(&mut self, receipt: &Value, mut sent: serde_json::Map<String, Value>) {
+        let referenced = receipt["referenced"].as_array();
+        for i in receipt["items"].as_array().into_iter().flatten() {
+            let (Some(id), Some(rev)) = (i["memory_id"].as_str(), i["revision"].as_u64()) else {
+                continue;
+            };
+            let key = format!("{id}@{rev}");
+            let again = referenced.is_some_and(|r| r.iter().any(|x| x == id));
+            let n = if again {
+                sent.get(&key).and_then(Value::as_u64).unwrap_or(0) + 1
+            } else {
+                0
+            };
+            if sent.len() < MAX_SEEN || sent.contains_key(&key) {
+                sent.insert(key, json!(n));
+            }
+        }
+        self.set_state("sent", Value::Object(sent));
+    }
+
+    /// A new context epoch: nothing sent earlier can be assumed to be in it.
+    fn new_epoch(&mut self) {
+        self.set_state("sent", json!({}));
+    }
+
     /// The latest checkpoint of the project, rendered by the daemon for this recipient.
     fn handoff(&mut self) -> Option<String> {
-        let mut path = format!("{}/checkpoints?limit=1", self.base());
+        let mut path = format!("{}/checkpoints?limit=10", self.base());
         if let Some(p) = &self.root.project_id {
             path.push_str(&format!("&project_id={p}"));
         }
         let list = self.api.call("GET", &path, None, None).ok()?;
-        let id = list["items"][0]["id"].as_str()?;
+        let id = crate::resumable_checkpoint(&list)?;
         let path = format!("{}/checkpoints/{id}/handoff", self.base());
         let h = self.api.call("POST", &path, Some(&json!({})), None).ok()?;
         let text = h["text"].as_str()?;
@@ -202,6 +361,14 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
         out: HookResult::default(),
     };
     let text = |key: &str| v[key].as_str().filter(|s| !s.is_empty());
+    // before this hook's own events, so earlier content keeps its place
+    if matches!(
+        name,
+        "UserPromptSubmit" | "Stop" | "PreCompact" | "SessionEnd"
+    ) && let Some(path) = text("transcript_path")
+    {
+        h.sync_transcript(profile, path);
+    }
     match name {
         "SessionStart" => {
             let source = v["source"].as_str().unwrap_or("startup");
@@ -212,9 +379,13 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 _ => "SESSION_RESUMED",
             };
             h.event(event, name, json!({"source": source}));
-            let mut parts = Vec::new();
+            h.new_epoch();
+            let mut parts = vec![STANDING_NOTE.to_string()];
             parts.extend(h.compile(profile, "project", None));
-            parts.extend(h.handoff());
+            if let Some(handoff) = h.handoff() {
+                let present = parts.concat();
+                parts.push(without_entries(&handoff, &present));
+            }
             h.inject(name, parts);
         }
         "UserPromptSubmit" => {
@@ -229,7 +400,9 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 );
             }
             let mut parts = Vec::new();
-            parts.extend(h.compile(profile, "task", Some(prompt)));
+            if !trivial(prompt) {
+                parts.extend(h.compile(profile, "task", Some(prompt)));
+            }
             if let Some(s) = h.known_session() {
                 let path = format!("{}/sessions/{s}", h.base());
                 if let Ok(session) = h.api.call("GET", &path, None, None)
@@ -267,27 +440,34 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
         }
         "Stop" if profile.capture_assistant => {
             if let Some(m) = text("last_assistant_message") {
-                h.event(
-                    "ASSISTANT_MESSAGE_CAPTURED",
-                    name,
-                    json!({"text": clip(m, MAX_TEXT)}),
-                );
+                let message = clip(&memory_core::redact::redact(m).0, MAX_TEXT);
+                if !h.seen(&message)
+                    && h.event("ASSISTANT_MESSAGE_CAPTURED", name, json!({"text": message}))
+                {
+                    h.mark_seen(&message);
+                }
             }
         }
-        "PreCompact" => h.event(
-            "CONTEXT_COMPACTION_STARTED",
-            name,
-            json!({"trigger": v["trigger"].as_str()}),
-        ),
+        "PreCompact" => {
+            h.new_epoch();
+            h.event(
+                "CONTEXT_COMPACTION_STARTED",
+                name,
+                json!({"trigger": v["trigger"].as_str()}),
+            );
+        }
         // Codex only; Claude Code reports completion through SessionStart(source=compact)
         "PostCompact" if api.layout.client == ClientKind::Codex => {
-            h.event("CONTEXT_COMPACTION_COMPLETED", name, json!({}))
+            h.new_epoch();
+            h.event("CONTEXT_COMPACTION_COMPLETED", name, json!({}));
         }
-        "SessionEnd" => h.event(
-            "SESSION_ENDED",
-            name,
-            json!({"reason": v["reason"].as_str()}),
-        ),
+        "SessionEnd" => {
+            h.event(
+                "SESSION_ENDED",
+                name,
+                json!({"reason": v["reason"].as_str()}),
+            );
+        }
         _ => {}
     }
     h.out

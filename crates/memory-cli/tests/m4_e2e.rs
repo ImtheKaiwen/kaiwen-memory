@@ -265,7 +265,12 @@ fn install_capture_recall_handoff_and_uninstall() {
         "UserPromptSubmit",
         json!({"prompt": "which codec did we choose? api_key=sk-synthetic0123456789abcdefghij"}),
     );
-    assert!(injected(&prompt).contains("codec ALPHA"));
+    // already sent at session start, in the same context epoch: named, not repeated
+    let named = injected(&prompt);
+    assert!(
+        named.contains(&decision) && named.contains("memory_get"),
+        "{named}"
+    );
     assert!(!prompt.stdout.contains(SECRET));
     hook(
         "PostToolUse",

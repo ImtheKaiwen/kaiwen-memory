@@ -7,6 +7,7 @@ pub mod hooks;
 pub mod install;
 pub mod mcp;
 pub mod spool;
+pub mod transcript;
 
 use memory_daemon::client::Client;
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,10 @@ pub struct Root {
     pub workspace_id: String,
     #[serde(default)]
     pub project_id: Option<String>,
+    /// Set when the owner authorized transcript reading for this directory; older lines are
+    /// never taken.
+    #[serde(default)]
+    pub transcripts_since: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -67,6 +72,12 @@ pub struct Profile {
     pub capture_tools: bool,
     #[serde(default = "budget")]
     pub context_budget_tokens: usize,
+    /// The client's own transcript directory; nothing outside it is ever opened.
+    #[serde(default)]
+    pub transcript_root: Option<PathBuf>,
+    /// Name unchanged records instead of repeating them within one context epoch.
+    #[serde(default = "yes")]
+    pub repeat_references: bool,
 }
 
 fn yes() -> bool {
@@ -239,6 +250,17 @@ pub fn unique_id() -> String {
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+/// The checkpoint to resume from, out of a newest-first list: the newest one that records a task,
+/// else the newest.
+pub fn resumable_checkpoint(list: &Value) -> Option<&str> {
+    let items = list["items"].as_array()?;
+    items
+        .iter()
+        .find(|c| c["task"] != memory_core::event::AUTO_CHECKPOINT_TASK)
+        .or_else(|| items.first())?["id"]
+        .as_str()
 }
 
 /// Replace a file atomically (write a sibling, then rename).

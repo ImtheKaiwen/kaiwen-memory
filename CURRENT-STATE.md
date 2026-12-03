@@ -6,7 +6,7 @@
 
 ## M4 status
 
-**`READY_FOR_LIVE_VALIDATION`** on local branch `feat/m4-agent-integrations`. Built: MCP server, Claude Code and Codex hook adapters, installer, doctor, skills. Offline tests pass; **no real client has run it** ([report](docs/reports/M4-PRODUCTION-INTEGRATIONS-REPORT.md), [live procedure](docs/M4-LIVE-SMOKE.md)). Statements below that integrations are not implemented predate M4. M5 has not started. [Live preparation](docs/reports/M4-LIVE-PREPARATION-REPORT.md): Codex plugin added; hooks never create structured memory by themselves.
+**`READY_FOR_LIVE_VALIDATION`** on local branch `feat/m4-agent-integrations`. Built: MCP server, Claude Code and Codex hook adapters, installer, doctor, skills. Offline tests pass; **no real client has run it** ([report](docs/reports/M4-PRODUCTION-INTEGRATIONS-REPORT.md), [live procedure](docs/M4-LIVE-SMOKE.md)). Statements below that integrations are not implemented predate M4. M5 has not started. [Live preparation](docs/reports/M4-LIVE-PREPARATION-REPORT.md): Codex plugin added; since then, marked statements, automatic checkpoints, optional transcript capture and shorter repeats were added ([ADR-0029](docs/adr/0029-consolidation-checkpoints-transcripts.md), offline only).
 
 ## M3 capabilities and evidence
 

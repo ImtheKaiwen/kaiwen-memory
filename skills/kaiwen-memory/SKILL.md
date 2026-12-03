@@ -9,7 +9,9 @@ metadata:
 
 A local, versioned project memory, reached through the `kaiwen-memory` MCP tools. Where hooks are
 installed and trusted, conversation capture and a small context package happen on their own.
-Capture stores raw events only: nothing becomes a memory unless you or the user record it.
+Capture stores raw events. By itself it records only user message lines that start with
+`Decision:`, `Preference:`, `Constraint:`, `Fact:`, `Change:` or `Remember:` (unverified). Every
+other decision becomes a memory only if you or the user record it.
 
 ## Read
 
@@ -24,7 +26,10 @@ Capture stores raw events only: nothing becomes a memory unless you or the user 
 
 ## Write
 
-- When a decision, constraint or result is settled, call `memory_remember` (use `memory_batch`
+- **Do this without being asked**: when a decision, preference, durable fact or project change is
+  settled, record it. Recall first; update an existing record instead of adding a second one. Do
+  not record guesses, brainstorming, or lines already recorded automatically.
+- Use `memory_remember` (use `memory_batch`
   for records that depend on each other). You can record observations, proposals, notes and
   references. Only the user can make something a confirmed decision: say so when it matters.
 - Change a record with `memory_update` and the revision you read. On `CONFLICT`, reread and

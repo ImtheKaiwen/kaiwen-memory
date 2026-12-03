@@ -6339,6 +6339,13 @@
           "include_historical": {
             "type": "boolean"
           },
+          "known": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`id@rev` entries already received in this context epoch: named, not repeated."
+          },
           "max_bytes": {
             "type": [
               "integer",
@@ -8089,6 +8096,7 @@
           "complete",
           "items",
           "exclusions",
+          "referenced",
           "created_at",
           "redacted"
         ],
@@ -8220,6 +8228,13 @@
           "redacted": {
             "type": "boolean",
             "description": "Entries were removed because the caller may no longer see them."
+          },
+          "referenced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Items named without their content, which the caller had already received."
           },
           "session_id": {
             "type": "string"

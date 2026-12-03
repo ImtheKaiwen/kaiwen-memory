@@ -5,7 +5,10 @@
 
 use super::*;
 use crate::capture::{CaptureError, check_path, read_chunk, source_key};
+use crate::consolidate::statements;
+use crate::context::render_reference;
 use crate::context::*;
+use crate::event::AUTO_CHECKPOINT_TASK;
 use crate::event::*;
 use crate::inbox::*;
 use crate::redact::{redact, redact_json};
@@ -123,6 +126,10 @@ pub struct CompileInput {
     pub include_historical: bool,
     /// Ask for a delta against this previously CONFIRMED context.
     pub base_context_id: Option<String>,
+    /// `id@rev` entries the caller already received in this context epoch. A full package names
+    /// them without repeating their content; this assumes nothing about delivery, because the
+    /// record stays one `get` away. Mandatory records are always sent in full.
+    pub known: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +168,9 @@ struct Candidate {
     /// Keys of earlier candidates in the same event, or existing memory ids.
     #[serde(default)]
     depends_on: Vec<String>,
+    /// Set only by this service, to derive an identity from content instead of the event.
+    #[serde(skip)]
+    id: Option<String>,
 }
 
 fn printable(s: &str, max: usize) -> bool {
@@ -655,6 +665,8 @@ impl<S: Store> MemoryService<S> {
                     if let Some(p) = self.store.principal(&e.principal_id).map_err(map)? {
                         self.apply_default_label(&p, &e.workspace_id, &created)?;
                     }
+                    // best effort: a refused checkpoint never turns a processed event into a failure
+                    let _ = self.auto_checkpoint(&e);
                     r.processed += 1;
                     if matches!(o, M3Outcome::Finished(Some(_))) {
                         r.committed += 1;
@@ -688,8 +700,8 @@ impl<S: Store> MemoryService<S> {
         Ok(r)
     }
 
-    /// Deterministic consolidation: only EXPLICIT structured candidates become memory. No text is
-    /// interpreted and nothing is inferred.
+    /// Deterministic consolidation: explicit structured candidates, and explicitly marked lines of
+    /// a hook-captured user message, become memory. No text is interpreted and nothing is inferred.
     fn consolidate(
         &self,
         e: &EventRecord,
@@ -701,7 +713,7 @@ impl<S: Store> MemoryService<S> {
         let has_checkpoint =
             e.event_type == EventType::CheckpointRequested && !payload["checkpoint"].is_null();
         if !has_candidates && !has_checkpoint {
-            return Ok((None, None));
+            return Ok((self.statement_commit(e)?, None));
         }
         let p = self
             .store
@@ -711,7 +723,9 @@ impl<S: Store> MemoryService<S> {
         let ws = e.workspace_id.as_str();
         let grant = self.access(&p, ws, Need::Write)?;
         let commit = if has_candidates {
-            Some(self.candidate_commit(&p, grant, e, &payload["candidates"])?)
+            let list: Vec<Candidate> = serde_json::from_value(payload["candidates"].clone())
+                .map_err(|_| E::invalid("candidates", "does not match the candidate shape"))?;
+            Some(self.candidate_commit(&p, grant, e, list)?)
         } else {
             None
         };
@@ -743,11 +757,9 @@ impl<S: Store> MemoryService<S> {
         p: &Principal,
         grant: Grant,
         e: &EventRecord,
-        raw: &serde_json::Value,
+        list: Vec<Candidate>,
     ) -> Result<CommitRequest, E> {
         let ws = e.workspace_id.as_str();
-        let list: Vec<Candidate> = serde_json::from_value(raw.clone())
-            .map_err(|_| E::invalid("candidates", "does not match the candidate shape"))?;
         if list.is_empty() || list.len() > MAX_CANDIDATES {
             return Err(E::invalid("candidates", "1-20 candidates"));
         }
@@ -779,7 +791,9 @@ impl<S: Store> MemoryService<S> {
             }];
             // an event never confirms anything: always unverified
             self.check_trust(p, grant, kind, Verification::Unverified, &evidence)?;
-            let id = derived("mem", &[&e.id, &c.key]);
+            let id =
+                c.id.clone()
+                    .unwrap_or_else(|| derived("mem", &[&e.id, &c.key]));
             let body = RevisionBody {
                 project_id: e.project_id.clone(),
                 kind,
@@ -833,6 +847,122 @@ impl<S: Store> MemoryService<S> {
             ops,
             None,
         ))
+    }
+
+    /// Records for the marked statements not already recorded in this project. The identity comes
+    /// from the wording, so repeating a statement, in either client, adds nothing.
+    fn statement_commit(&self, e: &EventRecord) -> Result<Option<CommitRequest>, E> {
+        if !self.limits.extract_statements
+            || e.event_type != EventType::UserMessageCaptured
+            || e.source_kind != "hook"
+        {
+            return Ok(None);
+        }
+        let Some(text) = e.payload.as_ref().and_then(|p| p["text"].as_str()) else {
+            return Ok(None);
+        };
+        let ws = e.workspace_id.as_str();
+        let mut list = Vec::new();
+        for (n, s) in statements(text).into_iter().enumerate() {
+            let id = derived(
+                "mem",
+                &[
+                    "statement",
+                    ws,
+                    e.project_id.as_deref().unwrap_or_default(),
+                    &s.identity(),
+                ],
+            );
+            if self.store.get_memory(ws, &id).map_err(map)?.is_some() {
+                continue;
+            }
+            let short: String = s.text.chars().take(60).collect();
+            list.push(Candidate {
+                key: format!("s{n}"),
+                kind: Some(s.kind.as_str().into()),
+                title: format!("{}: {short}", s.label),
+                content: s.text,
+                importance: Some(60),
+                depends_on: Vec::new(),
+                id: Some(id),
+            });
+        }
+        if list.is_empty() {
+            return Ok(None);
+        }
+        let Some(p) = self.store.principal(&e.principal_id).map_err(map)? else {
+            return Ok(None);
+        };
+        let grant = self.access(&p, ws, Need::Write)?;
+        self.candidate_commit(&p, grant, e, list).map(Some)
+    }
+
+    /// A checkpoint of what is actually known: the previous checkpoint of the session carried
+    /// forward, plus a count of the activity since. Nothing is summarised or marked completed.
+    fn auto_checkpoint(&self, e: &EventRecord) -> Result<(), E> {
+        let (true, "hook", Some(sid)) = (
+            self.limits.auto_checkpoint,
+            e.source_kind.as_str(),
+            &e.session_id,
+        ) else {
+            return Ok(());
+        };
+        let ws = e.workspace_id.as_str();
+        let Some(session) = self.store.get_session(ws, sid).map_err(map)? else {
+            return Ok(());
+        };
+        use EventType as T;
+        let every = self.limits.auto_checkpoint_every;
+        let trigger = match e.event_type {
+            T::ContextCompactionStarted => CheckpointTrigger::Compaction,
+            T::SessionEnded => CheckpointTrigger::SessionEnd,
+            T::UserMessageCaptured | T::AssistantMessageCaptured | T::ToolResultCaptured
+                if every > 0 && session.unsaved_events >= every =>
+            {
+                CheckpointTrigger::Periodic
+            }
+            _ => return Ok(()),
+        };
+        if session.unsaved_events == 0 {
+            return Ok(());
+        }
+        let Some(p) = self.store.principal(&e.principal_id).map_err(map)? else {
+            return Ok(());
+        };
+        self.access(&p, ws, Need::Write)?;
+        let previous = self
+            .store
+            .list_checkpoints(ws, Some(sid), None, 1)
+            .map_err(map)?
+            .into_iter()
+            .next();
+        let privacy = previous.as_ref().map(|c| c.privacy);
+        let mut body = previous.map(|c| c.body).unwrap_or_else(|| CheckpointBody {
+            task: AUTO_CHECKPOINT_TASK.into(),
+            ..CheckpointBody::default()
+        });
+        body.decisions
+            .retain(|r| self.get_memory(&p, ws, &r.memory_id).is_ok());
+        const NOTE: &str = "automatic checkpoint (";
+        body.evidence.retain(|s| !s.starts_with(NOTE));
+        body.evidence.truncate(49);
+        body.evidence.push(format!(
+            "{NOTE}{}): {} captured messages or tool results since the previous one; nothing was summarised",
+            trigger.as_str(),
+            session.unsaved_events
+        ));
+        let draft = self.draft(
+            &p,
+            ws,
+            sid,
+            CheckpointInput {
+                body,
+                trigger,
+                privacy,
+            },
+        )?;
+        self.m3(M3Command::CreateCheckpoint(draft))?;
+        Ok(())
     }
 
     /// Startup recovery: events left in `processing` by a crash are retried (bounded).
@@ -1535,7 +1665,31 @@ impl<S: Store> MemoryService<S> {
         let mut kind = PackKind::Full;
         let mut delta = None;
         let mut fallback = None;
-        let mut text = wrap(&render_items(&selection.items, &snap));
+        let referenced: Vec<String> = selection
+            .items
+            .iter()
+            .filter(|i| !i.mandatory && input.known.contains(&format!("{}@{}", i.memory_id, i.rev)))
+            .map(|i| i.memory_id.clone())
+            .collect();
+        let full: Vec<String> = selection
+            .items
+            .iter()
+            .filter_map(|i| {
+                let r = snap.records.get(&i.memory_id)?;
+                Some(if referenced.contains(&i.memory_id) {
+                    render_reference(&i.memory_id, i.rev, &i.label, &r.body.title)
+                } else {
+                    render_line(
+                        &i.memory_id,
+                        i.rev,
+                        &i.label,
+                        &r.body.title,
+                        &r.body.content,
+                    )
+                })
+            })
+            .collect();
+        let mut text = wrap(&full);
         if let Some(b) = &base {
             let incompatible = if b.state != DeliveryState::Confirmed {
                 Some("baseline_not_acknowledged")
@@ -1601,6 +1755,11 @@ impl<S: Store> MemoryService<S> {
             complete: selection.complete,
             items: selection.items,
             exclusions: selection.exclusions,
+            referenced: if kind == PackKind::Full {
+                referenced
+            } else {
+                Vec::new()
+            },
             delta,
             created_at_us: now_us(),
         };
@@ -1674,6 +1833,7 @@ impl<S: Store> MemoryService<S> {
             }
         }
         r.exclusions.retain(|e| ok(&e.memory_id));
+        r.referenced.retain(|m| ok(m));
         let mut redacted = before != r.items.len() + r.exclusions.len();
         if let Some(d) = &mut r.delta {
             let n = d.invalidated.len() + d.no_longer_selected.len();
@@ -1744,13 +1904,17 @@ impl<S: Store> MemoryService<S> {
             {
                 now_invalid.push(i.memory_id.clone());
             }
-            lines.push(render_line(
-                &i.memory_id,
-                i.rev,
-                &i.label,
-                &h.body.title,
-                &h.body.content,
-            ));
+            lines.push(if r.referenced.contains(&i.memory_id) {
+                render_reference(&i.memory_id, i.rev, &i.label, &h.body.title)
+            } else {
+                render_line(
+                    &i.memory_id,
+                    i.rev,
+                    &i.label,
+                    &h.body.title,
+                    &h.body.content,
+                )
+            });
         }
         if let Some(d) = &r.delta {
             match &base {

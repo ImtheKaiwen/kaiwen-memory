@@ -165,6 +165,18 @@ fn fingerprints(f: &mut File, offset: u64) -> Result<(String, String), CaptureEr
 
 /// Read at most one bounded chunk of complete records after `prior`.
 pub fn read_chunk(path: &Path, prior: Option<&Cursor>) -> Result<Chunk, CaptureError> {
+    read_chunk_with(path, prior, &|line| parse(line).map(Some))
+}
+
+/// What one line maps to: `None` skips it, an error rejects it.
+pub type LineParser<'a> = dyn Fn(&[u8]) -> Result<Option<Parsed>, (&'static str, String)> + 'a;
+
+/// The same incremental, bounded reader with another line format.
+pub fn read_chunk_with(
+    path: &Path,
+    prior: Option<&Cursor>,
+    parse_line: &LineParser<'_>,
+) -> Result<Chunk, CaptureError> {
     let mut f = File::open(path).map_err(io)?;
     let meta = f.metadata().map_err(io)?;
     let len = meta.len();
@@ -235,8 +247,9 @@ pub fn read_chunk(path: &Path, prior: Option<&Cursor>) -> Result<Chunk, CaptureE
             rejections.push(reject("oversize_line", String::new()));
             continue;
         }
-        match parse(line) {
-            Ok((event_type, event_ts, payload)) => records.push(Record {
+        match parse_line(line) {
+            Ok(None) => {}
+            Ok(Some((event_type, event_ts, payload))) => records.push(Record {
                 offset: start,
                 line_sha256: sha,
                 event_type,
@@ -266,7 +279,7 @@ pub fn read_chunk(path: &Path, prior: Option<&Cursor>) -> Result<Chunk, CaptureE
     })
 }
 
-type Parsed = (EventType, Option<String>, Value);
+pub type Parsed = (EventType, Option<String>, Value);
 
 /// Only fixed fields are mapped: a transcript can never supply identity, authority, memory
 /// candidates or a session.

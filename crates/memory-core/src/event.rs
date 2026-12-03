@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL: &str = "kaiwen.event/0.1";
 pub const MAX_EVENT_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_CANDIDATES: usize = 20;
+/// Task text of an automatic checkpoint that has no recorded task to carry forward.
+pub const AUTO_CHECKPOINT_TASK: &str = "Automatic checkpoint: no task has been recorded";
 
 macro_rules! text_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -160,7 +162,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// A hint only: nothing is ever summarised automatically.
+    /// A hint to the agent. Automatic checkpoints never summarise anything.
     pub fn checkpoint_recommended(&self, every: u64) -> bool {
         self.checkpoint_requested || (every > 0 && self.unsaved_events >= every)
     }

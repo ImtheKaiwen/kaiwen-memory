@@ -110,7 +110,7 @@ fn load_profile_optional(layout: &Layout) -> R<Option<Profile>> {
 }
 
 pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--plugin] [--dry-run]";
+    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--plugin] [--transcripts] [--transcript-root DIR] [--dry-run]";
     let p = parse(
         a,
         &spec(&[
@@ -123,6 +123,8 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             ("token-days", true),
             ("home", true),
             ("plugin", false),
+            ("transcripts", false),
+            ("transcript-root", true),
             ("dry-run", false),
         ]),
     )?;
@@ -167,11 +169,27 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
     };
     let layout = Layout::new(&ctx.dir, client);
     let dry = p.flag("dry-run");
+    // reading transcripts is authorized per directory and only by saying so
+    let transcript_root = if p.flag("transcripts") {
+        Some(match p.get("transcript-root") {
+            Some(d) => existing_dir(d)?,
+            None => {
+                let h = home(p.get("home"))?;
+                match client {
+                    ClientKind::ClaudeCode => h.join(".claude").join("projects"),
+                    ClientKind::Codex => h.join(".codex").join("sessions"),
+                }
+            }
+        })
+    } else {
+        None
+    };
     let report = json!({
         "dry_run": dry,
         "client": client.as_str(),
         "changes": describe(&plan.changes),
         "manual": plan.manual,
+        "transcripts": transcript_root,
         "memory": {
             "principal": "a new agent principal with read and write only (no verify, no admin)",
             "token_expires_in_days": days,
@@ -241,6 +259,9 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
         dir: dir.clone(),
         workspace_id: ws,
         project_id: project,
+        transcripts_since: transcript_root
+            .is_some()
+            .then(|| memory_core::time::rfc3339_from_us(memory_core::time::now_us())),
     };
     let profile = match profile.take() {
         Some(mut existing) => {
@@ -255,8 +276,14 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             capture_assistant: true,
             capture_tools: true,
             context_budget_tokens: 800,
+            transcript_root: None,
+            repeat_references: true,
         },
     };
+    let mut profile = profile;
+    if transcript_root.is_some() {
+        profile.transcript_root = transcript_root;
+    }
     let text = serde_json::to_string_pretty(&profile).map_err(err1)?;
     memory_agent::write_atomic(&layout.profile(), text.as_bytes()).map_err(err1)?;
     let backups = install::apply(&plan.changes, &ctx.dir.join("integrations").join("backups"))

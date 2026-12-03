@@ -34,6 +34,12 @@ pub struct Limits {
     pub checkpoint_every: u64,
     /// Active sessions idle longer than this are marked interrupted.
     pub idle_session_hours: u32,
+    /// Record explicitly marked statements of hook-captured user messages (ADR-0029).
+    pub extract_statements: bool,
+    /// Checkpoint hook-captured sessions at compaction, session end and by activity.
+    pub auto_checkpoint: bool,
+    /// Activity threshold of automatic checkpoints (0 = compaction and session end only).
+    pub auto_checkpoint_every: u64,
 }
 
 impl Default for Limits {
@@ -55,6 +61,9 @@ impl Default for Limits {
             priorities: Default::default(),
             checkpoint_every: 10,
             idle_session_hours: 24,
+            extract_statements: true,
+            auto_checkpoint: true,
+            auto_checkpoint_every: 25,
         }
     }
 }

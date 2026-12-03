@@ -1,5 +1,7 @@
 # M4 live smoke test (maintainer-assisted, not yet run)
 
+Needs you at the computer. Nothing here has to be prepared in advance.
+
 Written for **Claude Code 2.1.81** and **Codex Desktop 26.1120.6357.0** (bundled `codex-cli 0.167.0-alpha.4.1`) on Windows. A client update can change any step.
 
 It uses paid model turns: 6 to 8 short ones. Do not start them until you have decided to.
@@ -112,9 +114,9 @@ Type prompts exactly, replacing `HERON-nnnn` / `OSPREY-nnnn` with your values. N
 |---|---|
 | B1 hook execution, durable events | `SESSION_STARTED`, `USER_MESSAGE_CAPTURED`, `ASSISTANT_MESSAGE_CAPTURED` from `claude-code` |
 | B2 structured memory without being asked | a record containing `$a` exists |
-| B3 checkpoint | normally **none** yet: hooks never create checkpoints |
+| B3 checkpoint | normally none yet (automatic ones appear at compaction, session end or after 25 captured items) |
 
-B2 depends on the model choosing to call `memory_remember`. Hooks store raw events only. **If no record exists, write down FAIL for B2**, then continue with this extra turn so the rest can still be tested:
+B2 is best effort: it depends on the model following the standing instruction to call `memory_remember`. **If no record exists, write down FAIL for B2**, then continue with this extra turn so the rest can still be tested:
 
 > Record that Lantern retry queue decision in Kaiwen Memory.
 
@@ -122,7 +124,7 @@ Then, in both cases:
 
 > Save a Kaiwen Memory checkpoint: task "Lantern retry queue", next action "write the overflow test".
 
-Rerun the second and third commands: the record and one checkpoint must exist. End the session with `/exit`.
+Rerun the second and third commands: the record and one checkpoint must exist. End the session with `/exit`, then run the third command again: if anything was captured after the save, one more checkpoint with trigger `session_end` appears, keeping the same next action.
 
 ### C. Claude Code session 2 (start it with the same command)
 
@@ -177,6 +179,30 @@ This tests the MCP and API routes only.
 ### Also record
 
 Client versions; whether Codex ran the hook command on Windows; whether `SessionEnd` events appear for each client; any hook timeout or error text; whether `/compact` (optional extra turn) is followed by injected context.
+
+### G. Marked statement (deterministic; one turn, either client)
+
+> Decision: Lantern keeps its dead letters for seven days
+
+```powershell
+(& $km list --workspace $ws --dir $v --json | ConvertFrom-Json).items | Where-Object content -like "*dead letters*" | Format-List kind, verification, content
+```
+
+Pass: one `proposal`, `unverified`, even if the model also did nothing. Typing it again adds no second record from the same wording.
+
+### H. Repeated context (no extra turn)
+
+In step C or G, expand the hook output (`Ctrl+O`): a record already sent in this session appears as "(unchanged, sent earlier...)". Note whether the model still answers correctly.
+
+## Optional: transcript capture
+
+Only for the disposable project. Add `--transcripts` to a `connect` line in section 1; it authorizes reading that client's transcript of sessions run **in this project, from now on**. After a turn in which the model writes text, runs a `memory_recall`, then writes again:
+
+```powershell
+(& $km event list --workspace $ws --dir $v --limit 50 --json | ConvertFrom-Json).items | Where-Object event_type -eq "ASSISTANT_MESSAGE_CAPTURED" | ForEach-Object { (& $km event status $_.id --workspace $ws --dir $v --json | ConvertFrom-Json).payload }
+```
+
+Pass: the earlier text appears once, as well as the final reply. If only final replies appear, record FAIL: the assumed format does not match this version. Also interrupt one reply with Esc and look for `interrupted: true`.
 
 ## 5. Clean up
 
