@@ -147,8 +147,10 @@ fn world() -> World {
     let owner_context = s(&f.ok(
         "POST",
         &format!("{base}/context"),
-        Some(json!({"session_id": session, "query": "codec", "profile": "detailed",
-                    "include_historical": true})),
+        Some(
+            json!({"session_id": session, "query": "codec", "profile": "detailed",
+                    "include_historical": true}),
+        ),
     )["context_id"]);
     let (agent_id, agent) = f.agent(&ws, "cloud-agent");
     f.ok(
@@ -278,11 +280,7 @@ fn probes(w: &World) -> Vec<(&'static str, String, Option<Value>)> {
         format!("{b}/memories/{h}"),
         Some(json!({"expected_revision": 1, "content": "probe"})),
     ));
-    p.push((
-        "DELETE",
-        format!("{b}/relations/{}", w.relation),
-        None,
-    ));
+    p.push(("DELETE", format!("{b}/relations/{}", w.relation), None));
     p
 }
 
@@ -355,4 +353,66 @@ fn an_unbound_agent_fails_closed_and_a_local_one_keeps_access() {
     );
     let (status, j) = call(&w.agent, "GET", &format!("{b}/memories/{}", w.hidden), None);
     assert_eq!(status, 200, "{j}");
+}
+
+#[test]
+fn reverting_a_visible_commit_never_names_a_withheld_dependent() {
+    let w = world();
+    let b = &w.base;
+    w.f.ok(
+        "PUT",
+        &format!("{b}/sharing/bindings"),
+        Some(json!({"principal_id": w.agent_id, "destination": "cloud"})),
+    );
+    // the agent's own record and change, so that it may revert them
+    let (status, made) = call(
+        &w.agent,
+        "POST",
+        &format!("{b}/memories"),
+        Some(json!({"title": "base", "content": "base content"})),
+    );
+    assert_eq!(status, 201, "{made}");
+    let v = &s(&made["memory"]["id"]);
+    w.f.ok(
+        "PUT",
+        &format!("{b}/sharing/memories/{v}"),
+        Some(json!({"privacy": "shareable"})),
+    );
+    let (status, changed) = call(
+        &w.agent,
+        "PATCH",
+        &format!("{b}/memories/{v}"),
+        Some(json!({"expected_revision": 1, "content": "base content two"})),
+    );
+    assert_eq!(status, 200, "{changed}");
+    let commit = changed["commit"]["seq"].to_string();
+    let dependent = s(&w.f.ok(
+        "POST",
+        &format!("{b}/memories"),
+        Some(json!({"title": MARK, "content": MARK})),
+    )["memory"]["id"]);
+    w.f.ok(
+        "POST",
+        &format!("{b}/relations"),
+        Some(json!({"kind": "depends_on", "src": dependent, "dst": v})),
+    );
+    let path = format!("{b}/commits/{commit}/revert");
+    // first execution, then an idempotent replay
+    for _ in 0..2 {
+        let r = w
+            .agent
+            .send(
+                "POST",
+                &path,
+                Some(&json!({"confirm": false})),
+                &[("Idempotency-Key", "revert-1")],
+            )
+            .unwrap();
+        let text = r.json().to_string();
+        assert!(r.status == 200 || r.status == 409, "{} {text}", r.status);
+        eprintln!("revert -> {} {text}", r.status);
+        assert!(!text.contains(MARK), "{text}");
+        assert!(!text.contains(&dependent), "{text}");
+        assert!(!text.contains(&w.hidden), "{text}");
+    }
 }

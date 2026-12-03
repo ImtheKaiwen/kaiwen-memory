@@ -988,12 +988,18 @@ impl<S: Store> MemoryService<S> {
                     items: conflicts,
                 });
             }
-            other => other?,
+            other => other.map_err(|e| vis.error(e))?,
         };
         Ok(CommitResult {
             commit: out.commit,
-            records: out.records,
-            validity: out.validity,
+            // dependents of the reverted records may themselves be withheld
+            records: out
+                .records
+                .into_iter()
+                .filter(|r| vis.sees(&r.id))
+                .map(|r| vis.record(r))
+                .collect(),
+            validity: vis.changes(out.validity),
             replayed,
         })
     }

@@ -603,6 +603,10 @@ fn queue_saturation_gives_backpressure_and_never_drops_acknowledged_writes() {
         ..StoreConfig::default()
     };
     let store = Arc::new(Store::open(dir.path().join("m.db"), cfg).unwrap());
+    // Saturation is made deterministic, not raced: an outside write lock keeps the writer from
+    // finishing anything, so at most one request is with the writer and four are queued.
+    let gate = rusqlite::Connection::open(dir.path().join("m.db")).unwrap();
+    gate.execute_batch("BEGIN IMMEDIATE").unwrap();
     // 1. non-blocking admission reports QueueFull once the bounded queue is saturated
     let mut tickets = Vec::new();
     let mut full = 0;
@@ -614,29 +618,33 @@ fn queue_saturation_gives_backpressure_and_never_drops_acknowledged_writes() {
         }
     }
     assert!(full > 0, "queue must saturate");
-    assert!(
-        tickets.len() <= 4 + 2,
-        "admitted {} with capacity 4",
-        tickets.len()
-    );
-    let mut acked: Vec<u64> = Vec::new();
-    for (i, t) in tickets {
-        t.wait(T).unwrap();
-        acked.push(i);
-    }
-    // 2. an enqueue deadline is a definite "not admitted"
-    let mut tickets = Vec::new();
-    for i in 100..110u64 {
-        if let Ok(t) = store.try_submit(req("p", &format!("t{i}"), i, None, "x")) {
-            tickets.push((i, t));
+    // wait until the writer has taken its one request and the queue has been refilled: from then
+    // on no slot can free up while the lock is held
+    let mut next = 100u64;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while tickets.len() < 4 + 1 {
+        assert!(std::time::Instant::now() < deadline, "writer never started");
+        match store.try_submit(req("p", &format!("t{next}"), next, None, "x")) {
+            Ok(t) => tickets.push((next, t)),
+            Err(StoreError::QueueFull) => std::thread::yield_now(),
+            Err(e) => panic!("{e:?}"),
         }
+        next += 1;
     }
+    assert_eq!(
+        tickets.len(),
+        4 + 1,
+        "capacity 4 plus the one being written"
+    );
+    // 2. an enqueue deadline is a definite "not admitted"
     assert_eq!(
         store
             .submit_timeout(req("p", "late", 500, None, "x"), Duration::from_millis(1))
             .err(),
         Some(StoreError::EnqueueTimeout)
     );
+    gate.execute_batch("ROLLBACK").unwrap();
+    let mut acked: Vec<u64> = Vec::new();
     for (i, t) in tickets {
         t.wait(T).unwrap();
         acked.push(i);
