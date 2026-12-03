@@ -1,6 +1,6 @@
 # Threat model, security and privacy
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M2 implemented on `feat/m2-version-dependency` (READY_FOR_REVIEW) · **Date:** 2026-12-03
 
 ## Assets and trust boundaries
 
@@ -38,3 +38,15 @@ Tests cover access denial, graph scope traversal, permission changes, cache leak
 - **Same-user limit:** the clients, their hooks, the Kaiwen daemon and a compromised agent run as the same OS user and can read the same files; per-client credential files do not separate them. Kaiwen is not a sandbox against same-user code.
 - **Providers see delivered memory:** local storage does not prevent an external AI provider from receiving whatever is injected into its client. `local_only` data is withheld from external destinations by default and needs an explicit sharing policy; users must be shown what leaves the machine.
 - Transcript ingestion applies a path policy, redaction before storage and durable quarantine; redaction is pattern-based and imperfect. Open: hook-to-daemon authentication, symlink handling, per-client transcript formats.
+
+## Implemented controls (M1 remediation and M2, 2026-12-03)
+
+- **Same-OS-user limit unchanged.** A process running as your user can read the token file and the database whatever the ACL says. Credential ACLs (Windows `icacls`: current user only, inheritance removed; Unix 0700/0600), verified by `doctor`, protect against other OS accounts and accidental sharing, **not** against same-user code. ADR-0022.
+- **Transport** (ADR-0020): loopback only; real socket deadlines for headers and body; hard header/body/connection limits; `Transfer-Encoding`/`Expect`/`Upgrade`/duplicate `Content-Length` rejected; `Origin` and foreign `Host` refused; no CORS; failed-authentication throttle (tarpit + 429, valid tokens never blocked). Not fuzzed or externally reviewed.
+- **Graceful stop**: stop (API, handle, Ctrl+C) finishes in-flight requests and drains queued writes; an acknowledged mutation is already durable (`synchronous=FULL`, acknowledgement after COMMIT); tested with in-flight writes and a restart.
+- **Tokens**: rotation (old token dead at once), revocation, offline owner reset, atomic token-file replacement, never in arguments, logs or normal output.
+- **Migrations**: verified pre-migration backup, all-or-nothing upgrade, checksum immutability.
+- **Evidence and trust (M2)**: only a user principal with the verify grant can verify, approve or reject evidence; agents can supply references (state `asserted`) but never verify, approve, reject, record `user_decision` evidence, set `tool_verified` (derived only) or alter decisions, preferences, verified results or confirmed memories — including through relations and revert. An attached URL, Git SHA or hash proves nothing by itself; an `integrity_checked` state proves only that supplied bytes hash to the stated digest; the service never fetches URLs or runs tools. Evidence, relations, marks and commits are workspace-scoped and follow the same non-enumerating access rules as memories.
+- **Human control**: user decisions are flagged `needs_review`, never silently replaced; revalidation and confirmation are explicit user actions.
+
+Open: per-principal rate limits, token expiry, OS keychain/DPAPI, encrypted backups, fuzzing of the HTTP parser, redaction and the event inbox (M3), external security review (M7).

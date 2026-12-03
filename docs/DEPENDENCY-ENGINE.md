@@ -1,6 +1,6 @@
 # Dependency engine and evidence integrity
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M2 implemented on `feat/m2-version-dependency` (READY_FOR_REVIEW) · **Date:** 2026-12-03
 
 ## Model
 
@@ -40,3 +40,48 @@ A changed necessary support invalidates transitive dependents, not unrelated gra
 ## Maintainer decisions (M0-B closure, 2026-12-03)
 
 Dependency validity filtering is mandatory for current-mode retrieval. Bounded traversal and dependency closure remain supported and are applied where the task and relationships require them; the Knowledge Graph remains a core product feature. Graph expansion must not run unconditionally. See [RETRIEVAL](RETRIEVAL.md) and ADR-0011.
+
+## Implementation status (M2, 2026-12-03)
+
+The engine is implemented in `memory-core::deps` (pure, deterministic, no model) over the SQLite reverse-adjacency index and runs **inside the write transaction**. ADR: [ADR-0021](adr/0021-version-evidence-relation-and-validity-model.md).
+
+### Validity model (three independent axes)
+
+| Axis | Values | Who sets it |
+|---|---|---|
+| Lifecycle `status` | `active`, `archived` | authors |
+| Trust `verification` + evidence states | `unverified`, `user_confirmed`; evidence `asserted`, `integrity_checked`, `verified`, `user_approved`, `rejected`; derived `tool_verified` | authors / authorised verifiers |
+| **Validity** | `current`, `needs_review`, `disputed`, `superseded` | **derived** by the engine from active marks; strongest wins |
+
+A *historical* revision is not "invalid": it stays a true statement about that revision. Example: a test passed at commit X is evidence bound to revision X. When revision Y is committed the record is still there and still `verified` for X, but revision Y has no evidence and is not `tool_verified`; anything that depends on the memory at revision X is flagged `needs_review`.
+
+### Relations and when they propagate
+
+| Kind (`src KIND dst`) | Effect |
+|---|---|
+| `depends_on`, `derived_from` | necessary dependency: src needs dst. Revision-bound (default) or `--track identity`. The only kinds that invalidate dependents. |
+| `supports` | informational evidence link; never invalidates |
+| `related_to` | informational; never invalidates |
+| `contradicts` | marks BOTH memories `disputed`; removing the relation clears it |
+| `supersedes` | marks dst `superseded` (src replaces it); dependents of dst need review; removing clears it |
+
+Cycles among dependency edges are rejected at creation (`RELATION_CYCLE`); the traversal is nevertheless cycle-safe (visited set) and bounded.
+
+### Rules
+
+1. *Revision-bound edge* (`bound_rev = N`): invalidated when the support gets a **semantic** change producing a revision > N (kind, title, content, validity window, status), is archived, superseded, disputed, or itself needs review.
+2. *Identity-level edge*: ignores ordinary edits; invalidated only by archive, supersession, dispute or the support needing review.
+3. Metadata-only edits (importance, pinned, verification, message) never propagate.
+4. Propagation is transitive and breadth-first with a visited set, `max_nodes` 500 and `max_depth` 16. Each affected memory gets one `needs_review` mark recording reason, trigger, depth and the path from the origin; marks of memories that are already flagged are not duplicated; archived dependents are history and not flagged; user decisions are **flagged, never rewritten**.
+5. AND semantics: a dependent needs all supports. Independent support is preserved: unrelated supports and evidence are untouched, and the preview lists the other valid supports of each affected dependent.
+6. Evidence: rejecting the **last** relied-upon (`verified`/`user_approved`) evidence of the current revision flags the memory (`evidence_rejected`) and its dependents; rejecting a bare assertion, or one of several verified items, changes nothing.
+7. **Failure handling**: if a change would exceed the bounds, the write is **refused** (`DEPENDENCY_LIMIT_EXCEEDED`, 422) and nothing changes; the preview reports `truncated` and a warning. Any error inside the transaction rolls the whole commit back (fault-injection tested at every step).
+8. **Revalidation** (`revalidate`) creates a new revision, clears the memory's review marks and rebinds its revision-bound dependencies (a new relation revision); refused with `SUPPORT_NOT_VALID` while a support is not valid; confirmation survives only a verifier's re-affirmation. Review marks of the memory's own dependents remain until they are reviewed (conservative). An ordinary update does not clear marks. A generic revert never re-verifies.
+
+### Impact Analyzer
+
+`kaiwen-memory impact <id> --proposal update|archive|revert|revalidate|revert_commit ...` (API `POST .../memories/{id}/impact`) is read-only on one snapshot and returns: current and proposed revision, structured diff, direct and transitive dependents (reason, path, protected flag), proposed validity changes, evidence of the revision, independent support kept, edges examined but not affected, conflicts (stale revision, protected record for agents, missing permission), traversal limits and a `state_token`. Pass `--impact-token` when writing: the engine is re-run inside the commit transaction and a changed closure fails with `STALE_PREVIEW`.
+
+### Not implemented
+
+OR-groups / alternative evidence sets, dirty-epoch barrier with asynchronous recomputation, automatic semantic dependency discovery, per-branch validity (M5), graph-expansion retrieval, cross-memory evidence lineage.

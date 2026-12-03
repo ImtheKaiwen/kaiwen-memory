@@ -1,6 +1,6 @@
 # Git-inspired memory version control
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M2 implemented on `feat/m2-version-dependency` (READY_FOR_REVIEW) · **Date:** 2026-12-03
 
 ## Design
 
@@ -54,3 +54,13 @@ CLI and UI send the same commit requests, including expected revision, rationale
 ## Acceptance
 
 History/diff accurately reproduce changes; independent writers preserve both edits; stale edits fail; revert produces a new commit; unauthorized history never leaks; old evidence retains historical scope; erasure cannot be undone; branch merge tests cover divergent, identical and deletion cases before v0.2.
+
+## Implementation status (M2, 2026-12-03)
+
+**Implemented** (production, `memory-core`/`memory-storage`/daemon/CLI): per-workspace linear commit log with inspection (`log`, `show` by sequence, id, tag or `head`); structured field-level revision diff and commit diff with a bounded line diff of content (`diff`); field-level blame (`blame`: the revision, commit and author that gave each field its current value); immutable tags (`tag`); **safe revert as a new commit** for one memory (`revert <id> --to N`) or one commit (`revert --commit REF`), with expected-revision validation, idempotency keys, the same authorization/trust/dependency rules as any write, `verification = unverified` after a revert unless a verifier explicitly confirms, and a structured `REVERT_CONFLICT` (nothing applied) when later changes conflict.
+
+Every structured change (memory revision, evidence, relation, validity marks) is one commit; non-memory effects are recorded as ordered `commit_events` so `show` can explain a commit completely. Revert never edits history: the reverted revisions stay and the new revision is op `revert`.
+
+**Deferred (M5):** branches and merge, cherry-pick, bisect, arbitrary historical (as-of) retrieval and branch-aware relations. History reads show revisions of one memory; there is no query "the whole workspace as of commit N" yet.
+
+Examples: `kaiwen-memory log --workspace W --memory M`, `kaiwen-memory diff M --from 1 --to 3`, `kaiwen-memory revert M --to 1 --expected-revision 3`, `kaiwen-memory revert --commit <id>` (refused with the list of memories that changed later). Details: [DEPENDENCY-ENGINE](DEPENDENCY-ENGINE.md), [ADR-0021](adr/0021-version-evidence-relation-and-validity-model.md), [M1/M2 guide](M1-GUIDE.md).

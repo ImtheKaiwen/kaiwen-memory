@@ -1,19 +1,23 @@
 # Roadmap and release gates
 
-> **Status:** M0 closed; M1 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M0 and M1 closed; M2 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
-Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is `READY_FOR_REVIEW` ([report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md)); no other milestone is started.
+Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted (remediation closed in M2); M2 is `READY_FOR_REVIEW` ([report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md)); no other milestone is started.
 
 | Milestone | Target | Deliverable | Gate |
 |---|---|---|---|
 | M0 | design | 24 docs, ADR proposals, three spikes | maintainer review; known blockers recorded |
-| M1 | v0.1 | Rust core, SQLite migrations, daemon, CLI, FTS5 (`READY_FOR_REVIEW`) | atomic CRUD, revision history, isolation (tested; see report) |
-| M2 | v0.1 | evidence, dependencies v1, version commits/diff/revert | invalidation safety, no lost updates |
+| M1 | v0.1 | Rust core, SQLite migrations, daemon, CLI, FTS5 (**accepted**) | atomic CRUD, revision history, isolation (tested) |
+| M2 | v0.1 | evidence, dependencies v1, version commits/diff/revert (`READY_FOR_REVIEW`) | invalidation safety, no lost updates (tested; see report) |
 | M3 | v0.1 | event capture, checkpoint, context compiler/receipts | recovery, stale filtering, budget tests |
 | M4 | v0.1 | Claude Code and Codex adapters, MCP, skills, installer/doctor | real handoff, reversible config, backup restore |
 | M5 | v0.2 | temporal graph expansion, semantic retrieval, time travel, branches/merge | ablation, branch isolation, three-way merge |
 | M6 | v0.2–0.3 | web UI, Tauri, SDKs, Antigravity, Git evidence hooks | human editor and cross-platform integration |
 | M7 | v1.0 | hardened public stable distribution; performance certification on an idle reference machine (repetitions >= 5, variance, cold/warm, cold-read cause, 1M+ scale, power-loss durability) | security review, reproducible release, compatibility policy, performance targets verified or revised with evidence |
+
+## M2 scope (implemented) and what stays on the roadmap
+
+Implemented in M2: version engine (log, show, diff, blame, tags, revert), evidence registry, typed relations, dependency engine with transitive invalidation, validity model, revalidation, impact analyzer, validity-aware recall, M1 remediation (transport, shutdown, ACL, token lifecycle, throttling, migration protection). **Preserved for later (unchanged):** full branch and merge engine, cherry-pick, bisect and as-of retrieval (M5); the richer temporal Knowledge Graph, graph expansion and semantic retrieval (M5); transcript capture, event inbox, checkpoints, Context Compiler and receipts (M3); Claude Code/Codex adapters, MCP and installer (M4); web/desktop UI and the manual Memory Editor/Impact Analyzer UI, SDKs, Antigravity (M6); performance certification and hardening (M7).
 
 ## M0 exit work
 

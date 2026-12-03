@@ -1,6 +1,6 @@
 # Retrieval engine and data structures
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M2 implemented on `feat/m2-version-dependency` (READY_FOR_REVIEW) · **Date:** 2026-12-03
 
 ## Principle
 
@@ -57,3 +57,8 @@ These decisions refine this document; see ADR-0009 to ADR-0012.
 - **Deferred:** ANN indexes, USearch, sqlite-vec, SQLite Vec1, Tantivy.
 - **Turkish:** the normalisation pipeline (Turkic case mapping, ASCII folding, five-character prefix matching) is an *experimental, configurable* strategy, not a validated production language standard. Original text is preserved; only the derived index and query text are normalised. False matches (for example `cam`/`çam`, `yazı`/`yazıcı`), collisions and overfitting to a small corpus are known risks. A future independent Turkish evaluation corpus must be created without tuning against its test queries.
 
+## Implementation status (M2, 2026-12-03)
+
+Current-mode retrieval is **validity-aware** (the mandatory filtering of ADR-0011): default `recall`/`list` return only memories that are `active` AND `validity = current`. `needs_review`, `disputed`, `superseded` or `any` are explicit, authorised filters (`--validity`, API `validity`); direct reads (`get`), `history` and archived listings are never hidden. Search results carry `validity`, the active marks (reason, trigger, path) and an evidence summary of the current revision, so a caller can show why a record was excluded or flagged. FTS indexes all active memories; validity is filtered at read time from the projected column, so flagging never requires re-indexing. Relevance (BM25) stays separate from trust and validity.
+
+Not implemented: graph-expansion retrieval, closure attachment of supports, vectors/ANN/RRF, the Context Compiler. Graph expansion stays opt-in and bounded per ADR-0011.

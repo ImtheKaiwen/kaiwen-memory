@@ -45,3 +45,10 @@ Prefer fast PR checks and separate expensive release/benchmark jobs. No external
 ## Release checklist
 
 License and notices approved; package IDs verified; migration/restore tested; critical gates pass; docs accurate; artifacts built from reviewed commit; SHA-256 and provenance published; supported OS/client matrix; no private data; maintainer explicitly approves release. Record failed/unrun checks. Never publish from an unreviewed branch or bypass security gates.
+
+## Notes from M2
+
+* Production crates: `memory-core` (domain, service, `deps` engine, `diff`, storage port), `memory-storage` (SQLite, migrations, ACL, backup), `memory-protocol` (DTOs, generated OpenAPI), `memory-daemon` (router + `transport`), `memory-cli`. Migrations are append-only: never edit an applied file; add `000N_*.sql` and a test.
+* Contract: `cargo run -p memory-protocol --bin gen-openapi` after any DTO/route change (a test fails on drift; routes are listed in `openapi.rs`).
+* Test fixtures: `crates/memory-storage/tests/fixtures/m1-vault/` is a synthetic vault created by the M1 build (the `.fixture` suffix avoids the `*.db` ignore rule); never add real memory.
+* Windows: `cargo test` spawns real detached daemons; tests stop them on exit. If a test run is killed, stop leftovers with `taskkill /F /IM kaiwen-memory.exe`.

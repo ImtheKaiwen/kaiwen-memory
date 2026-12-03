@@ -1,6 +1,6 @@
 # Logical data model
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+> **Status:** M2 implemented on `feat/m2-version-dependency` (READY_FOR_REVIEW) · **Date:** 2026-12-03
 
 ## Identity and time
 
@@ -55,3 +55,19 @@ Foreign keys enabled on every connection. Unique `(producer, source_event_id)` a
 ## Portability
 
 Versioned manifest + JSONL for structured data + optional Markdown + referenced blobs with hashes. Validate sizes, paths, schema, foreign references, scopes and hashes before transactional import. Never import executable configuration or trust claims blindly. Exclude credentials and machine-local secrets. Export/restore and erase semantics are specified in SECURITY-AND-PRIVACY. Migration scripts are canonical, append-only after release, with backup and tested upgrade paths.
+
+## Implemented schema (M1 + M2)
+
+Migrations (`crates/memory-storage/migrations`, checksummed, applied in one transaction, pre-migration backup for existing vaults): **1** `initial` (principals, workspaces, grants, projects, commits, memories, memory_revisions, commit_changes, current_state, operations, FTS5), **2** `principal_revocation` (`disabled_at_us`, `token_rotated_at_us`), **3** `version_evidence_dependency`:
+
+| Table | Purpose |
+|---|---|
+| `relations` | typed edges `(workspace, id, kind, src, dst, bound_rev, created/removed commit)`; partial unique index on active `(kind, src, dst)`; partial reverse index `(workspace, dst, kind)` is the dependency engine's adjacency; composite foreign keys forbid cross-workspace and dangling edges; append-only (only the single removal may be recorded) |
+| `evidence` | `(workspace, id, memory, revision, kind, reference, digest, source_kind, author, state, state_by, ...)`; immutable except `state` (rejected is terminal) |
+| `validity_marks` | why a memory is not plainly current: `kind` (needs_review/disputed/superseded), `reason`, trigger memory/revision, relation, depth, path, created and cleared commit; append-only (clearing recorded once) |
+| `commit_events` | ordered non-memory effects of a commit (evidence added/state, relations added/removed, validity marked/cleared); immutable |
+| `tags` | immutable named references to commits |
+| `current_state.validity` | projection of the strongest active mark, updated in the same transaction (invariant tested) |
+| `commit_changes` | rebuilt to allow ops `revalidate` and `revert` |
+
+Everything is workspace-scoped by composite keys. History tables are immutable by trigger. Evidence in a revision body (`evidence_json`) is the legacy reference list supplied with the revision; the registry is authoritative for verification and every reference supplied with a revision is also registered (state `asserted`, or `user_approved` for a user decision from a verifier) in the same commit. Not implemented: blobs, event inbox tables (M3), embeddings, branch refs (M5).

@@ -1141,7 +1141,8 @@ Relations:  relation add --kind K --from ID --to ID [--track revision|identity] 
 Validity:   impact <id> --proposal update|archive|revert|revalidate|revert_commit ...  (read-only preview)
             revalidate <id> --expected-revision N     (--impact-token T on update/archive/revert)
             list/recall accept --validity current|needs_review|disputed|superseded|any
-Tokens:     token rotate [--principal ID] [--token-out FILE] | principal revoke <id>
+Tokens:     token rotate [--principal ID] [--token-out FILE] | token reset-owner (offline recovery)
+            principal revoke <id>
 
 Global:     --dir <path>   --json   --token-file <path>
 Environment: KAIWEN_MEMORY_DIR, KAIWEN_MEMORY_TOKEN

@@ -24,3 +24,7 @@
 
 The licence recommendation is in the M0-A report (needs a maintainer decision; no licence is applied).
 | [0018](0018-production-workspace-and-dependency-policy.md) | Production workspace layout and dependency policy | Accepted |
+| [0019](0019-generated-openapi-json-as-the-canonical-api-artifact.md) | Generated OpenAPI JSON is the canonical API artifact | Accepted |
+| [0020](0020-local-http-transport-and-tiny-http-evaluation.md) | Local HTTP transport: tiny_http evaluated, replaced by a strict std::net transport | Accepted |
+| [0021](0021-version-evidence-relation-and-validity-model.md) | Version engine, evidence registry, typed relations and validity model (M2) | Accepted |
+| [0022](0022-migration-protection-credential-files-and-token-lifecycle.md) | Migration protection, credential-file protection and token lifecycle | Accepted |

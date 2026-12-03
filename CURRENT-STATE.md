@@ -1,8 +1,8 @@
 # Current state
 
-> **Status:** M1 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M2 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
-**Stage:** **M0 is closed** (accepted under the revised architectural validation scope; see [M0-D baseline](docs/reports/M0-D-ARCHITECTURE-BASELINE.md)). **M1 (production memory core) is `READY_FOR_REVIEW`** on local branch `feat/m1-production-core` ([report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md), [guide](docs/M1-GUIDE.md)). **Release:** none. **Source code:** production crates under `crates/` (`memory-core`, `memory-storage`, `memory-protocol`, `memory-daemon`, `memory-cli`) and experimental reference spikes under `spikes/` (production never depends on them). No licence applied; nothing pushed, merged or published.
+**Stage:** **M0 is closed.** **M1 is accepted** (with the maintainer's remediation, completed in M2: [M2 report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md) section 2). **M2 (version, evidence and dependency engine) is `READY_FOR_REVIEW`** on local branch `feat/m2-version-dependency` (base `8ba083f`). **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/` (production never depends on them). No licence applied; nothing pushed, merged or published; **remote CI has not run**.
 
 ## Decision ledger
 
@@ -19,6 +19,10 @@
 | Branch/merge after linear history | Proposed sequencing |
 | License, package names, API version, supported OS/client versions | Open |
 | Cloud integrations, sync, hosted memory | Deferred |
+
+## M2 capabilities and evidence
+
+Working today (built from source), in addition to M1: commit log/show, structured diffs, blame, tags, **safe revert** (new commit, expected revisions, idempotency, structured conflicts); an **evidence registry** (revision-bound; asserted / integrity_checked / verified / user_approved / rejected; only a user with the verify grant verifies; `tool_verified` derived); **typed relations** (`related_to`, `depends_on`, `derived_from`, `supports`, `contradicts`, `supersedes`) versioned through commits; a deterministic **dependency engine** (transitive, bounded, cycle-safe, revision-bound and identity-level semantics; fail-safe refusal beyond bounds); **validity** (`current`, `needs_review`, `disputed`, `superseded`) separate from lifecycle and trust; **revalidation**; a read-only **impact analyzer** with a state token re-validated inside the commit; **validity-aware recall**; token rotation/revocation, credential ACL verification, authentication throttling, a strict `std::net` HTTP transport with real deadlines and limits, graceful stop, and verified pre-migration backups (migration of a real M1 vault tested). 36 API operations. 242 tests pass (130 production, 112 spike), including a real-binary end-to-end scenario with a daemon restart. **Not implemented:** branches/merge/cherry-pick/bisect/as-of retrieval (M5), transcript capture and event inbox, Context Compiler/receipts, hook adapters, MCP, vectors, UI, SDKs, cloud sync, permanent erasure. **Unverified:** Linux/macOS and remote CI, power loss, 1M+ records, performance targets, fuzzing of the HTTP parser, Ctrl+C signal delivery on Windows. Smoke only (preliminary): plain update p50 10 ms; one change flagging 200 dependents about 0.5 s. Limits (same-OS-user isolation, no token expiry) are in the [guide](docs/M1-GUIDE.md).
 
 ## M1 capabilities and evidence
 
@@ -38,7 +42,7 @@ M0-A storage spike (closure round): 27 automated tests pass, 0 ignored; workspac
 
 ## Next authorized work
 
-Maintainer review of M1. M2 (version engine basics, evidence and dependency relations v1, migration safety) starts only after M1 acceptance; the recommended scope is in section 12 of the [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md). Licence selection (recommendation: Apache-2.0) and any push, merge or publication remain maintainer decisions.
+Maintainer review of M2. M3 (durable event inbox, checkpoints, deterministic Context Compiler and receipts) starts only after M2 acceptance; recommended scope: section 12 of the [M2 report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md). Licence selection (recommendation: Apache-2.0) and any push, merge or publication remain maintainer decisions.
 
 ## Reporting template
 

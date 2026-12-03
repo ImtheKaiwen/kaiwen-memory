@@ -665,8 +665,29 @@ pub fn cmd_impact(ctx: &Ctx, a: &[String]) -> R {
 }
 
 pub fn cmd_token(ctx: &Ctx, a: &[String]) -> R {
+    if a.first().map(String::as_str) == Some("reset-owner") {
+        // offline recovery (no daemon may run): issues a new owner token into the token file
+        parse(&a[1..], &spec(&[]))?.exactly(0, "no positional arguments")?;
+        let path = memory_storage::reset_owner_token(&ctx.paths()).map_err(|e| {
+            if memory_storage::lock_is_held(&ctx.paths()) {
+                err1("the vault is in use by the daemon: run `kaiwen-memory stop` first")
+            } else {
+                err1(e)
+            }
+        })?;
+        ctx.print(&json!({"token_file": path}), || {
+            format!(
+                "A new owner token was written to {} (the old one no longer works)",
+                path.display()
+            )
+        });
+        return Ok(());
+    }
     if a.first().map(String::as_str) != Some("rotate") {
-        return Err(UsageError("token rotate [--principal ID] [--token-out FILE]".into()).into());
+        return Err(UsageError(
+            "token rotate [--principal ID] [--token-out FILE] | token reset-owner (offline)".into(),
+        )
+        .into());
     }
     let p = parse(&a[1..], &spec(&[("principal", true), ("token-out", true)]))?;
     p.exactly(0, "no positional arguments")?;
@@ -703,6 +724,16 @@ pub fn cmd_token(ctx: &Ctx, a: &[String]) -> R {
             "{} already exists: choose a new file",
             dest.display()
         ));
+    }
+    {
+        // fail BEFORE rotating if the destination cannot be written: the old token dies at rotation
+        let mut probe = dest.as_os_str().to_os_string();
+        probe.push(".probe");
+        let probe = std::path::PathBuf::from(probe);
+        let _ = std::fs::remove_file(&probe);
+        memory_storage::write_new_secret(&probe, "probe")
+            .map_err(|e| err1(format!("cannot write next to {}: {e}", dest.display())))?;
+        let _ = std::fs::remove_file(&probe);
     }
     let r = ctx.api(
         "POST",

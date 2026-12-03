@@ -649,6 +649,37 @@ fn token_rotation_and_revocation_through_the_cli() {
         0
     );
     v.start_with_token_file_fix(&owner2);
+    // offline recovery: refused while the daemon runs, issues a new owner token when it is stopped
+    v.start();
+    assert_eq!(
+        v.run(&["token", "reset-owner"]).code,
+        1,
+        "refused while the daemon runs"
+    );
+    v.stop();
+    let before = std::fs::read_to_string(&tf).unwrap();
+    let reset = v.ok(&["token", "reset-owner"]);
+    assert!(reset["token_file"].as_str().is_some());
+    let after = std::fs::read_to_string(&tf).unwrap();
+    assert_ne!(before, after);
+    assert!(!reset.to_string().contains(after.trim()));
+    v.start();
+    assert_eq!(
+        v.run(&["workspace", "list"]).code,
+        0,
+        "the recovered owner token works"
+    );
+    assert_eq!(
+        v.run(&[
+            "workspace",
+            "list",
+            "--token-file",
+            owner2.to_str().unwrap()
+        ])
+        .code,
+        1,
+        "the previous token is dead"
+    );
     // doctor reports the credential permissions with the same-user caveat
     let d = v.run(&["doctor"]);
     assert!(d.stdout.contains("credential permissions"), "{}", d.stdout);

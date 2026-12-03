@@ -1,12 +1,12 @@
 # Kaiwen Memory
 
-> **Status:** M0 closed; M1 production memory core `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M0 and M1 closed; M2 (version, evidence, dependency engine) `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
 **Local-first, version-controlled knowledge infrastructure for AI agents.**
 
 Kaiwen Memory is designed to let people retain ownership of persistent memory across coding agents and AI providers. A single local memory engine captures permitted conversation events, stores structured knowledge with provenance, tracks revisions and dependencies, and delivers relevant context within an explicit budget. Humans can inspect, edit, correct, export and erase their own knowledge.
 
-**Project status:** the M1 production core is implemented on branch `feat/m1-production-core`: a local vault (SQLite), a loopback daemon and the `kaiwen-memory` CLI for workspaces, projects and versioned memories with full-text recall, history, backup and restore. It is built from source only (no installer, package or release). Agent integrations (hooks, MCP), automatic capture, the Context Compiler, dependencies, branches, vectors, UI and SDKs are **not implemented yet**; the design documents and `INSTALL.md` still describe those as intended interfaces.
+**Project status:** the production core is implemented (branch `feat/m2-version-dependency`, built on the accepted M1 core): a local vault (SQLite), a loopback daemon and the `kaiwen-memory` CLI for workspaces, projects and versioned memories with full-text recall, Git-style history (log, diff, blame, tags, safe revert), an evidence registry with explicit verification authority, typed relations, a dependency engine that flags stale dependents (`needs_review`), a read-only impact analyzer, validity-aware recall, backup/restore and verified migration. Built from source only (no installer, package or release). Branches/merge, automatic capture, the Context Compiler, agent integrations (hooks, MCP), vectors, UI and SDKs are **not implemented yet**; design documents and `INSTALL.md` still describe those as intended interfaces.
 
 ## Why this exists
 
@@ -32,7 +32,7 @@ A model-free core is required; optional local embedding inference is a separate 
 
 ## Getting started
 
-Build and try the M1 core (any platform with a Rust toolchain; Windows-first; see the [M1 guide](docs/M1-GUIDE.md) for everything below):
+Build and try the core (any platform with a Rust toolchain; Windows-first; see the [M1 guide](docs/M1-GUIDE.md) for everything below):
 
 ```powershell
 cargo build --release -p memory-cli
@@ -46,7 +46,7 @@ The vault lives in `%LOCALAPPDATA%\Kaiwen\Memory\` (never inside the repository)
 - Read [Product vision](docs/PRODUCT-VISION.md) and [Requirements](docs/REQUIREMENTS.md).
 - Read [Architecture](docs/ARCHITECTURE.md) and [Roadmap](ROADMAP.md) before implementing.
 - For the planned installation experience, see [INSTALL](INSTALL.md) (illustrative; only the M1 commands above exist).
-- M1 reference: [M1 guide](docs/M1-GUIDE.md), [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md), [OpenAPI contract](contracts/openapi.json).
+- Reference: [guide](docs/M1-GUIDE.md), [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md), [M2 report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md), [OpenAPI contract](contracts/openapi.json).
 - For coding agents, read [AGENTS](AGENTS.md) and [Development](docs/DEVELOPMENT.md).
 
 ## Design index

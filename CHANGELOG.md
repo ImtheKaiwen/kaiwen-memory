@@ -1,12 +1,18 @@
 # Changelog
 
-> **Status:** M1 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M2 `READY_FOR_REVIEW` · **Date:** 2026-12-03
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
 ## [Unreleased] — 2026-12-03
 
-### Added
+### Added (M2: version, evidence and dependency engine; branch `feat/m2-version-dependency`)
+
+- Version engine: commit log and inspection, structured revision/commit diffs, field-level blame, immutable tags, safe revert of a memory or a commit as a new commit (expected revisions, idempotency, structured `REVERT_CONFLICT`).
+- Evidence registry (revision-bound states `asserted`/`integrity_checked`/`verified`/`user_approved`/`rejected`; only a user with the verify grant verifies; `tool_verified` derived), typed relations (`related_to`, `depends_on`, `derived_from`, `supports`, `contradicts`, `supersedes`), dependency engine (transitive, bounded, cycle-safe, revision-bound vs identity-level), validity model (`current`/`needs_review`/`disputed`/`superseded`), revalidation, read-only impact analyzer with a state token revalidated at commit, validity-aware recall. Migrations 2 and 3; 36 API operations; CLI `log show diff blame revert revalidate tag evidence relation impact token`. ADRs 0019-0022; `docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md`.
+- M1 remediation: own strict HTTP transport replacing `tiny_http` (real deadlines, limits, connection cap), graceful stop incl. Ctrl+C, Windows credential ACL + `doctor` check, token rotation/revocation/offline reset, authentication throttling, verified pre-migration backup with all-or-nothing migration, encapsulated and tested `unsafe`. New dependency: `ctrlc` (CLI). Removed: `tiny_http`.
+
+### Added (M1)
 
 - M1 production memory core (branch `feat/m1-production-core`): crates `memory-core` (domain model, application service, storage port), `memory-storage` (SQLite vault, checksummed migration `0001_initial`, dedicated writer with bounded queue, read pool, FTS5/BM25, online backup, restore, doctor, reindex), `memory-protocol` (v1 DTOs, error mapping, generated `contracts/openapi.json` with drift test), `memory-daemon` (loopback-only authenticated HTTP daemon, structured logs without secrets, graceful shutdown), `memory-cli` (`kaiwen-memory`: init, start, stop, status, doctor, serve, workspace, project, remember, get, list, update, archive, recall, history, principal, grant, backup, restore, reindex). 72 production tests (184 workspace-wide), a real-binary end-to-end test with a daemon restart, [M1 guide](docs/M1-GUIDE.md), [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md). New dependencies: `tiny_http`, `utoipa` (+ `utoipa-gen`), `tempfile` (dev). One scoped `unsafe` module (two Win32 calls, `memory-cli/src/detach.rs`) so the detached daemon does not inherit a caller's captured stdout pipe.
 - DEVELOPMENT.md: the canonical HTTP contract is the generated `contracts/openapi.json`.
@@ -25,7 +31,7 @@ The changelog records actual repository changes, not features promised by a road
 
 ### Not implemented
 
-- Dependency Engine, diff/revert/branches, Context Compiler and receipts, transcript capture and event inbox, hook adapters, MCP server, client installation, vectors, advanced graph, UI, SDKs, cloud sync, permanent erasure, installer and release assets. The spikes are not a stable API.
+- Branches/merge/cherry-pick/bisect/as-of retrieval, Context Compiler and receipts, transcript capture and event inbox, hook adapters, MCP server, client installation, vectors, advanced graph retrieval, UI, SDKs, cloud sync, permanent erasure, installer and release assets. The spikes are not a stable API.
 - No client compatibility tests or security audit results. Benchmarks are single-run measurements from one machine (see the M0-A report for limits).
 
 ## Release convention

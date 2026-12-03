@@ -923,3 +923,30 @@ pub fn upgrade_schema(
         ))
     })
 }
+
+/// Offline recovery: issue a NEW owner token (the old one stops working) and write it to the
+/// owner token file. Needs exclusive ownership of the vault, i.e. no daemon may be running; this
+/// is the way back in after the owner token was lost or rotated away.
+pub fn reset_owner_token(paths: &VaultPaths) -> Result<PathBuf, StoreError> {
+    let _lock = acquire_daemon_lock(paths)?;
+    let conn = Connection::open_with_flags(paths.db(), OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(db_err)?;
+    apply_pragmas(&conn, Duration::from_secs(5), false)?;
+    let token = new_token();
+    let n = conn
+        .execute(
+            "UPDATE principals SET token_sha256 = ?1, token_rotated_at_us = ?2, disabled_at_us = NULL WHERE name = 'owner' AND is_admin = 1",
+            params![token_hash(&token), now_us()],
+        )
+        .map_err(db_err)?;
+    if n != 1 {
+        return Err(StoreError::NotFound);
+    }
+    let path = paths.owner_token();
+    if path.exists() {
+        replace_secret(&path, &token)?;
+    } else {
+        write_new_secret(&path, &token)?;
+    }
+    Ok(path)
+}

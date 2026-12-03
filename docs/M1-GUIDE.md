@@ -1,4 +1,4 @@
-# M1 production memory core: build, run and reference
+# Production core (M1 + M2): build, run and reference
 
 > **Status:** M1 `READY_FOR_REVIEW` · **Date:** 2026-12-03. Describes only what exists on branch `feat/m1-production-core`. Features of later milestones (Dependency Engine, diff/revert/branches, Context Compiler, transcript capture, hook adapters, MCP, vectors, UI, SDKs, cloud sync, permanent erasure) are **not implemented**; see [ROADMAP](../ROADMAP.md).
 
@@ -14,7 +14,7 @@ cargo fmt --all -- --check
 cargo run -p memory-protocol --bin gen-openapi   # regenerate contracts/openapi.json (a test fails if it is stale)
 ```
 
-Production crates: `memory-core` (domain model, application service, storage port), `memory-storage` (SQLite, migrations, backup/restore), `memory-protocol` (v1 DTOs, error mapping, generated OpenAPI), `memory-daemon` (loopback HTTP adapter), `memory-cli` (`kaiwen-memory`). The experimental crates in `spikes/` are reference material only; production never depends on them (enforced by a test).
+Production crates: `memory-core` (domain model, application service, storage port), `memory-storage` (SQLite, migrations, backup/restore), `memory-protocol` (v1 DTOs, error mapping, generated OpenAPI), `memory-daemon` (loopback HTTP adapter on a strict `std::net` transport, ADR-0020), `memory-cli` (`kaiwen-memory`). The experimental crates in `spikes/` are reference material only; production never depends on them (enforced by a test).
 
 ## 2. First run
 
@@ -112,13 +112,60 @@ Enforced and tested: loopback bind only (not configurable); bearer tokens (`kwn_
 Limits you must know:
 
 * **Same-OS-user isolation is not a strong boundary.** Any process running as your OS user can read the token file and the database. Tokens separate principals and defend against other machines, other OS users and web pages, not against local code running as you. Stronger separation (OS-protected service account, or an OS keychain/DPAPI) is future work.
-* Windows file protection relies on the default ACL of `%LOCALAPPDATA%`; the token file is not given an explicit ACL.
-* The HTTP server (`tiny_http`) has no read timeouts: a local client can hold a worker with a slow body. Impact is limited to a denial of service by a local process.
-* No TLS (loopback HTTP only), no token rotation or revocation command, no per-request rate limiting, no audit log of reads.
+* Credential files get an explicit Windows ACL (current user only; `doctor` verifies it) or 0600/0700 on Unix. **This does not isolate you from other processes running as your user**: they can read the token and the database regardless.
+* The transport enforces real read deadlines and limits (a slow client holds one of at most `max_connections` threads until its deadline). The hand-written parser has not been fuzzed or externally reviewed (M7).
+* No TLS (loopback HTTP only), no token expiry, no per-principal rate limit (failed authentication is throttled globally), no audit log of reads.
 * Power-loss durability, Linux/macOS behaviour (CI is configured, not yet run), 1M+ records and performance certification remain unverified (M7).
 * Archive is reversible history, not erasure; permanent erasure is intentionally not exposed until it can be implemented completely.
-* `Ctrl+C` on a foreground `serve` terminates without draining the HTTP workers; SQLite stays consistent (WAL, `FULL`) but unacknowledged requests are lost. Use `stop`.
+* Foreground `serve` handles Ctrl+C and SIGTERM as a graceful stop (in-flight requests finish, queued writes commit); the signal delivery itself is not automatically tested on Windows.
 
 ## 8. Tests
 
 Production tests live in `crates/*/tests` and unit-test modules; they create temporary synthetic vaults only and never touch a real vault. Run `cargo test --workspace --locked`. The ignored smoke measurement is `cargo test -p memory-daemon --test http smoke -- --ignored --nocapture` (preliminary, not a benchmark).
+
+## 9. M2 additions: versions, evidence, relations, validity
+
+Design: [ADR-0021](adr/0021-version-evidence-relation-and-validity-model.md), [DEPENDENCY-ENGINE](DEPENDENCY-ENGINE.md), [VERSION-CONTROL](VERSION-CONTROL.md). Report: [M2](reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md). Contract: [`contracts/openapi.json`](../contracts/openapi.json) (36 operations).
+
+### CLI
+
+| Command | Purpose |
+|---|---|
+| `log --workspace W [--memory ID] [--limit N] [--cursor C]` | commit log, newest first, with changes and events |
+| `show <commit>` | one commit (reference: sequence, id, tag or `head`) |
+| `diff <id> [--from N] [--to N]` / `diff --commit REF` | structured field diff with a line diff of the content |
+| `blame <id>` | which revision/commit/author gave each field its current value |
+| `revert <id> --to N --expected-revision R [--confirm]` / `revert --commit REF` | restore as a **new** revision / undo a commit as a new commit; `REVERT_CONFLICT` (exit 1, nothing applied) if later changes conflict |
+| `revalidate <id> --expected-revision N` | confirm a `needs_review` memory is still correct |
+| `tag create <name> [--commit REF]` / `tag list` | immutable named commit references |
+| `evidence add <id> --kind K --reference R [--revision N] [--digest H] [--content-file F]` | attach evidence to a revision (`asserted`; `integrity_checked` if the bytes match the digest) |
+| `evidence list <id> [--revision N]` | |
+| `evidence verify <evidence> --state verified\|user_approved\|rejected` | user principals with the verify grant only |
+| `relation add --kind K --from SRC --to DST [--track revision\|identity]` / `relation list [--memory ID] [--removed]` / `relation remove <rel>` | typed relations (`src KIND dst`; `depends_on` = src needs dst) |
+| `impact <id> --proposal update\|archive\|revert\|revalidate\|revert_commit ...` | read-only preview; prints a state token |
+| `update/archive/revert ... --impact-token T` | refuse with `STALE_PREVIEW` if the dependency closure moved since the preview |
+| `list/recall --validity current\|needs_review\|disputed\|superseded\|any` | default `current` |
+| `token rotate [--principal ID] [--token-out FILE]` / `token reset-owner` (offline) / `principal revoke <id>` | token lifecycle |
+
+All accept `--json`. Exit codes: `0` ok, `1` error (including structured refusals), `2` usage, `3` revision conflict.
+
+### API (additions to section 4)
+
+`GET /v1/me`; `GET .../commits`, `GET .../commits/{ref}`, `GET .../commits/{ref}/diff`, `POST .../commits/{ref}/revert`; `GET .../memories/{id}/diff|blame|evidence`, `POST .../memories/{id}/revert|revalidate|impact|evidence`; `POST|GET .../tags`; `POST .../evidence/{id}/verify`; `POST|GET .../relations`, `DELETE .../relations/{id}`; `POST /v1/principals/{id}/rotate-token|revoke`; `validity` parameter on list and search. New error codes: `STALE_PREVIEW`, `REVERT_CONFLICT`, `SUPPORT_NOT_VALID`, `RELATION_CYCLE` (409, with an `items` list), `DEPENDENCY_LIMIT_EXCEEDED` (422), `RATE_LIMITED` (429, `Retry-After`).
+
+### Example
+
+```powershell
+kaiwen-memory remember --workspace $W --title "Codec" --content "Use X" --kind decision --confirmed
+kaiwen-memory relation add --workspace $W --kind depends_on --from $TOKEN_FORMAT --to $CODEC
+kaiwen-memory impact $CODEC --workspace $W --proposal update --expected-revision 1 --content "Use Y"
+kaiwen-memory update $CODEC --workspace $W --expected-revision 1 --content "Use Y" --impact-token <token>
+kaiwen-memory list --workspace $W --validity needs_review      # the flagged dependents
+kaiwen-memory revert $CODEC --workspace $W --to 1 --expected-revision 2   # a new revision, history intact
+```
+
+### Operating notes
+
+* Upgrading an existing vault: the first start of a newer build backs the vault up into `backups/` (verified), then migrates in one transaction; on failure nothing changes and the error names the backup (`kaiwen-memory restore <backup> --to <new dir>`). Backups hold memory content: keep `backups/` private; they are never deleted automatically.
+* Lost tokens: `kaiwen-memory stop`, then `kaiwen-memory token reset-owner`.
+* Limits: 500 affected memories / depth 16 per change (larger changes are refused, previews report it); ids, evidence references (500 characters) and digests are validated; evidence content for an integrity check is capped at the memory content limit and is never stored.

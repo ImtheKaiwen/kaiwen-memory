@@ -4,6 +4,10 @@
 >
 > User/operator reference: [M1-GUIDE](../M1-GUIDE.md). Contract: [`contracts/openapi.json`](../../contracts/openapi.json).
 
+## Closure addendum (2026-12-03)
+
+The maintainer accepted M1 conditionally, subject to remediation. The remediation (HTTP deadlines and limits through a replacement transport after evaluating `tiny_http`, graceful shutdown, Windows token-file ACL, token rotation and revocation, authentication throttling, encapsulated `unsafe`, pre-migration backup and all-or-nothing migration) was implemented and tested on branch `feat/m2-version-dependency`; see [M2 report](M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md) section 2 and ADRs 0019-0022. **M1 is closed.** Statements below about `tiny_http`, missing read timeouts, no token rotation and the unspecified token-file ACL describe the M1 state and are superseded by that remediation. Remote CI is still outstanding.
+
 ## 1. M0 closure status
 
 M0 is **closed and accepted under the revised architectural validation scope** ([M0-D baseline](M0-D-ARCHITECTURE-BASELINE.md), commit `6fed974`). M0-C is accepted at contract and fixture level only: no client hook is runtime-verified, the one Claude Code hook smoke test failure stays documented, real capture and context injection are mandatory M4 gates, Antigravity needs fallbacks, and same-OS-user isolation is not a strong boundary. No licence was applied (recommendation: Apache-2.0, see the baseline).
