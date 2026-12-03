@@ -18,6 +18,10 @@
 
 **Installer.** Plan, then apply all or nothing with backups. Only marked entries are touched. Trust and permission settings are never written.
 
+**Codex plugin (added during live preparation).** A local marketplace in the `.codex-plugin` layout, generated from the same sources; `connect --plugin` then writes no client files. Installation and hook trust stay user actions.
+
+Maintainer review: the in-house MCP server is conditionally accepted pending protocol compatibility and security validation; this ADR stays Proposed.
+
 ## Alternatives
 
 - `rmcp` in production: full protocol coverage, at the cost above. Revisit if a client requires the stateless protocol or non-tool features.

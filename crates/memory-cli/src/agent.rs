@@ -110,7 +110,7 @@ fn load_profile_optional(layout: &Layout) -> R<Option<Profile>> {
 }
 
 pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--dry-run]";
+    const U: &str = "connect claude-code|codex --workspace W --project-dir DIR [--project P] [--scope project|user] [--trust external|trusted] [--share-new LABEL] [--token-days N] [--home DIR] [--plugin] [--dry-run]";
     let p = parse(
         a,
         &spec(&[
@@ -122,6 +122,7 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             ("share-new", true),
             ("token-days", true),
             ("home", true),
+            ("plugin", false),
             ("dry-run", false),
         ]),
     )?;
@@ -154,7 +155,16 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
         Scope::User => home(p.get("home"))?,
     };
     let t = target(ctx, client, scope, base)?;
-    let plan = install::plan(&t, true).map_err(err1)?;
+    // with a plugin the client loads hooks, MCP server and skills itself: register the credential
+    // and the directory only, so nothing is installed twice
+    let plan = if p.flag("plugin") {
+        install::Plan {
+            manual: vec!["Install the plugin made by `integration package` in the client, then review and trust its hooks.".into()],
+            ..install::Plan::default()
+        }
+    } else {
+        install::plan(&t, true).map_err(err1)?
+    };
     let layout = Layout::new(&ctx.dir, client);
     let dry = p.flag("dry-run");
     let report = json!({
@@ -320,7 +330,7 @@ pub fn cmd_disconnect(ctx: &Ctx, a: &[String]) -> R {
 }
 
 pub fn cmd_integration(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "integration doctor claude-code|codex [--home DIR] [--scope project|user] | integration package claude-code --out DIR | integration rotate claude-code|codex [--token-days N]";
+    const U: &str = "integration doctor claude-code|codex [--home DIR] [--scope project|user] | integration package claude-code|codex --out DIR | integration rotate claude-code|codex [--token-days N]";
     let p = parse(
         a,
         &spec(&[
@@ -334,14 +344,13 @@ pub fn cmd_integration(ctx: &Ctx, a: &[String]) -> R {
     let client = client_kind(p.positional.get(1), U)?;
     match action.as_str() {
         "package" => {
-            if client != ClientKind::ClaudeCode {
-                return fail(
-                    "unsupported: no verified Codex plugin manifest format; use `connect codex`",
-                );
-            }
-            let out = PathBuf::from(p.require("out")?);
+            let out = std::path::absolute(p.require("out")?).map_err(err1)?;
             let t = target(ctx, client, Scope::Project, out.clone())?;
-            let files = install::claude_plugin(&t, &out).map_err(err1)?;
+            let files = match client {
+                ClientKind::ClaudeCode => install::claude_plugin(&t, &out),
+                ClientKind::Codex => install::codex_plugin(&t, &out),
+            }
+            .map_err(err1)?;
             ctx.print(&json!({"files": files}), || {
                 format!("Wrote a local plugin to {}", out.display())
             });

@@ -598,3 +598,51 @@ fn expired_credentials_stop_working() {
         "{doctor}"
     );
 }
+
+#[test]
+fn a_codex_plugin_needs_no_client_files_and_failed_tools_are_captured() {
+    let v = Vault::new();
+    let project = v.project("proj");
+    let c = v.connect("codex", &project, &["--plugin"]);
+    assert_eq!(c.code, 0, "{}{}", c.stdout, c.stderr);
+    assert_eq!(std::fs::read_dir(&project).unwrap().count(), 0);
+
+    let out = v.project("market");
+    v.ok(&[
+        "integration",
+        "package",
+        "codex",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let market = json_file(&out.join(".agents/plugins/marketplace.json"));
+    assert_eq!(
+        market["plugins"][0]["source"]["path"],
+        "./plugins/kaiwen-memory"
+    );
+    let root = out.join("plugins").join("kaiwen-memory");
+    let manifest = json_file(&root.join(".codex-plugin/plugin.json"));
+    assert_eq!(manifest["hooks"], "./hooks/hooks.json");
+    assert!(root.join("skills/kaiwen-memory/SKILL.md").is_file());
+    let token = read(&v.dir().join("credentials").join("codex.token"));
+    for f in [".mcp.json", "hooks/hooks.json"] {
+        let text = read(&root.join(f));
+        assert!(text.contains("--managed-by=kaiwen-memory") && !text.contains(token.trim()));
+    }
+
+    v.hook(
+        "claude-code",
+        payload("PostToolUseFailure", "n", &project, json!({})),
+    );
+    assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    v.hook(
+        "claude-code",
+        payload(
+            "PostToolUseFailure",
+            "n",
+            &project,
+            json!({"tool_name": "Bash", "tool_input": {"command": "false"}, "error": "exit 1"}),
+        ),
+    );
+    assert_eq!(v.count("TOOL_RESULT_CAPTURED"), 1);
+}

@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### Added (M4 live validation preparation)
+
+- `integration package codex` (local Codex plugin), `connect --plugin`, capture of Claude Code `PostToolUseFailure`. Live procedure rewritten for the installed versions; [report](docs/reports/M4-LIVE-PREPARATION-REPORT.md).
+
 ### Added (M4: agent integrations; branch `feat/m4-agent-integrations`; live behavior unverified)
 
 - `memory-agent`: stdio MCP server with ten tools, Claude Code and Codex hook adapters, bounded spool, reversible installer, doctor, generated skills and a local Claude Code plugin. Agent token expiry (migration 5) and per-agent rate limit (`daemon.agent_requests_per_minute`). Skills rewritten for the real tools. Test-only dependencies `rmcp`, `tokio`. ADR-0028 (Proposed). [M4 report](docs/reports/M4-PRODUCTION-INTEGRATIONS-REPORT.md).

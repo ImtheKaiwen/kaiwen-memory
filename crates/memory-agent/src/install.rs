@@ -126,6 +126,7 @@ impl Target {
                 ("SessionStart", 15),
                 ("UserPromptSubmit", 15),
                 ("PostToolUse", 10),
+                ("PostToolUseFailure", 10),
                 ("Stop", 10),
                 ("PreCompact", 10),
                 ("SessionEnd", 5),
@@ -535,35 +536,34 @@ pub fn verify(t: &Target) -> Result<Vec<(String, Check)>, String> {
         .collect())
 }
 
-/// A local Claude Code plugin directory generated from the same sources.
-pub fn claude_plugin(t: &Target, out: &Path) -> Result<Vec<PathBuf>, String> {
+fn require_empty(out: &Path) -> Result<(), String> {
     if std::fs::read_dir(out).is_ok_and(|mut d| d.next().is_some()) {
         return Err(format!("{} is not empty", out.display()));
     }
+    Ok(())
+}
+
+/// Hooks, MCP server and the canonical skills in the layout both plugin formats share.
+fn plugin_files(t: &Target, root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let command = t.hook_command()?;
     let hooks: Map<String, Value> = t
         .events()
         .iter()
         .map(|(e, timeout)| {
-            let handler = json!({"type": "command", "command": command, "timeout": timeout});
+            let mut handler = json!({"type": "command", "command": command, "timeout": timeout});
+            if t.client == ClientKind::Codex && cfg!(windows) {
+                handler["commandWindows"] = json!(command);
+            }
             (e.to_string(), json!([{"hooks": [handler]}]))
         })
         .collect();
     let mut files = vec![
         (
-            out.join(".claude-plugin").join("plugin.json"),
-            pretty(&json!({
-                "name": NAME,
-                "version": env!("CARGO_PKG_VERSION"),
-                "description": "Local, versioned project memory (hooks, MCP server and skills).",
-            })),
-        ),
-        (
-            out.join("hooks").join("hooks.json"),
+            root.join("hooks").join("hooks.json"),
             pretty(&json!({"hooks": hooks})),
         ),
         (
-            out.join(".mcp.json"),
+            root.join(".mcp.json"),
             pretty(
                 &json!({"mcpServers": {NAME: {"command": config_path(&t.exe)?, "args": t.mcp_args()?}}}),
             ),
@@ -571,12 +571,68 @@ pub fn claude_plugin(t: &Target, out: &Path) -> Result<Vec<PathBuf>, String> {
     ];
     for (name, source) in SKILLS {
         files.push((
-            out.join("skills").join(name).join("SKILL.md"),
+            root.join("skills").join(name).join("SKILL.md"),
             rendered_skill(source),
         ));
     }
+    Ok(files)
+}
+
+fn write_all(files: Vec<(PathBuf, String)>) -> Result<Vec<PathBuf>, String> {
     for (path, content) in &files {
         put(path, Some(content))?;
     }
     Ok(files.into_iter().map(|f| f.0).collect())
+}
+
+const DESCRIPTION: &str = "Local, versioned project memory (hooks, MCP server and skills).";
+
+/// A local Claude Code plugin directory generated from the same sources.
+pub fn claude_plugin(t: &Target, out: &Path) -> Result<Vec<PathBuf>, String> {
+    require_empty(out)?;
+    let mut files = plugin_files(t, out)?;
+    files.push((
+        out.join(".claude-plugin").join("plugin.json"),
+        pretty(&json!({
+            "name": NAME,
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": DESCRIPTION,
+        })),
+    ));
+    write_all(files)
+}
+
+pub const CODEX_MARKETPLACE: &str = "kaiwen-local";
+
+/// A local Codex marketplace holding one plugin. Installing it, and trusting its hooks, stay the
+/// user's actions in the client: nothing here touches the client's configuration.
+pub fn codex_plugin(t: &Target, out: &Path) -> Result<Vec<PathBuf>, String> {
+    require_empty(out)?;
+    let root = out.join("plugins").join(NAME);
+    let mut files = plugin_files(t, &root)?;
+    files.push((
+        root.join(".codex-plugin").join("plugin.json"),
+        pretty(&json!({
+            "name": NAME,
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": DESCRIPTION,
+            "skills": "./skills/",
+            "mcpServers": "./.mcp.json",
+            "hooks": "./hooks/hooks.json",
+        })),
+    ));
+    files.push((
+        out.join(".agents").join("plugins").join("marketplace.json"),
+        pretty(&json!({
+            "name": CODEX_MARKETPLACE,
+            "interface": {"displayName": "Kaiwen Memory (local)"},
+            "plugins": [{
+                "name": NAME,
+                "source": {"source": "local", "path": format!("./plugins/{NAME}")},
+                "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+                "category": "Productivity",
+            }],
+        })),
+    ));
+    write_all(files)
 }

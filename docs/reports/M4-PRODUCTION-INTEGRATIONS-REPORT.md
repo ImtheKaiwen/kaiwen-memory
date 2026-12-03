@@ -6,7 +6,7 @@
 
 ## 1. M3 closure (Part A)
 
-On `feat/m3-automatic-memory-context`. One disclosure gate for every operation (ADR-0027), a second leak in `commit revert` found and fixed, quotas, regression tests for pinned omission and completeness, M3 route and configuration tests. The flaky M0 test was a test-assumption race, now synchronised by an outside write lock (50 of 50 isolated runs). ADRs 0024-0027 marked accepted on the basis of the maintainer's conditional acceptance; **please confirm**.
+On `feat/m3-automatic-memory-context`. One disclosure gate for every operation (ADR-0027), a second leak in `commit revert` found and fixed, quotas, regression tests for pinned omission and completeness, M3 route and configuration tests. The flaky M0 test was a test-assumption race, now synchronised by an outside write lock (50 of 50 isolated runs). ADRs 0024-0027 marked accepted on the basis of the maintainer's conditional acceptance; the maintainer has since confirmed M3 closure and these decisions (not as proof of live integration).
 
 ## 2. Built
 
@@ -27,7 +27,7 @@ Architecture and the SDK evaluation: [ADR-0028](../adr/0028-agent-integration-ar
 1. **No native transcript parsers** (B3). Neither client documents a stable transcript format. Capture uses documented hook fields, so offsets, rotation and truncation do not apply to these adapters. The M3 capture of the canonical synthetic schema is unchanged. Consequence: only what hooks deliver is captured.
 2. **No context deltas from hooks** (B4). Delivery cannot be confirmed, so full packages are injected.
 3. **Official SDK not used in production** (B2); used as the test client.
-4. **No Codex plugin package** (B5): manifest format not verified.
+4. **No Codex plugin package** (B5) at the time; added in [live preparation](M4-LIVE-PREPARATION-REPORT.md).
 5. **Antigravity not implemented** (P1).
 6. User-scope Claude Code MCP registration is printed for you to run, not written.
 
@@ -61,7 +61,7 @@ No real configuration was modified, no real conversation read, no client started
 |---|---|
 | `cargo fmt --all --check` | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
-| `cargo test --workspace --locked` | production 174 passed; spikes 112 passed, 2 ignored |
+| `cargo test --workspace --locked` | production 174 passed, 2 ignored (smoke measurements); spikes 112 passed |
 | `cargo doc --workspace --no-deps --locked` with `-D warnings` | clean |
 | `scripts/check-doc-links.sh` | ok |
 | OpenAPI drift | none |

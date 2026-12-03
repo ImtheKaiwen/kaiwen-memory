@@ -252,6 +252,19 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 h.event("TOOL_RESULT_CAPTURED", name, payload);
             }
         }
+        // Claude Code reports a failed tool call here instead of through PostToolUse
+        "PostToolUseFailure" if profile.capture_tools => {
+            let tool = v["tool_name"].as_str().unwrap_or("unknown");
+            if !tool.contains("kaiwen") {
+                let payload = json!({
+                    "tool": clip(tool, 200),
+                    "input": clip(&v["tool_input"].to_string(), MAX_TOOL_TEXT),
+                    "text": clip(v["error"].as_str().unwrap_or_default(), MAX_TOOL_TEXT),
+                    "failed": true,
+                });
+                h.event("TOOL_RESULT_CAPTURED", name, payload);
+            }
+        }
         "Stop" if profile.capture_assistant => {
             if let Some(m) = text("last_assistant_message") {
                 h.event(

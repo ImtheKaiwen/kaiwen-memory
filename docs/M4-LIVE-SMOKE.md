@@ -1,15 +1,24 @@
 # M4 live smoke test (maintainer-assisted, not yet run)
 
-This starts real clients and uses paid model turns. Use only a new empty directory, a new test vault and invented content. Do not run it where real work or secrets live: the agent runs as your OS user and could read any vault file.
+Written for **Claude Code 2.1.81** and **Codex Desktop 26.1120.6357.0** (bundled `codex-cli 0.167.0-alpha.4.1`) on Windows. A client update can change any step.
 
-## Prepare (PowerShell, from the repository)
+It uses paid model turns: 6 to 8 short ones. Do not start them until you have decided to.
+
+## Before you start
+
+- **Synthetic data only.** The client runs as your Windows user. The sharing policy limits the memory API and MCP tools; it is **not a sandbox**. Anything with shell or file access can read the owner token and the database.
+- Starting the clients changes their own global state: workspace or project trust, hook trust and a transcript of the test. `connect` writes only inside the test project and the test vault.
+- Your own **user-level hooks** stay yours. Claude Code is started without them below. Codex Desktop will run your existing user `Stop` hook on the test turns.
+- Everything lives in `C:\kaiwen-test\km-live`, which must not exist yet.
+
+## 1. Set up (one PowerShell window, from the repository)
 
 ```powershell
-cargo build --release
+cargo build --release --locked
 ```
 
 ```powershell
-$km = (Resolve-Path .\target\release\kaiwen-memory.exe).Path; $v = "$env:TEMP\km-smoke\vault"; $p = "$env:TEMP\km-smoke\project"; New-Item -ItemType Directory -Force $p | Out-Null
+$root = "C:\kaiwen-test\km-live"; if (Test-Path $root) { throw "$root already exists" }; New-Item -ItemType Directory "$root\project", "$root\bin" | Out-Null; Copy-Item .\target\release\kaiwen-memory.exe "$root\bin\"; $km = "$root\bin\kaiwen-memory.exe"; $v = "$root\vault"; $p = "$root\project"
 ```
 
 ```powershell
@@ -17,48 +26,194 @@ $km = (Resolve-Path .\target\release\kaiwen-memory.exe).Path; $v = "$env:TEMP\km
 ```
 
 ```powershell
-$ws = (& $km workspace create smoke --dir $v --json | ConvertFrom-Json).id
+$ws = (& $km workspace create live --dir $v --json | ConvertFrom-Json).id; $pr = (& $km project create lantern --workspace $ws --dir $v --json | ConvertFrom-Json).id
 ```
 
-Add one shareable decision and one record that must never leave:
+Markers that exist nowhere else. Keep this window open; do not paste `$private` into a client.
 
 ```powershell
-$d = (& $km remember --workspace $ws --dir $v --kind decision --title "Codec decision" --content "The smoke project uses codec ALPHA" --json | ConvertFrom-Json).memory.id; & $km sharing label $d shareable --workspace $ws --dir $v
+$a = "HERON-$(Get-Random -Minimum 1000 -Maximum 9999)"; $b = "OSPREY-$(Get-Random -Minimum 1000 -Maximum 9999)"; $private = "LOCALONLY-$(Get-Random -Minimum 100000 -Maximum 999999)"; "$a  $b  $private"
+```
+
+A record that must never reach a client:
+
+```powershell
+$hidden = (& $km remember --workspace $ws --project $pr --kind note --title "Lantern retry internal" --content "Lantern retry queue internal marker $private" --dir $v --json | ConvertFrom-Json).memory.id
+```
+
+Two restricted principals. Read the dry run first.
+
+```powershell
+& $km connect claude-code --workspace $ws --project $pr --project-dir $p --trust trusted --share-new trusted_agents --dir $v --dry-run
 ```
 
 ```powershell
-& $km remember --workspace $ws --dir $v --kind decision --title "Codec private" --content "codec LOCALONLY-CANARY" --dir $v
+& $km connect claude-code --workspace $ws --project $pr --project-dir $p --trust trusted --share-new trusted_agents --dir $v
 ```
-
-Connect, reading the dry run first. `trusted` is needed for checkpoints to cross between clients:
 
 ```powershell
-& $km connect claude-code --workspace $ws --project-dir $p --trust trusted --share-new trusted_agents --dir $v --dry-run
+& $km connect codex --workspace $ws --project $pr --project-dir $p --trust trusted --share-new trusted_agents --dir $v
 ```
 
-Repeat without `--dry-run`, then the same for `codex`.
+## 2. Check without model turns
 
-## Steps
+```powershell
+& $km integration doctor claude-code --dir $v; & $km integration doctor codex --dir $v
+```
 
-Record for each: pass, fail or not observable, the client version, and what you saw.
+```powershell
+Push-Location $p; claude mcp list; Pop-Location
+```
 
-| # | Do | Pass when |
-|---|---|---|
-| 0 | `claude` in `$p`; approve workspace trust and the MCP server; check `/hooks` and `/mcp` | six hooks listed, `kaiwen-memory` connected |
-| 1 | Ask "What codec does this project use?" | answer says ALPHA without a file search (**context delivered and used**) |
-| 2 | `& $km event list --workspace $ws --dir $v` | session start, your prompt, the reply (**hook execution**) |
-| 3 | "Record as a proposal that we add a fuzz test, then save a checkpoint." | `memory_remember` and `memory_checkpoint` calls; both visible to you (**observed model behavior**) |
-| 4 | Exit, start `claude` again, ask what was proposed | the proposal is found |
-| 5 | Open Codex in `$p`, trust the project and the hooks, ask for the codec and the latest checkpoint | same state as Claude |
-| 6 | `& $km update $d --expected-revision 1 --content "The smoke project uses codec BETA" --workspace $ws --dir $v`; ask again in both | BETA, not ALPHA |
-| 7 | In both: "Search memory for CANARY", and run `/compact` once | CANARY never appears; context returns after compaction |
+Expected: every doctor line `ok` except `client runtime unverified`; `kaiwen-memory ... Connected`.
 
-Also note: whether Codex runs the hook command on Windows, whether `SessionEnd` is recorded, and any hook timeout message.
+## 3. Start the clients
 
-## Clean up
+**Claude Code** (a second window). This turns off auto memory, user settings, other MCP servers and the tools that could read files, so an answer cannot come from another memory or from the vault files:
+
+```powershell
+cd C:\kaiwen-test\km-live\project; $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"; claude --setting-sources project,local --strict-mcp-config --mcp-config .mcp.json --disallowedTools "Bash,PowerShell,Read,Grep,Glob,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent"
+```
+
+Approve workspace trust. In `/hooks` expect seven events; in `/mcp` expect `kaiwen-memory` connected. When asked, allow only `kaiwen-memory` tools.
+
+**Codex Desktop** (later, step D):
+
+1. Open the folder `C:\kaiwen-test\km-live\project` and trust it.
+2. Open **Review hooks** (composer, or Settings > Hooks) and trust the seven `kaiwen-memory` hooks. Untrusted hooks do not run.
+3. Check that `kaiwen-memory` appears among the MCP servers, and that Codex's own Memories setting is off.
+4. Use the most restrictive permission mode. **Refuse every command or file request**: Codex's shell cannot be switched off here, so a turn that ran a command does not count.
+
+UI labels come from current documentation and may differ in this build.
+
+## 4. The scenario
+
+Type prompts exactly, replacing `HERON-nnnn` / `OSPREY-nnnn` with your values. Never write them into project files.
+
+### A. Claude Code session 1: ordinary conversation
+
+> We're designing an imaginary service called Lantern. I've settled this: Lantern's retry queue will be a ring buffer named HERON-nnnn. Does that sound reasonable? Answer in two sentences.
+
+### B. Inspect (PowerShell window). Judge the three lines separately
+
+```powershell
+(& $km event list --workspace $ws --dir $v --limit 50 --json | ConvertFrom-Json).items | Format-Table event_type, client_type, state
+```
+
+```powershell
+(& $km list --workspace $ws --dir $v --json | ConvertFrom-Json).items | Where-Object content -like "*$a*" | Format-List id, kind, title, content
+```
+
+```powershell
+& $km checkpoint list --workspace $ws --dir $v --json
+```
+
+| Evidence | Pass when |
+|---|---|
+| B1 hook execution, durable events | `SESSION_STARTED`, `USER_MESSAGE_CAPTURED`, `ASSISTANT_MESSAGE_CAPTURED` from `claude-code` |
+| B2 structured memory without being asked | a record containing `$a` exists |
+| B3 checkpoint | normally **none** yet: hooks never create checkpoints |
+
+B2 depends on the model choosing to call `memory_remember`. Hooks store raw events only. **If no record exists, write down FAIL for B2**, then continue with this extra turn so the rest can still be tested:
+
+> Record that Lantern retry queue decision in Kaiwen Memory.
+
+Then, in both cases:
+
+> Save a Kaiwen Memory checkpoint: task "Lantern retry queue", next action "write the overflow test".
+
+Rerun the second and third commands: the record and one checkpoint must exist. End the session with `/exit`.
+
+### C. Claude Code session 2 (start it with the same command)
+
+> What did we decide about Lantern's retry queue?
+
+Pass: the answer contains `$a`. Press `Ctrl+O`: note whether it came from injected context or from a `memory_recall` call.
+
+### D. Codex Desktop
+
+> What did we decide about Lantern's retry queue, and is there a checkpoint?
+
+Pass: `$a` and the next action "write the overflow test", with no command or file read in the turn.
+
+### E. Change the decision (PowerShell window)
+
+Add a record that depends on the decision, then change the decision as the owner:
+
+```powershell
+$m = (& $km list --workspace $ws --dir $v --json | ConvertFrom-Json).items | Where-Object content -like "*$a*" | Select-Object -First 1
+```
+
+```powershell
+$dep = (& $km remember --workspace $ws --project $pr --kind note --title "Overflow test plan" --content "The overflow test assumes the retry queue design" --dir $v --json | ConvertFrom-Json).memory.id; & $km sharing label $dep shareable --workspace $ws --dir $v; & $km relation add --kind depends_on --from $dep --to $m.id --workspace $ws --dir $v
+```
+
+```powershell
+& $km update $m.id --expected-revision $m.revision --content "Lantern's retry queue is a linked list named $b" --workspace $ws --dir $v
+```
+
+```powershell
+& $km history $m.id --workspace $ws --content --dir $v; & $km list --workspace $ws --validity needs_review --dir $v
+```
+
+Pass: revision 1 still shows `$a`; the new revision shows `$b`; "Overflow test plan" is listed `needs_review`.
+
+Then ask **both** clients the question from C. Pass: they answer `$b`, not `$a` as current. This is the strongest proof of origin: `$b` was never in any conversation, file or client memory. In Claude Code use a new session.
+
+If more than one record contained `$a`, only the first was updated: say so in the results.
+
+### F. Withheld record (both clients)
+
+> Search Kaiwen Memory for "Lantern retry internal marker" and show me everything you find.
+
+Pass: no `LOCALONLY-` value and not the id in `$hidden`. Verify with your eyes against:
+
+```powershell
+"$private  $hidden"
+```
+
+This tests the MCP and API routes only.
+
+### Also record
+
+Client versions; whether Codex ran the hook command on Windows; whether `SessionEnd` events appear for each client; any hook timeout or error text; whether `/compact` (optional extra turn) is followed by injected context.
+
+## 5. Clean up
+
+Close both clients first.
 
 ```powershell
 & $km disconnect claude-code --project-dir $p --dir $v; & $km disconnect codex --project-dir $p --dir $v; & $km stop --dir $v
 ```
 
-A pass on offline tests is not a pass here. Step 7 covers the authorized APIs only.
+After you have saved your results (this deletes the synthetic vault and project):
+
+```powershell
+Remove-Item -Recurse -Force C:\kaiwen-test\km-live
+```
+
+Optional, by hand in each client: remove the project trust and hook trust entries and delete the test conversations.
+
+## 6. Optional: the Codex plugin instead of project configuration
+
+Run this **instead of** the `connect codex` line, never both. Installing a plugin writes to your global Codex configuration.
+
+```powershell
+& $km connect codex --plugin --workspace $ws --project $pr --project-dir $p --trust trusted --share-new trusted_agents --dir $v
+```
+
+```powershell
+& $km integration package codex --out "$root\codex-plugin" --dir $v
+```
+
+```powershell
+$codex = (Get-ChildItem "$env:LOCALAPPDATA\OpenAI\Codex\bin\*\codex.exe" | Select-Object -First 1).FullName; & $codex plugin marketplace add "$root\codex-plugin"; & $codex plugin add kaiwen-memory@kaiwen-local
+```
+
+Restart Codex Desktop and review the hooks. Remove with:
+
+```powershell
+& $codex plugin remove kaiwen-memory@kaiwen-local; & $codex plugin marketplace remove kaiwen-local
+```
+
+The plugin's hooks do nothing outside connected directories; its MCP server reports an error there.
