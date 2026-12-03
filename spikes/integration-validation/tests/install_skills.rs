@@ -543,10 +543,8 @@ fn the_four_canonical_skills_follow_the_agent_skills_specification() {
         let s = validate_skill_dir(&d).unwrap_or_else(|e| panic!("{}: {e:?}", d.display()));
         assert!(s.description.len() > 40 && s.description.contains("Use when"));
         let text = std::fs::read_to_string(d.join("SKILL.md")).unwrap();
-        assert!(
-            text.contains("Draft (M0-C)"),
-            "skills must say that the tools do not exist yet"
-        );
+        // M4: the tools exist, so the M0-C draft notice is replaced by a milestone status
+        assert!(text.contains("status: m4") && !text.contains("Draft ("));
         assert!(
             !text.to_lowercase().contains("license:"),
             "no licence is applied without maintainer approval"

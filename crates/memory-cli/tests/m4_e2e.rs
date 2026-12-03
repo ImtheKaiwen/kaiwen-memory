@@ -1,0 +1,584 @@
+//! M4 offline end-to-end: the real binary, a real daemon, a temporary SYNTHETIC vault and
+//! temporary project directories. Hooks are fed hand-written payloads that follow the documented
+//! stdin fields, and the MCP server is driven by the official Rust SDK client. No real client is
+//! started and no real configuration or conversation is read: this proves the adapter side only.
+
+use rmcp::ServiceExt;
+use rmcp::model::CallToolRequestParams;
+use rmcp::transport::TokioChildProcess;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+const BIN: &str = env!("CARGO_BIN_EXE_kaiwen-memory");
+const SECRET: &str = "LOCALONLYMARKER";
+
+struct Out {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn run(dir: &Path, args: &[&str], stdin: Option<&str>) -> Out {
+    let mut child = Command::new(BIN)
+        .args(args)
+        .arg("--dir")
+        .arg(dir)
+        .env_remove("KAIWEN_MEMORY_TOKEN")
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(stdin.unwrap_or("").as_bytes()).unwrap();
+    drop(pipe);
+    let o = child.wait_with_output().unwrap();
+    Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into(),
+        stderr: String::from_utf8_lossy(&o.stderr).into(),
+    }
+}
+
+struct Vault {
+    tmp: TempDir,
+    ws: String,
+}
+
+impl Drop for Vault {
+    fn drop(&mut self) {
+        let _ = run(&self.dir(), &["stop"], None);
+    }
+}
+
+impl Vault {
+    fn new() -> Self {
+        let mut v = Vault {
+            tmp: TempDir::new().unwrap(),
+            ws: String::new(),
+        };
+        v.ok(&["init"]);
+        v.start();
+        v.ws = s(&v.ok(&["workspace", "create", "synthetic"])["id"]);
+        v
+    }
+    fn dir(&self) -> PathBuf {
+        self.tmp.path().join("vault dir")
+    }
+    fn project(&self, name: &str) -> PathBuf {
+        let p = self.tmp.path().join(name);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let mut a = args.to_vec();
+        a.push("--json");
+        let o = run(&self.dir(), &a, None);
+        assert_eq!(o.code, 0, "{args:?}\n{}\n{}", o.stdout, o.stderr);
+        serde_json::from_str(o.stdout.trim()).unwrap_or(Value::Null)
+    }
+    fn w(&self, args: &[&str]) -> Value {
+        let mut a = args.to_vec();
+        a.extend(["--workspace", &self.ws]);
+        self.ok(&a)
+    }
+    fn start(&self) {
+        let o = run(&self.dir(), &["start"], None);
+        assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    }
+    fn remember(&self, title: &str, content: &str, kind: &str) -> String {
+        let r = self.w(&[
+            "remember",
+            "--title",
+            title,
+            "--content",
+            content,
+            "--kind",
+            kind,
+        ]);
+        s(&r["memory"]["id"])
+    }
+    fn connect(&self, client: &str, project: &Path, extra: &[&str]) -> Out {
+        let mut a = vec![
+            "connect",
+            client,
+            "--workspace",
+            &self.ws,
+            "--project-dir",
+            project.to_str().unwrap(),
+        ];
+        a.extend_from_slice(extra);
+        a.push("--json");
+        run(&self.dir(), &a, None)
+    }
+    fn hook(&self, client: &str, payload: Value) -> Out {
+        let o = run(
+            &self.dir(),
+            &["agent-hook", client],
+            Some(&payload.to_string()),
+        );
+        assert_eq!(o.code, 0, "a hook must never fail the client: {}", o.stderr);
+        o
+    }
+    fn events(&self) -> Vec<Value> {
+        self.w(&["event", "list", "--limit", "200"])["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+    fn count(&self, event_type: &str) -> usize {
+        self.events()
+            .iter()
+            .filter(|e| e["event_type"] == event_type)
+            .count()
+    }
+}
+
+fn s(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+fn read(p: &Path) -> String {
+    std::fs::read_to_string(p).unwrap()
+}
+
+fn json_file(p: &Path) -> Value {
+    serde_json::from_str(&read(p)).unwrap()
+}
+
+fn injected(o: &Out) -> String {
+    if o.stdout.trim().is_empty() {
+        return String::new();
+    }
+    let v: Value = serde_json::from_str(o.stdout.trim()).expect("one JSON object on stdout");
+    s(&v["hookSpecificOutput"]["additionalContext"])
+}
+
+fn payload(event: &str, session: &str, cwd: &Path, extra: Value) -> Value {
+    let mut p = json!({"hook_event_name": event, "session_id": session, "cwd": cwd,
+        "transcript_path": "unused-and-never-opened", "permission_mode": "default"});
+    p.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    p
+}
+
+type Mcp = rmcp::service::RunningService<rmcp::RoleClient, ()>;
+
+async fn mcp(v: &Vault, client: &str, project: &Path) -> Mcp {
+    let mut cmd = tokio::process::Command::new(BIN);
+    cmd.args(["mcp-serve", client, "--dir"])
+        .arg(v.dir())
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .current_dir(project);
+    ().serve(TokioChildProcess::new(cmd).unwrap())
+        .await
+        .expect("MCP initialization")
+}
+
+/// `(is_error, result as text)`.
+async fn tool(m: &Mcp, name: &'static str, args: Value) -> (bool, String) {
+    let params = CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone());
+    let r = m.call_tool(params).await.expect("protocol-level success");
+    let v = serde_json::to_value(&r).unwrap();
+    (v["isError"] == json!(true), s(&v["content"][0]["text"]))
+}
+
+fn parsed(r: &(bool, String)) -> Value {
+    assert!(!r.0, "{}", r.1);
+    serde_json::from_str(&r.1).unwrap()
+}
+
+#[test]
+fn install_capture_recall_handoff_and_uninstall() {
+    let v = Vault::new();
+    let project = v.project("proj ü");
+    let decision = v.remember("Codec decision", "codec ALPHA is chosen", "decision");
+    let hidden = v.remember(
+        "Codec private",
+        &format!("codec {SECRET} stays here"),
+        "decision",
+    );
+    v.w(&["sharing", "label", &decision, "shareable"]);
+
+    // existing client configuration that must survive
+    let settings = project.join(".claude").join("settings.local.json");
+    let mcp_json = project.join(".mcp.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let settings_before = json!({"permissions": {"allow": ["Read"]}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}});
+    let mcp_before = json!({"mcpServers": {"other": {"command": "other-server"}}});
+    std::fs::write(&settings, settings_before.to_string()).unwrap();
+    std::fs::write(&mcp_json, mcp_before.to_string()).unwrap();
+
+    let dry = v.connect("claude-code", &project, &["--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", dry.stderr);
+    assert_eq!(read(&settings), settings_before.to_string());
+    assert!(!v.dir().join("integrations").exists());
+
+    let flags = ["--share-new", "shareable"];
+    let first = v.connect("claude-code", &project, &flags);
+    assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
+    let token = read(&v.dir().join("credentials").join("claude-code.token"));
+    for text in [
+        &first.stdout,
+        &read(&settings),
+        &read(&mcp_json),
+        &read(&v.dir().join("integrations").join("claude-code.json")),
+    ] {
+        assert!(!text.contains(token.trim()), "token leaked: {text}");
+    }
+    let installed = json_file(&settings);
+    assert_eq!(installed["permissions"], settings_before["permissions"]);
+    assert_eq!(installed["hooks"]["Stop"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        json_file(&mcp_json)["mcpServers"]["other"],
+        mcp_before["mcpServers"]["other"]
+    );
+    let again = v.connect("claude-code", &project, &flags);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    let again: Value = serde_json::from_str(again.stdout.trim()).unwrap();
+    assert_eq!(
+        again["changes"],
+        json!([]),
+        "repeat install changes nothing"
+    );
+
+    let doctor = v.ok(&["integration", "doctor", "claude-code"]);
+    for c in doctor["checks"].as_array().unwrap() {
+        assert!(c["status"] == "ok" || c["check"] == "client runtime", "{c}");
+    }
+
+    // ---- lifecycle hooks
+    let hook = |event: &str, extra: Value| {
+        v.hook("claude-code", payload(event, "native-1", &project, extra))
+    };
+    let start = hook("SessionStart", json!({"source": "startup"}));
+    let text = injected(&start);
+    assert!(text.contains("codec ALPHA"), "{text} / {}", start.stderr);
+    assert!(!text.contains(SECRET) && !text.contains(&hidden));
+    let prompt = hook(
+        "UserPromptSubmit",
+        json!({"prompt": "which codec did we choose? api_key=sk-synthetic0123456789abcdefghij"}),
+    );
+    assert!(injected(&prompt).contains("codec ALPHA"));
+    assert!(!prompt.stdout.contains(SECRET));
+    hook(
+        "PostToolUse",
+        json!({"tool_name": "Bash", "tool_input": {"command": "cargo test"}, "tool_response": {"stdout": "ok"}}),
+    );
+    hook(
+        "Stop",
+        json!({"stop_hook_active": false, "last_assistant_message": "We use codec ALPHA."}),
+    );
+    hook("PreCompact", json!({"trigger": "manual"}));
+    assert!(injected(&hook("SessionStart", json!({"source": "compact"}))).contains("codec ALPHA"));
+    hook("SessionEnd", json!({"reason": "other"}));
+    for (kind, n) in [
+        ("SESSION_STARTED", 1),
+        ("USER_MESSAGE_CAPTURED", 1),
+        ("TOOL_RESULT_CAPTURED", 1),
+        ("ASSISTANT_MESSAGE_CAPTURED", 1),
+        ("CONTEXT_COMPACTION_STARTED", 1),
+        ("CONTEXT_COMPACTION_COMPLETED", 1),
+        ("SESSION_ENDED", 1),
+    ] {
+        assert_eq!(v.count(kind), n, "{kind}");
+    }
+    assert!(
+        !format!("{:?}", v.events()).contains("sk-synthetic0123456789"),
+        "secrets are redacted"
+    );
+    // outside a connected directory nothing happens at all
+    let before = v.events().len();
+    let elsewhere = v.project("elsewhere");
+    let o = v.hook(
+        "claude-code",
+        payload(
+            "UserPromptSubmit",
+            "n2",
+            &elsewhere,
+            json!({"prompt": "codec"}),
+        ),
+    );
+    assert!(o.stdout.is_empty());
+    assert_eq!(v.events().len(), before);
+    v.hook("claude-code", json!("not an object"));
+
+    // ---- MCP, both clients
+    let codex = v.connect(
+        "codex",
+        &project,
+        &["--trust", "trusted", "--share-new", "shareable"],
+    );
+    assert_eq!(codex.code, 0, "{}{}", codex.stdout, codex.stderr);
+    assert!(
+        read(&project.join(".codex").join("config.toml")).contains("[mcp_servers.kaiwen-memory]")
+    );
+    assert!(
+        project
+            .join(".agents/skills/kaiwen-memory/SKILL.md")
+            .is_file()
+    );
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let made = rt.block_on(async {
+        let claude = mcp(&v, "claude-code", &project).await;
+        let tools = claude.list_all_tools().await.unwrap();
+        let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "memory_batch", "memory_checkpoint", "memory_context", "memory_get",
+                "memory_history", "memory_link", "memory_recall", "memory_remember",
+                "memory_status", "memory_update"
+            ]
+        );
+        // every read surface with the withheld record
+        for (name, args) in [
+            ("memory_recall", json!({"query": "codec", "include_non_current": true})),
+            ("memory_recall", json!({"query": SECRET})),
+            ("memory_get", json!({"memory_id": hidden})),
+            ("memory_history", json!({"memory_id": hidden})),
+            ("memory_context", json!({"query": "codec", "profile": "detailed"})),
+            ("memory_checkpoint", json!({"action": "latest"})),
+            ("memory_status", json!({})),
+            ("memory_link", json!({"kind": "related_to", "src": decision, "dst": hidden})),
+            ("memory_update", json!({"memory_id": hidden, "expected_revision": 1, "content": "x"})),
+        ] {
+            let r = tool(&claude, name, args.clone()).await;
+            assert!(!r.1.contains(SECRET), "{name} {args}: {}", r.1);
+        }
+        // path injection and unknown arguments are refused
+        let r = tool(&claude, "memory_get", json!({"memory_id": "../../principals"})).await;
+        assert!(r.0 && r.1.contains("INVALID_ARGUMENT"), "{}", r.1);
+        let bad = CallToolRequestParams::new("memory_status").with_arguments(
+            json!({"destination": "local"}).as_object().unwrap().clone(),
+        );
+        assert!(claude.call_tool(bad).await.is_err());
+        assert!(claude.call_tool(CallToolRequestParams::new("shell")).await.is_err());
+        // an agent cannot author a user decision
+        let r = tool(&claude, "memory_remember", json!({"title": "t", "content": "c", "kind": "decision"})).await;
+        assert!(r.0, "{}", r.1);
+
+        let made = parsed(&tool(&claude, "memory_remember",
+            json!({"title": "Codec follow-up", "content": "codec ALPHA needs a fuzz test", "kind": "proposal"})).await);
+        let made = s(&made["memory"]["id"]);
+        let batch = parsed(&tool(&claude, "memory_batch", json!({"items": [
+            {"key": "a", "title": "Batch base", "content": "batch base"},
+            {"key": "b", "title": "Batch dependent", "content": "batch dependent", "depends_on": ["a"]}
+        ]})).await);
+        assert_eq!(batch["events"][0]["state"], "accepted");
+        let saved = parsed(&tool(&claude, "memory_checkpoint", json!({"action": "save",
+            "task": "wire the codec", "remaining": ["fuzz test"], "next_action": "write the fuzz test",
+            "decisions": [{"memory_id": decision, "revision": 1}]})).await);
+        assert_eq!(saved["created"], true);
+        let stale = tool(&claude, "memory_update", json!({"memory_id": made, "expected_revision": 9, "content": "x"})).await;
+        assert!(stale.0 && stale.1.contains("CONFLICT"), "{}", stale.1);
+        claude.cancel().await.unwrap();
+
+        let codex = mcp(&v, "codex", &project).await;
+        let found = tool(&codex, "memory_recall", json!({"query": "codec"})).await;
+        assert!(found.1.contains(&decision) && found.1.contains(&made), "{}", found.1);
+        assert!(!found.1.contains(SECRET));
+        // checkpoints written by an agent are for trusted providers only
+        let handoff = tool(&codex, "memory_checkpoint", json!({"action": "latest"})).await;
+        assert!(
+            !handoff.0 && handoff.1.contains("wire the codec") && handoff.1.contains(&decision),
+            "{}",
+            handoff.1
+        );
+        assert!(!handoff.1.contains(SECRET));
+        codex.cancel().await.unwrap();
+        made
+    });
+
+    // ---- a changed decision reaches the next context of the other client
+    v.w(&[
+        "update",
+        &decision,
+        "--expected-revision",
+        "1",
+        "--content",
+        "codec BETA is chosen",
+    ]);
+    let next = injected(&v.hook(
+        "codex",
+        payload(
+            "UserPromptSubmit",
+            "codex-1",
+            &project,
+            json!({"prompt": "codec"}),
+        ),
+    ));
+    assert!(
+        next.contains("codec BETA") && !next.contains("codec ALPHA is chosen"),
+        "{next}"
+    );
+    assert!(next.contains(&made) && !next.contains(SECRET));
+
+    // ---- daemon down: nothing is claimed as stored; events arrive after recovery
+    let before = v.count("USER_MESSAGE_CAPTURED");
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    let started = Instant::now();
+    let down = v.hook(
+        "claude-code",
+        payload(
+            "UserPromptSubmit",
+            "native-3",
+            &project,
+            json!({"prompt": "offline prompt"}),
+        ),
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "hooks stay bounded"
+    );
+    assert!(down.stdout.is_empty());
+    assert!(down.stderr.contains("not yet accepted"), "{}", down.stderr);
+    let spool = v
+        .dir()
+        .join("integrations")
+        .join("spool")
+        .join("claude-code");
+    assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 1);
+    v.start();
+    v.hook(
+        "claude-code",
+        payload(
+            "Stop",
+            "native-3",
+            &project,
+            json!({"last_assistant_message": "back"}),
+        ),
+    );
+    assert_eq!(v.count("USER_MESSAGE_CAPTURED"), before + 1);
+    assert_eq!(
+        std::fs::read_dir(&spool)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_file())
+            .count(),
+        0
+    );
+
+    // ---- uninstall: only our entries, memory kept, credential dead
+    let path = project.to_str().unwrap();
+    v.ok(&["disconnect", "codex", "--project-dir", path]);
+    v.ok(&["disconnect", "claude-code", "--project-dir", path]);
+    assert_eq!(json_file(&settings), settings_before);
+    assert_eq!(json_file(&mcp_json), mcp_before);
+    assert!(!project.join(".codex/config.toml").exists());
+    assert!(
+        !project
+            .join(".claude/skills/kaiwen-memory/SKILL.md")
+            .exists()
+    );
+    assert!(!v.dir().join("credentials/claude-code.token").exists());
+    let list = v.w(&["list"]);
+    assert!(list.to_string().contains(&decision));
+}
+
+#[test]
+fn unsafe_or_conflicting_configuration_stops_the_installer_without_changes() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let claude = project.join(".claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    let settings = claude.join("settings.local.json");
+    for bad in ["{ not json", "[1]", r#"{"hooks": []}"#] {
+        std::fs::write(&settings, bad).unwrap();
+        let o = v.connect("claude-code", &project, &[]);
+        assert_ne!(o.code, 0, "{bad}");
+        assert_eq!(read(&settings), bad);
+        assert!(!project.join(".mcp.json").exists());
+        assert!(
+            !v.dir().join("integrations").exists(),
+            "no principal, no profile"
+        );
+    }
+    std::fs::remove_file(&settings).unwrap();
+    let mine = json!({"mcpServers": {"kaiwen-memory": {"command": "mine"}}}).to_string();
+    std::fs::write(project.join(".mcp.json"), &mine).unwrap();
+    assert_ne!(v.connect("claude-code", &project, &[]).code, 0);
+    assert_eq!(read(&project.join(".mcp.json")), mine);
+    assert!(!settings.exists());
+
+    // user scope writes only under the given home, and leaves the client's state file alone
+    let home = v.project("home");
+    let project2 = v.project("p2");
+    let o = v.connect(
+        "claude-code",
+        &project2,
+        &["--scope", "user", "--home", home.to_str().unwrap()],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(home.join(".claude/settings.json").is_file());
+    assert!(!home.join(".claude.json").exists());
+    assert!(!project2.join(".claude").exists());
+    assert!(o.stdout.contains("claude mcp add --scope user"));
+
+    // a local plugin package is generated from the same sources
+    let out = v.tmp.path().join("plugin");
+    v.ok(&[
+        "integration",
+        "package",
+        "claude-code",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    for f in [
+        ".claude-plugin/plugin.json",
+        "hooks/hooks.json",
+        ".mcp.json",
+        "skills/kaiwen-memory/SKILL.md",
+    ] {
+        assert!(out.join(f).is_file(), "{f}");
+    }
+}
+
+#[test]
+fn expired_credentials_stop_working() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let o = v.connect("claude-code", &project, &[]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let profile = json_file(&v.dir().join("integrations/claude-code.json"));
+    let id = s(&profile["principal_id"]);
+    let owner = read(&v.dir().join("credentials/owner.token"));
+    let addr = s(&json_file(&v.dir().join("runtime.json"))["address"]);
+    let c = memory_daemon::client::Client::new(addr.parse().unwrap(), Some(owner.trim().into()));
+    let r = c
+        .send(
+            "POST",
+            &format!("/v1/principals/{id}/expiry"),
+            Some(&json!({"expires_in_seconds": 0})),
+            &[],
+        )
+        .unwrap();
+    assert_eq!(r.status, 200, "{}", r.json());
+    let doctor = v.ok(&["integration", "doctor", "claude-code"]);
+    assert!(
+        doctor["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["check"] == "credential" && c["status"] == "failed"),
+        "{doctor}"
+    );
+    // rotation by the owner issues a working, newly limited credential
+    v.ok(&["integration", "rotate", "claude-code"]);
+    let doctor = v.ok(&["integration", "doctor", "claude-code"]);
+    assert!(
+        doctor["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["check"] == "credential" && c["status"] == "ok"),
+        "{doctor}"
+    );
+}

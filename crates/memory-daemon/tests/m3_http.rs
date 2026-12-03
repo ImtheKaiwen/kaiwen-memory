@@ -212,3 +212,35 @@ fn only_the_owner_sets_the_default_label_and_it_applies_to_new_agent_records() {
     assert_eq!(call(&agent, "GET", &after, None).0, 200);
     assert_eq!(call(&agent, "GET", &before, None).0, 404);
 }
+
+#[test]
+fn a_runaway_agent_is_rate_limited_and_the_owner_is_not() {
+    let mut config = VaultConfig::default();
+    config.daemon.agent_requests_per_minute = 3;
+    let f = fx(config);
+    let (status, made) = call(
+        &f.owner,
+        "POST",
+        "/v1/principals",
+        Some(json!({"name": "a", "kind": "agent"})),
+    );
+    assert_eq!(status, 201);
+    let agent = Client::new(f.owner.addr, made["token"].as_str().map(str::to_string));
+    for _ in 0..3 {
+        assert_eq!(call(&agent, "GET", "/v1/me", None).0, 200);
+    }
+    let r = call(&agent, "GET", "/v1/me", None);
+    assert_eq!(code(&r), (429, "RATE_LIMITED"));
+    for _ in 0..10 {
+        assert_eq!(call(&f.owner, "GET", "/v1/me", None).0, 200);
+    }
+    // an agent cannot extend its own lifetime
+    let id = made["principal"]["id"].as_str().unwrap();
+    let (status, _) = call(
+        &f.owner,
+        "POST",
+        &format!("/v1/principals/{id}/expiry"),
+        Some(json!({"expires_in_seconds": 400 * 86400})),
+    );
+    assert_eq!(status, 400);
+}

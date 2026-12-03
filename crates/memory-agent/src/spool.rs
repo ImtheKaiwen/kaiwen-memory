@@ -1,0 +1,121 @@
+//! Bounded local holding area for events the daemon could not take. A spooled event is NOT
+//! accepted: it counts only once the daemon acknowledges it. Entries are redacted before they are
+//! written. When the spool is full the NEW event is refused and said so; older ones are kept.
+
+use crate::{Api, ApiError, unique_id, write_atomic};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+pub const MAX_ENTRIES: usize = 500;
+pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
+/// Upper bound of one flush, so a hook never works through a long backlog at once.
+const FLUSH_BATCH: usize = 20;
+
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    v.sort();
+    v
+}
+
+pub fn len(dir: &Path) -> usize {
+    entries(dir).len()
+}
+
+fn push(dir: &Path, workspace_id: &str, event: &Value) -> Result<(), String> {
+    let have = entries(dir);
+    let bytes: u64 = have
+        .iter()
+        .filter_map(|p| p.metadata().ok())
+        .map(|m| m.len())
+        .sum();
+    let text = json!({"workspace_id": workspace_id, "event": event}).to_string();
+    if have.len() >= MAX_ENTRIES || bytes + text.len() as u64 > MAX_BYTES {
+        return Err("the spool is full".into());
+    }
+    // fixed-width time first so that name order is arrival order
+    let name = format!("{:020}-{}.json", memory_core::time::now_us(), unique_id());
+    write_atomic(&dir.join(name), text.as_bytes()).map_err(|e| e.to_string())
+}
+
+fn submit(api: &Api, workspace_id: &str, event: &Value) -> Result<(), ApiError> {
+    api.call(
+        "POST",
+        &format!("/v1/workspaces/{workspace_id}/events"),
+        Some(&json!({"events": [event]})),
+        None,
+    )
+    .map(|_| ())
+}
+
+/// Send spooled events in arrival order. Stops at the first transient failure. An event the daemon
+/// permanently refuses is moved to `refused/` (bounded) so it cannot block the rest.
+pub fn flush(api: &Api) -> Result<usize, ApiError> {
+    let dir = api.layout.spool();
+    let mut sent = 0;
+    for path in entries(&dir).into_iter().take(FLUSH_BATCH) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue; // another process took it
+        };
+        let entry: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let result = match entry["workspace_id"].as_str() {
+            Some(ws) => submit(api, ws, &entry["event"]),
+            None => Err(ApiError::Refused {
+                status: 400,
+                code: "CORRUPT".into(),
+                message: String::new(),
+                body: Value::Null,
+            }),
+        };
+        match result {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&path);
+                sent += 1;
+            }
+            Err(e) if e.transient() => return Err(e),
+            Err(_) => {
+                let refused = dir.join("refused");
+                let _ = std::fs::create_dir_all(&refused);
+                if entries(&refused).len() < MAX_ENTRIES
+                    && let Some(name) = path.file_name()
+                {
+                    let _ = std::fs::rename(&path, refused.join(name));
+                }
+            }
+        }
+    }
+    Ok(sent)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The daemon acknowledged durable storage.
+    Accepted,
+    /// Held locally, not yet accepted.
+    Spooled,
+    /// Neither accepted nor held.
+    Lost(String),
+}
+
+/// Submit one event, preserving order behind anything already waiting.
+pub fn deliver(api: &Api, workspace_id: &str, mut event: Value) -> Delivery {
+    memory_core::redact::redact_json(&mut event["payload"]);
+    let dir = api.layout.spool();
+    let backlog = flush(api).is_err() || !entries(&dir).is_empty();
+    if !backlog {
+        match submit(api, workspace_id, &event) {
+            Ok(()) => return Delivery::Accepted,
+            Err(e) if !e.transient() => return Delivery::Lost(e.code().to_string()),
+            Err(_) => {}
+        }
+    }
+    match push(&dir, workspace_id, &event) {
+        Ok(()) => Delivery::Spooled,
+        Err(e) => Delivery::Lost(e),
+    }
+}

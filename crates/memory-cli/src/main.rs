@@ -9,6 +9,7 @@
 //! override with `--token-file` or the `KAIWEN_MEMORY_TOKEN` environment variable) and are NEVER
 //! accepted as command-line arguments or printed (except once, by `principal create`).
 
+mod agent;
 mod args;
 mod detach;
 mod m2;
@@ -1155,6 +1156,8 @@ Sharing:    sharing show | provider <name> <level> | bind <principal> <destinati
 Tokens:     token rotate [--principal ID] [--token-out FILE] | token reset-owner (offline recovery)
             principal revoke <id>
 
+Agents:     connect|disconnect claude-code|codex ... [--dry-run]
+            integration doctor|rotate|package claude-code|codex
 Global:     --dir <path>   --json   --token-file <path>
 Environment: KAIWEN_MEMORY_DIR, KAIWEN_MEMORY_TOKEN
 The data directory defaults to the per-user application data folder; tokens are never accepted as arguments."
@@ -1237,6 +1240,11 @@ fn run() -> R {
         "handoff" => m3::cmd_handoff(&ctx, rest),
         "sharing" => m3::cmd_sharing(&ctx, rest),
         "context" => m3::cmd_context(&ctx, rest),
+        "connect" => agent::cmd_connect(&ctx, rest),
+        "disconnect" => agent::cmd_disconnect(&ctx, rest),
+        "integration" => agent::cmd_integration(&ctx, rest),
+        "agent-hook" => agent::cmd_hook(&ctx, rest),
+        "mcp-serve" => agent::cmd_mcp(&ctx, rest),
         other => Err(UsageError(format!(
             "unknown command {other:?}; run `kaiwen-memory help`"
         ))

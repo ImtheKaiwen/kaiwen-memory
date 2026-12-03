@@ -6,6 +6,7 @@ members = [
     "crates/memory-protocol",
     "crates/memory-daemon",
     "crates/memory-cli",
+    "crates/memory-agent",
     "spikes/storage-validation",
     "spikes/retrieval-validation",
     "spikes/integration-validation",

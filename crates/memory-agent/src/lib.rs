@@ -1,0 +1,253 @@
+//! Agent integrations. Everything here is an ADAPTER: it talks to the local daemon over the
+//! authenticated API with a restricted agent token, and never opens the database. The agent's
+//! token is read from a protected file; it is never an argument, never written to client
+//! configuration and never printed.
+
+pub mod hooks;
+pub mod install;
+pub mod mcp;
+pub mod spool;
+
+use memory_daemon::client::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientKind {
+    ClaudeCode,
+    Codex,
+}
+
+impl ClientKind {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            _ => None,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
+        }
+    }
+    /// Name of the sharing-policy provider that receives what this client is given.
+    pub fn provider(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "anthropic",
+            Self::Codex => "openai",
+        }
+    }
+}
+
+/// A connected directory. Hooks and tools do nothing outside connected directories.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Root {
+    pub dir: PathBuf,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub principal_id: String,
+    pub roots: Vec<Root>,
+    #[serde(default = "yes")]
+    pub capture_prompts: bool,
+    #[serde(default = "yes")]
+    pub capture_assistant: bool,
+    #[serde(default = "yes")]
+    pub capture_tools: bool,
+    #[serde(default = "budget")]
+    pub context_budget_tokens: usize,
+}
+
+fn yes() -> bool {
+    true
+}
+fn budget() -> usize {
+    800
+}
+
+/// Files of one client's integration inside the vault data directory.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    pub data_dir: PathBuf,
+    pub client: ClientKind,
+}
+
+impl Layout {
+    pub fn new(data_dir: impl Into<PathBuf>, client: ClientKind) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            client,
+        }
+    }
+    fn integrations(&self) -> PathBuf {
+        self.data_dir.join("integrations")
+    }
+    pub fn profile(&self) -> PathBuf {
+        self.integrations()
+            .join(format!("{}.json", self.client.as_str()))
+    }
+    pub fn token(&self) -> PathBuf {
+        self.data_dir
+            .join("credentials")
+            .join(format!("{}.token", self.client.as_str()))
+    }
+    pub fn spool(&self) -> PathBuf {
+        self.integrations().join("spool").join(self.client.as_str())
+    }
+    pub fn sessions(&self) -> PathBuf {
+        self.integrations()
+            .join("sessions")
+            .join(self.client.as_str())
+    }
+    pub fn load_profile(&self) -> Result<Profile, String> {
+        let text = std::fs::read_to_string(self.profile())
+            .map_err(|_| format!("{} is not connected", self.client.as_str()))?;
+        serde_json::from_str(&text).map_err(|e| format!("integration profile is invalid: {e}"))
+    }
+}
+
+/// The connected root containing `cwd`. Both sides are canonicalised, so links, junctions and
+/// `..` cannot move a directory into a root it is not really inside. The most specific root wins.
+pub fn resolve_root<'a>(profile: &'a Profile, cwd: &Path) -> Option<&'a Root> {
+    let cwd = std::fs::canonicalize(cwd).ok()?;
+    profile
+        .roots
+        .iter()
+        .filter_map(|r| {
+            let dir = std::fs::canonicalize(&r.dir).ok()?;
+            cwd.starts_with(&dir).then(|| (dir.components().count(), r))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, r)| r)
+}
+
+#[derive(Debug)]
+pub enum ApiError {
+    /// Nothing is known to have been stored: retry later.
+    Unavailable(String),
+    Refused {
+        status: u16,
+        code: String,
+        message: String,
+        body: Value,
+    },
+}
+
+impl ApiError {
+    pub fn code(&self) -> &str {
+        match self {
+            Self::Unavailable(_) => "DAEMON_UNAVAILABLE",
+            Self::Refused { code, .. } => code,
+        }
+    }
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Unavailable(m) => m,
+            Self::Refused { message, .. } => message,
+        }
+    }
+    /// Worth retrying with the same idempotency key.
+    pub fn transient(&self) -> bool {
+        match self {
+            Self::Unavailable(_) => true,
+            Self::Refused { status, .. } => *status == 429 || *status == 401 || *status >= 500,
+        }
+    }
+}
+
+/// Access to the daemon with the client's restricted token.
+#[derive(Clone)]
+pub struct Api {
+    pub layout: Layout,
+    pub timeout: Duration,
+    /// True only if a daemon really owns the vault, so the token is never sent to whatever else
+    /// happens to listen on a stale port.
+    pub daemon_alive: fn(&Path) -> bool,
+}
+
+impl Api {
+    fn client(&self) -> Result<Client, ApiError> {
+        let down = |m: &str| ApiError::Unavailable(m.to_string());
+        if !(self.daemon_alive)(&self.layout.data_dir) {
+            return Err(down("the Kaiwen Memory daemon is not running"));
+        }
+        let runtime: Value = std::fs::read_to_string(self.layout.data_dir.join("runtime.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .ok_or_else(|| down("the daemon has not published its address"))?;
+        let addr: SocketAddr = runtime["address"]
+            .as_str()
+            .and_then(|a| a.parse().ok())
+            .filter(|a: &SocketAddr| a.ip().is_loopback())
+            .ok_or_else(|| down("the daemon address is invalid"))?;
+        let token = std::fs::read_to_string(self.layout.token())
+            .map_err(|_| down("the client credential file cannot be read"))?;
+        let mut c = Client::new(addr, Some(token.trim().to_string()));
+        c.timeout = self.timeout;
+        Ok(c)
+    }
+
+    pub fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        idempotency_key: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        let extra: Vec<(&str, &str)> = idempotency_key
+            .map(|k| ("Idempotency-Key", k))
+            .into_iter()
+            .collect();
+        let r = self
+            .client()?
+            .send(method, path, body, &extra)
+            .map_err(ApiError::Unavailable)?;
+        let j = r.json();
+        if r.status < 400 {
+            return Ok(j);
+        }
+        Err(ApiError::Refused {
+            status: r.status,
+            code: j["error"]["code"].as_str().unwrap_or("ERROR").to_string(),
+            message: j["error"]["message"]
+                .as_str()
+                .unwrap_or("request failed")
+                .to_string(),
+            body: j["error"].clone(),
+        })
+    }
+}
+
+/// Unique enough for idempotency keys and file names: time, process and a counter.
+pub fn unique_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "{:x}-{:x}-{:x}",
+        memory_core::time::now_us(),
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Replace a file atomically (write a sibling, then rename).
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".kaiwen-tmp-{}", unique_id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
