@@ -3,8 +3,9 @@
 #   -Check   print isolation facts; no session, no model turn
 #   -Resume  choose an earlier test conversation (row M7)
 #   (none)   start the interactive session
+#   -SessionId <id>  resume exactly that test conversation
 #   -DebugLog <file>  write the client's debug log (may name the account: delete after reading)
-param([switch]$Login, [switch]$Check, [switch]$Resume, [string]$DebugLog)
+param([switch]$Login, [switch]$Check, [switch]$Resume, [string]$DebugLog, [string]$SessionId)
 
 $root = "C:\kaiwen-test\km-accept"
 $config = "$root\claude-home-g1b"
@@ -52,6 +53,7 @@ if ($Check) {
 
 $extra = @(); if ($Resume) { $extra += "--resume" }
 if ($DebugLog) { $extra += "--debug-file", $DebugLog }
+if ($SessionId) { $extra += "--resume", $SessionId }
 claude @extra --setting-sources project,local `
     --settings "$root\isolation-settings.json" `
     --strict-mcp-config --mcp-config .mcp.json `

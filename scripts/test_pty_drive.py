@@ -18,6 +18,10 @@ def draw():
     if mode == "drop" and line: shown = line[:-1]
     if mode == "placeholder" and not line: shown = 'Try "do something"'
     if mode == "dialog" and not line: shown = "1. Yes, continue"
+    if mode == "wrap":
+        shown = "\r\n  ".join(shown[i:i + 20] for i in range(0, len(shown), 20))
+    if mode == "ask":
+        shown += "\r\n\r\nDo you want to proceed?"
     sys.stdout.write("\x1b[2J\x1b[1;1Hmock client\x1b[3;1H> " + shown); sys.stdout.flush()
 draw()
 while True:
@@ -81,6 +85,20 @@ class PtyDriveTest(unittest.TestCase):
         d = self.start("dialog")
         d.confirm("1. Yes, continue")
         self.assertEqual(self.submitted(), [repr("")])
+
+    def test_a_wrapped_prompt_is_verified_and_submitted_once(self):
+        d = self.start("wrap")
+        text = "Lantern i\u00e7in bir karar verdim: ad\u0131 HERON olacak, yedi g\u00fcn saklanacak."
+        d.prompt(text)
+        self.assertEqual(self.submitted(), [repr(text)])
+
+    def test_a_prompt_is_not_typed_into_a_dialog_or_as_a_command(self):
+        d = self.start("ask")
+        self.assertTrue(d.wait_input("", timeout=8))
+        for bad in ("hello there", "/status", "two\nlines"):
+            with self.assertRaises(pty_drive.Refused):
+                d.prompt(bad, timeout=3)
+        self.assertEqual(self.submitted(), [])
 
     def test_free_text_and_msys_are_refused(self):
         d = self.start("echo")

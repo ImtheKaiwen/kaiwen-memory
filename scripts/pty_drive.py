@@ -1,7 +1,7 @@
 """Drive an interactive client in a Windows ConPTY without a shell in the input path.
 
-Only slash commands from ALLOWED can be submitted, named without the slash, so no shell can rewrite
-them. A command is typed, read back from the rendered screen, and Enter is sent only if the input
+Slash commands are limited to ALLOWED and named without the slash, so no shell can rewrite them;
+prompt() takes natural-language text that must not start with a slash. Either is typed, read back from the rendered screen, and Enter is sent only if the input
 line is exactly that command; otherwise the process is killed with nothing submitted.
 Needs pywinpty. Run from PowerShell; refuses to run under Git Bash (MSYS)."""
 import os
@@ -144,6 +144,46 @@ class Driver:
             seen = self.input_line()
             self.kill()
             raise Refused("highlighted line is %r, expected %r; not confirmed" % (seen, expected))
+        self.proc.write("\r")
+
+    def dialog_open(self):
+        """True while the client asks for a decision; only the person at the keyboard answers it."""
+        with self.lock:
+            rows = ["".join(r) for r in self.screen.g]
+        return any("Do you want to" in r or "Enter to confirm" in r for r in rows)
+
+    def input_box(self):
+        """Everything typed in the input box, wrapped rows joined, without any whitespace."""
+        with self.lock:
+            rows = ["".join(r).rstrip() for r in self.screen.g]
+        for i in range(len(rows) - 1, -1, -1):
+            m = PROMPT.match(rows[i])
+            if m:
+                parts = [m.group(1) or ""]
+                for row in rows[i + 1:]:
+                    if not row.strip() or row.lstrip().startswith("\u2500"):
+                        break
+                    parts.append(row)
+                return "".join("".join(parts).split())
+        return None
+
+    def prompt(self, text, timeout=20.0):
+        """Submit one line of natural language, only after the box shows exactly that text."""
+        if not text or text.startswith("/") or "\n" in text or "\r" in text:
+            raise Refused("not a single line of natural language")
+        if self.dialog_open() or not self.wait_idle(timeout):
+            raise Refused("client is not waiting for input; nothing typed")
+        for ch in text:
+            self.proc.write(ch)
+            time.sleep(0.02)
+        want, end = "".join(text.split()), time.time() + timeout
+        while self.input_box() != want and time.time() < end:
+            time.sleep(0.2)
+        time.sleep(1.0)
+        if self.input_box() != want or self.dialog_open():
+            seen = self.input_box()
+            self.kill()
+            raise Refused("input box differs (%r); not submitted" % (seen or "")[:80])
         self.proc.write("\r")
 
     def command(self, name, timeout=10.0):
