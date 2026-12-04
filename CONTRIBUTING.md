@@ -2,7 +2,7 @@
 
 > **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
 
-Contributions are intended after the repository license and maintainer policies are confirmed. Until then this is a design scaffold, not a released open-source project.
+The project is licensed under [Apache-2.0](LICENSE). Unless you state otherwise, a contribution you submit is under the same terms (section 5 of the licence). No separate contributor agreement or sign-off policy has been decided. The project is experimental and unreleased.
 
 ## Workflow
 

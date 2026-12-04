@@ -5,6 +5,7 @@ description = "kaiwen-memory command line: administration and a thin client of t
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true

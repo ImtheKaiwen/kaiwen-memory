@@ -64,4 +64,6 @@ The vault lives in `%LOCALAPPDATA%\Kaiwen\Memory\` (never inside the repository)
 
 ## Contributing and licensing
 
-See [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md), [CURRENT-STATE](CURRENT-STATE.md) and [CHANGELOG](CHANGELOG.md). Open-source publication is intended, but the project license is not yet selected. No license grant or publication readiness is implied by this draft. Add the approved LICENSE and third-party notices before public distribution.
+See [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md), [CURRENT-STATE](CURRENT-STATE.md) and [CHANGELOG](CHANGELOG.md). The project is experimental and not production-ready; nothing is released.
+
+Licensed under [Apache-2.0](LICENSE); see [NOTICE](NOTICE) and [third-party attribution](docs/licensing/THIRD-PARTY.md).

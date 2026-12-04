@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-04
 
+### Changed
+
+- Licensed under Apache-2.0 (`LICENSE`, `NOTICE`, Cargo metadata).
+
 ### Security (M4-R3, independent review; offline only)
 
 - **Breaking:** reading memory needs its own per-conversation permission; earlier authorizations are capture-only and queued events from them are discarded.

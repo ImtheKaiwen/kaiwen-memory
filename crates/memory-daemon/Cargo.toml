@@ -5,6 +5,7 @@ description = "Local-only HTTP daemon for Kaiwen Memory: a thin adapter over the
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true

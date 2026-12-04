@@ -5,6 +5,7 @@ description = "Kaiwen Memory domain model, application service and storage port.
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true

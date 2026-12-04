@@ -1,6 +1,6 @@
 # Licence recommendation
 
-> **Status:** Recommendation only. **No licence is applied.** · **Date:** 2026-12-04. Not legal advice.
+> **Status:** Historical. Apache-2.0 was approved and applied on 2026-12-04 ([licensing](licensing/README.md)). Not legal advice.
 
 | | Apache-2.0 | MIT | AGPL-3.0 |
 |---|---|---|---|
