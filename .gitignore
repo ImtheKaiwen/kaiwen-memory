@@ -53,3 +53,7 @@ integrations/
 .mcp.json
 .codex/
 .claude/
+
+# Python caches embed local paths
+__pycache__/
+*.py[cod]
