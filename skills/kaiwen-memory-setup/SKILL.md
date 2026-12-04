@@ -20,7 +20,7 @@ Setup is the user's decision. Explain each step; never edit client settings by h
 5. The user approves the project, MCP server and hooks inside the client. Never bypass a trust or
    permission prompt. Codex asks again when a hook is added or changed.
 6. Each conversation is captured only after the user runs
-   `kaiwen-memory consent allow <client> <code>` (see `consent list`). Never run it for them.
+   `kaiwen-memory consent allow <client> <code>` (see `consent list`; add `--read-only` or `--capture-only` to grant one of the two). Never run it for them.
    Tool results are metadata only unless a tool is named with `--capture-tool-content`.
 7. Remove with `kaiwen-memory disconnect <client> --project-dir <dir>`. Memory is kept.
 

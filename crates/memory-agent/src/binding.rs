@@ -6,7 +6,7 @@
 //!
 //! Limits: claims are files of the owner's OS user, so any process of that user can write one.
 
-use crate::{Layout, unique_id, write_atomic};
+use crate::{ClientKind, Layout, unique_id, write_atomic};
 use memory_core::ids::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,6 +15,9 @@ use std::path::PathBuf;
 /// Long enough for a permission prompt to be answered.
 const TTL_US: i64 = 10 * 60 * 1_000_000;
 const MAX_CLAIMS: usize = 200;
+/// A consumed call id stays unusable this long.
+const MARKER_TTL_US: u128 = 24 * 3600 * 1_000_000;
+const MAX_ID: usize = 200;
 /// Shorter strings are too likely to occur by chance.
 const MIN_ID: usize = 8;
 
@@ -86,7 +89,7 @@ fn live(layout: &Layout) -> Vec<(PathBuf, Claim)> {
             let age = path.metadata().and_then(|m| m.modified()).ok();
             if age
                 .and_then(|t| t.elapsed().ok())
-                .is_some_and(|a| a.as_micros() > 2 * TTL_US as u128)
+                .is_some_and(|a| a.as_micros() > MARKER_TTL_US)
             {
                 let _ = std::fs::remove_file(&path);
             }
@@ -120,9 +123,12 @@ pub fn claim(
     args: &Value,
     tool_use_id: Option<&str>,
 ) -> std::io::Result<()> {
-    let Some(tool_use_id) = tool_use_id.filter(|i| i.len() >= MIN_ID) else {
-        return Err(std::io::Error::other("the client gave no call id"));
+    let Some(tool_use_id) = tool_use_id.filter(|i| valid_id(i)) else {
+        return Err(std::io::Error::other("the client gave no usable call id"));
     };
+    if marker(layout, scope, tool_use_id).exists() {
+        return Err(std::io::Error::other("this call id was already used"));
+    }
     if live(layout).len() >= MAX_CLAIMS {
         return Err(std::io::Error::other("too many pending tool claims"));
     }
@@ -141,18 +147,54 @@ pub fn claim(
     write_atomic(&dir(layout).join(format!("{}.claim", unique_id())), &bytes)
 }
 
-fn mentions(meta: &Value, id: &str) -> bool {
-    match meta {
-        Value::String(s) => s == id,
-        Value::Array(a) => a.iter().any(|v| mentions(v, id)),
-        Value::Object(m) => m.values().any(|v| mentions(v, id)),
-        _ => false,
+/// The `_meta` field in which each client puts its tool call id. Neither is a published contract:
+/// Claude Code's was found in the installed binary, Codex's in its public source; neither is
+/// verified live. Any other field, shape or placement is not an id.
+fn meta_key(client: ClientKind) -> &'static str {
+    match client {
+        ClientKind::ClaudeCode => "claudecode/toolUseId",
+        ClientKind::Codex => "callId",
     }
 }
 
-/// The claim of the request whose `_meta` is `meta`, consumed. `None` unless exactly one session
-/// announced a call with an id that the request itself carries, for the same tool, arguments and
-/// scope.
+fn valid_id(id: &str) -> bool {
+    (MIN_ID..=MAX_ID).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn call_id(client: ClientKind, meta: &Value) -> Option<&str> {
+    let meta = meta.as_object()?;
+    let other = match client {
+        ClientKind::ClaudeCode => ClientKind::Codex,
+        ClientKind::Codex => ClientKind::ClaudeCode,
+    };
+    // both clients' fields at once would be ambiguous
+    if meta.contains_key(meta_key(other)) {
+        return None;
+    }
+    meta.get(meta_key(client))?.as_str().filter(|i| valid_id(i))
+}
+
+/// One per logical call, whatever number of claim files announced it.
+fn marker(layout: &Layout, scope: Scope<'_>, id: &str) -> PathBuf {
+    let key = format!(
+        "{}\n{}\n{}\n{id}",
+        scope.workspace_id,
+        scope.project_id.unwrap_or_default(),
+        scope.principal_id
+    );
+    dir(layout).join(format!("{}.taken", &sha256_hex(key.as_bytes())[..32]))
+}
+
+fn same_call(c: &Claim, scope: Scope<'_>, id: &str) -> bool {
+    c.workspace_id == scope.workspace_id
+        && c.project_id.as_deref() == scope.project_id
+        && c.principal_id == scope.principal_id
+        && c.tool_use_id == id
+}
+
+/// The claim of the request whose `_meta` is `meta`, consumed. `None` unless the client's own id
+/// field names a call that exactly one session announced, for the same tool, arguments and scope,
+/// and that call id was never consumed before.
 pub fn take(
     layout: &Layout,
     scope: Scope<'_>,
@@ -160,31 +202,33 @@ pub fn take(
     args: &Value,
     meta: &Value,
 ) -> Option<Claim> {
+    let id = call_id(layout.client, meta)?;
     let sha = digest(args);
-    let mut found = live(layout)
+    let same: Vec<(PathBuf, Claim)> = live(layout)
         .into_iter()
-        .filter(|(_, c)| {
-            c.workspace_id == scope.workspace_id
-                && c.project_id.as_deref() == scope.project_id
-                && c.principal_id == scope.principal_id
-                && c.tool == tool
-                && c.args_sha256 == sha
-                && mentions(meta, &c.tool_use_id)
-        })
-        .collect::<Vec<_>>();
-    let first = found.first()?.1.session_id.clone();
-    if found.iter().any(|(_, c)| c.session_id != first) {
+        .filter(|(_, c)| same_call(c, scope, id))
+        .collect();
+    let session = same.first()?.1.session_id.clone();
+    // one id announced by several sessions identifies none of them
+    if same.iter().any(|(_, c)| c.session_id != session) {
         return None;
     }
-    let (path, claim) = found.swap_remove(0);
+    let claim = same
+        .iter()
+        .position(|(_, c)| c.tool == tool && c.args_sha256 == sha)?;
     // Creating the marker is the consumption: exclusive creation succeeds for exactly one of
     // several server processes. (Deleting does not: Windows lets concurrent deletes all succeed.)
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(path.with_extension("taken"))
+        .open(marker(layout, scope, id))
         .ok()?;
+    let mut same = same;
+    let (path, claim) = same.swap_remove(claim);
     let _ = std::fs::remove_file(path);
+    for (duplicate, _) in same {
+        let _ = std::fs::remove_file(duplicate);
+    }
     Some(claim)
 }
 
@@ -201,7 +245,6 @@ pub fn release(layout: &Layout, session_id: Option<&str>, tool_use_id: Option<&s
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ClientKind;
     use serde_json::json;
 
     const A: &str = "toolu_aaaaaaaa";
@@ -259,10 +302,20 @@ mod tests {
         assert_eq!(count(&l), 2);
         assert_eq!(get(&l, by(B)).as_deref(), Some("ses_b"));
         assert_eq!(get(&l, by(B)), None, "replay");
-        assert_eq!(
-            get(&l, json!({"any": {"nested": [A]}})).as_deref(),
-            Some("ses_a")
-        );
+        // only the client's own field, as a plain string, is an id
+        for meta in [
+            json!({"any": {"nested": [A]}}),
+            json!({"progressToken": A}),
+            json!({"callId": A}),
+            json!({"claudecode/toolUseId": [A]}),
+            json!({"claudecode/toolUseId": {"id": A}}),
+            json!({"claudecode/toolUseId": A, "callId": A}),
+            json!([A]),
+            json!(A),
+        ] {
+            assert_eq!(get(&l, meta.clone()), None, "{meta}");
+        }
+        assert_eq!(get(&l, by(A)).as_deref(), Some("ses_a"));
         let _ = std::fs::remove_dir_all(&l.data_dir);
     }
 
@@ -332,11 +385,12 @@ mod tests {
     #[test]
     fn concurrent_servers_consume_a_claim_once_and_expiry_is_final() {
         let l = layout("race");
-        for _ in 0..20 {
-            put(&l, "ses_a", A);
+        for n in 0..20 {
+            let id = &format!("toolu_race{n:04}");
+            put(&l, "ses_a", id);
             let wins: usize = std::thread::scope(|s| {
                 let threads: Vec<_> = (0..8)
-                    .map(|_| s.spawn(|| usize::from(get(&l, by(A)).is_some())))
+                    .map(|_| s.spawn(|| usize::from(get(&l, by(id)).is_some())))
                     .collect();
                 threads.into_iter().map(|t| t.join().unwrap()).sum()
             });
@@ -355,6 +409,88 @@ mod tests {
         std::fs::write(dir(&l).join("x.claim"), "not json").unwrap();
         assert_eq!(get(&l, by(A)), None);
         assert_eq!(count(&l), 0);
+        let _ = std::fs::remove_dir_all(&l.data_dir);
+    }
+
+    #[test]
+    fn duplicate_announcements_are_consumed_once_and_never_again() {
+        let l = layout("dup");
+        for _ in 0..3 {
+            put(&l, "ses_a", A);
+        }
+        assert_eq!(count(&l), 3);
+        let wins: usize = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| usize::from(get(&l, by(A)).is_some())))
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).sum()
+        });
+        assert_eq!(wins, 1);
+        assert_eq!(count(&l), 0);
+        // a repeated PreToolUse cannot revive the call
+        assert!(
+            claim(
+                &l,
+                scope(),
+                "ses_a",
+                "k",
+                "memory_recall",
+                &json!({}),
+                Some(A)
+            )
+            .is_err()
+        );
+        // the same id from two sessions, even for different arguments, binds nothing
+        put(&l, "ses_a", B);
+        claim(&l, scope(), "ses_b", "k", "memory_get", &json!({}), Some(B)).unwrap();
+        assert_eq!(get(&l, by(B)), None);
+        let _ = std::fs::remove_dir_all(&l.data_dir);
+    }
+
+    /// Several server PROCESSES race for duplicate claims of one call.
+    #[test]
+    fn separate_processes_consume_one_logical_call_once() {
+        const ENV: &str = "KAIWEN_TEST_CLAIM_DIR";
+        if let Ok(d) = std::env::var(ENV) {
+            let l = Layout::new(d, ClientKind::ClaudeCode);
+            while !l.data_dir.join("go").exists() {
+                std::thread::yield_now();
+            }
+            if get(&l, by(A)).is_some() {
+                println!("CONSUMED");
+            }
+            return;
+        }
+        let l = layout("proc");
+        for _ in 0..4 {
+            put(&l, "ses_a", A);
+        }
+        let children: Vec<_> = (0..6)
+            .map(|_| {
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "separate_processes_consume_one_logical_call_once",
+                        "--nocapture",
+                        "--test-threads=1",
+                    ])
+                    .env(ENV, &l.data_dir)
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        std::fs::write(l.data_dir.join("go"), "").unwrap();
+        let wins: usize = children
+            .into_iter()
+            .map(|c| {
+                let out = c.wait_with_output().unwrap();
+                assert!(out.status.success());
+                String::from_utf8_lossy(&out.stdout)
+                    .matches("CONSUMED")
+                    .count()
+            })
+            .sum();
+        assert_eq!(wins, 1);
         let _ = std::fs::remove_dir_all(&l.data_dir);
     }
 }

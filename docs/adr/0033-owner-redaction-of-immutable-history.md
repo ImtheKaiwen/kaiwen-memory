@@ -52,3 +52,19 @@ Order of work:
 7. Daemon-stopped truncate and `VACUUM`; byte search for the marker.
 8. Backups: list, confirmed delete, restore warning and ledger replay (a backup predates the ledger, so the ledger must also be kept outside the vault copy or exported).
 9. Derived vector indexes ([ADR-0034](0034-derived-index-and-embedding-spaces.md)) when they exist.
+
+## Inventory and partial implementation (2026-12-04, M4-R3)
+
+`crates/memory-storage/tests/purge_inventory.rs` writes synthetic markers and searches every table. Session purge removes only `events.payload_json` and `checkpoints.body_json`. These survive: `current_state` (title, content, evidence), `memory_revisions` (title, content, evidence), the search index, `operations.result_json`, `commits.message`, `evidence.note`, `tags` (name, message). The compile query is not stored.
+
+Not covered by that test: relation and mark text, context receipts' own fields, spools and backups. Spooled events of a blocked conversation are discarded; backups are untouched and restoring one brings purged text back.
+
+Implemented: only blocking re-ingestion from the same client conversation. The redaction ledger, trigger exception, replay handling and backup handling are **not** implemented.
+
+## Remaining order of work
+
+1. Extend the inventory to relations, marks, receipts and backups.
+2. Migration: ledger and the narrow trigger exception, with tests that every other update still fails.
+3. Dry-run plan, then apply in one transaction (revisions, projections, search rows, operation results, commit messages, tags).
+4. Move re-ingestion blocking into the service so a direct API purge also blocks.
+5. Backup listing, restore replay, log truncation and `VACUUM`.

@@ -76,6 +76,10 @@ pub struct Profile {
     /// name and sizes are recorded. Connector results can hold private account data.
     #[serde(default)]
     pub tool_content: Vec<String>,
+    /// Further tool names to treat as external, besides other MCP servers and web tools. After an
+    /// external tool is used, replies and agent writes of that conversation are not stored.
+    #[serde(default)]
+    pub external_tools: Vec<String>,
     #[serde(default = "budget")]
     pub context_budget_tokens: usize,
     /// The client's own transcript directory; nothing outside it is ever opened.

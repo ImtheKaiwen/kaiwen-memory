@@ -67,11 +67,9 @@ fn mcp_negotiates_bounds_input_cancels_and_reports_structured_errors() {
     // id 7 was cancelled: no answer
     assert_eq!(r[5]["id"], 8);
     assert_eq!(r[5]["error"]["code"], -32601);
-    assert_eq!(r[6]["result"]["isError"], true);
-    assert_eq!(
-        r[6]["result"]["structuredContent"]["error"]["code"],
-        "DAEMON_UNAVAILABLE"
-    );
+    // an unbound status call says only whether the daemon answers
+    assert_eq!(r[6]["result"]["structuredContent"]["reachable"], false);
+    assert!(r[6]["result"]["structuredContent"]["workspace_id"].is_null());
     assert_eq!(r[7]["error"]["code"], -32602);
     assert_eq!(r[8]["id"], "p");
     assert_eq!(r.len(), 9);
@@ -89,7 +87,9 @@ fn a_full_spool_refuses_new_events_and_keeps_old_ones() {
     ));
     assert_eq!(spool::len(&api.layout.spool()), 0);
     consent::note_pending(&api.layout, "ws", "native");
-    let key = consent::allow(&api.layout, "native").unwrap().code;
+    let key = consent::allow(&api.layout, "native", true, true)
+        .unwrap()
+        .token();
     for i in 0..spool::MAX_ENTRIES {
         assert_eq!(
             spool::deliver(&api, "ws", &key, event(i)),
@@ -161,6 +161,7 @@ fn only_directories_really_inside_a_connected_root_resolve() {
         capture_assistant: true,
         capture_tools: true,
         tool_content: Vec::new(),
+        external_tools: Vec::new(),
         context_budget_tokens: 800,
         transcript_root: None,
     };

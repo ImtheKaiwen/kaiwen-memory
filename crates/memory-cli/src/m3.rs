@@ -261,6 +261,9 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
             let (_, id) = ws_and_id(&p, "session id")?;
             let body = json!({"dry_run": p.flag("dry-run")});
             let r = ctx.api("POST", &format!("{base}/{id}/purge"), Some(body), None)?;
+            if !p.flag("dry-run") {
+                crate::agent::block_purged(ctx, id)?;
+            }
             ctx.print(&r, || {
                 format!(
                     "{}: {} event payloads, {} checkpoints, write-ahead log emptied: {}\nmemories NOT removed (immutable history): {}",

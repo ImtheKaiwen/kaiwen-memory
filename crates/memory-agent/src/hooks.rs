@@ -3,6 +3,7 @@
 //! `transcript`). A hook never blocks the client: it does bounded work, writes at most one JSON
 //! object to stdout and always succeeds. No model is invoked.
 
+use crate::consent::Access;
 use crate::spool::{Delivery, deliver};
 use crate::transcript::{Source, cursor_from_json, cursor_to_json};
 use crate::{Api, ClientKind, Profile, Root, resolve_root, unique_id, write_atomic};
@@ -80,8 +81,8 @@ struct Hook<'a> {
     api: &'a Api,
     root: &'a Root,
     native_session: String,
-    /// The authorization key of this session; the session is known to be authorized.
-    consent: String,
+    /// The current authorization of this session.
+    grant: crate::consent::Entry,
     out: HookResult,
 }
 
@@ -175,6 +176,9 @@ impl Hook<'_> {
     }
 
     fn event(&mut self, event_type: &str, hook: &str, payload: Value) -> bool {
+        if !self.grant.capture {
+            return false;
+        }
         let source = json!({"kind": "hook", "ref": hook});
         let key = format!("hk-{}", unique_id());
         let event = self.envelope(event_type, source, key, payload);
@@ -183,8 +187,8 @@ impl Hook<'_> {
 
     /// False if the event was neither accepted nor spooled.
     fn send(&mut self, event_type: &str, event: Value) -> bool {
-        let (stored, note) = match deliver(self.api, &self.root.workspace_id, &self.consent, event)
-        {
+        let token = self.grant.token();
+        let (stored, note) = match deliver(self.api, &self.root.workspace_id, &token, event) {
             Delivery::Accepted => (true, None),
             Delivery::Spooled => (
                 true,
@@ -202,10 +206,15 @@ impl Hook<'_> {
         let state = self.state();
         // what was said before the session was allowed stays out
         let mut root = self.root.clone();
-        let allowed_at = crate::consent::authorized_at(&self.api.layout, &self.consent);
-        let Some(allowed_at) = allowed_at else {
+        let Some(allowed_at) = self
+            .grant
+            .authorized_at
+            .clone()
+            .filter(|_| self.grant.capture)
+        else {
             return;
         };
+        let tainted = used_external(&self.api.layout, &self.grant.code);
         if root.transcripts_since.is_some() {
             root.transcripts_since = root.transcripts_since.max(Some(allowed_at));
         }
@@ -229,7 +238,8 @@ impl Hook<'_> {
         for r in batch.records {
             let interrupted = r.payload["interrupted"] == json!(true);
             let text = r.payload["text"].as_str().unwrap_or_default();
-            if !profile.capture_assistant || (!interrupted && self.seen(text)) {
+            let withheld = tainted && r.event_type.as_str() != "USER_MESSAGE_CAPTURED";
+            if !profile.capture_assistant || withheld || (!interrupted && self.seen(text)) {
                 continue;
             }
             let text = text.to_string();
@@ -333,6 +343,24 @@ impl Hook<'_> {
     }
 }
 
+/// A tool whose result can come from outside the project: another MCP server (connectors), the web,
+/// or one the owner listed. A shell command can also reach outside and is NOT detected.
+fn external_tool(profile: &Profile, name: &str) -> bool {
+    !name.starts_with("mcp__kaiwen")
+        && (name.starts_with("mcp__")
+            || ["WebFetch", "WebSearch", "web_search"].contains(&name)
+            || profile.external_tools.iter().any(|t| t == name))
+}
+
+fn external_marker(layout: &crate::Layout, key: &str) -> PathBuf {
+    layout.sessions().join("external").join(key)
+}
+
+/// Sticky for the whole conversation: a later answer can repeat an earlier result.
+fn used_external(layout: &crate::Layout, key: &str) -> bool {
+    external_marker(layout, key).exists()
+}
+
 /// Handle one hook invocation. `input` is the client's stdin JSON.
 pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
     let mut none = HookResult::default();
@@ -352,13 +380,24 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
     let Some(root) = resolve_root(profile, Path::new(cwd)) else {
         return none;
     };
+    let key = crate::consent::key(&root.workspace_id, native);
+    // Noted before any other check: results seen by a subagent, or before the conversation was
+    // allowed, can still be repeated by later answers. Only the fact is stored.
+    if matches!(name, "PostToolUse" | "PostToolUseFailure")
+        && v["tool_name"]
+            .as_str()
+            .is_some_and(|t| external_tool(profile, t))
+        && let Err(e) = write_atomic(&external_marker(&api.layout, &key), b"")
+    {
+        none.notes
+            .push(format!("cannot note external tool use: {e}"));
+    }
     // A subagent is not the conversation the user allowed.
     if !v["agent_id"].is_null() {
         return none;
     }
     // Fail closed, before anything is stored, spooled, read or injected.
-    let consent = crate::consent::key(&root.workspace_id, native);
-    if !crate::consent::is_allowed(&api.layout, &consent) {
+    let Some(grant) = crate::consent::current(&api.layout, &key) else {
         if matches!(name, "SessionStart" | "UserPromptSubmit") {
             let code = crate::consent::note_pending(&api.layout, &root.workspace_id, native);
             let message = format!(
@@ -369,12 +408,12 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
             none.stdout = Some(json!({"systemMessage": message}).to_string());
         }
         return none;
-    }
+    };
     let mut h = Hook {
         api,
         root,
         native_session: native.to_string(),
-        consent,
+        grant,
         out: HookResult::default(),
     };
     let text = |key: &str| v[key].as_str().filter(|s| !s.is_empty());
@@ -396,6 +435,9 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 _ => "SESSION_RESUMED",
             };
             h.event(event, name, json!({"source": source}));
+            if !h.grant.has(Access::Read) {
+                return h.out;
+            }
             let mut parts = vec![STANDING_NOTE.to_string()];
             parts.extend(h.compile(profile, "project", None));
             let purpose = if source == "startup" && !resumed {
@@ -421,10 +463,13 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 );
             }
             let mut parts = Vec::new();
-            if !trivial(prompt) {
+            // the prompt is sent as a query (and receipted) only if it may also be captured
+            if !trivial(prompt) && h.grant.capture && h.grant.read {
                 parts.extend(h.compile(profile, "task", Some(prompt)));
             }
-            if let Some(s) = h.known_session() {
+            if h.grant.capture
+                && let Some(s) = h.known_session()
+            {
                 let path = format!("{}/sessions/{s}", h.base());
                 if let Ok(session) = h.api.call("GET", &path, None, None)
                     && session["checkpoint_recommended"] == json!(true)
@@ -439,8 +484,15 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
         "PreToolUse" => {
             let full = v["tool_name"].as_str().unwrap_or_default();
             let tool = full.rsplit("__").next().unwrap_or_default();
+            // after external content the agent may not write: it could copy that content
+            let writes = !matches!(
+                tool,
+                "memory_recall" | "memory_get" | "memory_history" | "memory_status"
+            ) && !(tool == "memory_checkpoint"
+                && v["tool_input"]["action"] == "latest");
             if full.contains("kaiwen")
                 && tool.starts_with("memory_")
+                && !(writes && used_external(&api.layout, &h.grant.code))
                 && let Some(session) = h.session()
             {
                 let scope = crate::binding::Scope {
@@ -452,7 +504,7 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                     &api.layout,
                     scope,
                     &session,
-                    &h.consent,
+                    &h.grant.token(),
                     tool,
                     &v["tool_input"],
                     v["tool_use_id"].as_str(),
@@ -490,6 +542,11 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 }
                 h.event("TOOL_RESULT_CAPTURED", name, payload);
             }
+        }
+        "Stop" if profile.capture_assistant && used_external(&api.layout, &h.grant.code) => {
+            h.out
+                .notes
+                .push("reply not captured: this conversation used an external source".into());
         }
         "Stop" if profile.capture_assistant => {
             if let Some(m) = text("last_assistant_message") {

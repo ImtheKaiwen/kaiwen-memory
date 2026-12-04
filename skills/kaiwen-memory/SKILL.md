@@ -49,8 +49,8 @@ special prefixes.
 
 ## Limits
 
-Nothing is captured, and nothing can be written, until the user allows the conversation.
-On `CAPTURE_NOT_AUTHORIZED`, say so once and carry on; **never run `consent allow` yourself**.
+Nothing is captured, read or written until the user allows the conversation.
+On `CAPTURE_NOT_AUTHORIZED` or `MEMORY_ACCESS_NOT_AUTHORIZED`, say so once and carry on; **never run `consent allow` yourself**.
 
 You see only what the user allowed this client to receive. A record that is missing or "not
 found" may be withheld: do not try to work around that. If a tool reports

@@ -279,6 +279,7 @@ pub fn cmd_connect(ctx: &Ctx, a: &[String]) -> R {
             capture_assistant: true,
             capture_tools: true,
             tool_content: Vec::new(),
+            external_tools: Vec::new(),
             context_budget_tokens: 800,
             transcript_root: None,
         },
@@ -543,11 +544,24 @@ pub fn cmd_hook(ctx: &Ctx, a: &[String]) -> R {
     Ok(())
 }
 
+/// After a purge: the client conversation can never be allowed again and its queued events go.
+pub fn block_purged(ctx: &Ctx, session_id: &str) -> R {
+    for client in [ClientKind::ClaudeCode, ClientKind::Codex] {
+        let layout = Layout::new(&ctx.dir, client);
+        if let Err(e) = consent::block_session(&layout, session_id) {
+            return fail(format!(
+                "purged, but the conversation could not be blocked: {e}"
+            ));
+        }
+        spool::discard_unauthorized(&api(ctx, client, Duration::from_secs(2)));
+    }
+    Ok(())
+}
+
 /// The owner decides which client sessions are captured. This needs no daemon and no token.
 pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str =
-        "consent list claude-code|codex | consent allow|revoke claude-code|codex SESSION";
-    let p = parse(a, &spec(&[]))?;
+    const U: &str = "consent list claude-code|codex | consent allow claude-code|codex SESSION [--read-only|--capture-only] | consent revoke claude-code|codex SESSION";
+    let p = parse(a, &spec(&[("read-only", false), ("capture-only", false)]))?;
     let action = p.positional.first().cloned().unwrap_or_default();
     let client = client_kind(p.positional.get(1), U)?;
     let layout = Layout::new(&ctx.dir, client);
@@ -574,7 +588,11 @@ pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
         }
         ("allow" | "revoke", Some(which)) => {
             let done = if action == "allow" {
-                consent::allow(&layout, which)
+                let (read_only, capture_only) = (p.flag("read-only"), p.flag("capture-only"));
+                if read_only && capture_only {
+                    return fail(U);
+                }
+                consent::allow(&layout, which, !read_only, !capture_only)
             } else {
                 consent::revoke(&layout, which)
             };

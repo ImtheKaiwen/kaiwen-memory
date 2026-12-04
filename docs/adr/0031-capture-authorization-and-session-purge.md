@@ -29,3 +29,11 @@ One manual step per conversation; what happens before it is lost. A client that 
 ## Verification
 
 `binding` unit tests; `m4_e2e` unauthorized-session test; `m3` purge and attribution tests; migration 6 test. Live acceptance is pending.
+
+## Amendment (2026-12-04, M4-R3, independent review)
+
+- Replaces decision 1: `capture` and `read` are separate permissions of one authorization (`consent allow` grants both unless `--read-only` or `--capture-only`). Every MCP tool needs a bound conversation: writes need capture, reads need read, `memory_context` needs both. An unpermitted `memory_status` reports only whether the daemon answers. Authorizations made earlier become capture-only.
+- Decision 3: the call id is read from one field per client (Claude Code `claudecode/toolUseId`, Codex `callId`). Neither is a published contract, and live equality is unproven. A call id is consumed once, across processes (24-hour marker).
+- Every authorization has a generation. Queued events and claims of a revoked generation are discarded. Hooks, the spool and tools hold a shared file lock while sending; revoke takes it exclusively.
+- After a recognised external tool (other MCP servers, web fetch and search, configured names) the conversation is marked for good: replies and non-user transcript records are not stored and agent writes are refused. Shell commands are not recognised.
+- A purged session blocks its client conversation from being allowed or captured again (CLI purge only; a direct API purge does not).

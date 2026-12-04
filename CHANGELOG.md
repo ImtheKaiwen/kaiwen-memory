@@ -4,11 +4,16 @@
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
-## [Unreleased] — 2026-12-03
+## [Unreleased] — 2026-12-04
+
+### Security (M4-R3, independent review; offline only)
+
+- **Breaking:** reading memory needs its own per-conversation permission; earlier authorizations are capture-only and queued events from them are discarded.
+- Strict per-client call-id field, single consumption across processes, authorization generations, no storage of replies after recognised external content, purged conversations blocked. `SECURITY.md` rewritten. [Report](docs/reports/M4-R3-REVIEW-REMEDIATION.md).
 
 ### Fixed
 
-- A Windows checkout with line-ending conversion produced different migration checksums, so such a build refused existing vaults. Found by the first remote CI run; `.gitattributes` now keeps SQL files LF.
+- Correction: an earlier entry said a Windows checkout with line-ending conversion changed migration checksums and refused existing vaults. That was wrong: checksums already ignore CRLF. The first remote CI failure was a defect in the migration test, which converted CRLF text a second time. The test is fixed, the checksums are now pinned by a test, and `.gitattributes` keeps SQL files LF.
 
 ### Documentation (planning only)
 

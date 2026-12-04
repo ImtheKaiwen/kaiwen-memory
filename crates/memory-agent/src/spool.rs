@@ -2,6 +2,7 @@
 //! accepted: it counts only once the daemon acknowledges it. Entries are redacted before they are
 //! written. When the spool is full the NEW event is refused and said so; older ones are kept.
 
+use crate::consent::{Access, guard, permits};
 use crate::{Api, ApiError, unique_id, write_atomic};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -66,7 +67,7 @@ pub fn discard_unauthorized(api: &Api) {
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .and_then(|v| v["consent"].as_str().map(str::to_string))
-            .is_some_and(|k| crate::consent::is_allowed(&api.layout, &k));
+            .is_some_and(|k| permits(&api.layout, &k, Access::Capture));
         if !allowed {
             let _ = std::fs::remove_file(path);
         }
@@ -84,6 +85,13 @@ pub fn flush(api: &Api) -> Result<usize, ApiError> {
             continue; // another process took it
         };
         let entry: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        // checked and sent under the same lock, so a revoke cannot fall between them
+        let token = entry["consent"].as_str().unwrap_or_default();
+        let _lock = guard(&api.layout, token);
+        if _lock.is_none() || !permits(&api.layout, token, Access::Capture) {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
         let result = match entry["workspace_id"].as_str() {
             Some(ws) => submit(api, ws, &entry["event"]),
             None => Err(ApiError::Refused {
@@ -125,12 +133,14 @@ pub enum Delivery {
 
 /// Submit one event, preserving order behind anything already waiting.
 pub fn deliver(api: &Api, workspace_id: &str, consent: &str, mut event: Value) -> Delivery {
-    if !crate::consent::is_allowed(&api.layout, consent) {
-        return Delivery::Lost("CAPTURE_NOT_AUTHORIZED".into());
-    }
     memory_core::redact::redact_json(&mut event["payload"]);
     let dir = api.layout.spool();
+    // before taking the lock: `flush` locks per entry
     let backlog = flush(api).is_err() || !entries(&dir).is_empty();
+    let _lock = guard(&api.layout, consent);
+    if _lock.is_none() || !permits(&api.layout, consent, Access::Capture) {
+        return Delivery::Lost("CAPTURE_NOT_AUTHORIZED".into());
+    }
     if !backlog {
         match submit(api, workspace_id, &event) {
             Ok(()) => return Delivery::Accepted,

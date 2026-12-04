@@ -6,12 +6,14 @@
 - [THIRD-PARTY.md](THIRD-PARTY.md): dependency attribution list.
 - [Recommendation and comparison](../LICENSE-RECOMMENDATION.md).
 
-Proposed `NOTICE` (copyright holder name to be confirmed by the owner):
+Proposed `NOTICE` (holder to be confirmed by the owner):
 
 ```
 Kaiwen Memory
-Copyright 2026 <copyright holder>
+Copyright 2026 Kaiwen
 ```
+
+"Kaiwen" is the proposed holder. The owner has not yet confirmed that it names the legal copyright holder, so no licence, `NOTICE` or manifest metadata is applied.
 
 ## Compatibility
 

@@ -196,4 +196,25 @@ mod tests {
         .unwrap();
         assert!(matches!(apply(&mut c), Err(StoreError::Invalid(m)) if m.contains("newer")));
     }
+
+    /// Checksums of released migrations: identical on every operating system and for either line
+    /// ending. A difference means existing vaults would be refused.
+    #[test]
+    fn checksums_do_not_depend_on_platform_or_line_endings() {
+        let released = [
+            "c677ade0048954d3d033dc19f58ef0962264637ef11c940ea9e85f035c8c2329",
+            "0e318e56acfb9f04c1aed791f3e150c56ee4a01b943be6c23540159d987aa3f0",
+            "64fa081f97aaa2d1d9460cbedf0d74a4aea9caeb1968131a46cc62bf9842ede1",
+            "10b7e9d3fea0ebc89a5111d477e35832a9462cf18de7cb955454e5bbc189b810",
+            "22941263ba0010d8618df3263fdf1acef0a04ee1a51c919cf1a8b77865c00584",
+            "da3478ed4f72b253710165aa072897ef9411ad37131bba88f83c60e815f2aa56",
+        ];
+        assert_eq!(released.len(), MIGRATIONS.len());
+        for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {
+            let lf = sql.replace("\r\n", "\n");
+            assert_eq!(checksum(&lf), expected, "migration {version} (LF)");
+            let crlf = lf.replace('\n', "\r\n");
+            assert_eq!(checksum(&crlf), expected, "migration {version} (CRLF)");
+        }
+    }
 }

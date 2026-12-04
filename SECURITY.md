@@ -1,19 +1,32 @@
-# Security reporting and support policy
+# Security policy
 
-> **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
+## Status
 
-**Pre-release:** no supported production version exists. The project should not be trusted with sensitive data before the relevant security gates are met.
+**Experimental. Not production-ready.** No release or package has been published. Do not store sensitive, personal or company data in it.
+
+## Supported versions
+
+| Version | Security fixes |
+|---|---|
+| Released versions | none exist |
+| `main` | best effort, no guarantee |
+| Feature branches and open pull requests | unsupported |
 
 ## Reporting a vulnerability
 
-Once the public repository exists, use its private vulnerability reporting facility if enabled. The maintainer must configure a private contact before release. Do not open a public issue containing exploit details, private memory, tokens or personal information. If no private channel exists yet, request one without disclosing the vulnerability.
+Do not put exploit details, memory content, tokens or personal information in a public issue, pull request or discussion.
 
-Include affected version/commit, OS/client, reproducible steps using synthetic data, observed versus expected behavior, impact and any mitigation. Do not access other users’ data or run destructive tests against systems you do not own.
+GitHub private vulnerability reporting is **not yet enabled** on this repository. Once it is, use "Report a vulnerability" under the Security tab. Until then, open an issue that says only that you need a private channel, with no details.
 
-## Security priorities
+Include in the private report: commit, operating system, client and version, steps using synthetic data, observed and expected behaviour, impact. Do not access other people's data or test systems you do not own.
 
-Critical: cross-workspace leakage, arbitrary command execution, auth bypass, unsafe import, silent data loss, or secrets exfiltration. High: corrupt history, stale information presented as verified after invalidation, destructive config changes, and unbounded resource consumption. Exact triage is case-dependent.
+There is no response-time commitment and no bounty.
 
-## Release policy
+## Known limitations
 
-Before beta, enable a private report route, security scanning and documented supported versions. Publish fixes and advisories without leaking affected user data. Do not promise a response SLA before a maintainer has agreed to one. For detailed threats and controls see [SECURITY-AND-PRIVACY](docs/SECURITY-AND-PRIVACY.md).
+- Conversation authorization is enforced by the local adapter, using files of the same operating-system user. A process or agent with shell access as that user can change them. It is not a sandbox.
+- Sensitive text can reach a conversation indirectly (connectors, web pages, shell commands, pasting). Capture is reduced for recognised sources only; nothing detects or redacts sensitive text reliably.
+- Session purge does not remove derived memories, revision history, stored operation results, commit messages, search index entries or backups ([ADR-0033](docs/adr/0033-owner-redaction-of-immutable-history.md), not implemented). Nothing here is forensic erasure.
+- The vault is not encrypted at rest.
+
+See [security and privacy design](docs/SECURITY-AND-PRIVACY.md).

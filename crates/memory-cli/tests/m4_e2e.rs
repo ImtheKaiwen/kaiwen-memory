@@ -391,8 +391,8 @@ fn install_capture_recall_handoff_and_uninstall() {
                 "memory_status", "memory_update"
             ]
         );
-        // every read surface with the withheld record
-        for (name, args) in [
+        // every read surface with the withheld record, from an allowed conversation
+        for (n, (name, args)) in [
             ("memory_recall", json!({"query": "codec", "include_non_current": true})),
             ("memory_recall", json!({"query": SECRET})),
             ("memory_get", json!({"memory_id": hidden})),
@@ -402,12 +402,19 @@ fn install_capture_recall_handoff_and_uninstall() {
             ("memory_status", json!({})),
             ("memory_link", json!({"kind": "related_to", "src": decision, "dst": hidden})),
             ("memory_update", json!({"memory_id": hidden, "expected_revision": 1, "content": "x"})),
-        ] {
-            let r = tool(&claude, name, args.clone()).await;
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("call-surface-{n}");
+            say(name, &args, &id);
+            let r = tool_as(&claude, name, args.clone(), Some(&id)).await;
             assert!(!r.1.contains(SECRET), "{name} {args}: {}", r.1);
         }
         // path injection and unknown arguments are refused
-        let r = tool(&claude, "memory_get", json!({"memory_id": "../../principals"})).await;
+        let args = json!({"memory_id": "../../principals"});
+        say("memory_get", &args, "call-path");
+        let r = tool_as(&claude, "memory_get", args, Some("call-path")).await;
         assert!(r.0 && r.1.contains("INVALID_ARGUMENT"), "{}", r.1);
         let bad = CallToolRequestParams::new("memory_status").with_arguments(
             json!({"destination": "local"}).as_object().unwrap().clone(),
@@ -447,11 +454,28 @@ fn install_capture_recall_handoff_and_uninstall() {
         claude.cancel().await.unwrap();
 
         let codex = mcp(&v, "codex", &project).await;
-        let found = tool(&codex, "memory_recall", json!({"query": "codec"})).await;
+        let as_codex = |name: &'static str, args: Value, id: &'static str| {
+            announce(&v, "codex", &project, "codex-1", name, &args, id);
+            let codex = &codex;
+            async move {
+                let mut params = CallToolRequestParams::new(name)
+                    .with_arguments(args.as_object().unwrap().clone());
+                params.meta = serde_json::from_value(json!({"callId": id})).unwrap();
+                let r = codex.call_tool(params).await.expect("protocol-level success");
+                let r = serde_json::to_value(&r).unwrap();
+                (r["isError"] == json!(true), s(&r["content"][0]["text"]))
+            }
+        };
+        let found = as_codex("memory_recall", json!({"query": "codec"}), "call-codex-recall").await;
         assert!(found.1.contains(&decision) && found.1.contains(&made), "{}", found.1);
         assert!(!found.1.contains(SECRET));
         // checkpoints written by an agent are for trusted providers only
-        let handoff = tool(&codex, "memory_checkpoint", json!({"action": "latest"})).await;
+        let handoff = as_codex(
+            "memory_checkpoint",
+            json!({"action": "latest"}),
+            "call-codex-latest",
+        )
+        .await;
         assert!(
             !handoff.0 && handoff.1.contains("wire the codec") && handoff.1.contains(&decision),
             "{}",
@@ -925,4 +949,243 @@ fn a_session_the_owner_did_not_allow_leaves_no_content_anywhere() {
     }
     assert!(format!("{:?}", v.events()).contains("KEPT"));
     files(&v);
+}
+
+/// Independent review C1: sharing the client credential and the trusted directory is not access.
+#[test]
+fn memory_is_read_only_by_conversations_the_owner_allowed_to_read() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    assert_eq!(v.connect("claude-code", &project, &flags).code, 0);
+    let record = v.remember("Codec", "codec MARKER-READ is chosen", "decision");
+    v.w(&["sharing", "label", &record, "shareable"]);
+    let reads = [
+        ("memory_recall", json!({"query": "codec"})),
+        ("memory_get", json!({"memory_id": record})),
+        ("memory_history", json!({"memory_id": record})),
+        ("memory_checkpoint", json!({"action": "latest"})),
+        ("memory_context", json!({"query": "codec"})),
+        ("memory_status", json!({})),
+    ];
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let attempt = |native: &str, tag: &str| {
+        rt.block_on(async {
+            let m = mcp(&v, "claude-code", &project).await;
+            let mut out = Vec::new();
+            for (n, (name, args)) in reads.iter().enumerate() {
+                let id = format!("call-{tag}-{n}");
+                announce(&v, "claude-code", &project, native, name, args, &id);
+                out.push((*name, tool_as(&m, name, args.clone(), Some(&id)).await));
+            }
+            m.cancel().await.unwrap();
+            out
+        })
+    };
+    // a background conversation nobody allowed
+    for (name, (error, text)) in attempt("background", "bg") {
+        assert!(
+            !text.contains("MARKER-READ") && !text.contains(&v.ws),
+            "{name}: {text}"
+        );
+        assert_eq!(error, name != "memory_status", "{name}: {text}");
+    }
+    let start = v.hook(
+        "claude-code",
+        payload(
+            "SessionStart",
+            "background",
+            &project,
+            json!({"source": "startup"}),
+        ),
+    );
+    assert!(injected(&start).is_empty(), "{}", start.stdout);
+
+    // read-only: memory is returned, nothing is stored or written
+    v.hook(
+        "claude-code",
+        payload(
+            "UserPromptSubmit",
+            "reader",
+            &project,
+            json!({"prompt": "x"}),
+        ),
+    );
+    v.ok(&["consent", "allow", "claude-code", "reader", "--read-only"]);
+    let got = attempt("reader", "ro");
+    assert!(got[0].1.1.contains("MARKER-READ"), "{}", got[0].1.1);
+    assert!(
+        got[4].1.1.contains("CAPTURE_NOT_AUTHORIZED"),
+        "{}",
+        got[4].1.1
+    );
+    v.hook(
+        "claude-code",
+        payload(
+            "UserPromptSubmit",
+            "reader",
+            &project,
+            json!({"prompt": "keep me out"}),
+        ),
+    );
+    v.hook(
+        "claude-code",
+        payload(
+            "Stop",
+            "reader",
+            &project,
+            json!({"last_assistant_message": "me too"}),
+        ),
+    );
+    assert_eq!(v.events().len(), 0);
+
+    // capture-only: nothing is given out
+    v.ok(&[
+        "consent",
+        "allow",
+        "claude-code",
+        "reader",
+        "--capture-only",
+    ]);
+    for (name, (error, text)) in attempt("reader", "co") {
+        assert!(!text.contains("MARKER-READ"), "{name}: {text}");
+        assert!(error || name == "memory_status", "{name}: {text}");
+    }
+    // revoked: nothing
+    v.ok(&["consent", "revoke", "claude-code", "reader"]);
+    for (name, (error, text)) in attempt("reader", "gone") {
+        assert_eq!(error, name != "memory_status", "{name}: {text}");
+    }
+}
+
+/// Independent review C4: a new authorization does not revive what an earlier one queued.
+#[test]
+fn events_queued_before_a_revoke_are_not_delivered_after_a_new_allow() {
+    let v = Vault::new();
+    let project = v.project("p");
+    assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    v.allow("claude-code", "c", &project);
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    let say = |text: &str| {
+        v.hook(
+            "claude-code",
+            payload("UserPromptSubmit", "c", &project, json!({"prompt": text})),
+        )
+    };
+    say("QUEUED-OLD");
+    let spool = v.dir().join("integrations/spool/claude-code");
+    let queued: Vec<_> = std::fs::read_dir(&spool)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_file())
+        .collect();
+    assert_eq!(queued.len(), 1);
+    let kept = std::fs::read(&queued[0]).unwrap();
+    v.ok(&["consent", "revoke", "claude-code", "c"]);
+    say("while revoked");
+    v.ok(&["consent", "allow", "claude-code", "c"]);
+    // even if the file survived the revoke (or was written by a hook racing it)
+    std::fs::write(&queued[0], kept).unwrap();
+    v.start();
+    say("fresh");
+    let all = format!("{:?}", v.events());
+    assert!(all.contains("fresh"), "{all}");
+    assert!(
+        !all.contains("QUEUED-OLD") && !all.contains("while revoked"),
+        "{all}"
+    );
+}
+
+/// Independent review C5: a reply that repeats a connector result must not be stored.
+#[test]
+fn replies_and_writes_after_external_content_are_not_stored() {
+    const PLANTED: &str = "SYNTHETIC-CONNECTOR-VALUE-7731";
+    let v = Vault::new();
+    let project = v.project("p");
+    assert_eq!(
+        v.connect("claude-code", &project, &["--trust", "trusted"])
+            .code,
+        0
+    );
+    let hook = |native: &str, event: &str, extra: Value| {
+        v.hook("claude-code", payload(event, native, &project, extra))
+    };
+    let result =
+        json!({"tool_name": "mcp__mail__search", "tool_input": {}, "tool_response": PLANTED});
+    // `early` used the connector before it was allowed; `sub` through a subagent
+    hook("early", "PostToolUse", result.clone());
+    for native in ["early", "main", "sub", "clean"] {
+        v.allow("claude-code", native, &project);
+    }
+    hook("main", "PostToolUse", result.clone());
+    let mut by_subagent = result.clone();
+    by_subagent["agent_id"] = json!("a-1");
+    hook("sub", "PostToolUse", by_subagent);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for native in ["early", "main", "sub"] {
+        hook(
+            native,
+            "Stop",
+            json!({"last_assistant_message": format!("it says {PLANTED}")}),
+        );
+        rt.block_on(async {
+            let m = mcp(&v, "claude-code", &project).await;
+            let args = json!({"title": "note", "content": PLANTED});
+            let id = format!("call-ext-{native}");
+            announce(
+                &v,
+                "claude-code",
+                &project,
+                native,
+                "memory_remember",
+                &args,
+                &id,
+            );
+            let r = tool_as(&m, "memory_remember", args, Some(&id)).await;
+            assert!(r.0 && r.1.contains("CAPTURE_NOT_AUTHORIZED"), "{}", r.1);
+            m.cancel().await.unwrap();
+        });
+    }
+    hook(
+        "clean",
+        "Stop",
+        json!({"last_assistant_message": "an ordinary reply"}),
+    );
+    let events = format!("{:?}", v.events());
+    assert!(!events.contains(PLANTED), "{events}");
+    assert!(events.contains("an ordinary reply"), "{events}");
+    let listed = v.w(&["list"]).to_string();
+    assert!(!listed.contains(PLANTED), "{listed}");
+}
+
+/// ADR-0033, partial: a purged conversation cannot be allowed or captured again.
+#[test]
+fn a_purged_conversation_cannot_be_re_ingested() {
+    let v = Vault::new();
+    let project = v.project("p");
+    assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    v.allow("claude-code", "doomed", &project);
+    let prompt = |text: &str| {
+        v.hook(
+            "claude-code",
+            payload(
+                "UserPromptSubmit",
+                "doomed",
+                &project,
+                json!({"prompt": text}),
+            ),
+        )
+    };
+    prompt("PURGE-ME");
+    let session = s(&v.events()[0]["session_id"]);
+    v.w(&["session", "purge", &session]);
+    let o = prompt("PURGE-ME");
+    assert!(o.stdout.contains("not capturing"), "{}", o.stdout);
+    let again = run(
+        &v.dir(),
+        &["consent", "allow", "claude-code", "doomed"],
+        None,
+    );
+    assert_ne!(again.code, 0, "{}", again.stdout);
+    assert!(!format!("{:?}", v.events()).contains("PURGE-ME"));
 }

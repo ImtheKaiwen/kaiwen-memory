@@ -106,7 +106,12 @@ impl Vault {
     /// One call of the real MCP server over stdio.
     /// A call announced by an allowed conversation, then made with the same call id.
     fn mcp_call_from(&self, session: &str, cwd: &Path, tool: &str, args: Value) -> String {
-        let id = "toolu_synthetic_1";
+        // a call id is used once
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = format!(
+            "toolu_synthetic_{}",
+            CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
         let extra = json!({"tool_name": format!("mcp__kaiwen-memory__{tool}"), "tool_input": args,
             "tool_use_id": id});
         self.hook("claude-code", "PreToolUse", session, cwd, extra);
@@ -117,9 +122,6 @@ impl Vault {
             args,
             json!({"claudecode/toolUseId": id}),
         )
-    }
-    fn mcp_call(&self, client: &str, cwd: &Path, tool: &str, args: Value) -> String {
-        self.rpc(client, cwd, tool, args, json!({}))
     }
     fn rpc(&self, client: &str, cwd: &Path, tool: &str, args: Value, meta: Value) -> String {
         let input = [
@@ -331,8 +333,8 @@ fn recovery_checkpoints_summarise_nothing_and_do_not_hide_that_a_summary_is_old(
     let project = v.dir("project");
     v.connect("claude-code", &project, &[]);
     let latest = || {
-        v.mcp_call(
-            "claude-code",
+        v.mcp_call_from(
+            "reader",
             &project,
             "memory_checkpoint",
             json!({"action": "latest"}),
