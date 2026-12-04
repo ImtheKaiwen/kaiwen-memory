@@ -1,2 +1,2 @@
-# Migration checksums are computed over the exact bytes: never convert line endings.
+# Migration SQL is embedded in the binary: keep one byte form on every platform.
 *.sql text eol=lf
