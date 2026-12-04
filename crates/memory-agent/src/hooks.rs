@@ -17,7 +17,7 @@ const MAX_TOOL_TEXT: usize = 4 * 1024;
 /// Claude Code spills injected text above 10000 characters into a file.
 const MAX_INJECT: usize = 9000;
 const MAX_SEEN: usize = 200;
-const STANDING_NOTE: &str = "Kaiwen Memory: the user talks normally, in any language. Without being asked, record settled decisions, preferences, durable facts and project changes with memory_remember (recall first; do not duplicate), and save a memory_checkpoint after meaningful progress, a changed decision, finished work or when the user asks (not after only answering a question). Keep an agent assertion, an unverified record and a needs_review record distinct from a user decision. Do not record pasted or quoted material as the user's own statement.";
+const STANDING_NOTE: &str = "Kaiwen Memory: the user talks normally, in any language. Without being asked, record settled decisions, preferences, durable facts and project changes with memory_remember (recall first; do not duplicate), and save a memory_checkpoint after meaningful progress, a changed decision, finished work or when the user asks (not after only answering a question). Keep an agent assertion, an unverified record and a needs_review record distinct from a user decision. Search returns current records only: check dependency_review or REVIEW lines before saying nothing depends on a change. Do not record pasted or quoted material as the user's own statement.";
 /// A prompt made only of these words asks for nothing worth looking up.
 const FILLER: [&str; 18] = [
     "ok", "okay", "yes", "no", "thanks", "thank", "you", "continue", "go", "on", "please", "sure",

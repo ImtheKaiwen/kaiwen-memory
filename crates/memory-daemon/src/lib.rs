@@ -837,7 +837,8 @@ fn route(
         ("GET", ["v1", "workspaces", ws, "memories", id]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}");
             no_query(query)?;
-            to_value(200, &MemoryDto::from(&svc.get_memory(p, ws, id)?))
+            let (record, review) = svc.get_memory_reviewed(p, ws, id)?;
+            to_value(200, &MemoryDto::reviewed(&record, &review))
         }
         ("PATCH", ["v1", "workspaces", ws, "memories", id]) => {
             set("/v1/workspaces/{workspace_id}/memories/{memory_id}");
@@ -887,7 +888,7 @@ fn route(
                 .map(parse_validity_filter)
                 .transpose()?
                 .unwrap_or_default();
-            let page = svc.search_filtered(
+            let page = svc.search_reviewed(
                 p,
                 ws,
                 &r.query,
@@ -902,8 +903,8 @@ fn route(
                     items: page
                         .items
                         .iter()
-                        .map(|h| SearchHitDto {
-                            memory: (&h.record).into(),
+                        .map(|(h, review)| SearchHitDto {
+                            memory: MemoryDto::reviewed(&h.record, review),
                             score: h.score,
                         })
                         .collect(),

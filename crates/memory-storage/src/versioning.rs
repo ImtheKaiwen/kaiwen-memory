@@ -94,6 +94,22 @@ impl DependencyGraph for SqlGraph<'_> {
     }
 }
 
+impl memory_core::review::ReadView for SqlGraph<'_> {
+    fn head_seq(&self) -> Result<u64, StoreError> {
+        self.c
+            .query_row(
+                "SELECT commit_head FROM workspaces WHERE id = ?1",
+                [self.ws],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v as u64)
+            .map_err(db_err)
+    }
+    fn record(&self, memory_id: &str) -> Result<Option<MemoryRecord>, StoreError> {
+        crate::read::get_memory(self.c, self.ws, memory_id)
+    }
+}
+
 /// Fill validity details of records: active marks and the evidence summary of the CURRENT revision.
 pub fn enrich(c: &Connection, records: &mut [MemoryRecord]) -> Result<(), StoreError> {
     let mut marks = c

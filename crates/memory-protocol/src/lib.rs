@@ -385,6 +385,60 @@ pub struct MemoryDto {
     /// Evidence bound to the current revision.
     #[serde(default)]
     pub evidence_summary: EvidenceSummaryDto,
+    /// Dependents of this record that await review. Present on get and search only; an absent
+    /// field says nothing about dependents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_review: Option<DependencyReviewDto>,
+}
+
+/// Records that depend on a memory and are `needs_review`. They are NOT current facts and ordinary
+/// current-only search does not return them. Only records the caller may receive are considered.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DependencyReviewDto {
+    /// Found dependents awaiting review; a lower bound when `complete` is false.
+    pub needs_review_count: usize,
+    pub dependents: Vec<ReviewDependentDto>,
+    /// True: every dependent you may see was examined and every one found is listed. False: the
+    /// list or the traversal was cut off, so absence proves nothing.
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReviewDependentDto {
+    pub memory_id: String,
+    /// `depends_on` or `derived_from`.
+    pub relation: String,
+    /// Always `needs_review`.
+    pub validity: String,
+    /// 1 is a direct dependent.
+    pub depth: u32,
+}
+
+impl From<&memory_core::review::DependencyReview> for DependencyReviewDto {
+    fn from(d: &memory_core::review::DependencyReview) -> Self {
+        Self {
+            needs_review_count: d.needs_review_count,
+            dependents: d
+                .dependents
+                .iter()
+                .map(|x| ReviewDependentDto {
+                    memory_id: x.memory_id.clone(),
+                    relation: x.relation.as_str().into(),
+                    validity: "needs_review".into(),
+                    depth: x.depth,
+                })
+                .collect(),
+            complete: d.complete,
+        }
+    }
+}
+
+impl MemoryDto {
+    pub fn reviewed(r: &MemoryRecord, review: &memory_core::review::DependencyReview) -> Self {
+        let mut dto = Self::from(r);
+        dto.dependency_review = Some(review.into());
+        dto
+    }
 }
 
 fn evidence_dto(e: &Evidence) -> EvidenceDto {
@@ -422,6 +476,7 @@ impl From<&MemoryRecord> for MemoryDto {
             validity: r.validity.as_str().into(),
             validity_marks: r.marks.iter().map(Into::into).collect(),
             evidence_summary: (&r.evidence_summary).into(),
+            dependency_review: None,
         }
     }
 }

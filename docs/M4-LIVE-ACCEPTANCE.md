@@ -1,6 +1,6 @@
 # M4 isolated live acceptance
 
-Status: **G1 PASS for Claude Code (2026-12-05, client-side, this account; [evidence and limits](reports/M4-ISOLATION-INVESTIGATION.md)). Acceptance turns run 2026-12-05: [results](reports/M4-CLAUDE-LIVE-ACCEPTANCE.md), K5 FAIL, K6 UNVERIFIED, K4 pending; M4 NO_GO.** In acceptance turns the maintainer types the prompts and answers every permission prompt; automation does the owner checks. Replaces [M4-LIVE-SMOKE](M4-LIVE-SMOKE.md) for acceptance.
+Status: **G1 PASS for Claude Code (2026-12-05, client-side, this account; [evidence and limits](reports/M4-ISOLATION-INVESTIGATION.md)). Acceptance turns run 2026-12-05: [results](reports/M4-CLAUDE-LIVE-ACCEPTANCE.md), K5 FAIL, K6 UNVERIFIED, K4 pending; M4 NO_GO.** In acceptance turns the maintainer types the prompts and answers every permission prompt; automation does the owner checks. Replaces [M4-LIVE-SMOKE](M4-LIVE-SMOKE.md) for acceptance. Next: [focused retest](M4-RETEST-PLAN.md).
 
 ## 1. Client status
 
@@ -95,8 +95,7 @@ Do not use `--capture-tool-content` or `--experimental-transcripts`.
 The environment prepared on 2026-12-04 keeps its values in `record\markers.json`. In a later window:
 
 ```powershell
-$root="C:\kaiwen-test\km-accept"; $km="$rootin\kaiwen-memory.exe"; $v="$rootault"; $p="$root\project"; $j=Get-Content "$root
-ecord\markers.json" -Raw | ConvertFrom-Json; $ws=$j.workspace; $pr=$j.project; $a=$j.a; $b=$j.b; $c=$j.c; $x=$j.local; $y=$j.shared; $shared=$j.sharedMemory; $hidden=$j.localMemory
+$root="C:\kaiwen-test\km-accept"; $km="$root\bin\kaiwen-memory.exe"; $v="$root\vault"; $p="$root\project"; $j=Get-Content "$root\record\markers.json" -Raw | ConvertFrom-Json; $ws=$j.workspace; $pr=$j.project; $a=$j.a; $b=$j.b; $c=$j.c; $x=$j.local; $y=$j.shared; $shared=$j.sharedMemory; $hidden=$j.localMemory
 ```
 
 ## 4. Isolation gates (before the first model turn)

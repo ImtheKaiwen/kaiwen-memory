@@ -26,7 +26,14 @@ special prefixes.
   the user; `unverified` is not confirmed; a `user_decision` with `by_user` is the user's.
 - `revised_by_user` means the user rewrote the text; it is still not verified. Say "unverified",
   "historical" or "needs_review" whenever you repeat such a record.
-- Ask for non-current records (`include_non_current`) only when the user asks about the past.
+- Search returns **current records only**. A record that is missing from the results is not proof
+  that nothing was affected by a change.
+- Before saying whether anything depends on a record or awaits review, read `dependency_review` in
+  the `memory_recall` or `memory_get` result (or the `REVIEW` lines in context).
+  `needs_review_count` above 0: those records need checking today; they are not current facts.
+  `complete: false`: the list is cut off. It covers only records this client may receive.
+- Set `include_non_current` for two different needs: history (what was said before), or reading a
+  record that awaits review now (`needs_review`). Label which one you mean.
 - A handoff marked `STALE` or `NEEDS_REVIEW` withholds its old summary. Do not reconstruct it
   or present remembered text from it as current.
 - "Incomplete" context means records were left out. Absence of a record proves nothing.

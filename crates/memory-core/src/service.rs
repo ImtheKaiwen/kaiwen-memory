@@ -6,6 +6,7 @@ use crate::deps::DependencyLimits;
 use crate::error::ServiceError as E;
 use crate::ids::{is_valid_id, new_id, new_token, sha256_hex, token_hash};
 use crate::model::*;
+use crate::review::{self, DependencyReview};
 use crate::search::{SearchConfig, build_fts_query};
 use crate::store::*;
 use crate::time::{is_rfc3339_utc, now_us};
@@ -746,6 +747,81 @@ impl<S: Store> MemoryService<S> {
             vis
         };
         vis.written(w)
+    }
+
+    /// A record with the review status of its dependents, both from one read snapshot.
+    pub fn get_memory_reviewed(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+    ) -> Result<(MemoryRecord, DependencyReview), E> {
+        let vis = self.visibility(p, ws)?;
+        if !is_valid_id(id) {
+            return Err(E::NotFound);
+        }
+        vis.require(id)?;
+        let mut out = None;
+        self.store
+            .read_view(ws, &mut |view| {
+                if let Some(r) = view.record(id)? {
+                    let own = r.body.project_id.clone();
+                    let scope = review::same_project(own.as_deref());
+                    let status = review::review(view, id, &scope, &|m| vis.sees(m))?;
+                    out = Some((vis.record(r), status));
+                }
+                Ok(())
+            })
+            .map_err(map)?;
+        out.ok_or(E::NotFound)
+    }
+
+    /// Search, then give every hit the review status of its dependents. Hits and statuses are
+    /// read again in one snapshot, so a status always belongs to the revision returned with it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_reviewed(
+        &self,
+        p: &Principal,
+        ws: &str,
+        query: &str,
+        project_id: Option<&str>,
+        validity: ValidityFilter,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<Page<(SearchHit, DependencyReview)>, E> {
+        let page = self.search_filtered(p, ws, query, project_id, validity, limit, cursor)?;
+        let vis = self.visibility(p, ws)?;
+        let mut items = Vec::new();
+        self.store
+            .read_view(ws, &mut |view| {
+                for hit in &page.items {
+                    let Some(r) = view.record(&hit.record.id)? else {
+                        continue;
+                    };
+                    // changed since the search: apply the search's own filters again
+                    if !vis.sees(&r.id)
+                        || r.body.status != Status::Active
+                        || (validity == ValidityFilter::default()
+                            && r.validity != Validity::Current)
+                    {
+                        continue;
+                    }
+                    let own = r.body.project_id.clone();
+                    let scope = review::same_project(project_id.or(own.as_deref()));
+                    let status = review::review(view, &r.id, &scope, &|m| vis.sees(m))?;
+                    let hit = SearchHit {
+                        record: vis.record(r),
+                        score: hit.score,
+                    };
+                    items.push((hit, status));
+                }
+                Ok(())
+            })
+            .map_err(map)?;
+        Ok(Page {
+            items,
+            next_cursor: page.next_cursor,
+        })
     }
 
     pub fn get_memory(&self, p: &Principal, ws: &str, id: &str) -> Result<MemoryRecord, E> {

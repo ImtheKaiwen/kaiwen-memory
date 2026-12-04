@@ -12,6 +12,7 @@ pub mod ids;
 pub mod inbox;
 pub mod model;
 pub mod redact;
+pub mod review;
 pub mod search;
 pub mod service;
 pub mod store;

@@ -59,3 +59,7 @@ Authoritative detail: [ADR-0026](adr/0026-context-compiler-receipts-and-delta.md
 Candidates plus their supports are read in one snapshot (at most 400 records). Output is hard-limited to `max_bytes` (default 16 KiB, maximum 64 KiB). Order: pinned, user decisions, decisions/verified results, evidenced, ordinary; then relevance; then id. Exclusion reasons: `archived`, the validity state, `required_support_unavailable`, `duplicate`, `budget`. Records the destination may not see are never listed.
 
 Limits: full-text and per-kind candidate queries are not project-filtered before their cut-off, so records of other projects can crowd out candidates (they are never returned); history is not searched by full text for archived records; no tokenizer, vector or graph retrieval; no quality evaluation.
+
+## Dependency warnings (`dacc-3`)
+
+An entry whose dependents await review is followed by a `REVIEW` line with their ids and relations, never their text. See [ADR-0034](adr/0034-dependency-review-status-in-retrieval.md).

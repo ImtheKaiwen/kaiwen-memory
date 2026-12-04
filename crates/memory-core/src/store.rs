@@ -265,6 +265,12 @@ pub trait Store: crate::inbox::InboxReads + Send + Sync + 'static {
     fn principal_exists(&self, principal_id: &str) -> Result<bool, StoreError>;
     fn project(&self, workspace_id: &str, project_id: &str) -> Result<Option<Project>, StoreError>;
     fn list_projects(&self, workspace_id: &str) -> Result<Vec<Project>, StoreError>;
+    /// Run `f` over one consistent read snapshot of the workspace.
+    fn read_view(
+        &self,
+        workspace_id: &str,
+        f: &mut dyn FnMut(&dyn crate::review::ReadView) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError>;
     fn get_memory(
         &self,
         workspace_id: &str,

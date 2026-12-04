@@ -3,11 +3,12 @@
 #   -Check   print isolation facts; no session, no model turn
 #   -Resume  choose an earlier test conversation (row M7)
 #   (none)   start the interactive session
+#   -Root <dir>      test environment (default km-accept)
 #   -SessionId <id>  resume exactly that test conversation
 #   -DebugLog <file>  write the client's debug log (may name the account: delete after reading)
-param([switch]$Login, [switch]$Check, [switch]$Resume, [string]$DebugLog, [string]$SessionId)
+param([switch]$Login, [switch]$Check, [switch]$Resume, [string]$DebugLog, [string]$SessionId,
+    [string]$Root = "C:\kaiwen-test\km-accept")
 
-$root = "C:\kaiwen-test\km-accept"
 $config = "$root\claude-home-g1b"
 
 # An instruction or MCP file above the project would be loaded even with the flags below.

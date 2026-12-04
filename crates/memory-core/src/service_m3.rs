@@ -12,9 +12,10 @@ use crate::event::*;
 use crate::inbox::*;
 use crate::inbox::{RedactionReport, RedactionRequest};
 use crate::redact::{redact, redact_json};
+use crate::review::{self, DependencyReview};
 use crate::search::{Expansion, build_prefix_query, expansion_terms};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -1768,6 +1769,7 @@ impl<S: Store> MemoryService<S> {
                     reason: "checkpoint_reference".into(),
                     mandatory: false,
                     supports: Vec::new(),
+                    review: None,
                 });
                 lines.push(render_line(
                     &m.id,
@@ -1926,14 +1928,32 @@ impl<S: Store> MemoryService<S> {
                 .map(|b| b.items.iter().map(|i| i.memory_id.clone()).collect())
                 .unwrap_or_default(),
         };
-        let mut snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
-        snap.expand_uncovered_only = self.search.expansion == Expansion::Fallback;
-        // a policy change between the two reads must not widen what is sent
-        let dest = if snap.policy.revision == policy.revision {
-            dest
-        } else {
-            destination(p, &snap.policy, input.destination.as_deref())?
+        // Dependency warnings must describe the same commit as the records: if a commit lands
+        // between the two reads, both are taken again; if that keeps happening they say "unknown".
+        let mut attempt = 0;
+        let (mut snap, dest) = loop {
+            attempt += 1;
+            let mut snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
+            // a policy change between the two reads must not widen what is sent
+            let dest = if snap.policy.revision == policy.revision {
+                dest.clone()
+            } else {
+                destination(p, &snap.policy, input.destination.as_deref())?
+            };
+            if self.dependency_warnings(ws, &mut snap, &dest, project.as_deref())? {
+                break (snap, dest);
+            }
+            if attempt == 3 {
+                let unknown = DependencyReview::unknown();
+                snap.reviews = snap
+                    .records
+                    .keys()
+                    .map(|id| (id.clone(), unknown.clone()))
+                    .collect();
+                break (snap, dest);
+            }
         };
+        snap.expand_uncovered_only = self.search.expansion == Expansion::Fallback;
         let spec = CompileSpec {
             profile: input.profile,
             project_id: project.clone(),
@@ -1967,10 +1987,13 @@ impl<S: Store> MemoryService<S> {
             } else if b.epoch != session.epoch {
                 Some("context_epoch_changed")
             } else if b.destination != dest
-                || !b
-                    .items
-                    .iter()
-                    .all(|i| dest.permits(snap.policy.label(&i.memory_id)))
+                || !b.items.iter().all(|i| {
+                    dest.permits(snap.policy.label(&i.memory_id))
+                        && i.review
+                            .iter()
+                            .flat_map(|r| &r.dependents)
+                            .all(|d| dest.permits(snap.policy.label(&d.memory_id)))
+                })
             {
                 Some("sharing_policy_changed")
             } else if b.grant != grant {
@@ -2037,6 +2060,35 @@ impl<S: Store> MemoryService<S> {
         Ok(Compiled { receipt, text })
     }
 
+    /// Fill `snap.reviews`. False: the workspace moved since the snapshot was taken.
+    fn dependency_warnings(
+        &self,
+        ws: &str,
+        snap: &mut Snapshot,
+        dest: &Destination,
+        project: Option<&str>,
+    ) -> Result<bool, E> {
+        let mut reviews = BTreeMap::new();
+        let mut same = false;
+        let sees = |m: &str| dest.permits(snap.policy.label(m));
+        self.store
+            .read_view(ws, &mut |view| {
+                same = view.head_seq()? == snap.head_seq;
+                if !same {
+                    return Ok(());
+                }
+                for r in snap.records.values().filter(|r| sees(&r.id)) {
+                    // the compiler's own scope: this project and project-less records only
+                    let scope = |p: Option<&str>| p.is_none() || p == project;
+                    reviews.insert(r.id.clone(), review::review(view, &r.id, &scope, &sees)?);
+                }
+                Ok(())
+            })
+            .map_err(map)?;
+        snap.reviews = reviews;
+        Ok(same)
+    }
+
     /// The compiling principal, or a user workspace administrator.
     fn receipt(&self, p: &Principal, ws: &str, id: &str) -> Result<Receipt, E> {
         self.access(p, ws, Need::Read)?;
@@ -2090,9 +2142,19 @@ impl<S: Store> MemoryService<S> {
         let dest = destination(p, &policy, None).ok();
         let ok = |m: &str| dest.as_ref().is_some_and(|d| d.permits(policy.label(m)));
         let before = r.items.len() + r.exclusions.len();
+        let mut redacted_warnings = false;
         r.items.retain(|i| ok(&i.memory_id));
         for i in &mut r.items {
             i.supports.retain(|s| ok(s));
+            if let Some(w) = &mut i.review {
+                let n = w.dependents.len();
+                w.dependents.retain(|d| ok(&d.memory_id));
+                if n != w.dependents.len() {
+                    w.needs_review_count -= n - w.dependents.len();
+                    w.complete = false;
+                    redacted_warnings = true;
+                }
+            }
             if let Some((_, root)) = i.reason.split_once("dependency_of:")
                 && !ok(root)
             {
@@ -2100,7 +2162,7 @@ impl<S: Store> MemoryService<S> {
             }
         }
         r.exclusions.retain(|e| ok(&e.memory_id));
-        let mut redacted = before != r.items.len() + r.exclusions.len();
+        let mut redacted = redacted_warnings || before != r.items.len() + r.exclusions.len();
         if let Some(d) = &mut r.delta {
             let n = d.invalidated.len() + d.no_longer_selected.len();
             for v in [
@@ -2179,13 +2241,24 @@ impl<S: Store> MemoryService<S> {
             {
                 now_invalid.push(i.memory_id.clone());
             }
-            lines.push(render_line(
+            let mut line = render_line(
                 &i.memory_id,
                 i.rev,
                 &i.label,
                 &h.body.title,
                 &h.body.content,
-            ));
+            );
+            if let Some(w) = &i.review {
+                let mut w = w.clone();
+                let n = w.dependents.len();
+                w.dependents.retain(|d| permitted(&d.memory_id));
+                if n != w.dependents.len() {
+                    w.complete = false;
+                    reasons.insert("entries withheld by current sharing policy".to_string());
+                }
+                line.push_str(&render_review(&i.memory_id, i.rev, &w));
+            }
+            lines.push(line);
         }
         if let Some(d) = &r.delta {
             match &base {

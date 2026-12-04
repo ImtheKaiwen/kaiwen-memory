@@ -28,6 +28,7 @@ pub use vault::{
 };
 pub use write::{Fault, Faults};
 
+use crate::migrate::db_err;
 use memory_core::StoreError;
 use memory_core::model::*;
 use memory_core::search::SearchConfig;
@@ -255,6 +256,19 @@ fn writer_loop(
 }
 
 impl Store for SqliteStore {
+    fn read_view(
+        &self,
+        workspace_id: &str,
+        f: &mut dyn FnMut(&dyn memory_core::review::ReadView) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let lease = self.readers.get()?;
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        f(&versioning::SqlGraph {
+            c: &tx,
+            ws: workspace_id,
+        })
+    }
+
     fn write_purge_ledger(&self) -> Result<(), StoreError> {
         let c = rusqlite::Connection::open(self.paths.db()).map_err(migrate::db_err)?;
         c.busy_timeout(self.opts.busy_timeout)

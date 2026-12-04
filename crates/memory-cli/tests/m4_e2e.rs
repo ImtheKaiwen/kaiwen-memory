@@ -1391,3 +1391,111 @@ fn purging_a_session_without_a_recorded_conversation_still_blocks_it_through_the
     let payloads: Vec<Value> = v.events().iter().map(|e| e["payload"].clone()).collect();
     assert!(!format!("{payloads:?}").contains("LEGACY"), "{payloads:?}");
 }
+
+/// K6 (adapter level): a conversation that may only read, or was never allowed, cannot write
+/// through any MCP write tool, and nothing reaches the vault. The read side also carries the
+/// dependency review status of ADR-0034 to the client.
+#[test]
+fn write_tools_are_refused_without_write_permission_and_store_nothing() {
+    let v = Vault::new();
+    let project = v.project("proj");
+    assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    let record = v.remember("codec decision", "codec MARKER-ONE", "note");
+    let dependent = v.remember("codec plan", "rests on the codec", "note");
+    v.w(&[
+        "relation",
+        "add",
+        "--kind",
+        "depends_on",
+        "--from",
+        &dependent,
+        "--to",
+        &record,
+    ]);
+    v.w(&["sharing", "label", &record, "shareable"]);
+    v.w(&["sharing", "label", &dependent, "shareable"]);
+    v.hook(
+        "claude-code",
+        payload(
+            "UserPromptSubmit",
+            "reader",
+            &project,
+            json!({"prompt": "x"}),
+        ),
+    );
+    v.ok(&["consent", "allow", "claude-code", "reader", "--read-only"]);
+    let writes = [
+        (
+            "memory_remember",
+            json!({"title": "t", "content": "UNAUTHORIZED"}),
+        ),
+        (
+            "memory_update",
+            json!({"memory_id": record, "expected_revision": 1, "content": "UNAUTHORIZED"}),
+        ),
+        (
+            "memory_link",
+            json!({"kind": "depends_on", "src": record, "dst": dependent}),
+        ),
+        (
+            "memory_batch",
+            json!({"items": [{"key": "a", "title": "t", "content": "UNAUTHORIZED"}]}),
+        ),
+        (
+            "memory_checkpoint",
+            json!({"action": "save", "task": "UNAUTHORIZED"}),
+        ),
+    ];
+    let before = v.w(&["list"]);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let m = mcp(&v, "claude-code", &project).await;
+        for (native, tag) in [("reader", "ro"), ("never-allowed", "no")] {
+            for (n, (name, args)) in writes.iter().enumerate() {
+                let id = format!("call-{tag}-{n}");
+                announce(&v, "claude-code", &project, native, name, args, &id);
+                let (error, text) = tool_as(&m, name, args.clone(), Some(&id)).await;
+                assert!(
+                    error && text.contains("CAPTURE_NOT_AUTHORIZED"),
+                    "{native} {name}: {text}"
+                );
+            }
+        }
+        // a call that no hook announced is refused as well
+        let (error, text) = tool(&m, "memory_remember", writes[0].1.clone()).await;
+        assert!(error && text.contains("CAPTURE_NOT_AUTHORIZED"), "{text}");
+        m.cancel().await.unwrap();
+    });
+    assert_eq!(v.w(&["list"]), before);
+    assert_eq!(v.events().len(), 0);
+
+    // the owner changes the decision; the read-only conversation is told what awaits review
+    v.w(&[
+        "update",
+        &record,
+        "--expected-revision",
+        "1",
+        "--content",
+        "codec MARKER-TWO",
+    ]);
+    rt.block_on(async {
+        let m = mcp(&v, "claude-code", &project).await;
+        let args = json!({"memory_id": record});
+        announce(
+            &v,
+            "claude-code",
+            &project,
+            "reader",
+            "memory_get",
+            &args,
+            "call-get",
+        );
+        let got = parsed(&tool_as(&m, "memory_get", args, Some("call-get")).await);
+        assert_eq!(got["dependency_review"]["needs_review_count"], 1, "{got}");
+        assert_eq!(
+            got["dependency_review"]["dependents"][0]["memory_id"],
+            json!(dependent)
+        );
+        m.cancel().await.unwrap();
+    });
+}

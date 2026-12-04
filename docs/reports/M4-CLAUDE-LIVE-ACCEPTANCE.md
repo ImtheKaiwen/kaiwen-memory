@@ -38,7 +38,7 @@ The client's transcript still holds `<a>`; Kaiwen cannot purge it.
 
 ## Finding behind K5
 
-`memory_recall` searches only current records unless `include_non_current` is set. A dependent moved to `needs_review` by the revision is therefore absent, and neither the result nor the revised record says that anything depends on it. An owner `recall` with `--validity any` returns it. Not fixed here. Candidate fix, to be decided: have recall and get report the number and ids of dependents awaiting review that the caller may read, and describe `include_non_current` in the tool.
+`memory_recall` searches only current records unless `include_non_current` is set. A dependent moved to `needs_review` by the revision is therefore absent, and neither the result nor the revised record says that anything depends on it. An owner `recall` with `--validity any` returns it. Not fixed here. Candidate fix, to be decided: have recall and get report the number and ids of dependents awaiting review that the caller may read, and describe `include_non_current` in the tool. Later implemented offline ([remediation](M4-K5-REMEDIATION.md)); this run's verdicts are unchanged.
 
 ## Requests
 

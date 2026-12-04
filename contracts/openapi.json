@@ -6608,6 +6608,17 @@
           "supports"
         ],
         "properties": {
+          "dependency_review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DependencyReviewDto",
+                "description": "Dependents of this entry awaiting review; absent when none was found in a complete check."
+              }
+            ]
+          },
           "label": {
             "type": "string"
           },
@@ -6939,6 +6950,32 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "DependencyReviewDto": {
+        "type": "object",
+        "description": "Records that depend on a memory and are `needs_review`. They are NOT current facts and ordinary\ncurrent-only search does not return them. Only records the caller may receive are considered.",
+        "required": [
+          "needs_review_count",
+          "dependents",
+          "complete"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "True: every dependent you may see was examined and every one found is listed. False: the\nlist or the traversal was cut off, so absence proves nothing."
+          },
+          "dependents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewDependentDto"
+            }
+          },
+          "needs_review_count": {
+            "type": "integer",
+            "description": "Found dependents awaiting review; a lower bound when `complete` is false.",
+            "minimum": 0
           }
         }
       },
@@ -8014,6 +8051,17 @@
           "created_at": {
             "type": "string"
           },
+          "dependency_review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DependencyReviewDto",
+                "description": "Dependents of this record that await review. Present on get and search only; an absent\nfield says nothing about dependents."
+              }
+            ]
+          },
           "evidence": {
             "type": "array",
             "items": {
@@ -8928,6 +8976,34 @@
           }
         },
         "additionalProperties": false
+      },
+      "ReviewDependentDto": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "relation",
+          "validity",
+          "depth"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 is a direct dependent.",
+            "minimum": 0
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string",
+            "description": "`depends_on` or `derived_from`."
+          },
+          "validity": {
+            "type": "string",
+            "description": "Always `needs_review`."
+          }
+        }
       },
       "RevisionDiffDto": {
         "type": "object",

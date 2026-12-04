@@ -4,7 +4,11 @@
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
-## [Unreleased] — 2026-12-04
+## [Unreleased] — 2026-12-05
+
+- Get and search results report dependents awaiting review (`dependency_review`); compiled context adds `REVIEW` lines (compiler `dacc-3`, older packages are not replayable). MCP instructions, tool descriptions and skill explain current-only search. [ADR-0034](docs/adr/0034-dependency-review-status-in-retrieval.md) (Proposed), [report](docs/reports/M4-K5-REMEDIATION.md). Offline only; live K5 stays FAIL until retested.
+- Removed a committed Python cache file that embedded a local path (still present in history).
+
 
 - Claude Code live acceptance run ([report](docs/reports/M4-CLAUDE-LIVE-ACCEPTANCE.md)). Known defect: records awaiting review are invisible to `memory_recall` by default, with no hint.
 

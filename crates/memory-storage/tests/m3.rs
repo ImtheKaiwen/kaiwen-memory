@@ -738,7 +738,9 @@ fn compilation_is_deterministic_closed_over_dependencies_and_excludes_stale_reco
     f.edit(&decision, "codec Y is chosen");
     assert_eq!(f.get(&dependent).validity, Validity::NeedsReview);
     let c = f.compile(&f.owner, req(&s.id));
-    assert!(!c.text.contains(&dependent), "{}", c.text);
+    // the stale record is not delivered; only the warning on its support names it
+    assert!(!c.text.contains(&format!("[{dependent}@")), "{}", c.text);
+    assert!(c.text.contains("dependents awaiting review"), "{}", c.text);
     let mut hist = req(&s.id);
     hist.profile = Profile::Detailed;
     hist.include_historical = true;
@@ -1104,7 +1106,11 @@ fn a_query_matching_an_invalidated_dependent_never_returns_it_as_current() {
     f.edit(&decision, "codec Y is chosen");
     assert_eq!(f.get(&dependent).validity, Validity::NeedsReview);
     let after = f.compile(&f.owner, by_title);
-    assert!(!after.text.contains(&dependent), "{}", after.text);
+    assert!(
+        !after.text.contains(&format!("[{dependent}@")),
+        "{}",
+        after.text
+    );
     assert!(after.receipt.items.iter().all(|i| i.memory_id != dependent));
 }
 

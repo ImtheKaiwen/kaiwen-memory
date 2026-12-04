@@ -755,6 +755,9 @@ pub struct ContextItemDto {
     pub reason: String,
     pub mandatory: bool,
     pub supports: Vec<String>,
+    /// Dependents of this entry awaiting review; absent when none was found in a complete check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_review: Option<crate::DependencyReviewDto>,
 }
 
 impl From<&Item> for ContextItemDto {
@@ -766,6 +769,7 @@ impl From<&Item> for ContextItemDto {
             reason: i.reason.clone(),
             mandatory: i.mandatory,
             supports: i.supports.clone(),
+            dependency_review: i.review.as_ref().map(Into::into),
         }
     }
 }
