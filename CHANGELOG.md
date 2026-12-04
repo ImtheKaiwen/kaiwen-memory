@@ -6,6 +6,10 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-03
 
+### Fixed
+
+- A Windows checkout with line-ending conversion produced different migration checksums, so such a build refused existing vaults. Found by the first remote CI run; `.gitattributes` now keeps SQL files LF.
+
 ### Documentation (planning only)
 
 - M5 architecture proposal and ADR-0034 to ADR-0037; ADR-0033 implementation steps; licence recommendation; public release audit.
