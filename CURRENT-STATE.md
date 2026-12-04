@@ -6,7 +6,7 @@
 
 ## M4 status
 
-**2026-12-04:** the repository is intended to be public open source; nothing is pushed until the [release audit](docs/reports/M4-R2-PUBLIC-RELEASE-AUDIT.md) findings are approved. No licence is applied. M5 is [planned](docs/M5-ARCHITECTURE.md), not started.
+**2026-12-04:** the repository is intended to be public open source; history was sanitized before the first push ([release audit](docs/reports/M4-R2-PUBLIC-RELEASE-AUDIT.md)). No licence is applied; Apache-2.0 material is [prepared](docs/licensing/README.md). M5 is [planned](docs/M5-ARCHITECTURE.md), not started.
 
 **Retrieval experiment (2026-12-04):** configurable expansion added, default unchanged ([evaluation](docs/reports/M4-R2-RETRIEVAL-EVALUATION.md)). Nothing has been pushed: the GitHub repository found is public.
 
