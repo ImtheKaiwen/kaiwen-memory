@@ -6,7 +6,7 @@
 
 ## M4 status
 
-Gate G1 (2026-12-05): **PASS** for Claude Code, client-side; acceptance turns pending, M4 NO_GO; see the [isolation investigation](docs/reports/M4-ISOLATION-INVESTIGATION.md).
+Gate G1 (2026-12-05): **PASS** for Claude Code, client-side; [Claude acceptance](docs/reports/M4-CLAUDE-LIVE-ACCEPTANCE.md): dependency check failed, one unverified, Codex pending, M4 NO_GO; see the [isolation investigation](docs/reports/M4-ISOLATION-INVESTIGATION.md).
 
 **M4 preflight (2026-12-04): NO_GO.** Ledger, restore and purge defects fixed offline ([report](docs/reports/M4-PREFLIGHT.md)). [Live acceptance](docs/M4-LIVE-ACCEPTANCE.md) is prepared and not authorized; every client is currently blocked pending its isolation gate.
 
