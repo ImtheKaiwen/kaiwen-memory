@@ -1218,17 +1218,20 @@ fn an_owner_purge_destroys_session_content_and_nothing_returns_to_it() {
         .unwrap();
 
     assert!(matches!(
-        f.svc.purge_session(&agent, &f.ws, &s.id, false),
+        f.svc.purge_session(&agent, &f.ws, &s.id, None),
         Err(E::Forbidden(_))
     ));
-    let (dry, _) = f.svc.purge_session(&f.owner, &f.ws, &s.id, true).unwrap();
+    let (dry, _) = f.svc.purge_session(&f.owner, &f.ws, &s.id, None).unwrap();
     assert_eq!((dry.events, dry.checkpoints), (2, 1));
     assert!(
         f.event(&gone).payload.is_some(),
         "a dry run changes nothing"
     );
 
-    let (done, wal_emptied) = f.svc.purge_session(&f.owner, &f.ws, &s.id, false).unwrap();
+    let (done, wal_emptied) = f
+        .svc
+        .purge_session(&f.owner, &f.ws, &s.id, Some(&dry.token))
+        .unwrap();
     assert_eq!((done.events, done.checkpoints), (2, 1));
     assert!(wal_emptied);
     for id in [&gone, &unprocessed] {

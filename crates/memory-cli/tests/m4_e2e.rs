@@ -1176,9 +1176,17 @@ fn a_purged_conversation_cannot_be_re_ingested() {
     };
     prompt("PURGE-ME");
     let session = s(&v.events()[0]["session_id"]);
-    v.w(&["session", "purge", &session]);
+    let plan = v.w(&["session", "purge", &session, "--dry-run"]);
+    v.w(&[
+        "session",
+        "purge",
+        &session,
+        "--confirm",
+        &s(&plan["token"]),
+    ]);
     let o = prompt("PURGE-ME");
-    assert!(o.stdout.contains("not capturing"), "{}", o.stdout);
+    // a purged conversation is ignored outright: not even the hint to allow it
+    assert!(!o.stdout.contains("consent allow"), "{}", o.stdout);
     let again = run(
         &v.dir(),
         &["consent", "allow", "claude-code", "doomed"],
@@ -1186,4 +1194,80 @@ fn a_purged_conversation_cannot_be_re_ingested() {
     );
     assert_ne!(again.code, 0, "{}", again.stdout);
     assert!(!format!("{:?}", v.events()).contains("PURGE-ME"));
+}
+
+/// M4-R4 B3: a purge made straight against the API, with no client-side step, still prevents the
+/// conversation from coming back: queued events, a lost client state and a daemon restart included.
+#[test]
+fn a_purge_through_the_api_alone_blocks_the_conversation_for_good() {
+    let v = Vault::new();
+    let project = v.project("p");
+    assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    v.allow("claude-code", "api", &project);
+    let say = |text: &str| {
+        v.hook(
+            "claude-code",
+            payload("UserPromptSubmit", "api", &project, json!({"prompt": text})),
+        )
+    };
+    say("APIPURGE-first");
+    let session = s(&v.events()[0]["session_id"]);
+    // an event waiting in the spool while the daemon is down
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    say("APIPURGE-queued");
+    v.start();
+    let owner = read(&v.dir().join("credentials/owner.token"));
+    let addr = s(&json_file(&v.dir().join("runtime.json"))["address"]);
+    let c = memory_daemon::client::Client::new(addr.parse().unwrap(), Some(owner.trim().into()));
+    let path = format!("/v1/workspaces/{}/sessions/{session}/purge", v.ws);
+    let post = |body: Value| {
+        c.send("POST", &path, Some(&body), &[])
+            .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap())
+    };
+    // neither a plan-less purge nor an invented token is accepted
+    for body in [json!({}), json!({"confirm": "0123"})] {
+        let refused = format!("{:?}", post(body));
+        assert!(
+            refused.contains("confirm") || refused.contains("STALE_PLAN"),
+            "{refused}"
+        );
+    }
+    let plan = post(json!({"dry_run": true})).unwrap();
+    post(json!({"confirm": plan["token"]})).unwrap();
+
+    // the queued event is refused and destroyed, not kept for inspection
+    say("APIPURGE-after");
+    let spool = v.dir().join("integrations/spool/claude-code");
+    let left: String = walk(&spool).iter().map(|p| read(p)).collect();
+    assert!(!left.contains("APIPURGE"), "{left}");
+    // even with the client state gone and the conversation allowed again locally
+    let sessions = v.dir().join("integrations/sessions/claude-code");
+    for p in walk(&sessions) {
+        if p.extension().is_some_and(|x| x == "json") {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    v.start();
+    say("APIPURGE-reallow");
+    let _ = run(&v.dir(), &["consent", "allow", "claude-code", "api"], None);
+    say("APIPURGE-again");
+    let payloads: Vec<Value> = v.events().iter().map(|e| e["payload"].clone()).collect();
+    assert!(
+        !format!("{payloads:?}").contains("APIPURGE"),
+        "{payloads:?}"
+    );
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for p in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = p.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
 }

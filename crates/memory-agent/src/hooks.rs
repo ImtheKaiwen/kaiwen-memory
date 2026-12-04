@@ -146,14 +146,8 @@ impl Hook<'_> {
         if let Some(s) = self.known_session() {
             return Some(s);
         }
-        let body = json!({
-            "client_type": self.api.layout.client.as_str(),
-            "project_id": self.root.project_id,
-        });
-        let path = format!("{}/sessions", self.base());
-        match self.api.call("POST", &path, Some(&body), None) {
-            Ok(v) => {
-                let id = v["id"].as_str()?.to_string();
+        match crate::create_session(self.api, self.root, &self.grant.code) {
+            Ok(id) => {
                 self.set_state("session_id", json!(id));
                 Some(id)
             }
@@ -437,6 +431,9 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
     }
     // A subagent is not the conversation the user allowed.
     if !v["agent_id"].is_null() {
+        return none;
+    }
+    if crate::consent::is_blocked(&api.layout, &key) {
         return none;
     }
     // Fail closed, before anything is stored, spooled, read or injected.

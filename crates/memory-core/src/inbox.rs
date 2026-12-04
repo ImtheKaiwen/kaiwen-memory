@@ -17,13 +17,48 @@ pub struct CursorAdvance {
     pub next: Cursor,
 }
 
+/// What the owner asks to have redacted. Only these records and what is directly linked to them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PurgeReport {
+pub struct RedactionRequest {
+    /// Purge a session: its events and checkpoints, and the other sessions of its conversation.
+    pub session_id: Option<String>,
+    pub memory_ids: Vec<String>,
+    pub event_ids: Vec<String>,
+    pub checkpoint_ids: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+/// The identifiers one redaction covers, as kept in the ledger: no content, names or digests.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RedactionSpec {
+    pub sessions: Vec<String>,
+    pub conversations: Vec<String>,
+    pub memories: Vec<String>,
+    pub events: Vec<String>,
+    pub checkpoints: Vec<String>,
+    /// `commit sequence/creation time` of each tag.
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RedactionReport {
     pub dry_run: bool,
+    pub redaction_id: Option<String>,
+    /// Confirms exactly this plan; it stops matching when the records change.
+    pub token: String,
+    pub sessions: Vec<String>,
     pub events: u64,
     pub checkpoints: u64,
-    /// Memories citing events of the session. Their text is NOT removed.
+    pub memories: Vec<String>,
+    pub commits: u64,
+    pub operations: u64,
+    pub tags: u64,
+    /// Possibly derived, NOT redacted unless the owner names them.
     pub derived_memories: Vec<String>,
+    pub candidate_events: Vec<String>,
+    pub candidate_checkpoints: Vec<String>,
+    /// Memories resting on a redacted one: marked for review, text kept.
+    pub dependents: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -87,17 +122,15 @@ pub enum M3Command {
         idle_before_us: i64,
         now_us: i64,
     },
-    /// Owner purge of one session: event payloads and checkpoint text are destroyed, unprocessed
-    /// events are rejected and nothing can be added to the session again. Memories are immutable
-    /// and only reported.
-    PurgeSession {
+    /// Owner redaction; without `confirm` only a plan is made.
+    Redact {
         workspace_id: String,
-        session_id: String,
+        request: RedactionRequest,
+        confirm: Option<String>,
         by: String,
-        dry_run: bool,
         now_us: i64,
     },
-    CreateSession(Session, Quotas),
+    CreateSession(Session, Option<String>, Quotas),
     /// Resume, end or reset the context of a session. Always bumps the session revision.
     UpdateSession {
         workspace_id: String,
@@ -133,7 +166,7 @@ pub enum M3Outcome {
     /// Commit sequence produced by processing, if any.
     Finished(Option<u64>),
     Count(u64),
-    Purged(PurgeReport),
+    Redacted(RedactionReport),
     Session(Session),
     Checkpoint {
         checkpoint: Box<Checkpoint>,

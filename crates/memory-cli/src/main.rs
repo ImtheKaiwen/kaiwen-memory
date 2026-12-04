@@ -22,7 +22,8 @@ use memory_daemon::client::Client;
 use memory_daemon::{DaemonOptions, run_foreground};
 use memory_storage::{
     CheckStatus, InitOptions, VaultConfig, VaultPaths, acquire_daemon_lock, backup_database,
-    default_data_dir, diagnose, init_vault, lock_is_held, rebuild_index, restore_vault,
+    compact, default_data_dir, delete_managed_backup, diagnose, init_vault, lock_is_held,
+    managed_backups, purge_ledger_path, rebuild_index, restore_with_ledger,
 };
 use serde_json::{Value, json};
 use std::io::Read;
@@ -590,6 +591,57 @@ fn cmd_reindex(ctx: &Ctx, a: &[String]) -> R {
     Ok(())
 }
 
+fn cmd_compact(ctx: &Ctx, a: &[String]) -> R {
+    parse(a, &spec(&[]))?.exactly(0, "no positional arguments")?;
+    let _check = exclusive(ctx)?;
+    drop(_check);
+    let cfg = VaultConfig::load(&ctx.paths().config()).map_err(err1)?;
+    compact(&ctx.paths(), cfg.search_config().map_err(err1)?).map_err(err1)?;
+    ctx.print(&json!({"compacted": true}), || {
+        "Log emptied, index and database rebuilt. This is not forensic erasure.".to_string()
+    });
+    Ok(())
+}
+
+fn cmd_backups(ctx: &Ctx, a: &[String]) -> R {
+    const U: &str = "backups list | backups delete <name> --confirm <name>";
+    let p = parse(a, &spec(&[("confirm", true)]))?;
+    let words: Vec<&str> = p.positional.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["list"] => {
+            let list = managed_backups(&ctx.paths()).map_err(err1)?;
+            let items: Vec<_> = list
+                .iter()
+                .map(|b| json!({"name": b.name, "created_at_us": b.created_at_us, "predates_redaction": b.predates_redaction}))
+                .collect();
+            ctx.print(&json!({"items": items}), || {
+                let mut out: Vec<String> = list
+                    .iter()
+                    .map(|b| {
+                        let old = if b.predates_redaction {
+                            "  may hold redacted text"
+                        } else {
+                            ""
+                        };
+                        format!("{}{old}", b.name)
+                    })
+                    .collect();
+                out.push("Only files in the vault's backups directory are known.".into());
+                out.join("\n")
+            });
+        }
+        ["delete", name] => {
+            if p.get("confirm") != Some(*name) {
+                return fail("repeat the name with --confirm to delete this backup");
+            }
+            delete_managed_backup(&ctx.paths(), name).map_err(err1)?;
+            ctx.print(&json!({"deleted": name}), || format!("Deleted {name}."));
+        }
+        _ => return Err(UsageError(U.into()).into()),
+    }
+    Ok(())
+}
+
 fn cmd_backup(ctx: &Ctx, a: &[String]) -> R {
     let p = parse(a, &spec(&[]))?;
     let dest = p.exactly(1, "a destination file")?[0].clone();
@@ -630,6 +682,8 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
             ("to", true),
             ("allow-synced-dir", false),
             ("allow-in-repository", false),
+            ("purge-ledger", true),
+            ("no-purge-ledger", false),
         ]),
     )?;
     let backup = p.exactly(1, "a backup file")?[0].clone();
@@ -640,7 +694,21 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
     {
         return fail("refusing to restore over the active vault: choose a NEW directory with --to");
     }
-    let r = restore_vault(
+    // a restore must not silently bring redacted text back
+    let ledger = match p.get("purge-ledger") {
+        Some(f) => Some(PathBuf::from(f)),
+        None if p.flag("no-purge-ledger") => None,
+        // the vault this CLI points at knows what it redacted
+        None if ctx.paths().db().exists() => {
+            Some(purge_ledger_path(&ctx.dir)).filter(|f| f.exists())
+        }
+        None => {
+            return fail(
+                "give --purge-ledger <file> from the vault that made this backup, or --no-purge-ledger if nothing was ever redacted",
+            );
+        }
+    };
+    let r = restore_with_ledger(
         Path::new(&backup),
         &target,
         &InitOptions {
@@ -648,6 +716,7 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
             allow_in_repository: p.flag("allow-in-repository"),
             config: VaultConfig::default(),
         },
+        ledger.as_deref(),
     )
     .map_err(err1)?;
     ctx.print(
@@ -1134,7 +1203,8 @@ Setup:      init [--normalization none|turkic|turkic_ascii] [--prefix-len N]
 Daemon:     start [--port N] | stop | status | doctor | serve (foreground)
 Admin:      principal create <name> --kind user|agent [--admin] [--token-out FILE]
             grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]
-            reindex | backup <file> | restore <file> --to <new dir>
+            reindex | compact | backup <file> | backups list|delete <name> --confirm <name>
+            restore <file> --to <new dir> [--purge-ledger <file> | --no-purge-ledger]
 Structure:  workspace create <name> | workspace list
             project create <name> --workspace W | project list --workspace W
 Memory:     remember --workspace W --title T [--content C | --content-file F | --stdin]
@@ -1247,6 +1317,9 @@ fn run() -> R {
         "event" => m3::cmd_event(&ctx, rest),
         "capture" => m3::cmd_capture(&ctx, rest),
         "session" => m3::cmd_session(&ctx, rest),
+        "redact" => m3::cmd_redact(&ctx, rest),
+        "compact" => cmd_compact(&ctx, rest),
+        "backups" => cmd_backups(&ctx, rest),
         "checkpoint" => m3::cmd_checkpoint(&ctx, rest),
         "handoff" => m3::cmd_handoff(&ctx, rest),
         "sharing" => m3::cmd_sharing(&ctx, rest),

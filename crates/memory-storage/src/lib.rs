@@ -12,16 +12,19 @@ pub mod config;
 mod inbox;
 pub mod migrate;
 mod read;
+mod redact;
 pub mod vault;
 mod versioning;
 mod write;
 
 pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
+pub use redact::MARKER as REDACTION_MARKER;
 pub use vault::{
-    Check, CheckStatus, InitOptions, Initialized, Restored, VaultPaths, acquire_daemon_lock,
-    backup_database, check_location, default_data_dir, diagnose, init_vault, lock_is_held,
-    manifest_path, rebuild_index, replace_secret, reset_owner_token, restore_vault, upgrade_schema,
-    verify_backup, write_new_secret,
+    Check, CheckStatus, InitOptions, Initialized, ManagedBackup, Restored, VaultPaths,
+    acquire_daemon_lock, backup_database, check_location, compact, default_data_dir,
+    delete_managed_backup, diagnose, init_vault, lock_is_held, managed_backups, manifest_path,
+    purge_ledger_path, rebuild_index, replace_secret, reset_owner_token, restore_vault,
+    restore_with_ledger, upgrade_schema, verify_backup, write_new_secret,
 };
 pub use write::{Fault, Faults};
 
@@ -169,6 +172,7 @@ impl SqliteStore {
         vault::apply_pragmas(&conn, opts.busy_timeout, false)?;
         let schema_version = vault::upgrade_schema(&paths, &mut conn, migrate::MIGRATIONS)?;
         vault::ensure_fts(&conn, opts.search)?;
+        vault::finish_redactions(&conn, &paths)?;
         let faults = Faults::default();
         let (tx, rx) = sync_channel::<Job>(opts.queue_capacity.max(1));
         let (cfg, group_max, delay, f2) = (
@@ -251,6 +255,12 @@ fn writer_loop(
 }
 
 impl Store for SqliteStore {
+    fn write_purge_ledger(&self) -> Result<(), StoreError> {
+        let c = rusqlite::Connection::open(self.paths.db()).map_err(migrate::db_err)?;
+        c.busy_timeout(self.opts.busy_timeout)
+            .map_err(migrate::db_err)?;
+        vault::write_purge_ledger(&c, &self.paths)
+    }
     fn truncate_wal(&self) -> Result<bool, StoreError> {
         let c = rusqlite::Connection::open(self.paths.db()).map_err(migrate::db_err)?;
         c.busy_timeout(self.opts.busy_timeout)

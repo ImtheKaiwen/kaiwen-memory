@@ -37,6 +37,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "session_purge",
         include_str!("../migrations/0006_session_purge.sql"),
     ),
+    (
+        7,
+        "redaction",
+        include_str!("../migrations/0007_redaction.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -166,7 +171,7 @@ mod tests {
         ));
         assert!(apply_with(&mut c, &broken).is_err());
         assert_eq!(current_version(&c).unwrap(), 5);
-        assert_eq!(apply(&mut c).unwrap(), 6);
+        assert_eq!(apply(&mut c).unwrap(), latest());
         let count: i64 = c
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('purged_sessions', 'checkpoints_immutable_update', 'events_not_into_purged', 'checkpoints_not_into_purged')",
@@ -208,6 +213,7 @@ mod tests {
             "10b7e9d3fea0ebc89a5111d477e35832a9462cf18de7cb955454e5bbc189b810",
             "22941263ba0010d8618df3263fdf1acef0a04ee1a51c919cf1a8b77865c00584",
             "da3478ed4f72b253710165aa072897ef9411ad37131bba88f83c60e815f2aa56",
+            "5094155fa71029505177532cdc6312f37806567f8c59a3d6cf8049c3d861c519",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

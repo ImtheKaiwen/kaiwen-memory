@@ -4,7 +4,8 @@
     "title": "Kaiwen Memory local API",
     "description": "Local-only, loopback HTTP API of the Kaiwen Memory daemon. All routes except /v1/health require a bearer token. Mutations are atomic commits; retries are safe with Idempotency-Key; updates require expected_revision. Version control, evidence, typed relations and a dependency engine (needs_review validity) are part of v1. M3 adds the durable event inbox, sessions, checkpoints, handoff, the sharing firewall and the context compiler with receipts.",
     "license": {
-      "name": ""
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
     },
     "version": "1.0.0"
   },
@@ -4223,6 +4224,103 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/redactions": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Owner only: plan or apply a redaction of immutable history.",
+        "operationId": "redact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The plan is stale",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/relations": {
       "get": {
         "tags": [
@@ -6736,6 +6834,13 @@
           "client_type": {
             "type": "string"
           },
+          "conversation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque identifier of the client conversation (hexadecimal). Purging a session blocks it."
+          },
           "project_id": {
             "type": [
               "string",
@@ -8213,23 +8318,60 @@
         "type": "object",
         "required": [
           "dry_run",
+          "token",
+          "sessions",
           "events",
           "checkpoints",
+          "memories",
+          "commits",
+          "operations",
+          "tags",
           "derived_memories",
-          "wal_emptied"
+          "candidate_events",
+          "candidate_checkpoints",
+          "dependents",
+          "cleaned"
         ],
         "properties": {
+          "candidate_checkpoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "candidate_events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "checkpoints": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "cleaned": {
+            "type": "boolean",
+            "description": "Write-ahead log emptied and purge ledger written; if false, restart the daemon."
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "dependents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Resting on a redacted memory: marked for review, text kept."
           },
           "derived_memories": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Memories citing the session's events. Their text is NOT removed."
+            "description": "Possibly derived from what is redacted; NOT redacted unless named."
           },
           "dry_run": {
             "type": "boolean"
@@ -8239,17 +8381,52 @@
             "format": "int64",
             "minimum": 0
           },
-          "wal_emptied": {
-            "type": "boolean"
+          "memories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "operations": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "redaction_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "token": {
+            "type": "string"
           }
         }
       },
       "PurgeRequest": {
         "type": "object",
         "properties": {
+          "confirm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The token of the plan being applied. Required unless `dry_run`."
+          },
           "dry_run": {
             "type": "boolean",
-            "description": "Only report what would be destroyed."
+            "description": "Only report what would be redacted, and the token that confirms it."
           }
         },
         "additionalProperties": false
@@ -8416,6 +8593,51 @@
             "type": "string"
           }
         }
+      },
+      "RedactRequest": {
+        "type": "object",
+        "properties": {
+          "checkpoint_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "event_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "memory_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "RelationDto": {
         "type": "object",

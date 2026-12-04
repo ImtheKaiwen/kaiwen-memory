@@ -225,7 +225,7 @@ fn session_line(x: &Value) -> String {
 }
 
 pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "session create|list|get|resume|end|reset|purge <id> --workspace W [--dry-run]";
+    const U: &str = "session create|list|get|resume|end|reset|purge <id> --workspace W [--dry-run | --confirm TOKEN]";
     let p = parse(
         a,
         &spec(&[
@@ -234,6 +234,7 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
             ("client-type", true),
             ("interrupted", false),
             ("dry-run", false),
+            ("confirm", true),
             ("limit", true),
         ]),
     )?;
@@ -259,22 +260,9 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
         "purge" => {
             arity(&p, 2, U)?;
             let (_, id) = ws_and_id(&p, "session id")?;
-            let body = json!({"dry_run": p.flag("dry-run")});
+            let body = purge_body(p.flag("dry-run"), p.get("confirm"))?;
             let r = ctx.api("POST", &format!("{base}/{id}/purge"), Some(body), None)?;
-            if !p.flag("dry-run") {
-                crate::agent::block_purged(ctx, id)?;
-            }
-            ctx.print(&r, || {
-                format!(
-                    "{}: {} event payloads, {} checkpoints, write-ahead log emptied: {}\nmemories NOT removed (immutable history): {}",
-                    if r["dry_run"] == json!(true) { "would purge" } else { "purged" },
-                    r["events"],
-                    r["checkpoints"],
-                    r["wal_emptied"],
-                    r["derived_memories"]
-                )
-            });
-            return Ok(());
+            return report_redaction(ctx, &r);
         }
         "get" | "resume" | "end" | "reset" => {
             arity(&p, 2, U)?;
@@ -592,4 +580,84 @@ pub fn cmd_context(ctx: &Ctx, a: &[String]) -> R {
         _ => return Err(UsageError(U.into()).into()),
     }
     Ok(())
+}
+
+fn purge_body(dry_run: bool, confirm: Option<&str>) -> R<Value> {
+    if dry_run == confirm.is_some() {
+        return Err(UsageError(
+            "give --dry-run to see the plan, or --confirm TOKEN to apply it".into(),
+        )
+        .into());
+    }
+    Ok(json!({"dry_run": dry_run, "confirm": confirm}))
+}
+
+/// Also blocks the client conversations on this machine, whichever command redacted them.
+fn report_redaction(ctx: &Ctx, r: &Value) -> R {
+    if r["dry_run"] != json!(true) {
+        for id in r["sessions"].as_array().into_iter().flatten() {
+            crate::agent::block_purged(ctx, s(id))?;
+        }
+    }
+    ctx.print(r, || {
+        let head = if r["dry_run"] == json!(true) {
+            format!("plan (apply with --confirm {})", s(&r["token"]))
+        } else if r["cleaned"] == json!(true) {
+            "redacted".to_string()
+        } else {
+            "redacted; restart the daemon to finish cleaning up".to_string()
+        };
+        format!(
+            "{head}\nsessions {}  events {}  checkpoints {}  memories {}  commits {}  stored results {}  tags {}\nNOT redacted unless named: memories {}  events {}  checkpoints {}\nmarked for review: {}\nBackups are not changed (`backups list`); run `compact` with the daemon stopped.",
+            r["sessions"],
+            r["events"],
+            r["checkpoints"],
+            r["memories"],
+            r["commits"],
+            r["operations"],
+            r["tags"],
+            r["derived_memories"],
+            r["candidate_events"],
+            r["candidate_checkpoints"],
+            r["dependents"],
+        )
+    });
+    Ok(())
+}
+
+pub fn cmd_redact(ctx: &Ctx, a: &[String]) -> R {
+    const U: &str = "redact --workspace W [--session ID] [--memories ID,..] [--events ID,..] [--checkpoints ID,..] [--tags NAME,..] (--dry-run | --confirm TOKEN)";
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("session", true),
+            ("memories", true),
+            ("events", true),
+            ("checkpoints", true),
+            ("tags", true),
+            ("dry-run", false),
+            ("confirm", true),
+        ]),
+    )?;
+    arity(&p, 0, U)?;
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let list = |key: &str| -> Vec<&str> {
+        p.get(key)
+            .map(|v| v.split(',').filter(|x| !x.is_empty()).collect())
+            .unwrap_or_default()
+    };
+    let mut body = purge_body(p.flag("dry-run"), p.get("confirm"))?;
+    body["session_id"] = json!(p.get("session"));
+    body["memory_ids"] = json!(list("memories"));
+    body["event_ids"] = json!(list("events"));
+    body["checkpoint_ids"] = json!(list("checkpoints"));
+    body["tags"] = json!(list("tags"));
+    let r = ctx.api(
+        "POST",
+        &format!("/v1/workspaces/{ws}/redactions"),
+        Some(body),
+        None,
+    )?;
+    report_redaction(ctx, &r)
 }

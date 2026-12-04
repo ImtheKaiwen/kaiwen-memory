@@ -823,6 +823,7 @@ fn backup_and_restore_through_the_cli_never_overwrite() {
             backup.to_str().unwrap(),
             "--to",
             new_dir.to_str().unwrap(),
+            "--no-purge-ledger",
             "--json",
         ],
     );

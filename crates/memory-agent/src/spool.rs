@@ -45,6 +45,36 @@ fn push(dir: &Path, workspace_id: &str, consent: &str, event: &Value) -> Result<
     write_atomic(&dir.join(name), text.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// The session of the conversation `token` belongs to, created if it has none yet. `Err` with a
+/// refusal means the event must not be sent.
+fn session_for(
+    api: &Api,
+    workspace_id: Option<&str>,
+    event: &Value,
+    token: &str,
+) -> Result<String, ApiError> {
+    let code = token.split(':').next().unwrap_or_default();
+    let root = crate::Root {
+        dir: PathBuf::new(),
+        workspace_id: workspace_id.unwrap_or_default().to_string(),
+        project_id: event["project_id"].as_str().map(str::to_string),
+        transcripts_since: None,
+    };
+    let state = api.layout.sessions().join(format!("{code}.json"));
+    let mut known: Value = std::fs::read(&state)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    if let Some(id) = known["session_id"].as_str() {
+        return Ok(id.to_string());
+    }
+    let id = crate::create_session(api, &root, code)?;
+    known["session_id"] = json!(id);
+    let _ = write_atomic(&state, known.to_string().as_bytes());
+    Ok(id)
+}
+
 fn submit(api: &Api, workspace_id: &str, event: &Value) -> Result<(), ApiError> {
     api.call(
         "POST",
@@ -85,15 +115,30 @@ pub fn flush(api: &Api) -> Result<usize, ApiError> {
             continue; // another process took it
         };
         let entry: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        // checked and sent under the same lock, so a revoke cannot fall between them
         let token = entry["consent"].as_str().unwrap_or_default();
+        // an event queued before its conversation had a session gets one now, so that a purged
+        // conversation is refused here by the service
+        let mut event = entry["event"].clone();
+        if event["session_id"].is_null() {
+            match session_for(api, entry["workspace_id"].as_str(), &event, token) {
+                Ok(id) => event["session_id"] = json!(id),
+                Err(e) if e.transient() => return Err(e),
+                Err(e) if e.code() == "CONVERSATION_PURGED" => {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                // any other refusal: the event is sent as it is
+                Err(_) => {}
+            }
+        }
+        // checked and sent under the same lock, so a revoke cannot fall between them
         let _lock = guard(&api.layout, token);
         if _lock.is_none() || !permits(&api.layout, token, Access::Capture) {
             let _ = std::fs::remove_file(&path);
             continue;
         }
         let result = match entry["workspace_id"].as_str() {
-            Some(ws) => submit(api, ws, &entry["event"]),
+            Some(ws) => submit(api, ws, &event),
             None => Err(ApiError::Refused {
                 status: 400,
                 code: "CORRUPT".into(),
@@ -107,6 +152,11 @@ pub fn flush(api: &Api) -> Result<usize, ApiError> {
                 sent += 1;
             }
             Err(e) if e.transient() => return Err(e),
+            // nothing of a purged session is kept for later inspection
+            Err(e) if ["SESSION_PURGED", "CONVERSATION_PURGED"].contains(&e.code()) => {
+                let _ = std::fs::remove_file(&path);
+                let _ = crate::consent::block(&api.layout, token.split(':').next().unwrap_or(""));
+            }
             Err(_) => {
                 let refused = dir.join("refused");
                 let _ = std::fs::create_dir_all(&refused);

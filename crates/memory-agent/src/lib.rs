@@ -135,6 +135,33 @@ impl Layout {
     }
 }
 
+/// A new Kaiwen session for one client conversation. A purged conversation is refused by the
+/// service; it is then blocked here too.
+pub(crate) fn create_session(
+    api: &Api,
+    root: &Root,
+    conversation: &str,
+) -> Result<String, ApiError> {
+    let body = serde_json::json!({
+        "client_type": api.layout.client.as_str(),
+        "project_id": root.project_id,
+        "conversation": conversation,
+    });
+    let path = format!("/v1/workspaces/{}/sessions", root.workspace_id);
+    match api.call("POST", &path, Some(&body), None) {
+        Ok(v) => v["id"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| ApiError::Unavailable("no session id".into())),
+        Err(e) => {
+            if e.code() == "CONVERSATION_PURGED" {
+                let _ = consent::block(&api.layout, conversation);
+            }
+            Err(e)
+        }
+    }
+}
+
 /// The connected root containing `cwd`. Both sides are canonicalised, so links, junctions and
 /// `..` cannot move a directory into a root it is not really inside. The most specific root wins.
 pub fn resolve_root<'a>(profile: &'a Profile, cwd: &Path) -> Option<&'a Root> {

@@ -225,6 +225,18 @@ pub(crate) fn drain(layout: &Layout, key: &str) {
     drop(exclusive(layout, key));
 }
 
+/// This conversation can never be authorized again. Takes no lock: it is called when the service
+/// refuses a purged conversation, which can happen while this process holds the conversation's
+/// shared [`guard`], and waiting for the exclusive lock there would never return. It only ever
+/// removes permission, and the service refuses the conversation regardless.
+pub(crate) fn block(layout: &Layout, key: &str) -> Result<(), String> {
+    write_atomic(&file(layout, "blocked", key), b"{}").map_err(|e| e.to_string())?;
+    for kind in ["authorized", "pending"] {
+        let _ = std::fs::remove_file(file(layout, kind, key));
+    }
+    Ok(())
+}
+
 /// Revoke for good every conversation whose Kaiwen session is `session_id`, so that neither new
 /// events nor its transcript can bring purged content back. Returns how many were blocked.
 pub fn block_session(layout: &Layout, session_id: &str) -> Result<usize, String> {
@@ -246,11 +258,17 @@ pub fn block_session(layout: &Layout, session_id: &str) -> Result<usize, String>
         if state["session_id"] != session_id {
             continue;
         }
-        let _lock = exclusive(layout, key)?;
-        write_atomic(&file(layout, "blocked", key), b"{}").map_err(|e| e.to_string())?;
-        for kind in ["authorized", "pending"] {
-            let _ = std::fs::remove_file(file(layout, kind, key));
-        }
+        block(layout, key)?;
+        // and nothing already being sent for it is still on its way
+        drain(layout, key);
+        // the hashes of captured messages go with them
+        write_atomic(
+            &path,
+            serde_json::json!({"session_id": session_id})
+                .to_string()
+                .as_bytes(),
+        )
+        .map_err(|e| e.to_string())?;
         blocked += 1;
     }
     Ok(blocked)

@@ -10,6 +10,7 @@ use crate::context::*;
 use crate::event::RECOVERY_CHECKPOINT_TASK;
 use crate::event::*;
 use crate::inbox::*;
+use crate::inbox::{RedactionReport, RedactionRequest};
 use crate::redact::{redact, redact_json};
 use crate::search::{Expansion, build_prefix_query, expansion_terms};
 use serde::Deserialize;
@@ -986,32 +987,53 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
-    /// Owner-only. An application-level purge, not forensic erasure: file-system snapshots,
-    /// earlier backups and copies outside this database are not touched. The second value says
-    /// whether the write-ahead log was emptied.
-    pub fn purge_session(
+    /// Owner-only redaction (ADR-0033). Without `confirm` nothing changes and the report carries
+    /// the token that confirms it. Application-level: not forensic erasure, and earlier backups and
+    /// copies outside this database are not touched. The second value says whether the write-ahead
+    /// log was emptied and the purge ledger written.
+    pub fn redact(
         &self,
         p: &Principal,
         ws: &str,
-        session_id: &str,
-        dry_run: bool,
-    ) -> Result<(PurgeReport, bool), E> {
+        request: RedactionRequest,
+        confirm: Option<&str>,
+    ) -> Result<(RedactionReport, bool), E> {
         let grant = self.access(p, ws, Need::Write)?;
         if p.kind != PrincipalKind::User || !grant.verify {
-            return Err(E::Forbidden("only the owner may purge a session".into()));
+            return Err(E::Forbidden("only the owner may redact".into()));
         }
-        let M3Outcome::Purged(report) = self.m3(M3Command::PurgeSession {
+        if request == RedactionRequest::default() {
+            return Err(E::invalid("request", "name what to redact"));
+        }
+        let M3Outcome::Redacted(report) = self.m3(M3Command::Redact {
             workspace_id: ws.into(),
-            session_id: session_id.into(),
+            request,
+            confirm: confirm.map(str::to_string),
             by: p.id.clone(),
-            dry_run,
             now_us: now_us(),
         })?
         else {
             return Err(E::Internal("unexpected outcome".into()));
         };
-        let emptied = !dry_run && self.store.truncate_wal().map_err(map)?;
-        Ok((report, emptied))
+        // the redaction is already durable: a failure here is reported, and repeated at next start
+        let cleaned = !report.dry_run
+            && self.store.truncate_wal().unwrap_or(false)
+            && self.store.write_purge_ledger().is_ok();
+        Ok((report, cleaned))
+    }
+
+    pub fn purge_session(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        confirm: Option<&str>,
+    ) -> Result<(RedactionReport, bool), E> {
+        let request = RedactionRequest {
+            session_id: Some(session_id.into()),
+            ..Default::default()
+        };
+        self.redact(p, ws, request, confirm)
     }
 
     /// Retention (payloads of finished events only) and idle-session marking.
@@ -1172,7 +1194,25 @@ impl<S: Store> MemoryService<S> {
         project_id: Option<&str>,
         client_type: &str,
     ) -> Result<Session, E> {
+        self.create_session_for(p, ws, project_id, client_type, None)
+    }
+
+    /// `conversation` is an opaque identifier of the client conversation; once a session of it is
+    /// purged no further session or event of it is accepted.
+    pub fn create_session_for(
+        &self,
+        p: &Principal,
+        ws: &str,
+        project_id: Option<&str>,
+        client_type: &str,
+        conversation: Option<&str>,
+    ) -> Result<Session, E> {
         self.access(p, ws, Need::Write)?;
+        if conversation.is_some_and(|c| {
+            !(8..=64).contains(&c.len()) || !c.bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            return Err(E::invalid("conversation", "8-64 hexadecimal characters"));
+        }
         self.project_in(ws, project_id)?;
         if !printable(client_type, 64) {
             return Err(E::invalid("client_type", "1-64 printable characters"));
@@ -1192,7 +1232,11 @@ impl<S: Store> MemoryService<S> {
             created_at_us: now,
             last_activity_us: now,
         };
-        match self.m3(M3Command::CreateSession(session, self.limits.quotas))? {
+        match self.m3(M3Command::CreateSession(
+            session,
+            conversation.map(str::to_string),
+            self.limits.quotas,
+        ))? {
             M3Outcome::Session(s) => Ok(s),
             _ => Err(E::Internal("unexpected outcome".into())),
         }

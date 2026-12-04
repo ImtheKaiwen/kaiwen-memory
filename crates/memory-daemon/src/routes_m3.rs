@@ -132,7 +132,13 @@ pub(super) fn route(
             "sessions",
             Box::new(move || {
                 let r: CreateSessionRequest = parse_json(body)?;
-                let s = svc.create_session(p, ws, r.project_id.as_deref(), &r.client_type)?;
+                let s = svc.create_session_for(
+                    p,
+                    ws,
+                    r.project_id.as_deref(),
+                    &r.client_type,
+                    r.conversation.as_deref(),
+                )?;
                 to_value(201, &SessionDto::new(&s, svc.limits().checkpoint_every))
             }),
         ),
@@ -175,8 +181,19 @@ pub(super) fn route(
             "sessions/{session_id}/purge",
             Box::new(move || {
                 let r: PurgeRequest = parse_json(body)?;
-                let (report, wal_emptied) = svc.purge_session(p, ws, id, r.dry_run)?;
-                to_value(200, &PurgeDto::new(report, wal_emptied))
+                let confirm = confirmation(r.dry_run, r.confirm.as_deref())?;
+                let (report, cleaned) = svc.purge_session(p, ws, id, confirm)?;
+                to_value(200, &PurgeDto::new(report, cleaned))
+            }),
+        ),
+        ("POST", ["redactions"]) => (
+            "redactions",
+            Box::new(move || {
+                let r: RedactRequest = parse_json(body)?;
+                let (dry_run, confirm) = (r.dry_run, r.confirm.clone());
+                let confirm = confirmation(dry_run, confirm.as_deref())?;
+                let (report, cleaned) = svc.redact(p, ws, r.into_core(), confirm)?;
+                to_value(200, &PurgeDto::new(report, cleaned))
             }),
         ),
         ("POST", ["sessions", id, "reset-context"]) => (
@@ -307,4 +324,19 @@ pub(super) fn route(
     };
     *template = format!("/v1/workspaces/{{workspace_id}}/{tail}");
     Some(run())
+}
+
+/// A dry run carries no confirmation; anything else needs the token of its plan.
+fn confirmation(
+    dry_run: bool,
+    token: Option<&str>,
+) -> Result<Option<&str>, memory_core::ServiceError> {
+    match (dry_run, token) {
+        (true, None) => Ok(None),
+        (false, Some(t)) => Ok(Some(t)),
+        _ => Err(memory_core::ServiceError::InvalidArgument {
+            field: "confirm".into(),
+            message: "give either dry_run or the token of a plan".into(),
+        }),
+    }
 }

@@ -1,19 +1,26 @@
-//! ADR-0033 step 1: where does written content persist? SYNTHETIC markers go through the write
-//! paths, then every column of every table is searched. The expected lists are the evidence: a
-//! change in what is stored, or in what session purge removes, must be reflected here.
+//! ADR-0033: where written content persists, what each operation removes, and what owner redaction
+//! guarantees. SYNTHETIC markers in disposable vaults only.
 
 use memory_core::context::Profile;
 use memory_core::event::*;
+use memory_core::inbox::{RedactionReport, RedactionRequest};
 use memory_core::model::*;
+use memory_core::validity::*;
 use memory_core::{
     CheckpointInput, CompileInput, EventInput, Limits, MemoryPatch, MemoryService, NewMemory,
+    Principal, RelationInput, ServiceError, Track,
 };
-use memory_storage::{InitOptions, SqliteStore, StoreOptions, VaultConfig, init_vault};
+use memory_storage::{
+    Fault, InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, backup_database,
+    compact, delete_managed_backup, init_vault, managed_backups, purge_ledger_path, restore_vault,
+    restore_with_ledger,
+};
 use rusqlite::types::Value as Sql;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use tempfile::TempDir;
 
 const MARKERS: [&str; 8] = [
@@ -27,8 +34,221 @@ const MARKERS: [&str; 8] = [
     "zztag",
 ];
 
-/// `marker table.column` for every column whose value contains a marker (full-text shadow tables
-/// hold tokens in binary form and are found the same way).
+struct Fx {
+    dir: TempDir,
+    cfg: VaultConfig,
+    store: Arc<SqliteStore>,
+    svc: MemoryService<SqliteStore>,
+    owner: Principal,
+    ws: String,
+    session: String,
+    event: String,
+    memory: String,
+    dependent: String,
+    context: String,
+    new_memory: NewMemory,
+}
+
+fn open(dir: &Path, cfg: &VaultConfig) -> (Arc<SqliteStore>, MemoryService<SqliteStore>) {
+    let store = Arc::new(SqliteStore::open(StoreOptions::new(dir, cfg).unwrap()).unwrap());
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
+    (store, svc)
+}
+
+fn fx() -> Fx {
+    let dir = TempDir::new().unwrap();
+    let cfg = VaultConfig::default();
+    let init = init_vault(
+        dir.path(),
+        &InitOptions {
+            config: cfg.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (store, svc) = open(dir.path(), &cfg);
+    let owner = svc.authenticate(&init.owner_token).unwrap();
+    let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
+    let session = svc
+        .create_session_for(
+            &owner,
+            &ws,
+            None,
+            "synthetic-client",
+            Some("c0ffee00c0ffee00"),
+        )
+        .unwrap()
+        .id;
+    let event = svc
+        .submit_events(
+            &owner,
+            &ws,
+            vec![event_input("k1", &session, "zzevent text")],
+        )
+        .unwrap()[0]
+        .event_id
+        .clone();
+    svc.process_pending(Some(&ws), 10).unwrap();
+    // a memory derived from the session, with an idempotency key so its result is stored
+    let new_memory = NewMemory {
+        title: "zztitle".into(),
+        content: "zzcontent body".into(),
+        message: Some("zzmessage".into()),
+        evidence: vec![Evidence {
+            kind: "transcript".into(),
+            reference: format!("event:{event}"),
+            note: Some("zznote".into()),
+        }],
+        ..Default::default()
+    };
+    let memory = svc
+        .create_memory_from(
+            &owner,
+            &ws,
+            new_memory.clone(),
+            Some("op-1"),
+            Some(&session),
+        )
+        .unwrap()
+        .value
+        .id;
+    svc.update_memory(
+        &owner,
+        &ws,
+        &memory,
+        MemoryPatch {
+            expected_revision: 1,
+            content: Some("zzcontent second".into()),
+            ..Default::default()
+        },
+        Some("op-2"),
+    )
+    .unwrap();
+    let dependent = svc
+        .create_memory(
+            &owner,
+            &ws,
+            NewMemory {
+                title: "dependent".into(),
+                content: "rests on another record".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    svc.add_relation(
+        &owner,
+        &ws,
+        RelationInput {
+            kind: RelationKind::DependsOn,
+            src: dependent.clone(),
+            dst: memory.clone(),
+            track: Track::Identity,
+        },
+        None,
+    )
+    .unwrap();
+    svc.create_checkpoint(
+        &owner,
+        &ws,
+        &session,
+        CheckpointInput {
+            body: CheckpointBody {
+                task: "zzcheckpoint".into(),
+                next_action: Some("continue".into()),
+                ..Default::default()
+            },
+            trigger: CheckpointTrigger::Manual,
+            privacy: None,
+        },
+    )
+    .unwrap();
+    let context = svc
+        .compile_context(
+            &owner,
+            &ws,
+            CompileInput {
+                session_id: session.clone(),
+                query: Some("zzquery zzcontent".into()),
+                project_id: None,
+                profile: Profile::Task,
+                budget_tokens: None,
+                max_bytes: None,
+                destination: None,
+                include_historical: false,
+                base_context_id: None,
+            },
+        )
+        .unwrap()
+        .receipt
+        .id;
+    svc.create_tag(&owner, &ws, "zztag", None, Some("zztag message".into()))
+        .unwrap();
+    Fx {
+        dir,
+        cfg,
+        store,
+        svc,
+        owner,
+        ws,
+        session,
+        event,
+        memory,
+        dependent,
+        context,
+        new_memory,
+    }
+}
+
+fn event_input(key: &str, session: &str, text: &str) -> EventInput {
+    EventInput {
+        protocol: PROTOCOL.into(),
+        idempotency_key: key.into(),
+        event_type: EventType::UserMessageCaptured,
+        session_id: Some(session.into()),
+        project_id: None,
+        client_type: "synthetic-client".into(),
+        client_version: None,
+        event_ts: None,
+        source_kind: "test".into(),
+        source_ref: "synthetic".into(),
+        source_offset: None,
+        privacy: None,
+        payload: json!({"text": text}),
+    }
+}
+
+impl Fx {
+    fn everything(&self) -> RedactionRequest {
+        RedactionRequest {
+            session_id: Some(self.session.clone()),
+            memory_ids: vec![self.memory.clone()],
+            tags: vec!["zztag".into()],
+            ..Default::default()
+        }
+    }
+
+    fn plan(&self, r: RedactionRequest) -> RedactionReport {
+        self.svc.redact(&self.owner, &self.ws, r, None).unwrap().0
+    }
+
+    fn redact(&self) {
+        let token = self.plan(self.everything()).token;
+        let (_, cleaned) = self
+            .svc
+            .redact(&self.owner, &self.ws, self.everything(), Some(&token))
+            .unwrap();
+        assert!(cleaned);
+    }
+}
+
+/// `marker table.column` for every column whose value contains a marker.
 fn inventory(db: &Path) -> BTreeSet<String> {
     let c = rusqlite::Connection::open(db).unwrap();
     let tables: Vec<String> = c
@@ -54,19 +274,13 @@ fn inventory(db: &Path) -> BTreeSet<String> {
                 };
                 let bytes = bytes.to_ascii_lowercase();
                 for m in MARKERS {
-                    if bytes.windows(m.len()).any(|w| w == m.as_bytes()) {
+                    if has(&bytes, m) {
                         // one name per full-text index family
-                        let table = if table.contains("fts") {
-                            "<search index>"
+                        found.insert(if table.contains("fts") {
+                            format!("{m} <search index>.*")
                         } else {
-                            &table
-                        };
-                        let column = if table == "<search index>" {
-                            "*"
-                        } else {
-                            column
-                        };
-                        found.insert(format!("{m} {table}.{column}"));
+                            format!("{m} {table}.{column}")
+                        });
                     }
                 }
             }
@@ -75,154 +289,292 @@ fn inventory(db: &Path) -> BTreeSet<String> {
     found
 }
 
+fn has(bytes: &[u8], needle: &str) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+/// Markers found in the raw bytes of any file under `dir`.
+fn residue(dir: &Path) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            if p.is_dir() {
+                todo.push(p);
+                continue;
+            }
+            // a held lock file cannot be read on Windows
+            let Ok(bytes) = std::fs::read(&p) else {
+                continue;
+            };
+            let bytes = bytes.to_ascii_lowercase();
+            for m in MARKERS {
+                if has(&bytes, m) {
+                    found.insert(format!("{m} {}", p.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+    }
+    found
+}
+
 #[test]
-fn inventory_of_persistent_copies_before_and_after_session_purge() {
-    let dir = TempDir::new().unwrap();
-    let cfg = VaultConfig::default();
-    let init = init_vault(
-        dir.path(),
-        &InitOptions {
-            config: cfg.clone(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let store = Arc::new(SqliteStore::open(StoreOptions::new(dir.path(), &cfg).unwrap()).unwrap());
-    let svc = MemoryService::new(store, Limits::default(), cfg.search_config().unwrap());
-    let owner = svc.authenticate(&init.owner_token).unwrap();
-    let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
-    let session = svc
-        .create_session(&owner, &ws, None, "synthetic-client")
-        .unwrap();
-
-    let event = svc
-        .submit_events(
-            &owner,
-            &ws,
-            vec![EventInput {
-                protocol: PROTOCOL.into(),
-                idempotency_key: "k1".into(),
-                event_type: EventType::UserMessageCaptured,
-                session_id: Some(session.id.clone()),
-                project_id: None,
-                client_type: "synthetic-client".into(),
-                client_version: None,
-                event_ts: None,
-                source_kind: "test".into(),
-                source_ref: "synthetic".into(),
-                source_offset: None,
-                privacy: None,
-                payload: json!({"text": "zzevent text"}),
-            }],
-        )
-        .unwrap()[0]
-        .event_id
-        .clone();
-    svc.process_pending(Some(&ws), 10).unwrap();
-
-    // a memory derived from the session, with an idempotency key so its result is stored
-    let memory = svc
-        .create_memory_from(
-            &owner,
-            &ws,
-            NewMemory {
-                title: "zztitle".into(),
-                content: "zzcontent body".into(),
-                message: Some("zzmessage".into()),
-                evidence: vec![Evidence {
-                    kind: "transcript".into(),
-                    reference: format!("event:{event}"),
-                    note: Some("zznote".into()),
-                }],
-                ..Default::default()
-            },
-            Some("op-1"),
-            Some(&session.id),
-        )
-        .unwrap()
-        .value
-        .id;
-    svc.update_memory(
-        &owner,
-        &ws,
-        &memory,
-        MemoryPatch {
-            expected_revision: 1,
-            content: Some("zzcontent second".into()),
-            ..Default::default()
-        },
-        Some("op-2"),
-    )
-    .unwrap();
-    svc.create_checkpoint(
-        &owner,
-        &ws,
-        &session.id,
-        CheckpointInput {
-            body: CheckpointBody {
-                task: "zzcheckpoint".into(),
-                next_action: Some("continue".into()),
-                ..Default::default()
-            },
-            trigger: CheckpointTrigger::Manual,
-            privacy: None,
-        },
-    )
-    .unwrap();
-    svc.compile_context(
-        &owner,
-        &ws,
-        CompileInput {
-            session_id: session.id.clone(),
-            query: Some("zzquery zzcontent".into()),
-            project_id: None,
-            profile: Profile::Task,
-            budget_tokens: None,
-            max_bytes: None,
-            destination: None,
-            include_historical: false,
-            base_context_id: None,
-        },
-    )
-    .unwrap();
-    svc.create_tag(&owner, &ws, "zztag", None, Some("zztag message".into()))
-        .unwrap();
-
-    let db = dir.path().join("vault.db");
+fn inventory_of_persistent_copies_and_what_each_operation_removes() {
+    let f = fx();
+    let db = f.dir.path().join("vault.db");
     let before = inventory(&db);
-    svc.purge_session(&owner, &ws, &session.id, false).unwrap();
-    let after = inventory(&db);
-    let removed: Vec<&String> = before.difference(&after).collect();
+    // the compile query is stored nowhere
+    assert!(!before.iter().any(|m| m.starts_with("zzquery")));
+    // "delete" is archiving: it removes nothing
+    f.svc
+        .archive_memory(&f.owner, &f.ws, &f.dependent, 1, None, None)
+        .unwrap();
+    assert_eq!(inventory(&db), before);
+
+    // a session purge alone leaves what was derived, and says so
+    let r = RedactionRequest {
+        session_id: Some(f.session.clone()),
+        ..Default::default()
+    };
+    let plan = f.plan(r);
+    assert!(plan.dry_run);
+    assert_eq!(plan.derived_memories, std::slice::from_ref(&f.memory));
+    assert_eq!(inventory(&db), before, "a plan changes nothing");
+    f.svc
+        .purge_session(&f.owner, &f.ws, &f.session, Some(&plan.token))
+        .unwrap();
+    let removed: Vec<String> = before.difference(&inventory(&db)).cloned().collect();
     assert_eq!(
         removed,
         [
             "zzcheckpoint checkpoints.body_json",
             "zzevent events.payload_json"
-        ],
-        "what session purge removes today"
-    );
-    // KNOWN GAP (ADR-0033, not implemented): these survive session purge
-    assert_eq!(
-        after.iter().map(String::as_str).collect::<Vec<_>>(),
-        [
-            "zzcontent <search index>.*",
-            "zzcontent current_state.content",
-            "zzcontent memory_revisions.content",
-            "zzcontent operations.result_json",
-            "zzmessage commits.message",
-            "zzmessage operations.result_json",
-            "zznote current_state.evidence_json",
-            "zznote evidence.note",
-            "zznote memory_revisions.evidence_json",
-            "zznote operations.result_json",
-            "zztag tags.message",
-            "zztag tags.name",
-            "zztitle <search index>.*",
-            "zztitle current_state.title",
-            "zztitle memory_revisions.title",
-            "zztitle operations.result_json",
         ]
     );
-    // the compile query is not stored anywhere
-    assert!(!before.iter().any(|f| f.starts_with("zzquery")));
+}
+
+#[test]
+fn redaction_removes_every_known_copy_and_keeps_history_structure() {
+    let f = fx();
+    let db = f.dir.path().join("vault.db");
+    let history = f.svc.history(&f.owner, &f.ws, &f.memory, true).unwrap();
+    let plan = f.plan(f.everything());
+    assert_eq!(plan.dependents, std::slice::from_ref(&f.dependent));
+    assert_eq!((plan.events, plan.checkpoints, plan.tags), (1, 1, 1));
+    f.redact();
+    assert_eq!(inventory(&db), BTreeSet::new());
+
+    // identities and structure stay, text does not
+    let after = f.svc.history(&f.owner, &f.ws, &f.memory, true).unwrap();
+    assert_eq!(after.len(), history.len());
+    assert!(!format!("{after:?}").contains("zz"));
+    let dependent = f.svc.get_memory(&f.owner, &f.ws, &f.dependent).unwrap();
+    assert_eq!(dependent.body.content, "rests on another record");
+    assert!(
+        format!("{dependent:?}").contains("NeedsReview"),
+        "{dependent:?}"
+    );
+    // context replay gives no redacted text
+    let replay = f.svc.replay_context(&f.owner, &f.ws, &f.context).unwrap();
+    assert!(!replay.text.contains("zz"), "{}", replay.text);
+
+    // operation replay is refused rather than writing the text again
+    let again = f.svc.create_memory_from(
+        &f.owner,
+        &f.ws,
+        f.new_memory.clone(),
+        Some("op-1"),
+        Some(&f.session),
+    );
+    assert!(again.is_err(), "{again:?}");
+    // neither revert nor a new revision
+    assert!(
+        f.svc
+            .revert_memory(&f.owner, &f.ws, &f.memory, 1, 2, true, None, None, None)
+            .is_err()
+    );
+    // the event key is still recognised and stores nothing; new events are refused
+    let known = f
+        .svc
+        .submit_events(
+            &f.owner,
+            &f.ws,
+            vec![event_input("k1", &f.session, "zzevent text")],
+        )
+        .unwrap();
+    assert!(known[0].duplicate && known[0].event_id == f.event);
+    let late = vec![event_input("k2", &f.session, "zzevent")];
+    assert!(f.svc.submit_events(&f.owner, &f.ws, late).is_err());
+    assert!(
+        f.svc
+            .create_session_for(&f.owner, &f.ws, None, "x", Some("c0ffee00c0ffee00"))
+            .is_err()
+    );
+    assert_eq!(inventory(&db), BTreeSet::new());
+
+    // history stays immutable outside a redaction
+    let c = rusqlite::Connection::open(&db).unwrap();
+    for sql in [
+        "UPDATE memory_revisions SET content = '[redacted]', title = '[redacted]'",
+        "UPDATE commits SET message = '[redacted]'",
+        "UPDATE operations SET request_digest = 'redacted'",
+        "UPDATE redactions SET spec_json = '{}'",
+        "DELETE FROM redactions",
+        "DELETE FROM blocked_conversations",
+    ] {
+        assert!(c.execute(sql, []).is_err(), "{sql}");
+    }
+}
+
+#[test]
+fn only_the_owner_redacts_only_a_current_plan_within_one_workspace() {
+    let f = fx();
+    let issued = f
+        .svc
+        .create_principal(&f.owner, "agent", PrincipalKind::Agent, false)
+        .unwrap();
+    f.svc
+        .set_grant(&f.owner, &f.ws, &issued.principal.id, Grant::FULL)
+        .unwrap();
+    let agent = f.svc.authenticate(&issued.token).unwrap();
+    assert!(matches!(
+        f.svc.redact(&agent, &f.ws, f.everything(), None),
+        Err(ServiceError::Forbidden(_))
+    ));
+    let other = f.svc.create_workspace(&f.owner, "other").unwrap().id;
+    let memory_only = RedactionRequest {
+        memory_ids: vec![f.memory.clone()],
+        ..Default::default()
+    };
+    for r in [f.everything(), memory_only] {
+        assert!(matches!(
+            f.svc.redact(&f.owner, &other, r, None),
+            Err(ServiceError::NotFound)
+        ));
+    }
+    // a write between plan and confirmation makes the plan stale
+    let token = f.plan(f.everything()).token;
+    let late = vec![event_input("late", &f.session, "zzevent late")];
+    f.svc.submit_events(&f.owner, &f.ws, late).unwrap();
+    let stale = f.svc.redact(&f.owner, &f.ws, f.everything(), Some(&token));
+    assert!(
+        matches!(
+            &stale,
+            Err(ServiceError::Blocked {
+                code: "STALE_PLAN",
+                ..
+            })
+        ),
+        "{stale:?}"
+    );
+    assert!(!inventory(&f.dir.path().join("vault.db")).is_empty());
+}
+
+#[test]
+fn an_interrupted_redaction_changes_nothing_and_a_finished_one_survives_restart() {
+    let f = fx();
+    let db = f.dir.path().join("vault.db");
+    let before = inventory(&db);
+    for fault in [Fault::DuringRedaction, Fault::BeforeRedactionCommit] {
+        let token = f.plan(f.everything()).token;
+        f.store.faults().set(Some(fault));
+        assert!(
+            f.svc
+                .redact(&f.owner, &f.ws, f.everything(), Some(&token))
+                .is_err()
+        );
+        assert_eq!(inventory(&db), before, "{fault:?}");
+    }
+    f.redact();
+    // as if the process died before the ledger was written
+    let ledger = purge_ledger_path(f.dir.path());
+    std::fs::remove_file(&ledger).unwrap();
+    f.store.close();
+    let (store, _svc) = open(f.dir.path(), &f.cfg);
+    let text = std::fs::read_to_string(&ledger).unwrap();
+    assert!(!text.contains("zz"), "{text}");
+    assert_eq!(inventory(&db), BTreeSet::new());
+    store.close();
+}
+
+#[test]
+fn a_restore_applies_later_redactions_and_compaction_leaves_no_bytes() {
+    let f = fx();
+    let paths = VaultPaths::new(f.dir.path());
+    let backup = paths.backups().join("before.db");
+    backup_database(&paths.db(), &backup, Duration::from_secs(5)).unwrap();
+    f.redact();
+    let listed = managed_backups(&paths).unwrap();
+    assert!(listed.len() == 1 && listed[0].predates_redaction);
+
+    // without the ledger an older backup does bring the text back; with it, it does not
+    let plain = TempDir::new().unwrap();
+    restore_vault(&backup, plain.path(), &InitOptions::default()).unwrap();
+    assert!(!inventory(&plain.path().join("vault.db")).is_empty());
+    let safe = TempDir::new().unwrap();
+    let ledger = purge_ledger_path(f.dir.path());
+    restore_with_ledger(&backup, safe.path(), &InitOptions::default(), Some(&ledger)).unwrap();
+    assert_eq!(inventory(&safe.path().join("vault.db")), BTreeSet::new());
+    assert!(purge_ledger_path(safe.path()).is_file());
+    let search = f.cfg.search_config().unwrap();
+    compact(&VaultPaths::new(safe.path()), search).unwrap();
+    assert_eq!(residue(safe.path()), BTreeSet::new(), "restored copy");
+
+    // the live vault: the managed backup still holds the text until the owner deletes it
+    f.store.close();
+    compact(&paths, f.cfg.search_config().unwrap()).unwrap();
+    let left = residue(f.dir.path());
+    assert!(left.iter().all(|r| r.ends_with("before.db")), "{left:?}");
+    for name in ["../vault.db", "nope"] {
+        assert!(delete_managed_backup(&paths, name).is_err(), "{name}");
+    }
+    delete_managed_backup(&paths, "before.db").unwrap();
+    assert_eq!(residue(f.dir.path()), BTreeSet::new());
+}
+
+#[test]
+fn redaction_under_concurrent_reads_and_writes_leaves_nothing_behind() {
+    let f = fx();
+    std::thread::scope(|scope| {
+        for worker in 0..3 {
+            let f = &f;
+            // writes until the session is refused, which only a completed redaction causes
+            scope.spawn(move || {
+                for i in 0..10_000 {
+                    let key = format!("w{worker}-{i}");
+                    let one = vec![event_input(&key, &f.session, "zzevent concurrent")];
+                    if f.svc.submit_events(&f.owner, &f.ws, one).is_err() {
+                        return;
+                    }
+                    f.svc.history(&f.owner, &f.ws, &f.memory, true).unwrap();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                panic!("the session was never refused");
+            });
+        }
+        // writers make plans stale; confirmation must either apply completely or not at all
+        let mut applied = false;
+        for _ in 0..500 {
+            let token = f.plan(f.everything()).token;
+            match f.svc.redact(&f.owner, &f.ws, f.everything(), Some(&token)) {
+                Ok(_) => {
+                    applied = true;
+                    break;
+                }
+                Err(ServiceError::Blocked {
+                    code: "STALE_PLAN", ..
+                }) => {}
+                Err(e) => {
+                    // stop the writers before failing
+                    f.store.close();
+                    panic!("{e:?}");
+                }
+            }
+        }
+        if !applied {
+            f.store.close();
+            panic!("no plan stayed current long enough");
+        }
+    });
+    assert_eq!(inventory(&f.dir.path().join("vault.db")), BTreeSet::new());
 }

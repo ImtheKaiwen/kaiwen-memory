@@ -253,6 +253,9 @@ pub struct CreateSessionRequest {
     #[serde(default)]
     pub project_id: Option<String>,
     pub client_type: String,
+    /// Opaque identifier of the client conversation (hexadecimal). Purging a session blocks it.
+    #[serde(default)]
+    pub conversation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -473,32 +476,88 @@ pub struct CheckpointList {
     pub items: Vec<CheckpointDto>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PurgeRequest {
-    /// Only report what would be destroyed.
+    /// Only report what would be redacted, and the token that confirms it.
     #[serde(default)]
     pub dry_run: bool,
+    /// The token of the plan being applied. Required unless `dry_run`.
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RedactRequest {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub memory_ids: Vec<String>,
+    #[serde(default)]
+    pub event_ids: Vec<String>,
+    #[serde(default)]
+    pub checkpoint_ids: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+impl RedactRequest {
+    pub fn into_core(self) -> memory_core::inbox::RedactionRequest {
+        memory_core::inbox::RedactionRequest {
+            session_id: self.session_id,
+            memory_ids: self.memory_ids,
+            event_ids: self.event_ids,
+            checkpoint_ids: self.checkpoint_ids,
+            tags: self.tags,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct PurgeDto {
     pub dry_run: bool,
+    pub redaction_id: Option<String>,
+    pub token: String,
+    pub sessions: Vec<String>,
     pub events: u64,
     pub checkpoints: u64,
-    /// Memories citing the session's events. Their text is NOT removed.
+    pub memories: Vec<String>,
+    pub commits: u64,
+    pub operations: u64,
+    pub tags: u64,
+    /// Possibly derived from what is redacted; NOT redacted unless named.
     pub derived_memories: Vec<String>,
-    pub wal_emptied: bool,
+    pub candidate_events: Vec<String>,
+    pub candidate_checkpoints: Vec<String>,
+    /// Resting on a redacted memory: marked for review, text kept.
+    pub dependents: Vec<String>,
+    /// Write-ahead log emptied and purge ledger written; if false, restart the daemon.
+    pub cleaned: bool,
 }
 
 impl PurgeDto {
-    pub fn new(r: memory_core::inbox::PurgeReport, wal_emptied: bool) -> Self {
+    pub fn new(r: memory_core::inbox::RedactionReport, cleaned: bool) -> Self {
         Self {
             dry_run: r.dry_run,
+            redaction_id: r.redaction_id,
+            token: r.token,
+            sessions: r.sessions,
             events: r.events,
             checkpoints: r.checkpoints,
+            memories: r.memories,
+            commits: r.commits,
+            operations: r.operations,
+            tags: r.tags,
             derived_memories: r.derived_memories,
-            wal_emptied,
+            candidate_events: r.candidate_events,
+            candidate_checkpoints: r.candidate_checkpoints,
+            dependents: r.dependents,
+            cleaned,
         }
     }
 }

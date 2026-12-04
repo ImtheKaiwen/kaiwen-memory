@@ -9,7 +9,6 @@ use crate::write::{Faults, exec_commit, map_write};
 use memory_core::StoreError;
 use memory_core::capture::Cursor;
 use memory_core::context::{DeliveryState, DepLink, Receipt, Snapshot, TermHits};
-use memory_core::event::RECOVERY_CHECKPOINT_TASK;
 use memory_core::event::*;
 use memory_core::inbox::*;
 use memory_core::model::Principal;
@@ -217,13 +216,26 @@ fn accept(
             .optional()
             .map_err(db_err)?;
         if let Some((id, sha, state)) = prior {
-            if sha != e.payload_sha256 {
+            // a purged event keeps no digest: its key alone is recognised, and nothing is written
+            if !sha.is_empty() && sha != e.payload_sha256 {
                 return Err(StoreError::IdempotencyMismatch);
             }
             let state = EventState::parse(&state)
                 .ok_or_else(|| StoreError::Internal("corrupt event state".into()))?;
             out.push((id, state, true));
             continue;
+        }
+        if let Some(sid) = &e.session_id {
+            let purged: bool = c
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM purged_sessions WHERE workspace_id = ?1 AND session_id = ?2)",
+                    params![e.workspace_id, sid],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            if purged {
+                return Err(blocked("SESSION_PURGED", "the session was purged"));
+            }
         }
         let payload = e
             .payload
@@ -381,91 +393,6 @@ fn transition(
     Ok(())
 }
 
-fn purge(
-    c: &Connection,
-    ws: &str,
-    session: &str,
-    by: &str,
-    dry_run: bool,
-    now_us: i64,
-) -> Result<PurgeReport, StoreError> {
-    let known: bool = c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE workspace_id = ?1 AND id = ?2)",
-            params![ws, session],
-            |r| r.get(0),
-        )
-        .map_err(db_err)?;
-    if !known {
-        return Err(StoreError::NotFound);
-    }
-    let count = |sql: &str| -> Result<u64, StoreError> {
-        c.query_row(sql, params![ws, session], |r| r.get::<_, i64>(0))
-            .map(|n| n as u64)
-            .map_err(db_err)
-    };
-    let mut report = PurgeReport {
-        dry_run,
-        events: count(
-            "SELECT COUNT(*) FROM events WHERE workspace_id = ?1 AND session_id = ?2 AND payload_json IS NOT NULL",
-        )?,
-        checkpoints: count(
-            "SELECT COUNT(*) FROM checkpoints WHERE workspace_id = ?1 AND session_id = ?2",
-        )?,
-        derived_memories: Vec::new(),
-    };
-    {
-        let mut st = c
-            .prepare(
-                "SELECT DISTINCT v.memory_id FROM evidence v JOIN events e ON e.workspace_id = v.workspace_id AND v.reference = 'event:' || e.id WHERE e.workspace_id = ?1 AND e.session_id = ?2 ORDER BY 1",
-            )
-            .map_err(db_err)?;
-        report.derived_memories = st
-            .query_map(params![ws, session], |r| r.get(0))
-            .map_err(db_err)?
-            .collect::<Result<_, _>>()
-            .map_err(db_err)?;
-    }
-    if dry_run {
-        return Ok(report);
-    }
-    // recorded first: the checkpoint trigger permits blanking only for a purged session
-    c.execute(
-        "INSERT OR IGNORE INTO purged_sessions VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            ws,
-            session,
-            by,
-            now_us,
-            report.events as i64,
-            report.checkpoints as i64
-        ],
-    )
-    .map_err(map_write)?;
-    c.execute(
-        "UPDATE events SET state = 'rejected', updated_at_us = ?3 WHERE workspace_id = ?1 AND session_id = ?2 AND state NOT IN ('processed', 'rejected')",
-        params![ws, session, now_us],
-    )
-    .map_err(map_write)?;
-    c.execute(
-        "UPDATE events SET payload_json = NULL, source_ref = 'purged', reason = 'purged' WHERE workspace_id = ?1 AND session_id = ?2",
-        params![ws, session],
-    )
-    .map_err(map_write)?;
-    // an empty recovery checkpoint: it is never offered as a summary
-    let blank = CheckpointBody {
-        task: RECOVERY_CHECKPOINT_TASK.into(),
-        ..CheckpointBody::default()
-    };
-    let blank = serde_json::to_string(&blank).map_err(|e| StoreError::Internal(e.to_string()))?;
-    c.execute(
-        "UPDATE checkpoints SET body_json = ?3, digest_sha256 = ?4 WHERE workspace_id = ?1 AND session_id = ?2",
-        params![ws, session, blank, memory_core::ids::sha256_hex(blank.as_bytes())],
-    )
-    .map_err(map_write)?;
-    Ok(report)
-}
-
 pub(crate) fn exec(
     c: &Connection,
     cmd: &M3Command,
@@ -595,14 +522,38 @@ pub(crate) fn exec(
             .map_err(map_write)?;
             M3Outcome::Count(n as u64)
         }
-        M3Command::PurgeSession {
+        M3Command::Redact {
             workspace_id,
-            session_id,
+            request,
+            confirm,
             by,
-            dry_run,
             now_us,
-        } => M3Outcome::Purged(purge(c, workspace_id, session_id, by, *dry_run, *now_us)?),
-        M3Command::CreateSession(s, quotas) => {
+        } => M3Outcome::Redacted(crate::redact::request(
+            c,
+            workspace_id,
+            request,
+            confirm.as_deref(),
+            by,
+            *now_us,
+            cfg,
+            faults,
+        )?),
+        M3Command::CreateSession(s, conversation, quotas) => {
+            if let Some(r) = conversation {
+                let purged: bool = c
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM blocked_conversations WHERE workspace_id = ?1 AND conversation_ref = ?2)",
+                        params![s.workspace_id, r],
+                        |r| r.get(0),
+                    )
+                    .map_err(db_err)?;
+                if purged {
+                    return Err(blocked(
+                        "CONVERSATION_PURGED",
+                        "this conversation was purged and is not accepted again",
+                    ));
+                }
+            }
             within_quota(
                 count(
                     c,
@@ -630,6 +581,13 @@ pub(crate) fn exec(
                 ],
             )
             .map_err(map_write)?;
+            if let Some(r) = conversation {
+                c.execute(
+                    "UPDATE sessions SET conversation_ref = ?3 WHERE workspace_id = ?1 AND id = ?2",
+                    params![s.workspace_id, s.id, r],
+                )
+                .map_err(map_write)?;
+            }
             M3Outcome::Session(s.clone())
         }
         M3Command::UpdateSession {
