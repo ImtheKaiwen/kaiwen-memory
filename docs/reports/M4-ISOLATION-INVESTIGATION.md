@@ -90,3 +90,22 @@ Afterwards: session closed, daemon stopped, isolated credential file deleted and
 Open before live acceptance: the account's connector list; a safe live reading of the tool list; the startup request.
 
 **Update, same day:** confirmed offline with [`scripts/m4-offline-startup-probe.py`](../../scripts/m4-offline-startup-probe.py) (interactive start, placeholder subscription token, fake API, nothing typed): variable unset, one model request with `max_tokens: 1`; variable set, none. The launcher now sets it. The maintainer authorized `/context` including its possible token-counting request; diagnostic requests are counted apart from the conversational turns.
+
+## G1 on commit 9637761: PASS for this account (client-side)
+
+| Requirement | Live evidence |
+|---|---|
+| Account | `/status`: the maintainer's Claude Pro account |
+| MCP servers | `/mcp`, `/status`: only `kaiwen-memory` |
+| Tools | `/context`: ten `kaiwen-memory` MCP tools and no other MCP tool; system tools 423 tokens; log: tool search unavailable. Built-in tool names are not listed by `/context`; that only `Skill` remains is inferred from that size and the offline probe |
+| Hooks | `/hooks`: eight, the project's |
+| Native memory, instructions | `/memory`: auto-memory off; log: no CLAUDE.md or rules files |
+| Plugins | none; four project and eight bundled skills load |
+| Durable capture | no consent given; nothing captured |
+
+`/context` ran with authorization. The log shows no token-count fallback, so no diagnostic model request was observed. No conversational turn; four remain.
+
+**Not proven:** that connectors are excluded on an account that has connected applications. The maintainer's connector list was not received. The session itself held no connector, which is what safety on this account needs. Quota, server-side history and account settings are shared.
+
+**Correction:** in the sessions of 2026-12-04 and 2026-12-05 the automation accepted first-run dialogs, including folder trust and (2026-12-04) use of the project MCP server. Those are permission prompts that a person should answer. This run showed none. Acceptance turns need tool approvals, so the maintainer drives them.
+
