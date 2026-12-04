@@ -66,3 +66,27 @@ Turn budget: four Claude Code turns remain, equal to the planned rows, with no r
 ## Terminal automation
 
 `pty_drive.py` runs the client in a ConPTY with no shell in the input path, accepts only seven command names (and confirms a dialog only on an exactly matching choice), sends Enter only after the input line reads back exactly, otherwise kills the process, and refuses to run under MSYS. `python scripts/test_pty_drive.py` (PowerShell, needs pywinpty): 5 tests passed against a mock program, including rewritten, truncated and pre-filled input. Not part of CI. Not yet run against the real client, whose prompt rendering may differ; the driver then refuses rather than submits.
+
+## Live G1 attempt with the existing account (2026-12-05, commit 4b75700)
+
+Result: **BLOCKED**. No natural-language prompt was sent; the session transcript has no assistant entry.
+
+| Requirement | Live evidence | Status |
+|---|---|---|
+| Account and subscription | `/status`: Claude Pro account, the maintainer's own address | shown |
+| MCP servers | `/status`, `/mcp`, debug log: only `kaiwen-memory`, connected | shown |
+| Account connectors excluded | none listed; no connector fetch line in the debug log. Which connectors the account has is unknown, so absence may be trivial | **not demonstrated** |
+| Hooks | `/hooks`: eight events with one hook each, matching the project file; source label `Local` opened for one | shown |
+| Native memory | `/memory`: auto-memory off; no instruction file in the isolated directory or project; log: no CLAUDE.md or rules files | shown |
+| Plugins | `/plugin`: no marketplace; only the project MCP server under "Built-in"; log: 0 plugins, auto-install skipped. Four project skills and eight bundled skills load | shown |
+| Shell, file, external tools | `/context` **not run**: its token counting can fall back to a real Haiku request | **not verified live** |
+| Other conversations, durable capture | 0 events, 0 sessions, 2 memories before and after; one new pending consent entry | shown for this session |
+| Inherited instructions and configuration | none above the project; no managed policy; setting sources: project local and command line | shown |
+
+**Unplanned model request, likely.** In 2.1.81 an interactive subscription session sends a `max_tokens: 1` "quota" request at startup unless `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set (static reading; the launcher does not set it; the debug log shows a client being created at that point but not the request). It carries no conversation text. It would apply to the interactive session starts of 2026-12-04 and 2026-12-05. Not noticed in earlier reports. Add the variable before any further launch and confirm its effect.
+
+Afterwards: session closed, daemon stopped, isolated credential file deleted and account fields removed, debug log deleted after a sanitized excerpt was saved in the test environment. Everyday credential file and settings unchanged. The server-side grants of both test sign-ins were not revoked.
+
+Open before live acceptance: the account's connector list; a safe live reading of the tool list; the startup request.
+
+**Update, same day:** confirmed offline with [`scripts/m4-offline-startup-probe.py`](../../scripts/m4-offline-startup-probe.py) (interactive start, placeholder subscription token, fake API, nothing typed): variable unset, one model request with `max_tokens: 1`; variable set, none. The launcher now sets it. The maintainer authorized `/context` including its possible token-counting request; diagnostic requests are counted apart from the conversational turns.
