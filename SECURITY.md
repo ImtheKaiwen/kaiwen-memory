@@ -26,7 +26,7 @@ There is no response-time commitment and no bounty.
 
 - Conversation authorization is enforced by the local adapter, using files of the same operating-system user. A process or agent with shell access as that user can change them. It is not a sandbox.
 - Sensitive text can reach a conversation indirectly (connectors, web pages, shell commands, pasting). Capture is reduced for recognised sources only; nothing detects or redacts sensitive text reliably.
-- Session purge does not remove derived memories, revision history, stored operation results, commit messages, search index entries or backups ([ADR-0033](docs/adr/0033-owner-redaction-of-immutable-history.md), not implemented). Nothing here is forensic erasure.
+- Session purge removes only the session's own events and checkpoints. Derived memories and their history are removed only by owner redaction of records the owner names ([ADR-0033](docs/adr/0033-owner-redaction-of-immutable-history.md), proposed, tested offline). Workspace, project, principal and client names cannot be redacted. A backup restored without the purge ledger brings the text back. Client transcripts and copies outside the vault are not touched. Nothing here is forensic erasure.
 - The vault is not encrypted at rest.
 
 See [security and privacy design](docs/SECURITY-AND-PRIVACY.md).

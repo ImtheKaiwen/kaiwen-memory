@@ -10,6 +10,12 @@ The changelog records actual repository changes, not features promised by a road
 
 - Licensed under Apache-2.0 (`LICENSE`, `NOTICE`, Cargo metadata).
 
+### Security (M4-R4; offline only)
+
+- Owner redaction (migration 7) with dry-run and state-bound confirmation; `redact`, `compact`, `backups` commands; purge ledger applied on restore. ADR-0033 (Proposed). [Report](docs/reports/M4-R4-PRIVACY-LIFECYCLE.md).
+- **Breaking:** `session purge` needs a plan token; `restore` needs a purge ledger or `--no-purge-ledger` when none is found.
+- Hook-based context and handoff are linearized with revocation; a failed external-content marker now withdraws authorization; a direct API purge blocks re-ingestion.
+
 ### Security (M4-R3, independent review; offline only)
 
 - **Breaking:** reading memory needs its own per-conversation permission; earlier authorizations are capture-only and queued events from them are discarded.

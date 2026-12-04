@@ -63,7 +63,11 @@ All memory commands call the authenticated local daemon; they never open the dat
 | `principal create <name> --kind user\|agent [--admin] [--token-out FILE]` | new principal; token shown once or written to a new file |
 | `grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]` | per-workspace grants |
 | `backup <file>` | online backup through the daemon, or offline under the exclusive lock |
-| `restore <file> --to <new dir>` | restore into a NEW directory with fresh credentials; never overwrites a vault |
+| `restore <file> --to <new dir> [--purge-ledger <file> \| --no-purge-ledger]` | restore into a NEW directory with fresh credentials; never overwrites a vault; applies recorded redactions |
+| `session purge <id> --dry-run \| --confirm <token>` (with `--workspace`) | owner only: remove a session's events and checkpoints and block its conversation |
+| `redact --workspace W [--session ID] [--memories ..] [--events ..] [--checkpoints ..] [--tags ..] --dry-run \| --confirm <token>` | owner only: replace named text everywhere it is linked ([ADR-0033](adr/0033-owner-redaction-of-immutable-history.md)) |
+| `compact` | after a redaction: rebuild index and database file; refuses while a daemon runs; not forensic erasure |
+| `backups list \| delete <name> --confirm <name>` | backups in the vault's own directory only |
 | `reindex` | rebuild the search index (after changing `search.*` in `config.json`); refuses while a daemon runs |
 
 Tokens are read from the token file (`--token-file`, default `credentials/owner.token`) or `KAIWEN_MEMORY_TOKEN`; **no option accepts a secret**. Output of stored text is sanitised: control characters, including ANSI escape sequences, are replaced so a memory cannot drive the terminal (`--json` returns exact bytes).

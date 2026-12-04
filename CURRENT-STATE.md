@@ -6,6 +6,8 @@
 
 ## M4 status
 
+**M4-R4 (2026-12-04): M4 remains NO_GO.** Privacy lifecycle (owner redaction, purge, backup ledger, compaction) is implemented and tested offline with synthetic data; isolated live integration acceptance has not run ([report](docs/reports/M4-R4-PRIVACY-LIFECYCLE.md)). Statements below that purge is incomplete describe earlier stages.
+
 **M4-R3 (2026-12-04): M4 remains NO_GO.** An independent review's findings were reproduced and most were fixed offline; memory purge is still incomplete and nothing was verified live ([report](docs/reports/M4-R3-REVIEW-REMEDIATION.md)). The repository is public; draft pull requests are open and remote CI runs (the "nothing pushed" statements below are historical).
 
 **2026-12-04:** the repository is intended to be public open source; history was sanitized before the first push ([release audit](docs/reports/M4-R2-PUBLIC-RELEASE-AUDIT.md)). Licensed under Apache-2.0 since 2026-12-04 ([licensing](docs/licensing/README.md)); older statements below that no licence is applied are historical. M5 is [planned](docs/M5-ARCHITECTURE.md), not started.
