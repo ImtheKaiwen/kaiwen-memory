@@ -215,6 +215,16 @@ pub fn revoke(layout: &Layout, which: &str) -> Result<Entry, String> {
     Ok(entry)
 }
 
+/// Fail closed after a local error: remove the authorization without waiting for the lock.
+pub(crate) fn withdraw(layout: &Layout, key: &str) {
+    let _ = std::fs::remove_file(file(layout, "authorized", key));
+}
+
+/// Return once everything currently being sent under this conversation has finished.
+pub(crate) fn drain(layout: &Layout, key: &str) {
+    drop(exclusive(layout, key));
+}
+
 /// Revoke for good every conversation whose Kaiwen session is `session_id`, so that neither new
 /// events nor its transcript can bring purged content back. Returns how many were blocked.
 pub fn block_session(layout: &Layout, session_id: &str) -> Result<usize, String> {

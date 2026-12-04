@@ -200,6 +200,8 @@ pub struct Server {
     principal_id: String,
     /// The conversation session and authorization key of the call being handled.
     bound: Option<(String, String)>,
+    /// Authorization lock of the call whose response is not yet written.
+    held: Option<std::fs::File>,
 }
 
 impl Server {
@@ -209,6 +211,7 @@ impl Server {
             root,
             principal_id,
             bound: None,
+            held: None,
         }
     }
 
@@ -242,12 +245,18 @@ impl Server {
         } else {
             Access::Read
         };
-        // held until the daemon has answered, so a revoke cannot overtake the call
-        let lock = self
+        // held until the response is written, so a revoke cannot overtake the call
+        self.held = self
             .bound
             .as_ref()
             .and_then(|b| guard(&self.api.layout, &b.1));
-        let permitted = lock.is_some()
+        // checked here too: a claim issued before the external source must not outlive the mark
+        let tainted = writes
+            && self.bound.as_ref().is_some_and(|b| {
+                crate::hooks::used_external(&self.api.layout, b.1.split(':').next().unwrap_or(""))
+            });
+        let permitted = self.held.is_some()
+            && !tainted
             && self.bound.as_ref().is_some_and(|b| {
                 permits(&self.api.layout, &b.1, access)
                         // it records a receipt AND returns memory
@@ -407,6 +416,7 @@ impl Server {
 
     /// The response to one message, or `None` for notifications and responses.
     pub fn handle(&mut self, msg: &Value) -> Option<Value> {
+        self.held = None;
         let Some(method) = msg["method"].as_str() else {
             return (msg.get("result").is_none() && msg.get("error").is_none())
                 .then(|| error(Value::Null, -32600, "invalid request"));
@@ -562,6 +572,7 @@ pub fn serve(
             writeln!(output, "{r}")?;
             output.flush()?;
         }
+        server.held = None;
     }
     Ok(())
 }

@@ -747,10 +747,8 @@ fn concurrent_conversations_keep_their_identity_origin_and_current_handoff() {
     let o = v.connect("claude-code", &project, &flags);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     let settings = json_file(&project.join(".claude").join("settings.local.json"));
-    assert_eq!(
-        settings["hooks"]["PreToolUse"][0]["matcher"],
-        "mcp__.*kaiwen.*"
-    );
+    // unrestricted: external tools are marked before they run
+    assert!(settings["hooks"]["PreToolUse"][0]["matcher"].is_null());
 
     let hook = |native: &str, event: &str, extra: Value| {
         v.hook("claude-code", payload(event, native, &project, extra))

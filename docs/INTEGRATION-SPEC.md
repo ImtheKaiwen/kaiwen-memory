@@ -77,7 +77,7 @@ Commands: `connect|disconnect claude-code|codex --project-dir DIR [--scope proje
 | SessionStart (resume, clear) | SESSION_RESUMED | same |
 | SessionStart (compact) | CONTEXT_COMPACTION_COMPLETED | same |
 | UserPromptSubmit | USER_MESSAGE_CAPTURED | task context, checkpoint hint |
-| PreToolUse (Kaiwen tools only) | none: binds the next MCP call to the conversation ([ADR-0030](adr/0030-session-binding-and-checkpoint-freshness.md)) | none |
+| PreToolUse (all tools) | none: binds the next Kaiwen MCP call to the conversation ([ADR-0030](adr/0030-session-binding-and-checkpoint-freshness.md)) and marks recognised external tools before they run. Shell output and pasted text are not recognised | none |
 | PostToolUse | TOOL_RESULT_CAPTURED | none |
 | PostToolUseFailure (Claude Code) | TOOL_RESULT_CAPTURED, `failed: true` | none |
 | Stop | ASSISTANT_MESSAGE_CAPTURED | none |

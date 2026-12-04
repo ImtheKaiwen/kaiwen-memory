@@ -267,13 +267,10 @@ fn change_json(
     }))
 }
 
-/// The pre-tool hook only identifies calls to our own MCP server, so it runs for nothing else.
-fn group(event: &str, handler: Value) -> Value {
-    if event == "PreToolUse" {
-        json!({"matcher": "mcp__.*kaiwen.*", "hooks": [handler]})
-    } else {
-        json!({"hooks": [handler]})
-    }
+/// The pre-tool hook identifies calls to our own MCP server and marks external tools before they
+/// run, so it is not restricted by a matcher.
+fn group(_event: &str, handler: Value) -> Value {
+    json!({"hooks": [handler]})
 }
 
 fn hooks_change(t: &Target, install: bool) -> Result<Option<Change>, String> {

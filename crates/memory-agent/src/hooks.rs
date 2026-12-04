@@ -60,6 +60,9 @@ pub struct HookResult {
     pub notes: Vec<String>,
     /// `(workspace, context id)` pairs to report as dispatched AFTER stdout has been written.
     pub dispatched: Vec<(String, String)>,
+    /// The authorization lock under which memory was fetched. Keep this value alive until stdout
+    /// has been written and the dispatch reported: a revoke waits for it.
+    pub authorization: Option<std::fs::File>,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -329,6 +332,23 @@ impl Hook<'_> {
         })
     }
 
+    /// The linearization point of everything that gives memory to the client: take the shared
+    /// lock, then read the authorization again. A revoke ordered before this denies; one ordered
+    /// after waits until the result is handed over. Take it only after this hook's own events
+    /// were sent, because sending locks too.
+    fn hold(&mut self) -> bool {
+        self.out.authorization = crate::consent::guard(&self.api.layout, &self.grant.token());
+        let current = crate::consent::current(&self.api.layout, &self.grant.code)
+            .filter(|e| e.token() == self.grant.token());
+        match current {
+            Some(e) if self.out.authorization.is_some() => {
+                self.grant = e;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn inject(&mut self, hook: &str, parts: Vec<String>) {
         let text = parts.join("\n");
         if text.is_empty() || text.len() > MAX_INJECT {
@@ -356,9 +376,22 @@ fn external_marker(layout: &crate::Layout, key: &str) -> PathBuf {
     layout.sessions().join("external").join(key)
 }
 
-/// Sticky for the whole conversation: a later answer can repeat an earlier result.
-fn used_external(layout: &crate::Layout, key: &str) -> bool {
-    external_marker(layout, key).exists()
+/// Sticky for the whole conversation: a later answer can repeat an earlier result. Anything but a
+/// definite "no mark" counts as marked.
+pub(crate) fn used_external(layout: &crate::Layout, key: &str) -> bool {
+    !matches!(external_marker(layout, key).try_exists(), Ok(false))
+}
+
+/// Mark the conversation, then wait for what is already being stored or written. The mark comes
+/// first, so a hook killed while waiting still leaves it. `false`: it could not be written, and the
+/// authorization was withdrawn instead.
+fn mark_external(layout: &crate::Layout, key: &str) -> bool {
+    if write_atomic(&external_marker(layout, key), b"").is_err() {
+        crate::consent::withdraw(layout, key);
+        return false;
+    }
+    crate::consent::drain(layout, key);
+    true
 }
 
 /// Handle one hook invocation. `input` is the client's stdin JSON.
@@ -383,14 +416,24 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
     let key = crate::consent::key(&root.workspace_id, native);
     // Noted before any other check: results seen by a subagent, or before the conversation was
     // allowed, can still be repeated by later answers. Only the fact is stored.
-    if matches!(name, "PostToolUse" | "PostToolUseFailure")
+    if matches!(name, "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
         && v["tool_name"]
             .as_str()
             .is_some_and(|t| external_tool(profile, t))
-        && let Err(e) = write_atomic(&external_marker(&api.layout, &key), b"")
+        && !mark_external(&api.layout, &key)
     {
-        none.notes
-            .push(format!("cannot note external tool use: {e}"));
+        none.notes.push(
+            "cannot note external tool use: authorization of this conversation withdrawn".into(),
+        );
+        // before the tool runs it can still be stopped
+        if name == "PreToolUse" {
+            none.stdout = Some(
+                json!({"hookSpecificOutput": {"hookEventName": name, "permissionDecision": "deny",
+                    "permissionDecisionReason": "Kaiwen Memory cannot record that this conversation uses an external source"}})
+                .to_string(),
+            );
+        }
+        return none;
     }
     // A subagent is not the conversation the user allowed.
     if !v["agent_id"].is_null() {
@@ -435,7 +478,7 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 _ => "SESSION_RESUMED",
             };
             h.event(event, name, json!({"source": source}));
-            if !h.grant.has(Access::Read) {
+            if !h.hold() || !h.grant.has(Access::Read) {
                 return h.out;
             }
             let mut parts = vec![STANDING_NOTE.to_string()];
@@ -461,6 +504,9 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                     name,
                     json!({"text": clip(prompt, MAX_TEXT)}),
                 );
+            }
+            if !h.hold() {
+                return h.out;
             }
             let mut parts = Vec::new();
             // the prompt is sent as a query (and receipted) only if it may also be captured
