@@ -6,6 +6,8 @@
 
 ## M4 status
 
+Gate G1 (2026-12-04): **BLOCKED**; see the [isolation investigation](docs/reports/M4-ISOLATION-INVESTIGATION.md).
+
 **M4 preflight (2026-12-04): NO_GO.** Ledger, restore and purge defects fixed offline ([report](docs/reports/M4-PREFLIGHT.md)). [Live acceptance](docs/M4-LIVE-ACCEPTANCE.md) is prepared and not authorized; every client is currently blocked pending its isolation gate.
 
 **M4-R4 (2026-12-04): M4 remains NO_GO.** Privacy lifecycle (owner redaction, purge, backup ledger, compaction) is implemented and tested offline with synthetic data; isolated live integration acceptance has not run ([report](docs/reports/M4-R4-PRIVACY-LIFECYCLE.md)). Statements below that purge is incomplete describe earlier stages.

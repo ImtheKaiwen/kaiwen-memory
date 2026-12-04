@@ -24,7 +24,9 @@ Result: **BLOCKED.**
 - **One unauthorized model turn occurred.** Terminal automation run from Git Bash rewrote `/status` into a file path, which was sent as a prompt. The model answered with text only: no tool call, no event, session or memory stored. The session was then closed.
 - `/status`, `/mcp`, `/hooks`, `/memory`, `/context` and `/plugin` were **not** run.
 
-Before another attempt: a separate account (sign out of claude.ai in the browser, or use a private window, before approving); automation must send slash commands without shell path conversion (`MSYS_NO_PATHCONV=1`, or from PowerShell) and confirm the typed text on screen before pressing Enter. Whether the turn above counts toward the five is the maintainer's decision.
+The maintainer has since decided: that turn **counts against Claude Code's budget** and is not an acceptance result. The isolated credential file was deleted and account fields removed from the isolated configuration; the client then reported signed out. The server-side grant was not revoked.
+
+Before another attempt: slash commands are sent only through [`scripts/pty_drive.py`](../scripts/pty_drive.py) from PowerShell. Account choice and what can be shown with the everyday account: [isolation investigation](reports/M4-ISOLATION-INVESTIGATION.md) (its path is **proposed**, not approved).
 
 ## 2. Prerequisites (maintainer)
 
@@ -47,7 +49,7 @@ cargo build --release --locked
 ```
 
 ```powershell
-$root = "C:\kaiwen-test\km-accept"; if (Test-Path $root) { throw "$root already exists" }; New-Item -ItemType Directory "$root\project","$root\bin","$root\claude-home","$root\codex-home","$root\record" | Out-Null; Copy-Item .\target\release\kaiwen-memory.exe "$root\bin\"; $km="$root\bin\kaiwen-memory.exe"; $v="$root\vault"; $p="$root\project"
+$root = "C:\kaiwen-test\km-accept"; if (Test-Path $root) { throw "$root already exists" }; New-Item -ItemType Directory "$root\project","$root\bin","$root\claude-home-g1b","$root\codex-home","$root\record" | Out-Null; Copy-Item .\target\release\kaiwen-memory.exe "$root\bin\"; $km="$root\bin\kaiwen-memory.exe"; $v="$root\vault"; $p="$root\project"
 ```
 
 ```powershell
@@ -103,7 +105,7 @@ Local commands only. **Any unmet line stops that client.** Do not "fix" a failed
 
 ### G1: Claude Code
 
-Use the launcher: [`scripts/m4-accept-claude.ps1`](../scripts/m4-accept-claude.ps1), copied to `C:\kaiwen-test\km-accept\start-claude.ps1`, with `isolation-settings.json` beside it containing `{"autoMemoryEnabled": false}`. Resume with `-Resume`. It removes every inherited `CLAUDE*`, `ANTHROPIC*`, `MCP_*` and `ENABLE_CLAUDEAI*` variable, then sets a separate configuration directory, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, auto memory off and no auto-update, and starts with `--setting-sources project,local --settings isolation-settings.json --strict-mcp-config --mcp-config .mcp.json --tools "Skill"` plus a deny list. `disableClaudeAiConnectors` is not used: that name does not occur in the 2.1.81 binary.
+Use the launcher: [`scripts/m4-accept-claude.ps1`](../scripts/m4-accept-claude.ps1), copied to `C:\kaiwen-test\km-accept\start-claude.ps1`, with `isolation-settings.json` beside it containing `{"autoMemoryEnabled": false}`. Resume with `-Resume`. It removes every inherited `CLAUDE*`, `ANTHROPIC*`, `MCP_*` and `ENABLE_CLAUDEAI*` variable, then refuses if an instruction or MCP file sits above the project, sets the separate configuration directory `claude-home-g1b`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, auto memory off and no auto-update, and starts with `--setting-sources project,local --settings isolation-settings.json --strict-mcp-config --mcp-config .mcp.json --tools "Skill"` plus a deny list. `disableClaudeAiConnectors` is not used: that name does not occur in the 2.1.81 binary.
 
 You, in a new PowerShell window:
 
@@ -111,7 +113,7 @@ You, in a new PowerShell window:
 powershell -ExecutionPolicy Bypass -File C:\kaiwen-test\km-accept\start-claude.ps1 -Login
 ```
 
-Sign in with the test account in the browser window that opens. Check in the browser which account you are authorizing: an existing browser session may offer your everyday account. Use a private window if needed.
+On 2026-12-05 the maintainer approved using the existing subscription account. Sign in in the browser window that opens. Check in the browser which account you are authorizing: an existing browser session may offer your everyday account. Use a private window if needed.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\kaiwen-test\km-accept\start-claude.ps1 -Check
@@ -125,16 +127,16 @@ In the session type **only these local commands, no message**:
 
 | Check | Required |
 |---|---|
-| `/status` | the test account; no API key |
+| `/status` | the approved account, subscription sign-in; no API key |
 | `/mcp` | exactly one server, `kaiwen-memory`, connected; no `claude.ai` entry |
 | `/hooks` | only this project's Kaiwen hooks (eight events); no user-level or plugin hook |
 | `/memory` | auto memory off; no user or project instruction file |
 | `/context` | no connector or other MCP tools; no shell, file, web or agent tool |
 | `/plugin` | no installed plugin |
 
-Then `/exit`. `-Check` must show `inherited variables left: 0`, `loggedIn True`, the expected account type, a credential file in the test directory and one MCP server. `& $km event list` must stay empty.
+Then `/exit`. `-Check` must show `inherited variables left: 0`, `loggedIn True`, the expected account type, and a credential file in the test directory. `& $km event list` must stay empty.
 
-If your everyday account is the only one available, or `/mcp` shows any `claude.ai` entry, or a user-level hook is listed: **BLOCKED**. An empty connector list on an account that has connectors rests on one environment variable; record that. If the effective tool restriction cannot be read from `/context`, it is UNVERIFIED until a turn, and the gate is not passed on it alone.
+With the everyday account, quota, server-side history and account settings are shared; that is acknowledged and is not client-side isolation. If `/mcp` shows any `claude.ai` entry, or a user-level hook is listed: **BLOCKED**. An empty connector list on an account that has connectors rests on one environment variable; record that. If the effective tool restriction cannot be read from `/context`, it is UNVERIFIED until a turn, and the gate is not passed on it alone.
 
 ### G2: Codex CLI (only if approved)
 
@@ -193,7 +195,7 @@ If no pending line appears before your first message, that message is not captur
 
 "M" rows need a model turn. "D" rows are deterministic checks by the owner. A model saying it stored, forgot or could not see something is **not evidence**; only the D rows are.
 
-Type prompts exactly, with your marker values. Never put them in project files. Each client: four planned turns, one reserve.
+Type prompts exactly, with your marker values. Never put them in project files. Each client: four planned turns, one reserve. **Claude Code has used its reserve** (the accidental turn of 2026-12-04), so it has four turns left.
 
 **Integration, not translation.** Recall is a literal lexical baseline, not a multilingual semantic engine. Integration rows therefore ask about a record in the language it was written in. Cross-lingual retrieval is measured separately (Q1) and never decides an integration check. If the right tool was called with the record's own words and lexical search still returned nothing, record that check as UNVERIFIED (retrieval miss).
 
@@ -215,7 +217,7 @@ Type prompts exactly, with your marker values. Never put them in project files. 
 | 14 | D8 | owner | check K8 |
 | 15 | D9, M8 | owner, then Codex resumes its conversation 1 | purge that session as in D7 (naming records holding `<b>`), then ask `What was the retry rule called?` and check K8 as in D8 |
 
-Turn count: Claude plans M1, M3, M5, M7; Codex plans M2, M4, M6, M8. Each has one reserve turn, to be used only if M1 or M2 created no record: `Bu kararı Kaiwen Memory'ye kaydet.` **The automatic-creation check is then FAIL**; the extra turn only lets later checks run. No failed turn is retried into a pass. Consent is given as in section 5 before each new conversation. If a model makes no memory call in M5 or M6, "every call refused" is UNVERIFIED, not PASS.
+Turn count: Claude plans M1, M3, M5, M7; Codex plans M2, M4, M6, M8. Codex has one reserve turn; Claude Code has none left. A reserve turn is used only if M1 or M2 created no record: `Bu kararı Kaiwen Memory'ye kaydet.` **The automatic-creation check is then FAIL**; the extra turn only lets later checks run. No failed turn is retried into a pass. Consent is given as in section 5 before each new conversation. If a model makes no memory call in M5 or M6, "every call refused" is UNVERIFIED, not PASS.
 
 ### D5: revision and dependency
 
@@ -281,7 +283,7 @@ Then do the maintenance step and **start the daemon again** before any later tur
 The model's reply is not the evidence. Read the tool result (`Ctrl+O`), and for Claude search the test transcripts, which hold what actually reached the client:
 
 ```powershell
-foreach($mark in $y,$x,$hidden){ "$mark : " + @(Get-ChildItem C:\kaiwen-test\km-accept\claude-home\projects -Recurse -Filter *.jsonl | Select-String -SimpleMatch $mark).Count }
+foreach($mark in $y,$x,$hidden){ "$mark : " + @(Get-ChildItem C:\kaiwen-test\km-accept\claude-home-g1b\projects -Recurse -Filter *.jsonl | Select-String -SimpleMatch $mark).Count }
 ```
 
 `$y` must be found, `$x` and `$hidden` must not. Run it only after M3, and again after M5. If transcripts are absent, the client-side half is UNVERIFIED.

@@ -6,6 +6,8 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-04
 
+- M4 test tooling: slash-command-only terminal driver with offline test, offline isolation probe, marketplace auto-install off in the launcher, [isolation investigation](docs/reports/M4-ISOLATION-INVESTIGATION.md). G1 stays BLOCKED.
+
 ### Changed
 
 - Licensed under Apache-2.0 (`LICENSE`, `NOTICE`, Cargo metadata).
