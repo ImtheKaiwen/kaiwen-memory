@@ -1,6 +1,6 @@
 # M4 isolated live acceptance
 
-Status: **G1 environment prepared; G1 not passed; no model turn.** Only gate G1 is authorized. Everything after it needs the maintainer's further authorization. Replaces [M4-LIVE-SMOKE](M4-LIVE-SMOKE.md) for acceptance.
+Status: **G1 BLOCKED (2026-12-04).** Only gate G1 is authorized. Everything after it needs the maintainer's further authorization. Replaces [M4-LIVE-SMOKE](M4-LIVE-SMOKE.md) for acceptance.
 
 ## 1. Client status
 
@@ -13,6 +13,18 @@ Status: **G1 environment prepared; G1 not passed; no model turn.** Only gate G1 
 A blocked client is not started. No result from one client counts for the other.
 
 Documentation relied on (read 2026-12-04, may not match these builds): [Claude Code MCP](https://code.claude.com/docs/en/mcp), [memory](https://code.claude.com/docs/en/memory), [settings](https://code.claude.com/docs/en/settings), [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference), [Codex environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables).
+
+## G1 attempt, 2026-12-04
+
+Result: **BLOCKED.**
+
+- The isolated directory started signed out, and the launcher left no inherited variable.
+- The account signed in through the browser is the maintainer's everyday account, not a test account. Account and connector isolation are therefore not established.
+- Observed: only `kaiwen-memory` was offered from `.mcp.json`, and the session-start hook reported that the conversation is not captured.
+- **One unauthorized model turn occurred.** Terminal automation run from Git Bash rewrote `/status` into a file path, which was sent as a prompt. The model answered with text only: no tool call, no event, session or memory stored. The session was then closed.
+- `/status`, `/mcp`, `/hooks`, `/memory`, `/context` and `/plugin` were **not** run.
+
+Before another attempt: a separate account (sign out of claude.ai in the browser, or use a private window, before approving); automation must send slash commands without shell path conversion (`MSYS_NO_PATHCONV=1`, or from PowerShell) and confirm the typed text on screen before pressing Enter. Whether the turn above counts toward the five is the maintainer's decision.
 
 ## 2. Prerequisites (maintainer)
 
@@ -81,7 +93,8 @@ Do not use `--capture-tool-content` or `--experimental-transcripts`.
 The environment prepared on 2026-12-04 keeps its values in `record\markers.json`. In a later window:
 
 ```powershell
-$root="C:\kaiwen-test\km-accept"; $km="$rootin\kaiwen-memory.exe"; $v="$rootault"; $p="$root\project"; $j=Get-Content "$rootecord\markers.json" -Raw | ConvertFrom-Json; $ws=$j.workspace; $pr=$j.project; $a=$j.a; $b=$j.b; $c=$j.c; $x=$j.local; $y=$j.shared; $shared=$j.sharedMemory; $hidden=$j.localMemory
+$root="C:\kaiwen-test\km-accept"; $km="$rootin\kaiwen-memory.exe"; $v="$rootault"; $p="$root\project"; $j=Get-Content "$root
+ecord\markers.json" -Raw | ConvertFrom-Json; $ws=$j.workspace; $pr=$j.project; $a=$j.a; $b=$j.b; $c=$j.c; $x=$j.local; $y=$j.shared; $shared=$j.sharedMemory; $hidden=$j.localMemory
 ```
 
 ## 4. Isolation gates (before the first model turn)
