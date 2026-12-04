@@ -327,7 +327,12 @@ fn applied_migrations_are_immutable_and_never_silently_rewritten() {
             (
                 m.0,
                 m.1,
-                Box::leak(m.2.replace('\n', "\r\n").into_boxed_str()) as &'static str,
+                // normalised first: the checkout may already have converted the file
+                Box::leak(
+                    m.2.replace("\r\n", "\n")
+                        .replace('\n', "\r\n")
+                        .into_boxed_str(),
+                ) as &'static str,
             )
         })
         .collect();
