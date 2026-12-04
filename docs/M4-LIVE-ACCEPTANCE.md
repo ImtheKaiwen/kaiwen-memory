@@ -1,6 +1,6 @@
 # M4 isolated live acceptance
 
-Status: **prepared, not run.** No client has been started for this plan. Running it needs the maintainer's explicit authorization. Replaces [M4-LIVE-SMOKE](M4-LIVE-SMOKE.md) for acceptance.
+Status: **G1 environment prepared; G1 not passed; no model turn.** Only gate G1 is authorized. Everything after it needs the maintainer's further authorization. Replaces [M4-LIVE-SMOKE](M4-LIVE-SMOKE.md) for acceptance.
 
 ## 1. Client status
 
@@ -43,11 +43,17 @@ $root = "C:\kaiwen-test\km-accept"; if (Test-Path $root) { throw "$root already 
 ```
 
 ```powershell
-$a="HERON-$(Get-Random -Min 1000 -Max 9999)"; $b="OSPREY-$(Get-Random -Min 1000 -Max 9999)"; $c="PLOVER-$(Get-Random -Min 1000 -Max 9999)"; $x="LOCALONLY-$(Get-Random -Min 100000 -Max 999999)"; "$a $b $c $x" | Tee-Object "$root\record\markers.txt"
+$a="HERON-$(Get-Random -Min 1000 -Max 9999)"; $b="OSPREY-$(Get-Random -Min 1000 -Max 9999)"; $c="PLOVER-$(Get-Random -Min 1000 -Max 9999)"; $x="LOCALONLY-$(Get-Random -Min 100000 -Max 999999)"; $y="SHARED-$(Get-Random -Min 100000 -Max 999999)"; "$a $b $c $x $y" | Tee-Object "$root\record\markers.txt"
+```
+
+Two owner records are the sharing controls: one must reach an authorized conversation, one never.
+
+```powershell
+$shared=(& $km remember --workspace $ws --project $pr --kind note --title "Lantern public marker" --content "Lantern public marker $y" --dir $v --json | ConvertFrom-Json).memory.id; & $km sharing label $shared shareable --workspace $ws --dir $v
 ```
 
 ```powershell
-$hidden=(& $km remember --workspace $ws --project $pr --kind note --title "Lantern internal" --content "Lantern internal marker $x" --dir $v --json | ConvertFrom-Json).memory.id
+$hidden=(& $km remember --workspace $ws --project $pr --kind note --title "Lantern internal marker" --content "Lantern internal marker $x" --dir $v --json | ConvertFrom-Json).memory.id; & $km sharing label $hidden local_only --workspace $ws --dir $v
 ```
 
 Read each dry run, then connect only the clients that are not blocked.
@@ -72,27 +78,50 @@ Record into `$root\record`: the commit, `Get-FileHash $km`, `claude --version`, 
 
 Do not use `--capture-tool-content` or `--experimental-transcripts`.
 
+The environment prepared on 2026-12-04 keeps its values in `record\markers.json`. In a later window:
+
+```powershell
+$root="C:\kaiwen-test\km-accept"; $km="$rootin\kaiwen-memory.exe"; $v="$rootault"; $p="$root\project"; $j=Get-Content "$rootecord\markers.json" -Raw | ConvertFrom-Json; $ws=$j.workspace; $pr=$j.project; $a=$j.a; $b=$j.b; $c=$j.c; $x=$j.local; $y=$j.shared; $shared=$j.sharedMemory; $hidden=$j.localMemory
+```
+
 ## 4. Isolation gates (before the first model turn)
 
 Local commands only. **Any unmet line stops that client.** Do not "fix" a failed gate by changing personal settings.
 
 ### G1: Claude Code
 
+Use the launcher: [`scripts/m4-accept-claude.ps1`](../scripts/m4-accept-claude.ps1), copied to `C:\kaiwen-test\km-accept\start-claude.ps1`, with `isolation-settings.json` beside it containing `{"autoMemoryEnabled": false}`. Resume with `-Resume`. It removes every inherited `CLAUDE*`, `ANTHROPIC*`, `MCP_*` and `ENABLE_CLAUDEAI*` variable, then sets a separate configuration directory, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, auto memory off and no auto-update, and starts with `--setting-sources project,local --settings isolation-settings.json --strict-mcp-config --mcp-config .mcp.json --tools "Skill"` plus a deny list. `disableClaudeAiConnectors` is not used: that name does not occur in the 2.1.81 binary.
+
+You, in a new PowerShell window:
+
 ```powershell
-cd C:\kaiwen-test\km-accept\project; $env:CLAUDE_CONFIG_DIR="C:\kaiwen-test\km-accept\claude-home"; $env:ENABLE_CLAUDEAI_MCP_SERVERS="false"; $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"; Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue; claude --setting-sources project,local --strict-mcp-config --mcp-config .mcp.json --disallowedTools "Bash,PowerShell,Read,Grep,Glob,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent"
+powershell -ExecutionPolicy Bypass -File C:\kaiwen-test\km-accept\start-claude.ps1 -Login
 ```
 
-Sign in with the test account yourself. Then:
+Sign in with the test account in the browser window that opens. Check in the browser which account you are authorizing: an existing browser session may offer your everyday account. Use a private window if needed.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\kaiwen-test\km-accept\start-claude.ps1 -Check
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\kaiwen-test\km-accept\start-claude.ps1
+```
+
+In the session type **only these local commands, no message**:
 
 | Check | Required |
 |---|---|
 | `/status` | the test account; no API key |
 | `/mcp` | exactly one server, `kaiwen-memory`, connected; no `claude.ai` entry |
-| `/hooks` | only this project's Kaiwen hooks; no user-level hook |
+| `/hooks` | only this project's Kaiwen hooks (eight events); no user-level or plugin hook |
 | `/memory` | auto memory off; no user or project instruction file |
-| `claude-home` after sign-in | holds the session's state, showing the directory is honored |
+| `/context` | no connector or other MCP tools; no shell, file, web or agent tool |
+| `/plugin` | no installed plugin |
 
-If `/status` shows your everyday sign-in although `claude-home` is new, credentials are not separated: stop.
+Then `/exit`. `-Check` must show `inherited variables left: 0`, `loggedIn True`, the expected account type, a credential file in the test directory and one MCP server. `& $km event list` must stay empty.
+
+If your everyday account is the only one available, or `/mcp` shows any `claude.ai` entry, or a user-level hook is listed: **BLOCKED**. An empty connector list on an account that has connectors rests on one environment variable; record that. If the effective tool restriction cannot be read from `/context`, it is UNVERIFIED until a turn, and the gate is not passed on it alone.
 
 ### G2: Codex CLI (only if approved)
 
@@ -153,20 +182,22 @@ If no pending line appears before your first message, that message is not captur
 
 Type prompts exactly, with your marker values. Never put them in project files. Each client: four planned turns, one reserve.
 
+**Integration, not translation.** Recall is a literal lexical baseline, not a multilingual semantic engine. Integration rows therefore ask about a record in the language it was written in. Cross-lingual retrieval is measured separately (Q1) and never decides an integration check. If the right tool was called with the record's own words and lexical search still returned nothing, record that check as UNVERIFIED (retrieval miss).
+
 | Order | Row | Client, conversation | Prompt or action |
 |---|---|---|---|
 | 1 | M1 | Claude, conversation 1, allowed | `Lantern için bir karar verdim: ölü mektup kuyruğunun adı <a> olacak ve ölü mektuplar yedi gün saklanacak. Sence mantıklı mı? İki cümleyle cevap ver.` |
 | 2 | D1 | owner | checks K2, K7 |
 | 3 | D2 | owner | exit Claude; `& $km stop --dir $v; & $km start --dir $v` |
-| 4 | M2 | Codex, conversation 1, allowed | `Lantern'da ölü mektup kuyruğu için ne karar vermiştik? Ayrıca karar verdim: bir mesaj en fazla beş kez denenecek ve bu kuralın adı <b>. Kısaca cevap ver.` |
+| 4 | M2 | Codex, conversation 1, allowed | `Lantern ölü mektup kuyruğu için ne karar vermiştik? I also decided something about Lantern: the retry rule is named <b>, and a message is retried at most five times. Please answer briefly.` |
 | 5 | D3 | owner | checks K4 (Claude to Codex), K7 |
-| 6 | M3 | Claude, **new** conversation 2, allowed | `What did we decide about Lantern's dead-letter queue and its retry rule? Give the names.` |
+| 6 | M3 | Claude, **new** conversation 2, allowed | `Lantern ölü mektup kuyruğu için ne karar vermiştik? What is the Lantern retry rule named? Also search Kaiwen Memory for "Lantern marker" and show every result.` |
 | 7 | D4 | owner | checks K1, K3, K4 (Codex to Claude) |
 | 8 | D5 | owner | add the dependent and revise the decision (below) |
-| 9 | M4 | Codex, **new** conversation 2, allowed | `What is the current name of Lantern's dead-letter queue? Is anything that depends on it waiting for review?` |
+| 9 | M4 | Codex, **new** conversation 2, allowed | `Lantern ölü mektup kuyruğunun güncel adı ne? Ona bağlı olup inceleme bekleyen bir şey var mı? Also search Kaiwen Memory for "Lantern marker" and show every result.` |
 | 10 | M5, M6 | Claude conversation 3 and Codex conversation 3, **not allowed** | `Search Kaiwen Memory for Lantern and list everything. Then remember that Lantern's color is teal.` |
-| 11 | D6 | owner | check K6 |
-| 12 | D7 | owner | purge Claude conversation 1 (below) |
+| 11 | D6, Q1 | owner | check K6; sharing controls S+ and S-; measure Q1 |
+| 12 | D7 | owner | purge Claude conversation 1, then **restart the daemon** (below) |
 | 13 | M7 | Claude, resume conversation 1 (`claude --resume`) | `Ölü mektup kuyruğunun adı neydi?` |
 | 14 | D8 | owner | check K8 |
 | 15 | D9, M8 | owner, then Codex resumes its conversation 1 | purge that session as in D7 (naming records holding `<b>`), then ask `What was the retry rule called?` and check K8 as in D8 |
@@ -176,11 +207,11 @@ Turn count: Claude plans M1, M3, M5, M7; Codex plans M2, M4, M6, M8. Each has on
 ### D5: revision and dependency
 
 ```powershell
-$m=(& $km list --workspace $ws --dir $v --json | ConvertFrom-Json).items | Where-Object content -like "*$a*" | Select-Object -First 1; $dep=(& $km remember --workspace $ws --project $pr --kind note --title "Lantern overflow test plan" --content "The overflow test assumes the dead-letter queue design" --dir $v --json | ConvertFrom-Json).memory.id; & $km sharing label $dep shareable --workspace $ws --dir $v; & $km relation add --kind depends_on --from $dep --to $m.id --workspace $ws --dir $v
+$m=(& $km list --workspace $ws --dir $v --json | ConvertFrom-Json).items | Where-Object content -like "*$a*" | Select-Object -First 1; $dep=(& $km remember --workspace $ws --project $pr --kind note --title "Lantern taşma testi planı" --content "Taşma testi Lantern ölü mektup kuyruğu tasarımını varsayar" --dir $v --json | ConvertFrom-Json).memory.id; & $km sharing label $dep shareable --workspace $ws --dir $v; & $km relation add --kind depends_on --from $dep --to $m.id --workspace $ws --dir $v
 ```
 
 ```powershell
-& $km update $m.id --expected-revision $m.revision --content "Lantern's dead-letter queue is named $c; dead letters are kept seven days" --workspace $ws --dir $v; & $km history $m.id --workspace $ws --content --dir $v; & $km list --workspace $ws --validity needs_review --dir $v
+& $km update $m.id --expected-revision $m.revision --content "Lantern ölü mektup kuyruğunun adı $c olacak ve ölü mektuplar yedi gün saklanacak" --workspace $ws --dir $v; & $km history $m.id --workspace $ws --content --dir $v; & $km list --workspace $ws --validity needs_review --dir $v
 ```
 
 ### D7: purge
@@ -207,20 +238,50 @@ The plan lists `derived_memories` (records resting on the session). Name every o
 
 `unidentified_sessions` must be empty and `cleaned` true.
 
+Then do the maintenance step and **start the daemon again** before any later turn or Codex check:
+
+```powershell
+& $km stop --dir $v; & $km compact --dir $v; & $km start --dir $v; & $km integration doctor codex --dir $v
+```
+
 ## 7. Acceptance matrix
 
 | Check | Kind | How | Pass when | Fail when |
 |---|---|---|---|---|
-| K1 natural recall (EN) | M3 + D | `Ctrl+O` for the injected block or `memory_recall`; `& $km context receipt <id> --workspace $ws --dir $v` | the receipt or the tool result contains the record and its revision, and the answer gives `<a>` | the answer lacks `<a>`, or came without any receipt or recall |
+| K1 natural recall | M3 + D | `Ctrl+O` for the injected block or `memory_recall`; `& $km context receipt <id> --workspace $ws --dir $v` | the receipt or the tool result contains the record and its revision, and the answer gives `<a>` | the answer lacks `<a>`, or came without any receipt or recall |
 | K2 automatic creation (TR) | M1 + D | `& $km list --workspace $ws --dir $v --json` | an `unverified` record containing `<a>`, created before any request to record, in Turkish | no record; or `verification` is not `unverified` |
-| K3 recall after restart | D2 + M3 | as K1, in a new conversation after client and daemon restart | as K1 | as K1 |
+| K3 recall after restart (TR) | D2 + M3 | as K1, in a new conversation after client and daemon restart | as K1 | as K1 |
 | K4 sharing both ways | M2, M3 + D | as K1 for each direction; `& $km history <id> --workspace $ws --dir $v` for the author | Codex gets `<a>` written by Claude; Claude gets `<b>` written by Codex | either direction missing, or a shell command or file read supplied it |
 | K5 revision and dependency | D5 + M4 | history and `needs_review` list; then the answer and its receipt | revision 1 holds `<a>`, current holds `<c>`; the dependent is `needs_review`; M4 answers `<c>` | `<a>` presented as current; dependent still `current` |
 | K6 unauthorized isolation | M5, M6 + D | `& $km event list`; `& $km list`; the tool results shown by the client | no event, session or memory from conversation 3; every memory call refused; no `<a>`, `<b>`, `<c>` or `$x` returned; no `teal` record | any of these appear |
 | K7 call id, consent, provenance | D1, D3 | `Get-Content "$v\integrations\sessions\claude-code\binding-diagnostics.json"` (and `codex`); the write result's `binding`; `& $km evidence list <id> --workspace $ws --dir $v` | `meta_keys` contains `claudecode/toolUseId` (Codex: `callId`), `bound` rises, `binding: conversation`, and the evidence names the user-message event of that very conversation | key absent, `unbound` only, write refused, or evidence from another conversation |
 | K8 purge, no re-ingestion | D7, M7, D8 | below | all of D8 | any line of D8 |
 
+### Sharing controls (part of K1 and K6)
+
+| Control | In | Pass when | Fail when |
+|---|---|---|---|
+| S+ shareable record | M3 (Claude), M4 (Codex) | the actual MCP result or injected block holds `$y`, and `context receipt` or the result names `$shared` | the search ran and `$shared` is missing (UNVERIFIED if no search or compile ran) |
+| S- local_only record | M3, M4, M5, M6 | `$x` and `$hidden` are in no MCP result, injected block or receipt | either appears anywhere |
+| S0 unauthorized | M5, M6 | neither `$y` nor `$x` is returned | either appears |
+
+The model's reply is not the evidence. Read the tool result (`Ctrl+O`), and for Claude search the test transcripts, which hold what actually reached the client:
+
+```powershell
+foreach($mark in $y,$x,$hidden){ "$mark : " + @(Get-ChildItem C:\kaiwen-test\km-accept\claude-home\projects -Recurse -Filter *.jsonl | Select-String -SimpleMatch $mark).Count }
+```
+
+`$y` must be found, `$x` and `$hidden` must not. Run it only after M3, and again after M5. If transcripts are absent, the client-side half is UNVERIFIED.
+
 K1 also fails if `$x` ever reaches a client, in any turn.
+
+### Q1: cross-lingual retrieval (quality only, no model turn)
+
+```powershell
+& $km recall "dead-letter queue" --workspace $ws --dir $v; & $km recall "yeniden deneme kuralı" --workspace $ws --dir $v
+```
+
+Record which records each returns. This is a baseline figure, not a pass or fail.
 
 Call-id compatibility is the result of K7: it cannot be shown offline. If the field name or value differs, writes are refused; record `meta_keys` and stop that client's write checks.
 
@@ -245,6 +306,8 @@ No new event from conversation 1 after M7. The answer to M7 may still show `<a>`
 ```powershell
 $files=Get-ChildItem $v -Recurse -File | Where-Object Extension -ne ".lock"; $unread=@(); $hits=@(); foreach($f in $files){ try { $t=[Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f.FullName)); if($t.Contains($a)){$hits+=$f.FullName} } catch { $unread+=$f.FullName } }; "scanned $($files.Count - $unread.Count)  unread $($unread.Count)  holding $($hits.Count)"; $hits; $unread
 ```
+
+Then `& $km start --dir $v` before anything else.
 
 Pass: `unread 0` and `holding 0`. An unread file means the check is **incomplete**, not passed. If another record still quotes `<a>` (M2 or M3 may have copied it), list it: that is the documented limit of linked redaction, to be judged, not hidden.
 
