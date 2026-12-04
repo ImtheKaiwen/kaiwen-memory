@@ -9,6 +9,7 @@ import glob
 import json
 import msvcrt
 import os
+import re
 import shutil
 import sys
 import threading
@@ -18,6 +19,12 @@ import pty_drive
 
 LAUNCHER = r"C:\kaiwen-test\km-accept\start-claude.ps1"
 ARROWS = {"H": "\x1b[A", "P": "\x1b[B", "M": "\x1b[C", "K": "\x1b[D"}
+
+
+# The client asks the terminal what it is. A real terminal answers on the keyboard channel, and the
+# answer would land in the input box, so the questions are not mirrored and stray answers are dropped.
+QUERY = re.compile(r"\x1b\[(?:[>=]?0?c|6n|\?6n|>0?q|\?\d+\$p)")
+REPLY = re.compile(r"\x1b\[(?:[?>][\d;]*c|\d+;\d+R|[IO])|\x1bP.*?\x1b\\")
 
 
 def main():
@@ -31,7 +38,7 @@ def main():
 
     class Mirrored(pty_drive.Screen):
         def feed(self, data):
-            sys.stdout.write(data)
+            sys.stdout.write(QUERY.sub("", data))
             sys.stdout.flush()
             super().feed(data)
 
@@ -51,13 +58,18 @@ def main():
             if not msvcrt.kbhit():
                 time.sleep(0.02)
                 continue
-            ch = msvcrt.getwch()
-            if ch in ("\x00", "\xe0"):
-                ch = ARROWS.get(msvcrt.getwch(), "")
-            if ch:
+            keys = ""
+            while msvcrt.kbhit():
+                ch = msvcrt.getwch()
+                if ch in ("\x00", "\xe0"):
+                    ch = ARROWS.get(msvcrt.getwch(), "")
+                keys += ch
+                time.sleep(0.005)
+            keys = REPLY.sub("", keys)
+            if keys:
                 if d.dialog_open():
-                    note("keyboard answered a dialog: %r" % ch)
-                d.proc.write(ch)
+                    note("keyboard answered a dialog: %r" % keys)
+                d.proc.write(keys)
 
     threading.Thread(target=keyboard, daemon=True).start()
     done, last = set(), None

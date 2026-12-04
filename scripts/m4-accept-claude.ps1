@@ -31,12 +31,14 @@ $env:DISABLE_AUTOUPDATER = "1"
 $env:CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL = "1"
 # without this an interactive subscription session sends a max_tokens=1 request at startup
 $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+# the greyed next-prompt suggestion is a model request of its own, and an Enter could submit it
+$env:CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false"
 Set-Location "$root\project"
 
 if ($Login) { claude auth login; return }
 
 if ($Check) {
-    $allowed = "CLAUDE_CONFIG_DIR", "ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+    $allowed = "CLAUDE_CONFIG_DIR", "ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
     $left = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^(CLAUDE|ANTHROPIC|MCP_|ENABLE_CLAUDEAI)' -and $_.Name -notin $allowed })
     "inherited variables left: $($left.Count) $($left.Name -join ' ')"
     "version    $(claude --version)"
