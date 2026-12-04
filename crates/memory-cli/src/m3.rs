@@ -225,7 +225,7 @@ fn session_line(x: &Value) -> String {
 }
 
 pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "session create|list|get|resume|end|reset|purge <id> --workspace W [--dry-run | --confirm TOKEN]";
+    const U: &str = "session create|list|get|resume|end|reset|purge <id> --workspace W [--conversation REF,..] [--dry-run | --confirm TOKEN]";
     let p = parse(
         a,
         &spec(&[
@@ -235,6 +235,7 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
             ("interrupted", false),
             ("dry-run", false),
             ("confirm", true),
+            ("conversation", true),
             ("limit", true),
         ]),
     )?;
@@ -260,7 +261,12 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
         "purge" => {
             arity(&p, 2, U)?;
             let (_, id) = ws_and_id(&p, "session id")?;
-            let body = purge_body(p.flag("dry-run"), p.get("confirm"))?;
+            let mut body = purge_body(p.flag("dry-run"), p.get("confirm"))?;
+            body["conversations"] = json!(crate::agent::conversations_for(
+                ctx,
+                id,
+                p.get("conversation")
+            ));
             let r = ctx.api("POST", &format!("{base}/{id}/purge"), Some(body), None)?;
             return report_redaction(ctx, &r);
         }
@@ -600,6 +606,18 @@ fn report_redaction(ctx: &Ctx, r: &Value) -> R {
         }
     }
     ctx.print(r, || {
+        let warning = if r["unidentified_sessions"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            format!(
+                "
+WARNING: no client conversation is known for {}: it is NOT blocked from being captured again. Name it with --conversation (see `consent list --json`).",
+                r["unidentified_sessions"]
+            )
+        } else {
+            String::new()
+        };
         let head = if r["dry_run"] == json!(true) {
             format!("plan (apply with --confirm {})", s(&r["token"]))
         } else if r["cleaned"] == json!(true) {
@@ -608,7 +626,7 @@ fn report_redaction(ctx: &Ctx, r: &Value) -> R {
             "redacted; restart the daemon to finish cleaning up".to_string()
         };
         format!(
-            "{head}\nsessions {}  events {}  checkpoints {}  memories {}  commits {}  stored results {}  tags {}\nNOT redacted unless named: memories {}  events {}  checkpoints {}\nmarked for review: {}\nBackups are not changed (`backups list`); run `compact` with the daemon stopped.",
+            "{head}\nsessions {}  events {}  checkpoints {}  memories {}  commits {}  stored results {}  tags {}\nNOT redacted unless named: memories {}  events {}  checkpoints {}\nmarked for review: {}\nBackups are not changed (`backups list`); run `compact` with the daemon stopped.{warning}",
             r["sessions"],
             r["events"],
             r["checkpoints"],
@@ -626,12 +644,13 @@ fn report_redaction(ctx: &Ctx, r: &Value) -> R {
 }
 
 pub fn cmd_redact(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "redact --workspace W [--session ID] [--memories ID,..] [--events ID,..] [--checkpoints ID,..] [--tags NAME,..] (--dry-run | --confirm TOKEN)";
+    const U: &str = "redact --workspace W [--session ID] [--conversation REF,..] [--memories ID,..] [--events ID,..] [--checkpoints ID,..] [--tags NAME,..] (--dry-run | --confirm TOKEN)";
     let p = parse(
         a,
         &spec(&[
             ("workspace", true),
             ("session", true),
+            ("conversation", true),
             ("memories", true),
             ("events", true),
             ("checkpoints", true),
@@ -649,6 +668,13 @@ pub fn cmd_redact(ctx: &Ctx, a: &[String]) -> R {
     };
     let mut body = purge_body(p.flag("dry-run"), p.get("confirm"))?;
     body["session_id"] = json!(p.get("session"));
+    body["conversations"] = json!(match p.get("session") {
+        Some(id) => crate::agent::conversations_for(ctx, id, p.get("conversation")),
+        None => list("conversation")
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+    });
     body["memory_ids"] = json!(list("memories"));
     body["event_ids"] = json!(list("events"));
     body["checkpoint_ids"] = json!(list("checkpoints"));

@@ -68,6 +68,7 @@ All memory commands call the authenticated local daemon; they never open the dat
 | `redact --workspace W [--session ID] [--memories ..] [--events ..] [--checkpoints ..] [--tags ..] --dry-run \| --confirm <token>` | owner only: replace named text everywhere it is linked ([ADR-0033](adr/0033-owner-redaction-of-immutable-history.md)) |
 | `compact` | after a redaction: rebuild index and database file; refuses while a daemon runs; not forensic erasure |
 | `backups list \| delete <name> --confirm <name>` | backups in the vault's own directory only |
+| `--conversation <ref>` on `session purge` and `redact` | block a client conversation the session did not record (see `consent list --json`) |
 | `reindex` | rebuild the search index (after changing `search.*` in `config.json`); refuses while a daemon runs |
 
 Tokens are read from the token file (`--token-file`, default `credentials/owner.token`) or `KAIWEN_MEMORY_TOKEN`; **no option accepts a secret**. Output of stored text is sanitised: control characters, including ANSI escape sequences, are replaced so a memory cannot drive the terminal (`--json` returns exact bytes).

@@ -182,7 +182,16 @@ pub(super) fn route(
             Box::new(move || {
                 let r: PurgeRequest = parse_json(body)?;
                 let confirm = confirmation(r.dry_run, r.confirm.as_deref())?;
-                let (report, cleaned) = svc.purge_session(p, ws, id, confirm)?;
+                let (report, cleaned) = svc.redact(
+                    p,
+                    ws,
+                    memory_core::inbox::RedactionRequest {
+                        session_id: Some(id.to_string()),
+                        conversations: r.conversations.clone(),
+                        ..Default::default()
+                    },
+                    confirm,
+                )?;
                 to_value(200, &PurgeDto::new(report, cleaned))
             }),
         ),

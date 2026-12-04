@@ -22,8 +22,8 @@ use memory_daemon::client::Client;
 use memory_daemon::{DaemonOptions, run_foreground};
 use memory_storage::{
     CheckStatus, InitOptions, VaultConfig, VaultPaths, acquire_daemon_lock, backup_database,
-    compact, default_data_dir, delete_managed_backup, diagnose, init_vault, lock_is_held,
-    managed_backups, purge_ledger_path, rebuild_index, restore_with_ledger,
+    compact, default_data_dir, delete_managed_backup, diagnose, init_vault, ledger_for_restore,
+    lock_is_held, managed_backups, rebuild_index, restore_with_ledger,
 };
 use serde_json::{Value, json};
 use std::io::Read;
@@ -695,18 +695,19 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
         return fail("refusing to restore over the active vault: choose a NEW directory with --to");
     }
     // a restore must not silently bring redacted text back
-    let ledger = match p.get("purge-ledger") {
-        Some(f) => Some(PathBuf::from(f)),
-        None if p.flag("no-purge-ledger") => None,
-        // the vault this CLI points at knows what it redacted
-        None if ctx.paths().db().exists() => {
-            Some(purge_ledger_path(&ctx.dir)).filter(|f| f.exists())
+    let explicit = p.get("purge-ledger").map(PathBuf::from);
+    let ledger = if p.flag("no-purge-ledger") {
+        if explicit.is_some() {
+            return fail("give either --purge-ledger or --no-purge-ledger");
         }
-        None => {
-            return fail(
-                "give --purge-ledger <file> from the vault that made this backup, or --no-purge-ledger if nothing was ever redacted",
-            );
-        }
+        None
+    } else {
+        ledger_for_restore(Path::new(&backup), &ctx.dir, explicit.as_deref()).map_err(err1)?
+    };
+    let safety = match (&ledger, p.flag("no-purge-ledger")) {
+        (Some(_), _) => "ledger_applied",
+        (None, false) => "no_redaction_recorded",
+        (None, true) => "unprotected",
     };
     let r = restore_with_ledger(
         Path::new(&backup),
@@ -720,10 +721,15 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
     )
     .map_err(err1)?;
     ctx.print(
-        &json!({"data_dir": target, "token_file": r.token_path, "vault_id": r.vault_id}),
+        &json!({"data_dir": target, "token_file": r.token_path, "vault_id": r.vault_id, "purge_safety": safety}),
         || {
+            let note = match safety {
+                "ledger_applied" => "Redactions in the purge ledger were applied. Later ones than that copy cannot be detected.",
+                "no_redaction_recorded" => "The current vault records no redaction.",
+                _ => "NOT PURGE-SAFE: no ledger was applied; redacted text may be back.",
+            };
             format!(
-                "Restored into {}\nNew owner token file: {} (credentials are never restored; all old tokens are invalid)\nNext: kaiwen-memory start --dir {}",
+                "{note}\nRestored into {}\nNew owner token file: {} (credentials are never restored; all old tokens are invalid)\nNext: kaiwen-memory start --dir {}",
                 target.display(),
                 r.token_path.display(),
                 target.display()
@@ -1203,6 +1209,8 @@ Setup:      init [--normalization none|turkic|turkic_ascii] [--prefix-len N]
 Daemon:     start [--port N] | stop | status | doctor | serve (foreground)
 Admin:      principal create <name> --kind user|agent [--admin] [--token-out FILE]
             grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]
+            session purge <id> --workspace W [--conversation REF,..] --dry-run | --confirm <token>
+            redact --workspace W [--session ID] [--memories ID,..] ... --dry-run | --confirm <token>
             reindex | compact | backup <file> | backups list|delete <name> --confirm <name>
             restore <file> --to <new dir> [--purge-ledger <file> | --no-purge-ledger]
 Structure:  workspace create <name> | workspace list

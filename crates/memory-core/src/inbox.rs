@@ -22,6 +22,8 @@ pub struct CursorAdvance {
 pub struct RedactionRequest {
     /// Purge a session: its events and checkpoints, and the other sessions of its conversation.
     pub session_id: Option<String>,
+    /// Client conversations to block, named by the owner: for sessions that recorded none.
+    pub conversations: Vec<String>,
     pub memory_ids: Vec<String>,
     pub event_ids: Vec<String>,
     pub checkpoint_ids: Vec<String>,
@@ -57,6 +59,9 @@ pub struct RedactionReport {
     pub derived_memories: Vec<String>,
     pub candidate_events: Vec<String>,
     pub candidate_checkpoints: Vec<String>,
+    /// Purged sessions with no recorded conversation and none named: their client conversation is
+    /// NOT blocked and could be captured again.
+    pub unidentified_sessions: Vec<String>,
     /// Memories resting on a redacted one: marked for review, text kept.
     pub dependents: Vec<String>,
 }

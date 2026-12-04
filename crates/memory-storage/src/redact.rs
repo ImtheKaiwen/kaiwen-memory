@@ -52,6 +52,7 @@ struct Plan {
     candidate_events: Set,
     candidate_checkpoints: Set,
     dependents: Set,
+    unidentified: Set,
 }
 
 fn plan(
@@ -69,6 +70,8 @@ fn plan(
     };
     // sessions of the same client conversation go together
     let mut sessions = Set::new();
+    let mut unidentified = Set::new();
+    let none_named = spec.conversations.is_empty();
     for id in std::mem::take(&mut spec.sessions) {
         let found: Option<Option<String>> = c
             .query_row(
@@ -81,6 +84,9 @@ fn plan(
         match found {
             None => missing()?,
             Some(r) => {
+                if r.is_none() && none_named {
+                    unidentified.insert(id.clone());
+                }
                 spec.conversations.extend(r);
                 sessions.insert(id);
             }
@@ -238,6 +244,7 @@ fn plan(
         candidate_events,
         candidate_checkpoints,
         dependents,
+        unidentified,
     })
 }
 
@@ -281,6 +288,7 @@ fn report(p: &Plan, token: String, redaction_id: Option<String>) -> RedactionRep
         candidate_events: list(&p.candidate_events),
         candidate_checkpoints: list(&p.candidate_checkpoints),
         dependents: list(&p.dependents),
+        unidentified_sessions: list(&p.unidentified),
     }
 }
 
@@ -300,7 +308,7 @@ fn spec_of(c: &Connection, ws: &str, r: &RedactionRequest) -> Result<RedactionSp
     }
     Ok(RedactionSpec {
         sessions: r.session_id.iter().cloned().collect(),
-        conversations: Vec::new(),
+        conversations: r.conversations.clone(),
         memories: r.memory_ids.clone(),
         events: r.event_ids.clone(),
         checkpoints: r.checkpoint_ids.clone(),

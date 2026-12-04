@@ -8330,6 +8330,7 @@
           "candidate_events",
           "candidate_checkpoints",
           "dependents",
+          "unidentified_sessions",
           "cleaned"
         ],
         "properties": {
@@ -8411,6 +8412,13 @@
           },
           "token": {
             "type": "string"
+          },
+          "unidentified_sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Purged sessions whose client conversation is unknown and therefore NOT blocked."
           }
         }
       },
@@ -8423,6 +8431,13 @@
               "null"
             ],
             "description": "The token of the plan being applied. Required unless `dry_run`."
+          },
+          "conversations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client conversations to block as well, for a session that recorded none."
           },
           "dry_run": {
             "type": "boolean",
@@ -8608,6 +8623,12 @@
               "string",
               "null"
             ]
+          },
+          "conversations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "dry_run": {
             "type": "boolean"

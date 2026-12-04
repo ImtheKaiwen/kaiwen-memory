@@ -46,7 +46,7 @@ Changes from the earlier proposal: replay is refused instead of returning a reda
 ## Backups
 
 - `backups list` marks those older than the latest redaction. `backups delete <name> --confirm <name>` removes one backup and its manifest.
-- `<vault>/purge-ledger.json` holds identifiers only. `restore` applies it: `--purge-ledger <file>`, or the ledger of the current vault. Without one, restore fails unless `--no-purge-ledger` is given.
+- `<vault>/purge-ledger.json` holds identifiers only. `restore` applies it: `--purge-ledger <file>`, or the ledger of the current vault, refreshed from its database. When that vault is not the backup's and no file is named, restore fails unless `--no-purge-ledger` is given; the output then says the result is not purge-safe. Writers of the file are serialised by a lock.
 - The ledger lives beside the vault. If the vault directory is lost, an older backup restored without a copy of the ledger **brings the text back**. Keep a copy with the backups.
 
 ## Physical cleanup
@@ -62,6 +62,23 @@ For embedding caches, vector indexes and retrieval artifacts ([ADR-0034](0034-de
 3. A restore applies the purge ledger before any derived index is built or loaded.
 4. Retrieval checks eligibility against canonical state, so a stale entry never supplies text.
 5. Derived artifacts are not backed up as canonical data.
+
+## Review against the implementation (2026-12-04, preflight)
+
+Remaining deviations from what was proposed or from what "complete" would mean:
+
+| Proposed | Implemented |
+|---|---|
+| Ledger records a reason code | no reason is recorded |
+| Ledger keeps the original content digest | not kept (guessing risk) |
+| Memories found by processing commit and origin session are planned | listed as candidates through evidence and event commits; a write that recorded no evidence is not found |
+| Replay returns the redacted result | replay is refused |
+| Checkpoints that quote redacted records are blanked | only the session's own and named ones; others are candidates |
+| Ledger also kept outside the vault copy | **not done**: it is beside the vault; the owner must copy it |
+| Purge revokes the session's consent | the CLI does; a direct API purge leaves the adapter's local consent until its next hook is refused |
+| Legacy sessions | no conversation exists to migrate. The CLI takes it from adapter state or `--conversation`; otherwise `unidentified_sessions` warns that it is not blocked |
+
+A restore refuses a missing, truncated, foreign or demonstrably older ledger. A well-formed ledger that is older than the latest redaction cannot be detected once the vault that made it is gone.
 
 ## Alternatives
 

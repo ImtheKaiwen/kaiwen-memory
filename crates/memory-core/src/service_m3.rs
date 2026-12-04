@@ -694,14 +694,22 @@ impl<S: Store> MemoryService<S> {
                         .chars()
                         .take(200)
                         .collect();
-                    self.m3(M3Command::TransitionEvent {
+                    match self.m3(M3Command::TransitionEvent {
                         workspace_id: e.workspace_id.clone(),
                         event_id: e.id.clone(),
                         from: EventState::Processing,
                         to,
                         reason: Some(reason),
                         now_us: now_us(),
-                    })?;
+                    }) {
+                        // taken away meanwhile (purged): the rest of the batch still runs
+                        Ok(_)
+                        | Err(E::Blocked {
+                            code: "EVENT_STATE_CONFLICT",
+                            ..
+                        }) => {}
+                        Err(other) => return Err(other),
+                    }
                 }
             }
         }
@@ -1002,6 +1010,17 @@ impl<S: Store> MemoryService<S> {
         if p.kind != PrincipalKind::User || !grant.verify {
             return Err(E::Forbidden("only the owner may redact".into()));
         }
+        if request.conversations.len() > 16
+            || request
+                .conversations
+                .iter()
+                .any(|c| !(8..=64).contains(&c.len()) || !c.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(E::invalid(
+                "conversations",
+                "at most 16, each 8-64 hexadecimal characters",
+            ));
+        }
         if request == RedactionRequest::default() {
             return Err(E::invalid("request", "name what to redact"));
         }
@@ -1015,10 +1034,13 @@ impl<S: Store> MemoryService<S> {
         else {
             return Err(E::Internal("unexpected outcome".into()));
         };
-        // the redaction is already durable: a failure here is reported, and repeated at next start
-        let cleaned = !report.dry_run
-            && self.store.truncate_wal().unwrap_or(false)
-            && self.store.write_purge_ledger().is_ok();
+        // the redaction is already durable: a failure here is reported, and repeated at next start.
+        // The ledger is written whether or not the log can be emptied now.
+        let cleaned = !report.dry_run && {
+            let recorded = self.store.write_purge_ledger().is_ok();
+            let emptied = self.store.truncate_wal().unwrap_or(false);
+            recorded && emptied
+        };
         Ok((report, cleaned))
     }
 

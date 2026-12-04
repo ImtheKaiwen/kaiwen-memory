@@ -293,9 +293,12 @@ fn has(bytes: &[u8], needle: &str) -> bool {
     bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
-/// Markers found in the raw bytes of any file under `dir`.
+/// Markers found in the raw bytes of the files under `dir`. Lock files hold nothing and cannot
+/// be read while held on Windows: they are excluded by name and must be empty. Any other file
+/// that cannot be read fails the check, because an incomplete scan proves nothing.
 fn residue(dir: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
+    let mut scanned = 0;
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
         for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
@@ -303,18 +306,23 @@ fn residue(dir: &Path) -> BTreeSet<String> {
                 todo.push(p);
                 continue;
             }
-            // a held lock file cannot be read on Windows
-            let Ok(bytes) = std::fs::read(&p) else {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            if name.ends_with(".lock") {
+                assert_eq!(p.metadata().unwrap().len(), 0, "{name}");
                 continue;
-            };
-            let bytes = bytes.to_ascii_lowercase();
+            }
+            let bytes = std::fs::read(&p)
+                .unwrap_or_else(|e| panic!("not scanned: {}: {e}", p.display()))
+                .to_ascii_lowercase();
+            scanned += 1;
             for m in MARKERS {
                 if has(&bytes, m) {
-                    found.insert(format!("{m} {}", p.file_name().unwrap().to_string_lossy()));
+                    found.insert(format!("{m} {name}"));
                 }
             }
         }
     }
+    assert!(scanned > 0, "nothing was scanned");
     found
 }
 
@@ -576,5 +584,52 @@ fn redaction_under_concurrent_reads_and_writes_leaves_nothing_behind() {
             panic!("no plan stayed current long enough");
         }
     });
+    assert_eq!(inventory(&f.dir.path().join("vault.db")), BTreeSet::new());
+}
+
+#[test]
+fn redaction_while_the_event_processor_runs_creates_nothing_afterwards() {
+    let f = fx();
+    let proposals: Vec<EventInput> = (0..60)
+        .map(|i| {
+            let mut e = event_input(&format!("c{i}"), &f.session, "");
+            e.payload = json!({"candidates": [
+                {"key": "a", "title": format!("zztitle {i}"), "content": "zzcontent queued"}
+            ]});
+            e
+        })
+        .collect();
+    f.svc.submit_events(&f.owner, &f.ws, proposals).unwrap();
+    std::thread::scope(|scope| {
+        let processor = scope.spawn(|| {
+            for _ in 0..200 {
+                // a lost race with the redaction is reported per event, never fatal
+                f.svc.process_pending(Some(&f.ws), 1).unwrap();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        // the owner names what the plan reports until the plan lists nothing more and stays
+        // current
+        let mut request = f.everything();
+        let mut applied = false;
+        for _ in 0..500 {
+            let plan = f.plan(request.clone());
+            if !plan.derived_memories.is_empty() {
+                request.memory_ids.extend(plan.derived_memories);
+                continue;
+            }
+            if f.svc
+                .redact(&f.owner, &f.ws, request.clone(), Some(&plan.token))
+                .is_ok()
+            {
+                applied = true;
+                break;
+            }
+        }
+        processor.join().unwrap();
+        assert!(applied, "no plan stayed current long enough");
+    });
+    // anything processed between the last plan and now would show up here
     assert_eq!(inventory(&f.dir.path().join("vault.db")), BTreeSet::new());
 }

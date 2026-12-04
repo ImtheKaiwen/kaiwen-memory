@@ -479,6 +479,9 @@ pub struct CheckpointList {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PurgeRequest {
+    /// Client conversations to block as well, for a session that recorded none.
+    #[serde(default)]
+    pub conversations: Vec<String>,
     /// Only report what would be redacted, and the token that confirms it.
     #[serde(default)]
     pub dry_run: bool,
@@ -492,6 +495,8 @@ pub struct PurgeRequest {
 pub struct RedactRequest {
     #[serde(default)]
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub conversations: Vec<String>,
     #[serde(default)]
     pub memory_ids: Vec<String>,
     #[serde(default)]
@@ -510,6 +515,7 @@ impl RedactRequest {
     pub fn into_core(self) -> memory_core::inbox::RedactionRequest {
         memory_core::inbox::RedactionRequest {
             session_id: self.session_id,
+            conversations: self.conversations,
             memory_ids: self.memory_ids,
             event_ids: self.event_ids,
             checkpoint_ids: self.checkpoint_ids,
@@ -536,6 +542,8 @@ pub struct PurgeDto {
     pub candidate_checkpoints: Vec<String>,
     /// Resting on a redacted memory: marked for review, text kept.
     pub dependents: Vec<String>,
+    /// Purged sessions whose client conversation is unknown and therefore NOT blocked.
+    pub unidentified_sessions: Vec<String>,
     /// Write-ahead log emptied and purge ledger written; if false, restart the daemon.
     pub cleaned: bool,
 }
@@ -557,6 +565,7 @@ impl PurgeDto {
             candidate_events: r.candidate_events,
             candidate_checkpoints: r.candidate_checkpoints,
             dependents: r.dependents,
+            unidentified_sessions: r.unidentified_sessions,
             cleaned,
         }
     }

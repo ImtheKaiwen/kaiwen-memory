@@ -237,6 +237,26 @@ pub(crate) fn block(layout: &Layout, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The conversations this machine has recorded as belonging to `session_id`. This is the only
+/// reliable identity for a session that was created without one; none is ever guessed.
+pub fn conversations_of(layout: &Layout, session_id: &str) -> Vec<String> {
+    std::fs::read_dir(layout.sessions())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter(|p| {
+            std::fs::read(p)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .is_some_and(|v| v["session_id"] == session_id)
+        })
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+        .filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect()
+}
+
 /// Revoke for good every conversation whose Kaiwen session is `session_id`, so that neither new
 /// events nor its transcript can bring purged content back. Returns how many were blocked.
 pub fn block_session(layout: &Layout, session_id: &str) -> Result<usize, String> {

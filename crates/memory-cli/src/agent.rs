@@ -544,6 +544,25 @@ pub fn cmd_hook(ctx: &Ctx, a: &[String]) -> R {
     Ok(())
 }
 
+/// What the local adapters know about a session's client conversation, plus what the owner named.
+pub fn conversations_for(ctx: &Ctx, session_id: &str, named: Option<&str>) -> Vec<String> {
+    let mut all: Vec<String> = named
+        .into_iter()
+        .flat_map(|v| v.split(','))
+        .filter(|x| !x.is_empty())
+        .map(str::to_string)
+        .collect();
+    for client in [ClientKind::ClaudeCode, ClientKind::Codex] {
+        all.extend(consent::conversations_of(
+            &Layout::new(&ctx.dir, client),
+            session_id,
+        ));
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// After a purge: the client conversation can never be allowed again and its queued events go.
 pub fn block_purged(ctx: &Ctx, session_id: &str) -> R {
     for client in [ClientKind::ClaudeCode, ClientKind::Codex] {

@@ -10,6 +10,11 @@ The changelog records actual repository changes, not features promised by a road
 
 - Licensed under Apache-2.0 (`LICENSE`, `NOTICE`, Cargo metadata).
 
+### Fixed (M4 preflight; offline only)
+
+- Concurrent purge-ledger writes, ledger skipped on a busy log, silent or stale restores, processor batch aborted by a purge, stale temporary files. `--conversation` and `unidentified_sessions` for sessions without a recorded conversation. [Report](docs/reports/M4-PREFLIGHT.md).
+- Live acceptance plan prepared, not run: [M4-LIVE-ACCEPTANCE](docs/M4-LIVE-ACCEPTANCE.md).
+
 ### Security (M4-R4; offline only)
 
 - Owner redaction (migration 7) with dry-run and state-bound confirmation; `redact`, `compact`, `backups` commands; purge ledger applied on restore. ADR-0033 (Proposed). [Report](docs/reports/M4-R4-PRIVACY-LIFECYCLE.md).

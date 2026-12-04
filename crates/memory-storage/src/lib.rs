@@ -22,9 +22,9 @@ pub use redact::MARKER as REDACTION_MARKER;
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, ManagedBackup, Restored, VaultPaths,
     acquire_daemon_lock, backup_database, check_location, compact, default_data_dir,
-    delete_managed_backup, diagnose, init_vault, lock_is_held, managed_backups, manifest_path,
-    purge_ledger_path, rebuild_index, replace_secret, reset_owner_token, restore_vault,
-    restore_with_ledger, upgrade_schema, verify_backup, write_new_secret,
+    delete_managed_backup, diagnose, init_vault, ledger_for_restore, lock_is_held, managed_backups,
+    manifest_path, purge_ledger_path, rebuild_index, replace_secret, reset_owner_token,
+    restore_vault, restore_with_ledger, upgrade_schema, verify_backup, write_new_secret,
 };
 pub use write::{Fault, Faults};
 

@@ -1271,3 +1271,123 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// M4 preflight: after a purge and compaction nothing under the vault directory, which holds the
+/// database, the adapter state, the spool and the logs, still contains the captured text.
+#[test]
+fn after_purge_and_compaction_no_managed_file_holds_the_text() {
+    let v = Vault::new();
+    let project = v.project("p");
+    assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    v.allow("claude-code", "swept", &project);
+    let say = |text: &str| {
+        v.hook(
+            "claude-code",
+            payload(
+                "UserPromptSubmit",
+                "swept",
+                &project,
+                json!({"prompt": text}),
+            ),
+        )
+    };
+    say("ZZRESIDUE-stored");
+    let session = s(&v.events()[0]["session_id"]);
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    say("ZZRESIDUE-queued");
+    // as a writer killed between writing and renaming leaves it
+    let leftover = v
+        .dir()
+        .join("integrations/spool/claude-code/.kaiwen-tmp-killed");
+    std::fs::write(&leftover, "ZZRESIDUE-temporary").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&leftover)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    v.start();
+    let plan = v.w(&["session", "purge", &session, "--dry-run"]);
+    v.w(&[
+        "session",
+        "purge",
+        &session,
+        "--confirm",
+        &s(&plan["token"]),
+    ]);
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    assert_eq!(run(&v.dir(), &["compact"], None).code, 0);
+    let (mut scanned, mut holding) = (0, Vec::new());
+    for path in walk(&v.dir()) {
+        if path.extension().is_some_and(|x| x == "lock") {
+            continue;
+        }
+        let bytes =
+            std::fs::read(&path).unwrap_or_else(|e| panic!("not scanned: {}: {e}", path.display()));
+        scanned += 1;
+        if bytes.windows(9).any(|w| w == b"ZZRESIDUE") {
+            holding.push(path);
+        }
+    }
+    assert!(scanned > 3 && holding.is_empty(), "{scanned} {holding:?}");
+}
+
+/// M4 preflight: a session that recorded no conversation (as before migration 7). The command
+/// line takes the identity from the adapter's own state, so it stays blocked when that is lost.
+#[test]
+fn purging_a_session_without_a_recorded_conversation_still_blocks_it_through_the_cli() {
+    let v = Vault::new();
+    let project = v.project("p");
+    assert_eq!(v.connect("claude-code", &project, &[]).code, 0);
+    v.allow("claude-code", "legacy", &project);
+    // created by the adapter's own principal, without a conversation, as older versions did
+    let layout = memory_agent::Layout::new(v.dir(), memory_agent::ClientKind::ClaudeCode);
+    let token = read(&layout.token());
+    let addr = s(&json_file(&v.dir().join("runtime.json"))["address"]);
+    let api = memory_daemon::client::Client::new(addr.parse().unwrap(), Some(token.trim().into()));
+    let body = json!({"client_type": "claude-code"});
+    let path = format!("/v1/workspaces/{}/sessions", v.ws);
+    let created = api.send("POST", &path, Some(&body), &[]).unwrap();
+    let session = s(&serde_json::from_slice::<Value>(&created.body).unwrap()["id"]);
+    let code = memory_agent::consent::key(&v.ws, "legacy");
+    let sessions = v.dir().join("integrations/sessions/claude-code");
+    let state = sessions.join(format!("{code}.json"));
+    std::fs::write(&state, json!({"session_id": session}).to_string()).unwrap();
+    let say = |text: &str| {
+        v.hook(
+            "claude-code",
+            payload(
+                "UserPromptSubmit",
+                "legacy",
+                &project,
+                json!({"prompt": text}),
+            ),
+        )
+    };
+    say("LEGACY-before");
+    assert_eq!(s(&v.events()[0]["session_id"]), session);
+    let plan = v.w(&["session", "purge", &session, "--dry-run"]);
+    assert_eq!(plan["unidentified_sessions"], json!([]), "{plan}");
+    v.w(&[
+        "session",
+        "purge",
+        &session,
+        "--confirm",
+        &s(&plan["token"]),
+    ]);
+    // the adapter loses everything it knew about the conversation, including the local block
+    for p in walk(&sessions) {
+        if p.extension().is_some_and(|x| x == "json") {
+            std::fs::remove_file(p).unwrap();
+        }
+    }
+    say("LEGACY-again");
+    let _ = run(
+        &v.dir(),
+        &["consent", "allow", "claude-code", "legacy"],
+        None,
+    );
+    say("LEGACY-after");
+    let payloads: Vec<Value> = v.events().iter().map(|e| e["payload"].clone()).collect();
+    assert!(!format!("{payloads:?}").contains("LEGACY"), "{payloads:?}");
+}

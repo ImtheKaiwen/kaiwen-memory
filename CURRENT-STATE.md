@@ -6,6 +6,8 @@
 
 ## M4 status
 
+**M4 preflight (2026-12-04): NO_GO.** Ledger, restore and purge defects fixed offline ([report](docs/reports/M4-PREFLIGHT.md)). [Live acceptance](docs/M4-LIVE-ACCEPTANCE.md) is prepared and not authorized; every client is currently blocked pending its isolation gate.
+
 **M4-R4 (2026-12-04): M4 remains NO_GO.** Privacy lifecycle (owner redaction, purge, backup ledger, compaction) is implemented and tested offline with synthetic data; isolated live integration acceptance has not run ([report](docs/reports/M4-R4-PRIVACY-LIFECYCLE.md)). Statements below that purge is incomplete describe earlier stages.
 
 **M4-R3 (2026-12-04): M4 remains NO_GO.** An independent review's findings were reproduced and most were fixed offline; memory purge is still incomplete and nothing was verified live ([report](docs/reports/M4-R3-REVIEW-REMEDIATION.md)). The repository is public; draft pull requests are open and remote CI runs (the "nothing pushed" statements below are historical).

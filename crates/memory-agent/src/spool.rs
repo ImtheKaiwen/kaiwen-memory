@@ -6,6 +6,7 @@ use crate::consent::{Access, guard, permits};
 use crate::{Api, ApiError, unique_id, write_atomic};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const MAX_ENTRIES: usize = 500;
 pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
@@ -85,10 +86,33 @@ fn submit(api: &Api, workspace_id: &str, event: &Value) -> Result<(), ApiError> 
     .map(|_| ())
 }
 
+/// A writer that was killed leaves its temporary file behind, possibly with captured text. One
+/// that old is not being written any more.
+fn sweep_temporary(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let stale = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".kaiwen-tmp-")
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age >= Duration::from_secs(60));
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Authorization is checked again before anything leaves the spool: every waiting or refused
 /// entry without a current authorization is destroyed.
 pub fn discard_unauthorized(api: &Api) {
     let dir = api.layout.spool();
+    sweep_temporary(&dir);
+    sweep_temporary(&dir.join("refused"));
+    sweep_temporary(&api.layout.sessions());
     for path in entries(&dir)
         .into_iter()
         .chain(entries(&dir.join("refused")))

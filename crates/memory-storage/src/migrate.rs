@@ -182,6 +182,27 @@ mod tests {
         assert_eq!(count, 4);
     }
 
+    /// A session that existed before migration 7 gets no conversation: none is invented.
+    #[test]
+    fn sessions_from_before_migration_7_keep_an_unknown_conversation() {
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_with(&mut c, &MIGRATIONS[..6]).unwrap();
+        c.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO sessions VALUES ('w', 's', 'p', NULL, 'x', 'active', 1, 0, 0, 0, 0, 0);",
+        )
+        .unwrap();
+        assert_eq!(apply(&mut c).unwrap(), latest());
+        let conversation: Option<String> = c
+            .query_row(
+                "SELECT conversation_ref FROM sessions WHERE id = 's'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(conversation, None);
+    }
+
     #[test]
     fn tampered_and_newer_schemas_are_refused() {
         let mut c = Connection::open_in_memory().unwrap();

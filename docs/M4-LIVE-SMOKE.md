@@ -1,5 +1,7 @@
 # M4 live smoke test (maintainer-assisted, not yet run)
 
+> Superseded for acceptance by [M4-LIVE-ACCEPTANCE](M4-LIVE-ACCEPTANCE.md); its setup predates conversation consent.
+
 Needs you at the computer. Nothing here has to be prepared in advance.
 
 Written for **Claude Code 2.1.81** and **Codex Desktop 26.1120.6357.0** on Windows. Its test conversations record `cli_version` 0.171.0-alpha.13.2 (the bundled `codex.exe` reported 0.167.0-alpha.4.1). A client update can change any step.
