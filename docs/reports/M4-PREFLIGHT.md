@@ -43,3 +43,5 @@ Windows, local; counts and remote CI are in the pull request.
 ## Earlier unexplained observations
 
 Unchanged and open: one spool-count failure, one rlib format error, one failed documentation step, one macOS reassembly timeout, one stalled documentation job.
+
+New, open: remote Windows CI on `64bfbc8` ([run](https://github.com/ImtheKaiwen/kaiwen-memory/actions/runs/47402679979)) failed `m2::concurrent_dependency_changes_never_leave_a_stale_dependent_marked_current` at its last assertion (no dependency edge existed). The test and that code were not changed in this work. 200 isolated and 20 full-suite local runs passed. Reading the test, every writer can give up after five conflicts, which would produce exactly this; that is a hypothesis, not observed. Neither the test nor the product was changed.
