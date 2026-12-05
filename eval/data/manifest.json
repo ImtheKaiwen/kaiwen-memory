@@ -1,0 +1,9 @@
+{
+ "schema": "kaiwen-eval-manifest/1",
+ "frozen": "2026-12-06",
+ "files": {
+  "eval/data/dev-v1.json": "45d53890cf6028e2f76f6087eaa1f0921084aa407621daf5ec6d0667209de379",
+  "eval/data/heldout-v1.json": "076df37aafbf9721055d60c79807af66f6a4e848767da8b8d6515730db7548c4",
+  "eval/GATES.md": "a9d92d0f20301408277eb56c4a5640799fb6fc9245a9a02e99a316a35da7962a"
+ }
+}

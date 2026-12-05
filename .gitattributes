@@ -2,3 +2,7 @@
 *.sql text eol=lf
 # The licence text stays byte-identical to the published one.
 LICENSE text eol=lf
+
+# frozen evaluation data: hashed, one byte form on every platform
+eval/data/*.json text eol=lf
+eval/GATES.md text eol=lf
