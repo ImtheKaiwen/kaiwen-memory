@@ -1639,3 +1639,51 @@ fn the_agent_write_policy_keeps_retries_authorization_and_other_principals_intac
         .unwrap_err();
     assert!(!matches!(denied, E::Blocked { .. }), "{denied:?}");
 }
+
+#[test]
+fn resuming_finds_an_old_summary_and_offers_only_what_the_recipient_may_receive() {
+    let f = fx();
+    let agent = f.agent("claude");
+    f.bind(&agent, "anthropic", "trusted");
+    let save = |task: &str, privacy: Privacy| {
+        let s = f.session(&f.owner);
+        let mut input = checkpoint(task);
+        input.privacy = Some(privacy);
+        f.svc
+            .create_checkpoint(&f.owner, &f.ws, &s.id, input)
+            .unwrap()
+            .0
+            .id
+    };
+    let ids = |p: &Principal| -> Vec<String> {
+        f.svc
+            .resumable_checkpoints(p, &f.ws, None)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+    };
+    assert!(ids(&agent).is_empty());
+    let shared = save("a summary agents may receive", Privacy::TrustedAgents);
+    let private = save("a summary only this machine may read", Privacy::LocalOnly);
+    let mut recovery = Vec::new();
+    for _ in 0..15 {
+        recovery.push(save(
+            memory_core::event::RECOVERY_CHECKPOINT_TASK,
+            Privacy::TrustedAgents,
+        ));
+    }
+    let newest = recovery.last().unwrap().clone();
+    // the withheld summary is neither offered nor mentioned
+    assert_eq!(ids(&agent), [newest.clone(), shared.clone()]);
+    assert_eq!(ids(&f.owner), [newest, private]);
+    // what is offered can be handed over
+    f.svc.handoff(&agent, &f.ws, &shared, None).unwrap();
+    // no access, no answer
+    let stranger = f
+        .svc
+        .create_principal(&f.owner, "stranger", PrincipalKind::Agent, false)
+        .unwrap();
+    let stranger = f.svc.authenticate(&stranger.token).unwrap();
+    assert!(f.svc.resumable_checkpoints(&stranger, &f.ws, None).is_err());
+}

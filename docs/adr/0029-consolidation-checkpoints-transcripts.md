@@ -33,6 +33,8 @@ Hooks stored raw events only, so a decision said in conversation was recalled on
 - In a project with an `events.extraction` policy, ADR-0039 extraction replaces the marked-statement list, and a statement matching a rule yields a record or a candidate whatever the model does. Elsewhere memory from conversation remains best effort. The guidance text given to models still says a decision becomes memory only if someone records it.
 - Agent writes in installations with an extraction policy follow ADR-0040.
 
+- 2026-12-06: transcript lines are compared with the authorization as complete instants, including fraction and offset (the earlier code compared whole seconds). A missing or invalid time, no offset, or a leap second is left out. Capture stays experimental and off by default.
+
 ## Alternatives
 
 - Extraction on by default: pasted text would become records without anyone asking.

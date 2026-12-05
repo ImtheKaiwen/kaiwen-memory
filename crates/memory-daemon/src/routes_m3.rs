@@ -255,14 +255,29 @@ pub(super) fn route(
         ("GET", ["checkpoints"]) => (
             "checkpoints",
             Box::new(move || {
-                let q = query_params(query, &["session_id", "project_id", "limit"])?;
-                let items = svc.list_checkpoints(
-                    p,
-                    ws,
-                    qget(&q, "session_id"),
-                    qget(&q, "project_id"),
-                    number(&q, "limit")?,
-                )?;
+                let q = query_params(query, &["session_id", "project_id", "limit", "resumable"])?;
+                let items = match qget(&q, "resumable") {
+                    // takes only a project: at most two items, whatever lies between them
+                    Some("true")
+                        if q.iter().all(|(k, _)| k == "project_id" || k == "resumable") =>
+                    {
+                        svc.resumable_checkpoints(p, ws, qget(&q, "project_id"))?
+                    }
+                    Some(_) => {
+                        return Err(ServiceError::invalid(
+                            "resumable",
+                            "only `true`, with at most project_id",
+                        )
+                        .into());
+                    }
+                    None => svc.list_checkpoints(
+                        p,
+                        ws,
+                        qget(&q, "session_id"),
+                        qget(&q, "project_id"),
+                        number(&q, "limit")?,
+                    )?,
+                };
                 let items = items.iter().map(Into::into).collect();
                 to_value(200, &CheckpointList { items })
             }),

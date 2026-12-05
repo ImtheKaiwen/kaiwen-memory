@@ -330,7 +330,7 @@ impl Server {
                     self.send("POST", "/checkpoints", b.into())
                 }
                 Some("latest") => {
-                    let list = self.get(&format!("/checkpoints?limit=10{project_filter}"))?;
+                    let list = self.get(&format!("/checkpoints?resumable=true{project_filter}"))?;
                     match crate::resumable_checkpoint(&list) {
                         None => Ok(json!({"checkpoint": null})),
                         Some((c, newer)) => {

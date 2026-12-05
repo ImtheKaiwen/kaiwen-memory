@@ -1218,3 +1218,142 @@ fn rejecting_a_statement_does_not_release_it_to_a_model_rewording() {
     let seen = claude_search(&v, &dir, "azure stripe");
     assert!(!seen.contains("PLOVER"), "{seen}");
 }
+
+// ------------------------------------------------- captured events always belong to a session
+
+/// Owner setting; restarts the daemon unless it is left stopped.
+fn limit_sessions(v: &Vault, max: u64) {
+    let path = v.tmp.path().join("vault").join("config.json");
+    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    config["quotas"]["max_sessions_per_workspace"] = json!(max);
+    std::fs::write(&path, config.to_string()).unwrap();
+}
+
+/// Every file the adapter keeps for later delivery, refused ones included.
+fn held_files(dir: &Path) -> String {
+    let mut all = String::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            all.push_str(&held_files(&p));
+        } else {
+            all.push_str(&String::from_utf8_lossy(
+                &std::fs::read(&p).unwrap_or_default(),
+            ));
+        }
+    }
+    all
+}
+
+fn messages(v: &Vault) -> Vec<Value> {
+    v.events()
+        .into_iter()
+        .filter(|e| e["event_type"] == "USER_MESSAGE_CAPTURED")
+        .collect()
+}
+
+#[test]
+fn a_hook_event_without_a_session_is_not_submitted() {
+    let v = Vault::new();
+    let project = v.dir("project");
+    v.connect("claude-code", &project, &[]);
+    v.ok(&["stop"]);
+    limit_sessions(&v, 1);
+    v.ok(&["start"]);
+    v.prompt("claude-code", "a", &project, "the first conversation fits");
+    // refused for good: the quota is reached
+    v.prompt("claude-code", "b", &project, "SESSIONLESS-DIRECT");
+    v.settle();
+    let m = messages(&v);
+    assert!(
+        m.iter().all(|e| e["session_id"].is_string()),
+        "sessionless events: {m:?}"
+    );
+    assert_eq!(m.len(), 1, "{m:?}");
+    let held = held_files(&v.tmp.path().join("vault").join("integrations"));
+    assert!(!held.contains("SESSIONLESS-DIRECT"), "payload kept on disk");
+}
+
+#[test]
+fn a_spooled_event_gets_a_session_or_is_destroyed() {
+    let v = Vault::new();
+    let project = v.dir("project");
+    v.connect("claude-code", &project, &[]);
+    // allowed while the daemon runs; no session exists yet for "b" or "c"
+    v.prompt("claude-code", "a", &project, "the first conversation fits");
+    v.allow("claude-code", "b", &project);
+    v.allow("claude-code", "c", &project);
+    v.ok(&["stop"]);
+    // transient: the daemon is down
+    v.prompt("claude-code", "b", &project, "SPOOLED-WHILE-DOWN");
+    assert!(
+        held_files(&v.tmp.path().join("vault").join("integrations")).contains("SPOOLED-WHILE-DOWN")
+    );
+    limit_sessions(&v, 2);
+    v.ok(&["start"]);
+    v.prompt(
+        "claude-code",
+        "a",
+        &project,
+        "this delivery flushes the spool",
+    );
+    v.ok(&["stop"]);
+    v.prompt("claude-code", "c", &project, "SESSIONLESS-REPLAY");
+    v.ok(&["start"]);
+    // permanent: no third session is allowed
+    v.prompt("claude-code", "a", &project, "this one flushes again");
+    v.settle();
+    let m = messages(&v);
+    assert!(
+        m.iter().all(|e| e["session_id"].is_string()),
+        "sessionless events: {m:?}"
+    );
+    let ids: Vec<&str> = m.iter().filter_map(|e| e["id"].as_str()).collect();
+    let texts: Vec<Value> = ids
+        .iter()
+        .map(|i| v.w(&["event", "status", i])["payload"]["text"].clone())
+        .collect();
+    assert_eq!(m.len(), 4, "{texts:?}");
+    let held = held_files(&v.tmp.path().join("vault").join("integrations"));
+    assert!(!held.contains("SESSIONLESS-REPLAY"), "payload kept on disk");
+}
+
+// -------------------------------------------------------- resuming past recovery checkpoints
+
+#[test]
+fn a_summary_is_resumed_past_more_than_ten_recovery_checkpoints() {
+    let v = Vault::new();
+    let project = v.dir("project");
+    v.connect("claude-code", &project, &[]);
+    let saved = v.mcp_call_from(
+        "saver",
+        &project,
+        "memory_checkpoint",
+        json!({"action": "save", "task": "wire the retry queue", "next_action": "write the overflow test"}),
+    );
+    assert!(saved.contains("created"), "{saved}");
+    for n in 0..12 {
+        let session = format!("s{n}");
+        v.prompt("claude-code", &session, &project, &format!("activity {n}"));
+        v.hook("claude-code", "SessionEnd", &session, &project, json!({}));
+        v.settle();
+    }
+    let recovery = v.checkpoints();
+    assert!(recovery.len() > 11, "{}", recovery.len());
+    let latest = v.mcp_call_from(
+        "reader",
+        &project,
+        "memory_checkpoint",
+        json!({"action": "latest"}),
+    );
+    assert!(latest.contains("write the overflow test"), "tool: {latest}");
+    assert!(latest.contains("after the last summary"), "{latest}");
+    let start = v.hook(
+        "claude-code",
+        "SessionStart",
+        "next",
+        &project,
+        json!({"source": "startup"}),
+    );
+    assert!(start.contains("write the overflow test"), "hook: {start}");
+}

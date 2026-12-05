@@ -13,6 +13,7 @@ use crate::{ClientKind, Profile, Root, resolve_root};
 use memory_core::capture::{Cursor, Parsed, Record, check_path, read_chunk_with};
 use memory_core::event::EventType;
 use memory_core::redact::redact;
+use memory_core::time::instant_ns;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -171,12 +172,14 @@ impl Source<'_> {
                 ClientKind::ClaudeCode if !mine(&r.payload) => continue,
                 _ => {}
             }
-            // nothing from before the owner's authorization
+            // nothing from before the owner's authorization; a time that cannot be read, on
+            // either side, counts as before
             let recent = r
                 .event_ts
                 .as_deref()
-                .and_then(|t| t.get(..19))
-                .is_some_and(|t| since.get(..19).is_some_and(|s| t >= s));
+                .and_then(instant_ns)
+                .zip(instant_ns(since))
+                .is_some_and(|(t, s)| t >= s);
             if !recent {
                 continue;
             }

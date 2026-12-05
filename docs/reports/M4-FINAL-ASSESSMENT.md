@@ -118,3 +118,19 @@ M4 is **CLOSED / ACCEPTED WITH CONDITIONS**. It is accepted for continued develo
 | Deferred work | [roadmap](../../ROADMAP.md#deferred-requirements-from-m4); security boundary improvements and independent security review are mandatory before production release |
 
 At closure the two running test daemons (`km-cross`, `km-r5`) were stopped. Vaults, test evidence, transcripts and test sign-ins were not deleted. No model turn and no new environment. Merge, release and M5 need separate approval.
+
+## Pre-merge review findings and fixes (2026-12-06)
+
+After closure, the automated review of PR #1 at `8a41456` reported three defects. The maintainer approved fixing them before merge. This qualifies the statement above that no unfixed release-blocking defect was known: the first one concerned purge coverage and was present then.
+
+| Finding | Reproduced before fixing | Fix |
+|---|---|---|
+| P1 captured events sent without a session when session creation was refused | yes, direct submission and spool replay | no event is sent without a session; see ADR-0031 amendment |
+| P2 transcript authorization compared whole seconds, ignoring offsets | yes | complete instants; invalid or ambiguous times left out |
+| P2 summary lost behind ten recovery checkpoints | yes, hook and MCP tool | `resumable=true` selection without a cutoff |
+
+**Test vaults:** copies of the `km-accept`, `km-cross`, `km-r5` and `km-retest` databases (4, 16, 8 and 3 events) held **no** sessionless event, and their spools were empty. Originals were only read; their hashes were unchanged.
+
+**Behaviour change:** when a session quota is reached, new captured text is now dropped and reported, where it was previously stored without a session.
+
+**Verification:** offline only, synthetic data, no model turn; the live verdicts above are unchanged and were obtained on builds without these fixes. One end-to-end test (`the_model_and_the_engine_never_both_record_one_statement`) failed once in a full local run (round 5 recorded nothing) and did not recur in 25 single runs, 15 runs of its suite or the next full run; 25 runs without these fixes also passed. The cause is **unexplained**.

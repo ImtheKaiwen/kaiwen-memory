@@ -46,8 +46,9 @@ fn push(dir: &Path, workspace_id: &str, consent: &str, event: &Value) -> Result<
     write_atomic(&dir.join(name), text.as_bytes()).map_err(|e| e.to_string())
 }
 
-/// The session of the conversation `token` belongs to, created if it has none yet. `Err` with a
-/// refusal means the event must not be sent.
+/// The session of the conversation `token` belongs to, created if it has none yet. No captured
+/// event is sent without it: a session purge could not find such an event. After an error for
+/// which [`worth_waiting`] the event waits; after any other it is destroyed.
 fn session_for(
     api: &Api,
     workspace_id: Option<&str>,
@@ -74,6 +75,12 @@ fn session_for(
     known["session_id"] = json!(id);
     let _ = write_atomic(&state, known.to_string().as_bytes());
     Ok(id)
+}
+
+/// A session quota answers like a rate limit but does not clear by waiting: holding such events
+/// would keep their text on disk and stall every conversation queued behind them.
+fn worth_waiting(e: &ApiError) -> bool {
+    e.transient() && e.code() != "QUOTA_EXCEEDED"
 }
 
 fn submit(api: &Api, workspace_id: &str, event: &Value) -> Result<(), ApiError> {
@@ -146,13 +153,12 @@ pub fn flush(api: &Api) -> Result<usize, ApiError> {
         if event["session_id"].is_null() {
             match session_for(api, entry["workspace_id"].as_str(), &event, token) {
                 Ok(id) => event["session_id"] = json!(id),
-                Err(e) if e.transient() => return Err(e),
-                Err(e) if e.code() == "CONVERSATION_PURGED" => {
+                Err(e) if worth_waiting(&e) => return Err(e),
+                // refused for good (purged, quota, permission): nothing of it is kept
+                Err(_) => {
                     let _ = std::fs::remove_file(&path);
                     continue;
                 }
-                // any other refusal: the event is sent as it is
-                Err(_) => {}
             }
         }
         // checked and sent under the same lock, so a revoke cannot fall between them
@@ -170,6 +176,7 @@ pub fn flush(api: &Api) -> Result<usize, ApiError> {
                 body: Value::Null,
             }),
         };
+        let held = json!({"workspace_id": entry["workspace_id"], "consent": token, "event": event});
         match result {
             Ok(()) => {
                 let _ = std::fs::remove_file(&path);
@@ -187,8 +194,9 @@ pub fn flush(api: &Api) -> Result<usize, ApiError> {
                 if entries(&refused).len() < MAX_ENTRIES
                     && let Some(name) = path.file_name()
                 {
-                    let _ = std::fs::rename(&path, refused.join(name));
+                    let _ = write_atomic(&refused.join(name), held.to_string().as_bytes());
                 }
+                let _ = std::fs::remove_file(&path);
             }
         }
     }
@@ -216,10 +224,22 @@ pub fn deliver(api: &Api, workspace_id: &str, consent: &str, mut event: Value) -
         return Delivery::Lost("CAPTURE_NOT_AUTHORIZED".into());
     }
     if !backlog {
-        match submit(api, workspace_id, &event) {
-            Ok(()) => return Delivery::Accepted,
-            Err(e) if !e.transient() => return Delivery::Lost(e.code().to_string()),
-            Err(_) => {}
+        let ready = !event["session_id"].is_null()
+            || match session_for(api, Some(workspace_id), &event, consent) {
+                Ok(id) => {
+                    event["session_id"] = json!(id);
+                    true
+                }
+                Err(e) if worth_waiting(&e) => false,
+                Err(e) => return Delivery::Lost(e.code().to_string()),
+            };
+        // without a session the event waits; `flush` gives it one before sending
+        if ready {
+            match submit(api, workspace_id, &event) {
+                Ok(()) => return Delivery::Accepted,
+                Err(e) if !e.transient() => return Delivery::Lost(e.code().to_string()),
+                Err(_) => {}
+            }
         }
     }
     match push(&dir, workspace_id, consent, &event) {

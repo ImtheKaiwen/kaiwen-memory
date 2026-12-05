@@ -185,3 +185,63 @@ fn only_directories_really_inside_a_connected_root_resolve() {
         "a link must not extend a root"
     );
 }
+
+#[test]
+fn transcript_text_from_before_the_authorization_stays_out_to_the_fraction() {
+    use memory_agent::transcript::Source;
+    let tmp = TempDir::new().unwrap();
+    let project = std::fs::canonicalize(tmp.path()).unwrap();
+    let said = |ts: &str, text: &str| {
+        json!({"type": "assistant", "sessionId": "a", "cwd": project, "version": "2.1.81",
+            "timestamp": ts, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+        .to_string()
+    };
+    let lines = [
+        said("2030-01-01T10:00:00.100Z", "before, same second"),
+        said("2030-01-01T10:00:00Z", "before, no fraction"),
+        said("2030-01-01T10:00:00.899999999Z", "before, by nanoseconds"),
+        said("2030-01-01T12:00:00.500+02:00", "before, offset"),
+        said("2030-01-01T10:00:00.900000Z", "at"),
+        said("2030-01-01T10:00:00.900001Z", "after, by a microsecond"),
+        said("2030-01-01T07:00:01-03:00", "after, offset"),
+        said("2030-01-01T10:00:05", "no offset"),
+        said("2030-02-30T10:00:05Z", "no such day"),
+        said("2030-01-01T10:00:60Z", "leap second"),
+        said("2030-01-01T10:00:05.Z", "empty fraction"),
+        said("2030-01-01T10:00:05+99:00", "impossible offset"),
+        said("soon", "not a time"),
+    ];
+    let file = project.join("a.jsonl");
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let read = |since: &str| -> Vec<String> {
+        let mut r = root(&project);
+        r.transcripts_since = Some(since.into());
+        let profile: Profile =
+            serde_json::from_value(json!({"principal_id": "pr_synthetic", "roots": []})).unwrap();
+        let profile = Profile {
+            roots: vec![r.clone()],
+            transcript_root: Some(project.clone()),
+            ..profile
+        };
+        let source = Source {
+            client: ClientKind::ClaudeCode,
+            profile: &profile,
+            root: &r,
+            native_session: "a",
+        };
+        source
+            .read(&file, None, false)
+            .unwrap()
+            .unwrap()
+            .records
+            .iter()
+            .map(|r| r.payload["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        read("2030-01-01T10:00:00.900000Z"),
+        ["at", "after, by a microsecond", "after, offset"]
+    );
+    // an authorization time that cannot be read lets nothing in
+    assert!(read("2030-01-01").is_empty());
+}

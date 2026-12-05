@@ -988,6 +988,15 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "resumable",
+            "in": "query",
+            "description": "only the newest deliverable checkpoint and, if older, the newest deliverable summary; combine with project_id only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

@@ -8,6 +8,7 @@ use crate::spool::{Delivery, deliver};
 use crate::transcript::{Source, cursor_from_json, cursor_to_json};
 use crate::{Api, ClientKind, Profile, Root, resolve_root, unique_id, write_atomic};
 use memory_core::ids::sha256_hex;
+use memory_core::time::instant_ns;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -140,8 +141,8 @@ impl Hook<'_> {
         self.set_state("seen", json!(seen[from..]));
     }
 
-    /// The Kaiwen session of this native session, created on first use. `None` while the daemon is
-    /// unavailable: events are then recorded without a session.
+    /// The Kaiwen session of this native session, created on first use. `None` while it cannot be
+    /// created: delivery then holds the event until it can, or refuses it (see `spool`).
     fn session(&mut self) -> Option<String> {
         if let Some(s) = self.known_session() {
             return Some(s);
@@ -212,8 +213,12 @@ impl Hook<'_> {
             return;
         };
         let tainted = used_external(&self.api.layout, &self.grant.code);
-        if root.transcripts_since.is_some() {
-            root.transcripts_since = root.transcripts_since.max(Some(allowed_at));
+        // the later of the two instants; an unreadable one is kept, so that nothing is captured
+        if let Some(connected_at) = &root.transcripts_since
+            && instant_ns(connected_at)
+                .is_some_and(|c| instant_ns(&allowed_at).is_none_or(|a| a > c))
+        {
+            root.transcripts_since = Some(allowed_at);
         }
         let source = Source {
             client: self.api.layout.client,
@@ -294,7 +299,7 @@ impl Hook<'_> {
 
     /// The latest checkpoint of the project, rendered by the daemon for this recipient.
     fn handoff(&mut self, purpose: &str) -> Option<String> {
-        let mut path = format!("{}/checkpoints?limit=10", self.base());
+        let mut path = format!("{}/checkpoints?resumable=true", self.base());
         if let Some(p) = &self.root.project_id {
             path.push_str(&format!("&project_id={p}"));
         }

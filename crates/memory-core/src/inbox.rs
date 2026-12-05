@@ -294,6 +294,14 @@ pub trait InboxReads {
         project_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Checkpoint>, StoreError>;
+    /// The newest checkpoint with one of these privacy labels, optionally skipping one task text.
+    fn latest_checkpoint(
+        &self,
+        ws: &str,
+        project_id: Option<&str>,
+        privacy: &[Privacy],
+        without_task: Option<&str>,
+    ) -> Result<Option<Checkpoint>, StoreError>;
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError>;
     fn get_receipt(&self, ws: &str, id: &str) -> Result<Option<Receipt>, StoreError>;
     /// Candidates, their dependency closure, the sharing policy and the commit head, all read in

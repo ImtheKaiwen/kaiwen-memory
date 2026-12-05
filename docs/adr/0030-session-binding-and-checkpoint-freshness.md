@@ -35,3 +35,7 @@ The [live run](../reports/M4-LIVE-VALIDATION-REPORT.md) showed that MCP calls us
 ## Verification
 
 Offline: unit tests of the claim store, `m3` service tests, and an end-to-end test with interleaved conversations. Live: the targeted retest in the [remediation report](../reports/M4-REMEDIATION-REPORT.md).
+
+## Amendment (2026-12-06, pre-merge review): what a conversation resumes from
+
+The adapter looked for a summary among the ten newest checkpoints only, so ten recovery checkpoints hid it. `GET checkpoints?resumable=true` now returns at most two: the newest checkpoint deliverable to the caller's destination and, if older, the newest deliverable summary, however old. Checkpoints the destination may not receive are neither returned nor mentioned; freshness and withholding at handoff are unchanged. So when the newest summary is withheld, an older permitted one can be offered, and handoff judges its staleness.

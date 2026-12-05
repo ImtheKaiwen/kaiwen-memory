@@ -1116,6 +1116,33 @@ impl InboxReads for SqliteStore {
             checkpoint_from,
         )
     }
+    fn latest_checkpoint(
+        &self,
+        ws: &str,
+        project_id: Option<&str>,
+        privacy: &[Privacy],
+        without_task: Option<&str>,
+    ) -> Result<Option<Checkpoint>, StoreError> {
+        let allowed = privacy
+            .iter()
+            .map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        Ok(rows(
+            self.readers.get()?.conn(),
+            &format!(
+                "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND (?2 IS NULL OR project_id = ?2) AND instr(?3, ',' || privacy || ',') > 0 AND (?4 IS NULL OR json_extract(body_json, '$.task') IS NOT ?4) ORDER BY created_at_us DESC, number DESC LIMIT 1"
+            ),
+            vec![
+                ws.to_string().into(),
+                project_id.map(str::to_string).into(),
+                format!(",{allowed},").into(),
+                without_task.map(str::to_string).into(),
+            ],
+            checkpoint_from,
+        )?
+        .pop())
+    }
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
         policy(self.readers.get()?.conn(), ws)
     }

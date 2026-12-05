@@ -8,6 +8,8 @@
 
 **Closure (2026-12-06):** K2e and K4e are the architecture acceptance basis. Codex K2 FAIL, K4 NOT MET, Codex historical K2e NOT MET and K8 NOT MET as written stay on record. The corrected Codex batch path is verified offline only. ADR-0028, 0029, 0030 (as amended by 0031) and 0031 are accepted as architecture; ADR-0032 stays Proposed. Security boundary improvements and an independent security review are mandatory before production ([deferred requirements](ROADMAP.md#deferred-requirements-from-m4)). Test daemons are stopped; test vaults, evidence and sign-ins are kept.
 
+**Pre-merge fixes (2026-12-06):** three review findings fixed and verified offline ([details](docs/reports/M4-FINAL-ASSESSMENT.md#pre-merge-review-findings-and-fixes-2026-12-06)); the merge awaits approval of the corrected head.
+
 The dated entries below are history; their statuses ("NO_GO", "pending", "nothing pushed") describe those dates.
 
 **M4-R5 (2026-12-05): NO_GO.** Deterministic automatic extraction ([ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md), opt-in, migration 8) is implemented and tested offline; no live client has run it ([report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md)). Live verdicts of the [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md) are unchanged.

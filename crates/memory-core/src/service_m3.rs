@@ -2203,6 +2203,42 @@ impl<S: Store> MemoryService<S> {
             .collect())
     }
 
+    /// What a conversation resumes from: the newest checkpoint `p` can be handed, then the newest
+    /// summary it can be handed if that is an older one. However many recovery checkpoints lie
+    /// between them. A checkpoint withheld from `p`'s destination is not mentioned.
+    pub fn resumable_checkpoints(
+        &self,
+        p: &Principal,
+        ws: &str,
+        project_id: Option<&str>,
+    ) -> Result<Vec<Checkpoint>, E> {
+        self.access(p, ws, Need::Read)?;
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let dest = destination(p, &policy, None)?;
+        let permitted: Vec<Privacy> = [
+            Privacy::LocalOnly,
+            Privacy::TrustedAgents,
+            Privacy::Shareable,
+        ]
+        .into_iter()
+        .filter(|l| dest.permits(*l))
+        .collect();
+        let latest = |without: Option<&str>| {
+            self.store
+                .latest_checkpoint(ws, project_id, &permitted, without)
+                .map_err(map)
+        };
+        let mut v: Vec<Checkpoint> = latest(None)?.into_iter().collect();
+        if let Some(summary) = latest(Some(crate::event::RECOVERY_CHECKPOINT_TASK))?
+            && v.first().is_none_or(|n| n.id != summary.id)
+        {
+            v.push(summary);
+        }
+        Ok(v.into_iter()
+            .map(|c| Self::filtered(p, &policy, c))
+            .collect())
+    }
+
     /// The canonical handoff for the RECIPIENT `p`, filtered by the recipient's permissions.
     pub fn handoff(
         &self,
