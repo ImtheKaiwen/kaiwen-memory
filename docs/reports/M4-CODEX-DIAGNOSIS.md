@@ -97,6 +97,34 @@ New conversation, native consent flow. Two `memory_recall` calls, both `binding:
 
 **K4 is not met.** Claude to Codex was shown with an automatically recorded decision. Codex to Claude was shown only with a record Codex wrote on explicit request. Claude budget: 2 of 2 used.
 
+## Cross-agent transport and K4
+
+Bidirectional transport through Kaiwen Memory **is demonstrated** (Claude to Codex, Codex to Claude). The original K4 requirement, that each side records its decision **automatically**, is **not met**: Codex's record was an explicit write, and K2 stays FAIL.
+
+## K8 purge (maintainer-approved, `km-cross` only)
+
+Approved dry-run: session `ses_3b265cbb943fd903b5321e95115b35ed` (4 events, 1 checkpoint) and memory `mem_08beb0d3e4978f450659b68306927aed` (1 commit, 1 operation). The plan was re-run and matched field for field before it was confirmed (redaction `red_e22ac150d9ac42a4475ff64aa6777538`, `cleaned: true`, no unidentified session). Then `stop`, `compact`, `start`.
+
+| Check | Result |
+|---|---|
+| Targeted memory | Title, content, evidence note and commit message `[redacted]`; marked `needs_review`; not returned by search. The row remains as a tombstone |
+| Targeted events | All 4: `payload` null, `reason: purged` |
+| Nothing else removed | Same memory, event and session ids before and after |
+| Conversation cannot be authorized again | `consent allow` refused (`no such session`, a message that does not say it was purged), also after restart |
+| Index and database | `integrity ok`, 5 indexed = 5 active |
+| Managed storage scan | 35 files, 0 unread, **1 file (`vault.db`) still holds the marker twice** |
+
+Remaining occurrences of `KESTREL-5821`, none deleted:
+
+| Where | Kind |
+|---|---|
+| `evt_f87c19094df130383e983b5fc6f67f55`: Codex turn 4's captured reply (`ses_5146664eabb3116aa78f32068e36c0e5`) | Copy in another conversation, Kaiwen-managed |
+| `evt_2bb782c2b02470c7e7bf0c9e2b98c679`: Claude turn 2's captured reply (`ses_b6b2bfec07e2d96721673f0c55b99766`) | Copy in another conversation, Kaiwen-managed |
+| Codex `history.jsonl`, `state_5.sqlite(-wal)`, `thread_history_1.sqlite(-wal)`, rollouts of turns 3 and 4; Claude's transcript of turn 2 | Native client data, which Kaiwen cannot purge |
+| `record\codex-rollout-B.jsonl`, `codex-rollout-C.jsonl`; this report | Test evidence |
+
+The two managed copies are the documented limit of linked redaction (ADR-0033): the plan listed no candidate for them. **The "no managed copy remains" condition of D8 is therefore not met**; whether that is acceptable is the maintainer's judgement.
+
 ## Verification
 
 `cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified: everything marked above, K3, K5, K6, K7 and K8 for Codex, and K4 from Codex to Claude.
