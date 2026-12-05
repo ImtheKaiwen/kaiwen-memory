@@ -24,8 +24,10 @@ A redacted dependent remains an (emptied) record in `needs_review`, so its id is
 
 Two compiler tests were tightened: a stale record is still never delivered as an entry, but its id now appears in a `REVIEW` line.
 
-Not tested: depth and examined-node bounds, the retry that yields an unknown warning, performance.
+Added before the live retest: `the_depth_bound_is_exact_and_a_withheld_level_does_not_reveal_itself` and `the_node_bound_is_exact_and_withheld_records_do_not_use_it_up` (8 and 100 are complete, one more is not; withheld records are not charged). `cargo audit` and the seven terminal-driver tests passed.
+
+Not tested: the retry that yields an unknown warning, performance.
 
 ## Repository hygiene: a path in public history
 
-Commit b2eb259 had added `scripts/__pycache__/pty_drive.cpython-313.pyc`, which embeds the local checkout path (no user name or address). It is removed from the tree but stays in public history; history was not rewritten. The earlier pre-push scan missed it because its path pattern did not match backslashes.
+Commit b2eb259 had added `scripts/__pycache__/pty_drive.cpython-313.pyc`, which embeds the local checkout path (no user name or address). Its strings were scanned (ASCII and UTF-16): the only local path is that checkout path; no credential or personal identifier was found. It is removed from the tree but stays in public history; history was not rewritten. The earlier pre-push scan missed it because its path pattern did not match backslashes.

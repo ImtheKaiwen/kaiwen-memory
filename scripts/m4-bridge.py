@@ -4,6 +4,7 @@ You see the real client and your keys go straight to it. Automation (command fil
 can only submit a natural-language prompt or an allowed slash command, both verified on screen
 first, or stop the client. It has no way to press Enter on a dialog: permission prompts are yours.
 Usage (PowerShell): python scripts/m4-bridge.py <workdir> [launcher arguments]
+KM_LAUNCHER names another copy of the launcher (another test environment).
 """
 import glob
 import json
@@ -43,7 +44,7 @@ def main():
             super().feed(data)
 
     pty_drive.Screen = Mirrored
-    d = pty_drive.Driver(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", LAUNCHER,
+    d = pty_drive.Driver(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.environ.get("KM_LAUNCHER", LAUNCHER),
                           *sys.argv[2:]])
     log = open(os.path.join(work, "bridge.log"), "a", encoding="utf-8")
 

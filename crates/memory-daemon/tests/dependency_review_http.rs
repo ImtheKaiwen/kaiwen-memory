@@ -507,3 +507,79 @@ fn a_status_read_during_revisions_matches_the_revision_it_comes_with() {
     }
     watching.join().unwrap();
 }
+
+/// Depth bound 8: exactly 8 levels are complete, a 9th is neither listed nor counted and the answer
+/// says incomplete. A withheld 9th level leaves the bound agent's answer complete.
+#[test]
+fn the_depth_bound_is_exact_and_a_withheld_level_does_not_reveal_itself() {
+    let f = fx();
+    let chain = |name: &str, levels: usize| -> Vec<String> {
+        let c: Vec<String> = (0..=levels)
+            .map(|i| f.mem(&format!("{name} {i}"), None))
+            .collect();
+        for i in 1..=levels {
+            f.depends(&c[i], &c[i - 1]);
+        }
+        f.edit(&c[0], "changed");
+        c
+    };
+    let exact = chain("eight", 8);
+    let review = f.get(&exact[0])["dependency_review"].clone();
+    assert_eq!(review["needs_review_count"], 8, "{review}");
+    assert_eq!(review["complete"], true, "{review}");
+
+    let deeper = chain("nine", 9);
+    let owner = f.get(&deeper[0])["dependency_review"].clone();
+    assert_eq!(owner["needs_review_count"], 8, "{owner}");
+    assert_eq!(owner["complete"], false, "{owner}");
+    assert!(!listed(&owner).contains(&deeper[9]), "{owner}");
+
+    // the 9th level is withheld from this agent: its answer is complete and never mentions it
+    let shared: Vec<&str> = deeper[..9].iter().map(String::as_str).collect();
+    let agent = f.cloud_agent(&shared);
+    let seen = read(&agent, &f, "GET", &format!("/memories/{}", deeper[0]), None);
+    assert_eq!(seen["dependency_review"]["needs_review_count"], 8, "{seen}");
+    assert_eq!(seen["dependency_review"]["complete"], true, "{seen}");
+    assert!(!seen.to_string().contains(&deeper[9]), "{seen}");
+}
+
+/// Node bound 100, shown with current dependents so that the list bound plays no part.
+#[test]
+fn the_node_bound_is_exact_and_withheld_records_do_not_use_it_up() {
+    let f = fx();
+    let root = f.mem("root", None);
+    let dependents: Vec<String> = (0..100).map(|i| f.mem(&format!("d{i}"), None)).collect();
+    for d in &dependents {
+        f.depends(d, &root);
+    }
+    assert_eq!(f.get(&root)["dependency_review"], none());
+
+    let mut shared: Vec<&str> = dependents.iter().map(String::as_str).collect();
+    shared.push(&root);
+    let agent = f.cloud_agent(&shared);
+    let hidden = f.mem("hidden", None);
+    f.depends(&hidden, &root);
+
+    // the owner examines 101: nothing found, but that is not an authoritative "nothing"
+    assert_eq!(
+        f.get(&root)["dependency_review"],
+        json!({"needs_review_count": 0, "dependents": [], "complete": false})
+    );
+    let path = format!("/memories/{root}");
+    let seen = read(&agent, &f, "GET", &path, None);
+    assert_eq!(seen["dependency_review"], none(), "{seen}");
+    assert!(!seen.to_string().contains(&hidden), "{seen}");
+
+    // the compiler says the same thing in words
+    let ctx = f.ok(
+        "POST",
+        "/context",
+        Some(json!({"session_id": f.session(), "query": "root"})),
+    );
+    let text = s(&ctx["text"]);
+    assert!(
+        text.contains(&format!("- REVIEW {root}@1: dependent check incomplete")),
+        "{text}"
+    );
+    assert_eq!(ctx["receipt"]["complete"], false, "{ctx}");
+}
