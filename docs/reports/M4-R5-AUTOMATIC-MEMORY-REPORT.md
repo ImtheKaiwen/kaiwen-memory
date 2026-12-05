@@ -10,7 +10,7 @@ Rules `kaiwen-extract/1`; per-project policy; candidate table (migration 8); ext
 
 ## Evaluation
 
-Thresholds and labelled sets were committed before the rules (`fc41a32`).
+The thresholds were committed before the rules (`fc41a32`). **The labelled sets were meant to be in that commit and were not**: an ignore rule (`*.jsonl`) left them out, which the first CI run exposed. They were added afterwards, unchanged, so git history does not prove they predate the rules; only local file times do (sets written 21:21:30, `extract.rs` created 21:23:18).
 
 | Set | Promotion precision | Promotion recall | Candidate recall | Forbidden promotions |
 |---|---|---|---|---|

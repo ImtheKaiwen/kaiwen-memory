@@ -48,6 +48,8 @@ desktop.ini
 credentials/
 integrations/
 *.jsonl
+# synthetic, hand-labelled evaluation sets (no transcripts)
+!crates/memory-core/tests/data/extraction-*.jsonl
 *.kwbackup
 *.log
 .mcp.json
