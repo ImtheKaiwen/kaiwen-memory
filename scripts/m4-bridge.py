@@ -2,7 +2,8 @@
 
 You see the real client and your keys go straight to it. Automation (command files in <workdir>)
 can only submit a natural-language prompt or an allowed slash command, both verified on screen
-first, or stop the client. It has no way to press Enter on a dialog: permission prompts are yours.
+first, send Escape or Down to leave or scroll a panel, or stop the client. It has no way to press
+Enter on a dialog: permission prompts are yours.
 Usage (PowerShell): python scripts/m4-bridge.py <workdir> [launcher arguments]
 KM_LAUNCHER names another copy of the launcher (another test environment).
 """
@@ -86,6 +87,8 @@ def main():
                     d.prompt(c["arg"])
                 elif c["op"] == "command":
                     d.command(c["arg"])
+                elif c["op"] in ("escape", "down"):  # neither accepts anything
+                    d.proc.write("\x1b" if c["op"] == "escape" else ARROWS["P"])
                 elif c["op"] == "kill":
                     d.kill()
                 note("ok %s" % c["op"])

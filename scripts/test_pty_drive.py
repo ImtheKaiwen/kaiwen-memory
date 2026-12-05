@@ -22,7 +22,13 @@ def draw():
         shown = "\r\n  ".join(shown[i:i + 20] for i in range(0, len(shown), 20))
     if mode == "ask":
         shown += "\r\n\r\nDo you want to proceed?"
-    sys.stdout.write("\x1b[2J\x1b[1;1Hmock client\x1b[3;1H> " + shown); sys.stdout.flush()
+    mark = "> "
+    if mode.startswith("codex"):
+        mark = "› "
+        if not line: shown = "Ask Codex to do anything"
+        if mode == "codex-ask": shown += "\r\n\r\n  enter select · esc back"
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.write("\x1b[2J\x1b[1;1Hmock client\x1b[3;1H" + mark + shown); sys.stdout.flush()
 draw()
 while True:
     ch = msvcrt.getwch()
@@ -76,6 +82,17 @@ class PtyDriveTest(unittest.TestCase):
         d = self.start("placeholder")
         d.command("status")
         self.assertEqual(self.submitted(), [repr("/status")])
+
+    def test_codex_prompt_is_read_and_its_dialogs_block_typing(self):
+        d = self.start("codex")
+        d.command("status")
+        d.prompt("merhaba")
+        self.assertEqual(self.submitted(), [repr("/status"), repr("merhaba")])
+        d = self.start("codex-ask")
+        self.assertTrue(d.wait_input("Ask Codex to do anything", timeout=8))
+        with self.assertRaises(pty_drive.Refused):
+            d.prompt("hello", timeout=3)
+        self.assertEqual(len(self.submitted()), 2)
 
     def test_a_dialog_is_confirmed_only_on_the_expected_choice(self):
         d = self.start("dialog")

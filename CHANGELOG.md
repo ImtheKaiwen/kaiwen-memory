@@ -6,6 +6,8 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-05
 
+- Fixed: `status` reported a false FTS5 checksum mismatch after writes.
+- Codex cross-agent acceptance started; automatic memory creation failed in Codex ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). The input driver knows Codex's prompt and dialogs; the bridge can send Escape and Down.
 - Claude Code K5/K6 live retest passed ([report](docs/reports/M4-K5-K6-RETEST.md)); boundary tests for the dependency review; the bridge accepts another launcher (`KM_LAUNCHER`).
 - Get and search results report dependents awaiting review (`dependency_review`); compiled context adds `REVIEW` lines (compiler `dacc-3`, older packages are not replayable). MCP instructions, tool descriptions and skill explain current-only search. [ADR-0038](docs/adr/0038-dependency-review-status-in-retrieval.md) (Proposed), [report](docs/reports/M4-K5-REMEDIATION.md). Offline only; live K5 stays FAIL until retested.
 - Removed a committed Python cache file that embedded a local path (still present in history).

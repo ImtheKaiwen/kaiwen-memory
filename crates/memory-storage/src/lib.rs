@@ -498,7 +498,11 @@ impl Store for SqliteStore {
             journal_mode: txt("PRAGMA journal_mode")?,
             synchronous: "FULL (enforced on the writer connection)".into(),
             foreign_keys: cnt("PRAGMA foreign_keys")? == 1,
-            integrity: txt("PRAGMA quick_check")?,
+            // On a fresh connection: one that checked the FTS5 index before another connection
+            // wrote to it reports a false checksum mismatch (seen with SQLite 3.54.1).
+            integrity: vault::open_reader(&self.paths.db(), self.opts.busy_timeout)?
+                .query_row("PRAGMA quick_check", [], |r| r.get(0))
+                .map_err(migrate::db_err)?,
             database_bytes: len(self.paths.db()),
             wal_bytes: len(wal.into()),
             workspaces: cnt("SELECT COUNT(*) FROM workspaces")?,

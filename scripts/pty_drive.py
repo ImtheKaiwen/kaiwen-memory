@@ -12,8 +12,14 @@ import time
 from winpty import PtyProcess
 
 ROWS, COLS = 60, 160
-ALLOWED = ("status", "mcp", "hooks", "memory", "context", "plugin", "exit")
-PROMPT = re.compile(r"^\s*[\u2502|]?\s*[>\u276f](?:\s(.*?))?\s*[\u2502|]?\s*$")
+ALLOWED = ("status", "mcp", "hooks", "memory", "context", "plugin", "exit",
+           "apps", "plugins", "skills", "new", "quit")  # the second row is Codex only
+# What an empty input box shows: Claude Code's hint, then Codex's placeholder.
+PLACEHOLDERS = ('Try "', "Ask Codex to do anything")
+# Footers of a client asking for a decision: Claude Code first, then Codex.
+DIALOGS = ("Do you want to", "Enter to confirm", "Would you like to", "enter select",
+           "enter continue", "enter to confirm", "enter to submit", "esc to cancel")
+PROMPT = re.compile(r"^\s*[\u2502|]?\s*[>\u276f\u203a](?:\s(.*?))?\s*[\u2502|]?\s*$")
 
 
 class Refused(RuntimeError):
@@ -133,7 +139,7 @@ class Driver:
         end = time.time() + timeout
         while time.time() < end:
             line = self.input_line()
-            if line is not None and (line == "" or line.startswith('Try "')):
+            if line is not None and (line == "" or line.startswith(PLACEHOLDERS)):
                 return True
             time.sleep(0.1)
         return False
@@ -150,7 +156,7 @@ class Driver:
         """True while the client asks for a decision; only the person at the keyboard answers it."""
         with self.lock:
             rows = ["".join(r) for r in self.screen.g]
-        return any("Do you want to" in r or "Enter to confirm" in r for r in rows)
+        return any(d in r for r in rows for d in DIALOGS)
 
     def input_box(self):
         """Everything typed in the input box, wrapped rows joined, without any whitespace."""

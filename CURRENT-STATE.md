@@ -1,10 +1,12 @@
 # Current state
 
-> **Status:** M4 open: Claude Code checks done, Codex pending; NO_GO · **Date:** 2026-12-05
+> **Status:** M4 open: Codex acceptance in progress; NO_GO · **Date:** 2026-12-05
 
 **Stage:** **M0 is closed, M1 and M2 are accepted** (M2 conditionally, [ADR-0023](docs/adr/0023-m2-closure-conditions-and-credential-backup-policy.md)). **M3 (automatic memory and context compiler) is conditionally accepted and closed** on local branch `feat/m3-automatic-memory-context` (base `b9c1b03`). M4 is authorized next. **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/`. No licence applied; nothing pushed, merged or published; **remote CI has not run**.
 
 ## M4 status
+
+**Codex acceptance (2026-12-05, in progress):** NO_GO. Automatic memory creation FAILED in Codex; K4 shown from Claude to Codex only; six client-built-in thread tools cannot be switched off ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). Next: one explicit Codex write, run by the maintainer.
 
 **K5/K6 retest (2026-12-05):** both PASS for Claude Code on 56bc1a3 ([report](docs/reports/M4-K5-K6-RETEST.md); K5 through injected context only). K4 PENDING, Codex not run, M4 NO_GO. Next task: Codex isolation and cross-client acceptance.
 
