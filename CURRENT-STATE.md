@@ -1,14 +1,14 @@
 # Current state
 
-> **Status:** M4 open: targeted retest done, remediation backlog pending · **Date:** 2026-12-03
+> **Status:** M4 open: Claude Code checks done, Codex pending; NO_GO · **Date:** 2026-12-05
 
 **Stage:** **M0 is closed, M1 and M2 are accepted** (M2 conditionally, [ADR-0023](docs/adr/0023-m2-closure-conditions-and-credential-backup-policy.md)). **M3 (automatic memory and context compiler) is conditionally accepted and closed** on local branch `feat/m3-automatic-memory-context` (base `b9c1b03`). M4 is authorized next. **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/`. No licence applied; nothing pushed, merged or published; **remote CI has not run**.
 
 ## M4 status
 
-**K5 remediation (2026-12-05):** implemented and tested offline ([report](docs/reports/M4-K5-REMEDIATION.md)); [retest plan](docs/M4-RETEST-PLAN.md) not authorized. K5 FAIL, K6 UNVERIFIED, K4 PENDING, M4 NO_GO.
+**K5/K6 retest (2026-12-05):** both PASS for Claude Code on 56bc1a3 ([report](docs/reports/M4-K5-K6-RETEST.md); K5 through injected context only). K4 PENDING, Codex not run, M4 NO_GO. Next task: Codex isolation and cross-client acceptance.
 
-Gate G1 (2026-12-05): **PASS** for Claude Code, client-side; [Claude acceptance](docs/reports/M4-CLAUDE-LIVE-ACCEPTANCE.md): dependency check failed, one unverified, Codex pending, M4 NO_GO; see the [isolation investigation](docs/reports/M4-ISOLATION-INVESTIGATION.md).
+Earlier, first acceptance run (superseded for K5 and K6): Gate G1 (2026-12-05): **PASS** for Claude Code, client-side; [Claude acceptance](docs/reports/M4-CLAUDE-LIVE-ACCEPTANCE.md): dependency check failed, one unverified, Codex pending, M4 NO_GO; see the [isolation investigation](docs/reports/M4-ISOLATION-INVESTIGATION.md).
 
 **M4 preflight (2026-12-04): NO_GO.** Ledger, restore and purge defects fixed offline ([report](docs/reports/M4-PREFLIGHT.md)). [Live acceptance](docs/M4-LIVE-ACCEPTANCE.md) is prepared and not authorized; every client is currently blocked pending its isolation gate.
 

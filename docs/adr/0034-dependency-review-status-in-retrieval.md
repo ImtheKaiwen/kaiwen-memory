@@ -44,4 +44,4 @@ Search stays current-only. `memory get` and every search hit carry `dependency_r
 
 ## Verification
 
-`crates/memory-daemon/tests/dependency_review_http.rs`, the K6 test in `crates/memory-cli/tests/m4_e2e.rs`, and the [retest plan](../M4-RETEST-PLAN.md). Offline results do not show that a model uses the status.
+`crates/memory-daemon/tests/dependency_review_http.rs`, the K6 test in `crates/memory-cli/tests/m4_e2e.rs`, and the [retest plan](../M4-RETEST-PLAN.md). Offline results do not show that a model uses the status. [Live retest](../reports/M4-K5-K6-RETEST.md): the injected `REVIEW` line was used; the response field was not exercised by a model.

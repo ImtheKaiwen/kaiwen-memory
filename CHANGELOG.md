@@ -1,11 +1,12 @@
 # Changelog
 
-> **Status:** M4 open, retest pending · **Date:** 2026-12-03
+> **Status:** M4 open, Codex pending · **Date:** 2026-12-05
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
 ## [Unreleased] — 2026-12-05
 
+- Claude Code K5/K6 live retest passed ([report](docs/reports/M4-K5-K6-RETEST.md)); boundary tests for the dependency review; the bridge accepts another launcher (`KM_LAUNCHER`).
 - Get and search results report dependents awaiting review (`dependency_review`); compiled context adds `REVIEW` lines (compiler `dacc-3`, older packages are not replayable). MCP instructions, tool descriptions and skill explain current-only search. [ADR-0034](docs/adr/0034-dependency-review-status-in-retrieval.md) (Proposed), [report](docs/reports/M4-K5-REMEDIATION.md). Offline only; live K5 stays FAIL until retested.
 - Removed a committed Python cache file that embedded a local path (still present in history).
 
