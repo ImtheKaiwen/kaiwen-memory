@@ -33,10 +33,10 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0025](0025-sharing-firewall-and-destination-binding.md) | Sharing firewall and server-side destination binding | Accepted (M3 closure) |
 | [0026](0026-context-compiler-receipts-and-delta.md) | Context compiler, receipts, delta and replay | Accepted (M3 closure) |
 | [0027](0027-central-disclosure-gate-and-operational-quotas.md) | Central disclosure gate and operational quotas | Accepted (M3 closure) |
-| [0028](0028-agent-integration-architecture.md) | Agent integration architecture (MCP, hooks, installer) | Proposed |
-| [0029](0029-consolidation-checkpoints-transcripts.md) | Consolidation, recovery checkpoints, experimental transcript capture | Proposed |
-| [0030](0030-session-binding-and-checkpoint-freshness.md) | Conversation binding, memory origin and checkpoint freshness | Proposed |
-| [0031](0031-capture-authorization-and-session-purge.md) | Per-session capture authorization, call-id binding, session purge | Proposed |
+| [0028](0028-agent-integration-architecture.md) | Agent integration architecture (MCP, hooks, installer) | Accepted (architecture; not production); MCP security validation open |
+| [0029](0029-consolidation-checkpoints-transcripts.md) | Consolidation, recovery checkpoints, experimental transcript capture | Accepted (architecture; not production) as amended |
+| [0030](0030-session-binding-and-checkpoint-freshness.md) | Conversation binding, memory origin and checkpoint freshness | Accepted (architecture; not production) only as amended by 0031 |
+| [0031](0031-capture-authorization-and-session-purge.md) | Per-session capture authorization, call-id binding, session purge | Accepted (architecture; not production) as amended |
 | [0032](0032-experimental-prefix-retrieval.md) | Experimental prefix retrieval for context compilation | Proposed |
 | [0033](0033-owner-redaction-of-immutable-history.md) | Owner redaction of immutable history | Accepted (architecture; not production) |
 | [0034](0034-derived-index-and-embedding-spaces.md) | Derived vector index and embedding spaces | Proposed |

@@ -1,8 +1,8 @@
 # Roadmap and release gates
 
-> **Status:** M0, M1 and M2 closed; M3 closed; M4 assessed, awaiting the maintainer's closure decision · **Date:** 2026-12-05
+> **Status:** M0 to M3 closed; M4 closed, accepted with conditions (not production); M5 not started · **Date:** 2026-12-06
 
-Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted (remediation closed in M2); M2 is `READY_FOR_REVIEW` ([report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md)); no other milestone is started.
+Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 
 | Milestone | Target | Deliverable | Gate |
 |---|---|---|---|
@@ -10,7 +10,7 @@ Release labels are proposed; scope and gates take precedence over dates. M0 is c
 | M1 | v0.1 | Rust core, SQLite migrations, daemon, CLI, FTS5 (**accepted**) | atomic CRUD, revision history, isolation (tested) |
 | M2 | v0.1 | evidence, dependencies v1, version commits/diff/revert (`READY_FOR_REVIEW`) | invalidation safety, no lost updates (tested; see report) |
 | M3 | v0.1 | event capture, checkpoint, context compiler/receipts | recovery, stale filtering, budget tests |
-| M4 | v0.1 | Claude Code and Codex adapters, MCP, skills, installer/doctor | real handoff, reversible config, backup restore |
+| M4 | v0.1 | Claude Code and Codex adapters, MCP, skills, installer/doctor (**closed with conditions**) | real handoff, reversible config, backup restore |
 | M5 | v0.2 | temporal graph expansion, semantic retrieval, time travel, branches/merge | ablation, branch isolation, three-way merge |
 | M6 | v0.2–0.3 | web UI, Tauri, SDKs, Antigravity, Git evidence hooks | human editor and cross-platform integration |
 | M7 | v1.0 | hardened public stable distribution; performance certification on an idle reference machine (repetitions >= 5, variance, cold/warm, cold-read cause, 1M+ scale, power-loss durability) | security review, reproducible release, compatibility policy, performance targets verified or revised with evidence |
@@ -53,6 +53,22 @@ Do not advance a milestone with open critical security, data loss, scope leakage
 
 M3 is `READY_FOR_REVIEW` ([report](docs/reports/M3-AUTOMATIC-MEMORY-CONTEXT-COMPILER-REPORT.md)); this supersedes the M3 entry in the "preserved for later" list above. **Not started / later:** M4 production MCP, live hooks, client configuration, real history import, per-client conformance; M5 branch/merge, temporal queries, vectors; M6 UI (including a receipt debugger), SDKs; cloud sync, permanent erasure, user-authored memory unit testing, performance certification (M7).
 
-## M4 status (2026-12-05)
+## M4 status (2026-12-06)
 
-Live validation ran on Windows. [Final assessment](docs/reports/M4-FINAL-ASSESSMENT.md) (2026-12-05): closure recommended with three conditions; **NO_GO** until the maintainer decides. M3 is conditionally accepted and closed. M5 has not started. M7 security and performance requirements are unchanged.
+**CLOSED / ACCEPTED WITH CONDITIONS** for continued development, not production readiness ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). Live validation ran on Windows only; Codex K2 FAIL and K4 NOT MET stay on record. M3 is conditionally accepted and closed. M5 has not started. M7 security and performance requirements are unchanged.
+
+## Deferred requirements from M4
+
+Tracked, not implemented. Scheduling is a maintainer decision except where a gate is stated.
+
+| Requirement | Today | Gate |
+|---|---|---|
+| Security boundary improvements | adapter, vault and agent run as one operating-system user | **mandatory before production release** |
+| Independent MCP and privacy security review (includes ADR-0028 MCP validation, ADR-0039/0040) | none done | **mandatory before production release** |
+| Service-side enforcement of conversation authorization | enforced by the adapter only | **mandatory before production release** (security boundary) |
+| Semantic duplicate detection and improved multilingual retrieval | lexical only | not scheduled; relates to the M5 plan |
+| Improved automatic extraction quality | conservative Turkish and English rules; real-world recall unknown | not scheduled |
+| Review and disclosure coverage for tags and reverts | not screened by ADR-0040 | not scheduled |
+| Improved skill and MCP guidance to avoid redundant writes | both live clients made a redundant write | not scheduled |
+| Cross-platform live integration validation | Windows only; Linux and macOS CI tests only | before claiming support for those platforms |
+| Remaining production hardening (private vulnerability reporting, binary licence bundle, unexplained earlier reliability failures, removed cache file in public history, M7 certification) | open | before production release |

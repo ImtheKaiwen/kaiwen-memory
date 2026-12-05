@@ -1,6 +1,6 @@
 # M4 final acceptance assessment
 
-> **Status:** assessment complete; recommendation **close M4 with conditions**; M4 remains **NO_GO** until the maintainer decides · **Date:** 2026-12-05 · Synthetic data only · No production-readiness claim · No merge, release or M5
+> **Status:** M4 **CLOSED / ACCEPTED WITH CONDITIONS** (maintainer, 2026-12-06) for continued development, **not** production readiness · Assessment: 2026-12-05 · Synthetic data only · No merge, release or M5
 
 Builds on the [consolidated acceptance](M4-CONSOLIDATED-ACCEPTANCE.md) (original runs) and the [M4-R5 live run](M4-R5-LIVE-RUN-REPORT.md). Clients: Claude Code `2.1.81`, Codex CLI `0.167.0-alpha.4.1`, Windows. The maintainer typed every prompt.
 
@@ -102,3 +102,19 @@ If any is not acceptable, M4 stays NO_GO; item 2 alone could be closed by one au
 ## Verification
 
 Local, Windows, at `13a9991` (documentation changes only since): `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace` (371 passed, 0 failed, 4 ignored); `cargo doc` with `-D warnings`; `gen-openapi --check`; `cargo audit`; `python scripts/test_pty_drive.py` (8 tests). All succeeded. CI result for the commit of this report: draft PR #1. Not run: any further model turn, live Linux or macOS clients.
+
+## Closure decision (maintainer, 2026-12-06)
+
+M4 is **CLOSED / ACCEPTED WITH CONDITIONS**. It is accepted for continued development, not for production. The sections above are the assessment as written before this decision.
+
+| Decision | Content |
+|---|---|
+| Acceptance basis | K2e and K4e are the product architecture acceptance basis |
+| History | every FAIL, NOT MET and UNVERIFIED result stands as recorded |
+| Condition 1 | closure rests on K2e and K4e; Codex K2 FAIL and K4 NOT MET remain |
+| Condition 2 | the corrected Codex batch path is accepted with offline verification only |
+| Condition 3 | the scope and limits of linked purge, and additional owner redaction for copies in other conversations, are accepted as documented |
+| ADRs | 0028 accepted (architecture), independent MCP security validation still required; 0029 and 0031 accepted as amended; 0030 only as amended by 0031; 0032 stays Proposed; 0040 stays Accepted (architecture; not production) |
+| Deferred work | [roadmap](../../ROADMAP.md#deferred-requirements-from-m4); security boundary improvements and independent security review are mandatory before production release |
+
+At closure the two running test daemons (`km-cross`, `km-r5`) were stopped. Vaults, test evidence, transcripts and test sign-ins were not deleted. No model turn and no new environment. Merge, release and M5 need separate approval.

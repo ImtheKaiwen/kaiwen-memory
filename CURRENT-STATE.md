@@ -1,14 +1,18 @@
 # Current state
 
-> **Status:** M4 assessed; closure recommended with conditions; NO_GO until the maintainer decides · **Date:** 2026-12-05
+> **Status:** M4 CLOSED / ACCEPTED WITH CONDITIONS (continued development, not production); M5 not started · **Date:** 2026-12-06
 
-**Stage:** **M0 is closed, M1 and M2 are accepted** (M2 conditionally, [ADR-0023](docs/adr/0023-m2-closure-conditions-and-credential-backup-policy.md)). **M3 (automatic memory and context compiler) is conditionally accepted and closed** on local branch `feat/m3-automatic-memory-context` (base `b9c1b03`). M4 is authorized next. **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/`. No licence applied; nothing pushed, merged or published; **remote CI has not run**.
+**Stage:** M0 closed; M1 accepted; M2 and M3 conditionally accepted; **M4 closed, accepted with conditions** on 2026-12-06 ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). **Release:** none; not production-ready. The repository is public under Apache-2.0; M4 is on `feat/m4-agent-integrations` (PR #1), **not merged**. **M5:** not started.
 
 ## M4 status
 
+**Closure (2026-12-06):** K2e and K4e are the architecture acceptance basis. Codex K2 FAIL, K4 NOT MET, Codex historical K2e NOT MET and K8 NOT MET as written stay on record. The corrected Codex batch path is verified offline only. ADR-0028, 0029, 0030 (as amended by 0031) and 0031 are accepted as architecture; ADR-0032 stays Proposed. Security boundary improvements and an independent security review are mandatory before production ([deferred requirements](ROADMAP.md#deferred-requirements-from-m4)). Test daemons are stopped; test vaults, evidence and sign-ins are kept.
+
+The dated entries below are history; their statuses ("NO_GO", "pending", "nothing pushed") describe those dates.
+
 **M4-R5 (2026-12-05): NO_GO.** Deterministic automatic extraction ([ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md), opt-in, migration 8) is implemented and tested offline; no live client has run it ([report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md)). Live verdicts of the [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md) are unchanged.
 
-**M4 final assessment (2026-12-05): NO_GO pending the maintainer's decision; recommendation: close with conditions** ([assessment](docs/reports/M4-FINAL-ASSESSMENT.md)). Live: K4e PASS both ways, Codex K6 PASS; Codex K2 FAIL, K4 and K2e NOT MET stay on record. The write-path defect of Codex turn 2 is fixed ([ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md), accepted architecture). No live turn is pending; M5 not started.
+**M4 final assessment (2026-12-05), before closure:** recommendation to close with conditions ([assessment](docs/reports/M4-FINAL-ASSESSMENT.md)). Live: K4e PASS both ways, Codex K6 PASS; Codex K2 FAIL, K4 and K2e NOT MET stay on record. The write-path defect of Codex turn 2 is fixed ([ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md), accepted architecture). No live turn is pending; M5 not started.
 
 **K5/K6 retest (2026-12-05):** both PASS for Claude Code on 56bc1a3 ([report](docs/reports/M4-K5-K6-RETEST.md); K5 through injected context only). K4 PENDING, Codex not run, M4 NO_GO. Next task: Codex isolation and cross-client acceptance.
 
@@ -73,7 +77,7 @@ M0-A storage spike (closure round): 27 automated tests pass, 0 ignored; workspac
 
 ## Next authorized work
 
-Maintainer review of M2. M3 (durable event inbox, checkpoints, deterministic Context Compiler and receipts) starts only after M2 acceptance; recommended scope: section 12 of the [M2 report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md). Licence selection (recommendation: Apache-2.0) and any push, merge or publication remain maintainer decisions.
+Maintainer merge review of PR #1. Merge, release, M5 implementation, further live turns and deleting test environments each need separate approval.
 
 ## Reporting template
 

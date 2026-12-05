@@ -1,12 +1,14 @@
 # Kaiwen Memory
 
-> **Status:** M0 and M1 closed; M2 (version, evidence, dependency engine) `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M4 (agent integrations) closed, accepted with conditions; experimental, **not production-ready**; no release · **Date:** 2026-12-06
 
 **Local-first, version-controlled knowledge infrastructure for AI agents.**
 
 Kaiwen Memory is designed to let people retain ownership of persistent memory across coding agents and AI providers. A single local memory engine captures permitted conversation events, stores structured knowledge with provenance, tracks revisions and dependencies, and delivers relevant context within an explicit budget. Humans can inspect, edit, correct, export and erase their own knowledge.
 
-**Project status:** the production core is implemented (branch `feat/m2-version-dependency`, built on the accepted M1 core): a local vault (SQLite), a loopback daemon and the `kaiwen-memory` CLI for workspaces, projects and versioned memories with full-text recall, Git-style history (log, diff, blame, tags, safe revert), an evidence registry with explicit verification authority, typed relations, a dependency engine that flags stale dependents (`needs_review`), a read-only impact analyzer, validity-aware recall, backup/restore and verified migration. Built from source only (no installer, package or release). Branches/merge, automatic capture, the Context Compiler, agent integrations (hooks, MCP), vectors, UI and SDKs are **not implemented yet**; design documents and `INSTALL.md` still describe those as intended interfaces.
+**Project status:** built from source only (no installer, package or release). Implemented: a local SQLite vault, loopback daemon and the `kaiwen-memory` CLI; versioned memories with history, evidence, typed relations and a dependency engine; event capture, checkpoints, handoff, a sharing firewall and a context compiler with receipts; an MCP server, Claude Code and Codex hook adapters, installer, doctor and skills; per-conversation consent, session purge and owner redaction; opt-in deterministic extraction from user messages. Branches/merge, semantic retrieval and vectors, UI and SDKs are **not implemented**; some design documents and `INSTALL.md` describe intended interfaces.
+
+**M4 closure (2026-12-06):** accepted with conditions for continued development, not production. Live checks ran once, on synthetic data, on Windows, with one version each of Claude Code and Codex CLI; some failed or were not met and stay on record ([assessment](docs/reports/M4-FINAL-ASSESSMENT.md)). No independent security review has been done. Read [SECURITY](SECURITY.md) and do not store sensitive data.
 
 ## Why this exists
 
@@ -45,7 +47,7 @@ The vault lives in `%LOCALAPPDATA%\Kaiwen\Memory\` (never inside the repository)
 
 - Read [Product vision](docs/PRODUCT-VISION.md) and [Requirements](docs/REQUIREMENTS.md).
 - Read [Architecture](docs/ARCHITECTURE.md) and [Roadmap](ROADMAP.md) before implementing.
-- For the planned installation experience, see [INSTALL](INSTALL.md) (illustrative; only the M1 commands above exist).
+- For the planned installation experience, see [INSTALL](INSTALL.md) (illustrative). What the client integrations do today is in the [integration specification](docs/INTEGRATION-SPEC.md).
 - Reference: [guide](docs/M1-GUIDE.md), [M1 report](docs/reports/M1-PRODUCTION-MEMORY-CORE-REPORT.md), [M2 report](docs/reports/M2-VERSION-EVIDENCE-DEPENDENCY-REPORT.md), [OpenAPI contract](contracts/openapi.json).
 - For coding agents, read [AGENTS](AGENTS.md) and [Development](docs/DEVELOPMENT.md).
 

@@ -1,7 +1,7 @@
 # M5: Local Multilingual Hybrid Retrieval Engine
 
 > **Status:** Architecture proposal; nothing here is implemented · **Date:** 2026-12-04
-> M4 is open (NO_GO). M5 starts only when the maintainer says so.
+> M4 is closed with conditions (2026-12-06). M5 is not started; it starts only when the maintainer says so.
 
 ## 1. Requirements
 

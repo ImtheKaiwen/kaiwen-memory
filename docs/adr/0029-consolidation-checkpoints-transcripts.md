@@ -1,6 +1,7 @@
 # ADR-0029: Consolidation, recovery checkpoints, experimental transcript capture
 
-- Status: Proposed (M4; needs maintainer review)
+- Status: Accepted (architecture; not production), as amended by later decisions. Accepted by the maintainer 2026-12-06 at M4 closure
+- Amended by: [ADR-0031](0031-capture-authorization-and-session-purge.md) (nothing is captured without consent), [ADR-0039](0039-hook-generated-memory-candidates.md) (deterministic extraction), [ADR-0040](0040-one-policy-for-agent-writes.md) (agent writes)
 - Date: 2026-12-03 (revised after maintainer review: extraction off by default, no context pointers, recovery checkpoints without carried state)
 - Amends: ADR-0014 (client parsers), ADR-0016, ADR-0028 (no transcript reading)
 
@@ -22,9 +23,15 @@ Hooks stored raw events only, so a decision said in conversation was recalled on
 
 **Recovery checkpoints, not summaries.** For hook-captured sessions at compaction start, session end and every `events.auto_checkpoint_every` (25) captured messages or tool results: a fixed task text saying it is not a summary, a count of unsummarised activity, and the id of the session's last summary if any. No task, progress, decisions or next action is copied. Resuming returns the newest summary and says so when later activity exists that it does not describe.
 
-**Transcript capture is experimental**, off by default, authorized per directory with `connect --experimental-transcripts`. It opens only the file a hook names, inside the configured client directory, matching session and directory; skips older lines; takes assistant text and interruption markers, never reasoning, tool output or user text. It accepts Claude Code `2.1.*` and Codex `0.167.*`. **The line shapes are assumptions** and stay experimental until validated against actual, authorized client payloads.
+**Transcript capture is experimental**, off by default, authorized per directory with `connect --experimental-transcripts`. It opens only the file a hook names, inside the configured client directory, matching session and directory; skips older lines; takes assistant text and interruption markers, never reasoning, tool output or user text. It accepts Claude Code `2.1.*` and Codex `0.167.*` and `0.171.*`. **The line shapes are assumptions** and stay experimental until validated against actual, authorized client payloads.
 
 **Context is sent whole.** Delivery from hooks cannot be confirmed, so a record is never replaced by a pointer or left out because it was sent before. Only filler prompts are not looked up, and a handoff entry already present in the same injection is not repeated.
+
+## Later changes
+
+- Capture needs per-conversation consent (ADR-0031).
+- In a project with an `events.extraction` policy, ADR-0039 extraction replaces the marked-statement list, and a statement matching a rule yields a record or a candidate whatever the model does. Elsewhere memory from conversation remains best effort. The guidance text given to models still says a decision becomes memory only if someone records it.
+- Agent writes in installations with an extraction policy follow ADR-0040.
 
 ## Alternatives
 

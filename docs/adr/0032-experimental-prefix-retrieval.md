@@ -1,6 +1,6 @@
 # ADR-0032: Experimental five-character prefix retrieval for context compilation
 
-- Status: Proposed
+- Status: Proposed. Kept Proposed by maintainer decision at M4 closure (2026-12-06): experimental, `off` by default
 - Date: 2026-12-04
 
 ## Context

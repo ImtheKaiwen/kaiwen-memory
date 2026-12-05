@@ -65,9 +65,9 @@ Source: [M0-C report](reports/M0-C-INTEGRATION-VALIDATION-REPORT.md). Fixture, d
 
 The daemon implements the event, session, checkpoint, handoff and context operations (`contracts/openapi.json`); the envelope version is `kaiwen.event/0.1`. **No client adapter, hook, MCP server or installer exists**, and no Claude Code, Codex or Antigravity behaviour has been verified against these endpoints; tests use synthetic principals and synthetic files. An adapter (M4) must: supply stable idempotency keys; treat the submit response as acceptance only; supply structured candidates if anything should become memory; report `dispatched`/`confirmed` honestly (without confirmation it will always receive full packages); and treat returned context as untrusted data.
 
-## Implemented client integration (M4, offline verified only)
+## Implemented client integration (M4)
 
-Decision record: [ADR-0028](adr/0028-agent-integration-architecture.md). Live verification: [procedure](M4-LIVE-SMOKE.md); [first run](reports/M4-LIVE-VALIDATION-REPORT.md) found defects whose [fixes](reports/M4-REMEDIATION-REPORT.md) are **not yet retested live**.
+Decision record: [ADR-0028](adr/0028-agent-integration-architecture.md). Live verification: [procedure](M4-LIVE-SMOKE.md); [first run](reports/M4-LIVE-VALIDATION-REPORT.md) found defects ([fixes](reports/M4-REMEDIATION-REPORT.md)); later live results are in the [final assessment](reports/M4-FINAL-ASSESSMENT.md).
 
 Commands: `connect|disconnect claude-code|codex --project-dir DIR [--scope project|user] [--dry-run]`; `connect` also takes `--workspace`, `--project`, `--trust external|trusted`, `--share-new`, `--token-days`. `integration doctor|rotate|package`. `mcp-serve` and `agent-hook` are started by the client.
 
@@ -93,7 +93,7 @@ Opt-in statement extraction, recovery checkpoints and experimental transcript ca
 
 Not supported: context deltas from hooks; delivery confirmation; the MCP 2026-07-28 stateless protocol; Antigravity; a checkpoint written by an agent reaching an `external` provider.
 
-## Capture authorization (M4-R2, offline verified only)
+## Capture authorization (M4-R2)
 
 Hooks do nothing for a session until the owner runs `consent allow`. MCP writes need an authorized session proven by the client's call id in `_meta`; reads work unbound and say `binding: unbound`. Tool events carry name and sizes only unless the tool is listed with `--capture-tool-content`.
 

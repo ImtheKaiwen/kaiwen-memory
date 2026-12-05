@@ -1,11 +1,12 @@
 # Changelog
 
-> **Status:** M4 assessed, closure undecided · **Date:** 2026-12-05
+> **Status:** M4 closed, accepted with conditions · **Date:** 2026-12-06
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
-## [Unreleased] — 2026-12-05
+## [Unreleased] — 2026-12-06
 
+- **M4 closed, accepted with conditions** for continued development, not production ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). ADR-0028, 0029, 0030 (as amended by 0031) and 0031 accepted as architecture; 0032 stays Proposed. Deferred requirements recorded in the [roadmap](ROADMAP.md#deferred-requirements-from-m4). Documentation only; no code change.
 - M4 [final assessment](docs/reports/M4-FINAL-ASSESSMENT.md): live K4e and Codex K6 pass; closure recommended with conditions, not yet decided. ADR-0040 accepted as architecture; ADR-0028 to 0032 reviewed, still Proposed.
 - Fixed (offline only): `memory_batch` bypassed the extraction duplicate and review checks. One policy now covers agent memory writes, updates, evidence notes, consolidation and checkpoints (`REVIEW_REQUIRED`; held conversations stay `local_only`); batch records also cite the originating user message. [ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md) (Proposed), [live run report](docs/reports/M4-R5-LIVE-RUN-REPORT.md).
 - Added (opt-in, offline only): automatic extraction from authorized user messages with per-project policies `disabled|manual|balanced` (`automatic` reserved), memory candidates with `candidate list|approve|reject`, `ALREADY_RECORDED` for a model repeating an extracted statement, process-report counts `promoted|pending|duplicates`. **Migration 8** (no in-place downgrade). [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) accepted (architecture), [report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md).

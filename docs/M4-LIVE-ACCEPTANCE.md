@@ -2,6 +2,8 @@
 
 Status: **G1 PASS for Claude Code (2026-12-05, client-side, this account; [evidence and limits](reports/M4-ISOLATION-INVESTIGATION.md)). Acceptance turns run 2026-12-05: [results](reports/M4-CLAUDE-LIVE-ACCEPTANCE.md), K5 FAIL, K6 UNVERIFIED, K4 pending; M4 NO_GO.** In acceptance turns the maintainer types the prompts and answers every permission prompt; automation does the owner checks. Replaces [M4-LIVE-SMOKE](M4-LIVE-SMOKE.md) for acceptance. Later: [K5 and K6 retested and passed](reports/M4-K5-K6-RETEST.md); Codex remains ([requirements](M4-RETEST-PLAN.md)).
 
+Later: M4 [closed with conditions](reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06) on 2026-12-06; the results above are unchanged.
+
 ## 1. Client status
 
 | Client | Version observed 2026-12-04 | Status | Why |

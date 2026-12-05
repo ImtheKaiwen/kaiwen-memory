@@ -1,6 +1,8 @@
 # M4: consolidated acceptance, Claude Code and Codex CLI
 
 > **Status:** M4 **NO_GO** · **Date:** 2026-12-05 · Synthetic data only · No production-readiness claim
+>
+> This is the record at that date; its verdicts are unchanged. M4 was later [closed with conditions](M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06) (2026-12-06).
 
 Criteria are the original [acceptance matrix](../M4-LIVE-ACCEPTANCE.md#7-acceptance-matrix); none was changed. Clients: Claude Code `2.1.81` (`claude-sonnet-4-6`), Codex CLI `0.167.0-alpha.4.1` (`gpt-5.6-luna`), Windows. Per-run evidence: [first Claude run](M4-CLAUDE-LIVE-ACCEPTANCE.md), [K5/K6 retest](M4-K5-K6-RETEST.md), [Codex diagnosis and cross-agent turns](M4-CODEX-DIAGNOSIS.md). Turns ran on different builds (Claude: a0801fe, 56bc1a3, fbd99a3; Codex: e99be14, fbd99a3); earlier checks were not repeated on later builds.
 

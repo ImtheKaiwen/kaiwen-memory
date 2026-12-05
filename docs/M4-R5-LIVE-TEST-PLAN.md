@@ -1,6 +1,6 @@
 # M4-R5: minimal live test plan
 
-> **Status:** prepared, **not authorized, not run** · **Date:** 2026-12-05 · Synthetic data only
+> **Status:** historical plan of 2026-12-05; later authorized and run ([live run](reports/M4-R5-LIVE-RUN-REPORT.md), [final assessment](reports/M4-FINAL-ASSESSMENT.md)) · Synthetic data only
 
 The maintainer types every prompt and answers every permission dialog. Isolation gates and the disposable-environment rules of [M4-LIVE-ACCEPTANCE](M4-LIVE-ACCEPTANCE.md) apply. The `codex_tui` exception was given for `km-cross` only and **needs to be given again** for a new environment.
 
