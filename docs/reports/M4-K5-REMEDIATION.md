@@ -4,7 +4,7 @@ Date: 2026-12-05. Base commit aee82bc. No model turn, no Codex launch, no downlo
 
 ## Change
 
-Design: [ADR-0034](../adr/0034-dependency-review-status-in-retrieval.md). `dependency_review` on get and search, `REVIEW` lines in compiled context (`dacc-3`), MCP instructions and tool descriptions, standing note and skill. `contracts/openapi.json` regenerated. The tracked `scripts/__pycache__` file is removed and Python caches are ignored.
+Design: [ADR-0038](../adr/0038-dependency-review-status-in-retrieval.md). `dependency_review` on get and search, `REVIEW` lines in compiled context (`dacc-3`), MCP instructions and tool descriptions, standing note and skill. `contracts/openapi.json` regenerated. The tracked `scripts/__pycache__` file is removed and Python caches are ignored.
 
 ## Evidence (synthetic data)
 

@@ -1,4 +1,4 @@
-//! ADR-0034: records awaiting review are announced, never delivered as current, and never leak.
+//! ADR-0038: records awaiting review are announced, never delivered as current, and never leak.
 //! Reproduces the M4 live K5 failure with synthetic English fixtures. Real daemon, real HTTP.
 
 use memory_daemon::client::Client;

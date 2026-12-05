@@ -103,5 +103,5 @@ Kept locally in `km-retest\record`: G1 screens, sanitized debug excerpts and tra
 
 - K4, and all Codex CLI isolation and acceptance
 - the new response field not exercised by a model
-- ADR-0033 and ADR-0034 await review
+- ADR-0033 and ADR-0034 (now ADR-0038) await review
 - the removed cache file with a local path remains in public history

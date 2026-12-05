@@ -62,4 +62,4 @@ Limits: full-text and per-kind candidate queries are not project-filtered before
 
 ## Dependency warnings (`dacc-3`)
 
-An entry whose dependents await review is followed by a `REVIEW` line with their ids and relations, never their text. See [ADR-0034](adr/0034-dependency-review-status-in-retrieval.md).
+An entry whose dependents await review is followed by a `REVIEW` line with their ids and relations, never their text. See [ADR-0038](adr/0038-dependency-review-status-in-retrieval.md).

@@ -1,4 +1,4 @@
-//! Which records that depend on a memory still await review (ADR-0034).
+//! Which records that depend on a memory still await review (ADR-0038).
 //!
 //! Retrieval returns current records only, so a dependent flagged `needs_review` is absent from
 //! ordinary results. This status says so explicitly, without delivering the dependent's text.

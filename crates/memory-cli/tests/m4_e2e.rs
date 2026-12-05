@@ -1394,7 +1394,7 @@ fn purging_a_session_without_a_recorded_conversation_still_blocks_it_through_the
 
 /// K6 (adapter level): a conversation that may only read, or was never allowed, cannot write
 /// through any MCP write tool, and nothing reaches the vault. The read side also carries the
-/// dependency review status of ADR-0034 to the client.
+/// dependency review status of ADR-0038 to the client.
 #[test]
 fn write_tools_are_refused_without_write_permission_and_store_nothing() {
     let v = Vault::new();

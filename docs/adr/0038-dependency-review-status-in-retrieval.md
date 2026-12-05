@@ -1,6 +1,7 @@
-# ADR-0034: Dependency review status in retrieval
+# ADR-0038: Dependency review status in retrieval
 
-- Status: Proposed. Implemented offline on the M4 branch; the maintainer approved the behaviour (2026-12-05), the schema awaits review.
+- Status: Accepted (architectural direction, maintainer, 2026-12-05). Not a production acceptance; the limits below stand.
+- Numbered 0034 until 2026-12-05; renumbered because the M5 derived-index ADR already used that number.
 - Date: 2026-12-05
 
 ## Context

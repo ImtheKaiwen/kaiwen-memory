@@ -1,6 +1,6 @@
 # ADR-0033: Owner redaction of immutable history (completing purge)
 
-- Status: Proposed. Implemented offline on the M4 branch (M4-R4); awaiting maintainer review.
+- Status: Accepted (architectural direction, maintainer, 2026-12-05). Implemented and tested offline (M4-R4). Not a production acceptance; the limits below stand.
 - Date: 2026-12-04
 
 ## Context

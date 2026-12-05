@@ -88,4 +88,4 @@ OR-groups / alternative evidence sets (**not implemented**: a dependent with sev
 
 ## Review status on reads
 
-Get, search and compiled context report dependents that are `needs_review`, within what the caller may see ([ADR-0034](adr/0034-dependency-review-status-in-retrieval.md)).
+Get, search and compiled context report dependents that are `needs_review`, within what the caller may see ([ADR-0038](adr/0038-dependency-review-status-in-retrieval.md)).
