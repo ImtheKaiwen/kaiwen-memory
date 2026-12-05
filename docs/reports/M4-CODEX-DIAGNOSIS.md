@@ -51,6 +51,29 @@ Why turn 2 made no call is **not known**. Kaiwen's context and standing note wer
 - Codex's `SessionStart` hook runs only with the first message, so that message of a new conversation cannot be authorized in advance.
 - ADR-0033 accepted (architecture only); the dependency-review ADR is now ADR-0038, accepted likewise.
 
+## Maintainer decisions after the diagnosis (2026-12-05)
+
+- **Isolation exception, this disposable synthetic environment only:** the `codex_tui` tools are accepted; any turn that invokes one is invalid. This is not a production isolation exception.
+- The test daemon now runs the fbd99a3 build (SHA-256 `ED42FC78…B44E1`); vault, memories and events were unchanged by the swap. The previous binary is kept beside it. The Codex session already open kept its MCP server process from the e99be14 build, whose MCP code is the same.
+- **Test-harness workaround, not native consent behaviour:** for one conversation, identified by the maintainer from `/status`, the product's `SessionStart` handler was run with synthetic input before the first message, and that pending entry was then allowed. It stored no event.
+
+## Codex turn 3: explicit write (run by the maintainer)
+
+A new conversation (authorized through the workaround) was asked explicitly to call `memory_remember`. **This does not count as automatic creation; K2 stays FAIL.**
+
+| Check | Result and evidence |
+|---|---|
+| Real client runs Kaiwen tools through code mode | PASS: `memory_recall` (no items) then `memory_remember`, both completed |
+| Call-id binding (K7, Codex) | PASS: results say `binding: conversation`; diagnostics `meta_keys` include `callId`, `bound 2`, `unbound 0` |
+| Durable record | `mem_08beb0d3e4978f450659b68306927aed` r1, commit `c_1099411c1d62fbaebe6958875af08290`, `unverified`, agent-authored by the Codex principal |
+| Provenance | Evidence is the user-message event `evt_97a436a7ef88de5fdf9fa5ac3eba05a4` of that conversation's session `ses_3b265cbb943fd903b5321e95115b35ed` |
+| Sharing label | `trusted_agents` |
+| Effective tool restriction | The model tried `tools.exec_command` to read a file: `not a function` |
+| `codex_tui` | Listed in `ALL_TOOLS`, never called: the turn is valid under the exception |
+| Model requests | 5 token-usage records for the one turn |
+
+Whether approval dialogs appeared is not recorded in the client's files.
+
 ## Verification
 
 `cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified: everything marked above, K3, K5, K6, K7 and K8 for Codex, and K4 from Codex to Claude.
