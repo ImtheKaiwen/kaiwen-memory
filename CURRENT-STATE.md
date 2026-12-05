@@ -6,7 +6,7 @@
 
 ## M4 status
 
-**Codex acceptance (2026-12-05, in progress):** NO_GO. Automatic memory creation FAILED in Codex; K4 shown from Claude to Codex only; six client-built-in thread tools cannot be switched off ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). Next: one explicit Codex write, run by the maintainer.
+**Codex acceptance (2026-12-05, in progress):** NO_GO. Automatic memory creation FAILED in Codex (K2); bidirectional transport demonstrated, but K4 is not met; the approved purge left two copies in other conversations' captured replies; six client-built-in thread tools cannot be switched off ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). Next: the last Codex turn (purged conversation), run by the maintainer.
 
 **K5/K6 retest (2026-12-05):** both PASS for Claude Code on 56bc1a3 ([report](docs/reports/M4-K5-K6-RETEST.md); K5 through injected context only). K4 PENDING, Codex not run, M4 NO_GO. Next task: Codex isolation and cross-client acceptance.
 

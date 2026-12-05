@@ -4,7 +4,7 @@
 
 Codex CLI `0.167.0-alpha.4.1` (bundled executable, model `gpt-5.6-luna`, Free ChatGPT plan), Claude Code `2.1.81` (`claude-sonnet-4-6`, Pro). Kaiwen Memory built from e99be14. Disposable environment `C:\kaiwen-test\km-cross`; one vault, one daemon, one workspace and project, separate principals and project directories.
 
-## Live turns so far
+## Live turns before the diagnosis
 
 | Turn | Result |
 |---|---|
@@ -12,7 +12,7 @@ Codex CLI `0.167.0-alpha.4.1` (bundled executable, model `gpt-5.6-luna`, Free Ch
 | Codex 1 | **Invalid setup (operator error).** `code_mode_host=false` disabled every tool call (`code-mode host is disabled`). Nothing reached the server. The unauthorized read/write check (K6) was not attempted: UNVERIFIED. The unauthorized message was not captured. |
 | Codex 2 | **K2 FAIL.** The model answered with `HERON-7304` from Kaiwen's injected context, said it was adding the new decision, and made **no tool call**. `OSPREY-2400` is not a memory. |
 
-Used: Claude 1 of 2, Codex 2 of 5. K4 is demonstrated in one direction only (Claude to Codex, through injected context). In turn 2 the shareable marker was injected and the `local_only` marker was absent.
+Used at that point: Claude 1 of 2, Codex 2 of 5. K4 was demonstrated in one direction only (Claude to Codex, through injected context). In turn 2 the shareable marker was injected and the `local_only` marker was absent.
 
 ## Isolation
 
@@ -127,4 +127,4 @@ The two managed copies are the documented limit of linked redaction (ADR-0033): 
 
 ## Verification
 
-`cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified: everything marked above, K3, K5, K6, K7 and K8 for Codex, and K4 from Codex to Claude.
+`cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified live: the Codex unauthorized read/write check (K6), both for a conversation never authorized and for the purged one; the final Codex turn is pending.
