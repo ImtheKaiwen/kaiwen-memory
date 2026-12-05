@@ -74,6 +74,23 @@ A new conversation (authorized through the workaround) was asked explicitly to c
 
 Whether approval dialogs appeared is not recorded in the client's files.
 
+## Codex turn 4: restart, revision and dependency (run by the maintainer)
+
+Before it, the owner added a note depending on Claude's record, revised that record to r2 (`PLOVER-6073`, the note became `needs_review`) and restarted the daemon. New conversation, authorized through the workaround.
+
+| Check | Result and evidence |
+|---|---|
+| K3 recall in a new conversation after daemon restart | PASS: injected context and `memory_recall` returned the record at r2 |
+| K5 revision and dependency | PASS: answered the r2 value; the r1 value appears nowhere in the rollout; the model called `memory_get` and reported its `dependency_review` field (1 dependent, `needs_review`); injected context carried the `REVIEW` line without the dependent's text |
+| K7 | `bound 5`, `unbound 0`; two searches and one get, all `binding: conversation` |
+| Positive sharing control | PASS: the shareable marker is in the tool results |
+| Negative sharing control | PASS: the `local_only` marker appears nowhere in the rollout |
+| Writes | None |
+| Validity under the exception | `codex_tui` listed, never called. A shell call was attempted again and does not exist |
+| Model requests | 5 token-usage records |
+
+Codex budget: 4 of 5 turns used.
+
 ## Verification
 
 `cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified: everything marked above, K3, K5, K6, K7 and K8 for Codex, and K4 from Codex to Claude.
