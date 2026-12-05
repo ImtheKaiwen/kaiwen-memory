@@ -1,0 +1,300 @@
+//! Seeded synthetic workloads: latency, process memory and index size. The texts are random word
+//! sequences, so these runs say NOTHING about retrieval quality.
+//!
+//! `KAIWEN_EVAL_SIZES=1000,10000,100000` (default 1000). 1000000 is prepared but not part of the
+//! default or of any list here: see eval/README.md for its cost.
+
+use memory_core::context::Profile;
+use memory_core::model::Principal;
+use memory_core::{CompileInput, Limits, MemoryService, NewMemory};
+use memory_storage::{InitOptions, SqliteStore, StoreOptions, VaultConfig, init_vault};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+use tempfile::TempDir;
+
+const SEED: u64 = 0x4b41_4957_454e_0005;
+const QUERIES: usize = 100;
+const REPETITIONS: usize = 5;
+
+const WORDS: &str = "queue cache index service worker buffer ledger invoice report sensor \
+    gateway token schema migration release deploy monitor alert retry timeout \
+    batch stream export import backup restore client server session policy \
+    kuyruk önbellek dizin hizmet işçi tampon defter fatura rapor algılayıcı \
+    geçit anahtar şema taşıma sürüm dağıtım izleme uyarı deneme süre \
+    toplu akış dışa içe yedek geri istemci sunucu oturum kural \
+    depo rampa sevkiyat randevu hasta üretim panel kitap üye ödeme";
+
+/// SplitMix64: the same seed gives the same workload on every machine.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// A skewed vocabulary: common words, a longer tail of numbered terms.
+fn word(rng: &mut Rng, base: &[&str]) -> String {
+    let w = base[rng.below(base.len()).min(rng.below(base.len()))];
+    if rng.below(4) == 0 {
+        format!("{w}{}", rng.below(2000))
+    } else {
+        w.to_string()
+    }
+}
+
+fn record(i: usize, rng: &mut Rng, base: &[&str]) -> (String, String) {
+    let mut title: Vec<String> = (0..3 + rng.below(4)).map(|_| word(rng, base)).collect();
+    title.push(format!("REC-{i:07}"));
+    let body: Vec<String> = (0..20 + rng.below(60)).map(|_| word(rng, base)).collect();
+    (title.join(" "), body.join(" "))
+}
+
+fn queries(size: usize, base: &[&str]) -> Vec<String> {
+    let mut rng = Rng(SEED ^ 1);
+    (0..QUERIES)
+        .map(|i| match i % 4 {
+            0 => format!("REC-{:07}", rng.below(size)),
+            1 => word(&mut rng, base),
+            2 => (0..3)
+                .map(|_| word(&mut rng, base))
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => (0..12)
+                .map(|_| word(&mut rng, base))
+                .collect::<Vec<_>>()
+                .join(" "),
+        })
+        .collect()
+}
+
+fn open(dir: &Path, expansion: &str) -> MemoryService<SqliteStore> {
+    let mut cfg = VaultConfig::default();
+    cfg.search.expansion = expansion.into();
+    let store = Arc::new(SqliteStore::open(StoreOptions::new(dir, &cfg).unwrap()).unwrap());
+    MemoryService::new(store, Limits::default(), cfg.search_config().unwrap())
+}
+
+/// Peak working set of this process in bytes, from the operating system.
+fn peak_memory() -> Option<u64> {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+        return Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024);
+    }
+    let script = format!("(Get-Process -Id {}).PeakWorkingSet64", std::process::id());
+    crate::command_output("powershell", &["-NoProfile", "-Command", &script])
+        .parse()
+        .ok()
+}
+
+fn sizes_on_disk(dir: &Path) -> (u64, u64) {
+    let mut total = 0;
+    let mut database = None;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        for entry in std::fs::read_dir(d).unwrap().flatten() {
+            let meta = entry.metadata().unwrap();
+            if meta.is_dir() {
+                pending.push(entry.path());
+                continue;
+            }
+            total += meta.len();
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|e| e == "db" || e == "sqlite" || e == "sqlite3")
+            {
+                database = Some(path);
+            }
+        }
+    }
+    // read-only inspection of the derived index
+    let index = database.map_or(0, |path| {
+        let c =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        ["memory_fts_data", "memory_fts_idx", "memory_fts_docsize"]
+            .iter()
+            .map(|table| {
+                let column = match *table {
+                    "memory_fts_data" => "length(block)",
+                    "memory_fts_idx" => "length(term)",
+                    _ => "length(sz)",
+                };
+                c.query_row(
+                    &format!("SELECT coalesce(sum({column}), 0) FROM {table}"),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap() as u64
+            })
+            .sum()
+    });
+    (total, index)
+}
+
+fn time_ms(f: impl FnOnce()) -> f64 {
+    let started = Instant::now();
+    f();
+    started.elapsed().as_secs_f64() * 1000.0
+}
+
+fn spread(values: &[f64]) -> Value {
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let sd = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
+    let round = |x: f64| (x * 1000.0).round() / 1000.0;
+    json!({
+        "mean": round(mean),
+        "sd": round(sd),
+        "min": round(values.iter().copied().fold(f64::INFINITY, f64::min)),
+        "max": round(values.iter().copied().fold(0.0, f64::max)),
+    })
+}
+
+fn percentiles(mut ms: Vec<f64>) -> [f64; 3] {
+    ms.sort_by(f64::total_cmp);
+    [50, 95, 99].map(|p| ms[(ms.len() * p).div_ceil(100) - 1])
+}
+
+fn search_once(svc: &MemoryService<SqliteStore>, p: &Principal, ws: &str, q: &str) -> f64 {
+    time_ms(|| {
+        svc.search(p, ws, q, None, Some(20), None).unwrap();
+    })
+}
+
+fn compile_once(svc: &MemoryService<SqliteStore>, p: &Principal, ws: &str, q: &str) -> f64 {
+    let input = CompileInput {
+        session_id: svc.create_session(p, ws, None, "eval").unwrap().id,
+        query: Some(q.into()),
+        project_id: None,
+        profile: Profile::Task,
+        budget_tokens: Some(800),
+        max_bytes: None,
+        destination: None,
+        include_historical: false,
+        base_context_id: None,
+    };
+    time_ms(|| {
+        svc.compile_context(p, ws, input).unwrap();
+    })
+}
+
+type Once = fn(&MemoryService<SqliteStore>, &Principal, &str, &str) -> f64;
+
+fn run(size: usize) -> Value {
+    let base: Vec<&str> = WORDS.split_whitespace().collect();
+    let dir = TempDir::new().unwrap();
+    let init = init_vault(dir.path(), &InitOptions::default()).unwrap();
+    let mut rng = Rng(SEED);
+    let (ws, build_seconds, commit_ms) = {
+        let svc = open(dir.path(), "off");
+        let owner = svc.authenticate(&init.owner_token).unwrap();
+        let ws = svc.create_workspace(&owner, "scale").unwrap().id;
+        let mut commits = Vec::with_capacity(size);
+        let started = Instant::now();
+        for i in 0..size {
+            let (title, content) = record(i, &mut rng, &base);
+            let new = NewMemory {
+                title,
+                content,
+                ..Default::default()
+            };
+            commits.push(time_ms(|| {
+                svc.create_memory(&owner, &ws, new, None).unwrap();
+            }));
+        }
+        (ws, started.elapsed().as_secs_f64(), percentiles(commits))
+    };
+    let (disk_bytes, index_bytes) = sizes_on_disk(dir.path());
+    let queries = queries(size, &base);
+
+    let surfaces: [(&str, &str, Once); 5] = [
+        ("search", "off", search_once),
+        ("compile", "off", compile_once),
+        ("compile", "prefix5", compile_once),
+        ("compile", "hybrid", compile_once),
+        ("compile", "fallback", compile_once),
+    ];
+    let mut latency = Vec::new();
+    for (surface, expansion, once) in surfaces {
+        // cold: a newly opened store, first query. The operating system cache is NOT dropped.
+        let cold: Vec<f64> = (0..REPETITIONS)
+            .map(|i| {
+                let svc = open(dir.path(), expansion);
+                let owner = svc.authenticate(&init.owner_token).unwrap();
+                once(&svc, &owner, &ws, &queries[i * 4 + 2])
+            })
+            .collect();
+        let svc = open(dir.path(), expansion);
+        let owner = svc.authenticate(&init.owner_token).unwrap();
+        for q in &queries {
+            once(&svc, &owner, &ws, q);
+        }
+        let reps: Vec<[f64; 3]> = (0..REPETITIONS)
+            .map(|_| percentiles(queries.iter().map(|q| once(&svc, &owner, &ws, q)).collect()))
+            .collect();
+        let at = |i: usize| spread(&reps.iter().map(|r| r[i]).collect::<Vec<_>>());
+        let entry = json!({
+            "surface": surface,
+            "strategy": if expansion == "off" { "exact" } else { expansion },
+            "cold_first_query_ms": spread(&cold),
+            "warm_p50_ms": at(0),
+            "warm_p95_ms": at(1),
+            "warm_p99_ms": at(2),
+        });
+        println!("{size}: {entry}");
+        latency.push(entry);
+    }
+    json!({
+        "records": size,
+        "build_seconds": build_seconds,
+        "commit_ms": {"p50": commit_ms[0], "p95": commit_ms[1], "p99": commit_ms[2]},
+        "vault_bytes": disk_bytes,
+        "fts_index_bytes": index_bytes,
+        "peak_process_memory_bytes": peak_memory(),
+        "latency": latency,
+    })
+}
+
+#[test]
+fn the_workload_generator_is_deterministic() {
+    let base: Vec<&str> = WORDS.split_whitespace().collect();
+    let make = || {
+        let mut rng = Rng(SEED);
+        (0..50)
+            .map(|i| record(i, &mut rng, &base))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(make(), make());
+    assert_eq!(queries(1000, &base), queries(1000, &base));
+}
+
+#[test]
+#[ignore = "builds large vaults; see eval/README.md"]
+fn scale_report() {
+    let sizes = std::env::var("KAIWEN_EVAL_SIZES").unwrap_or_else(|_| "1000".into());
+    for size in sizes.split(',').map(|s| s.trim().parse::<usize>().unwrap()) {
+        // one file per size, so a long run that stops keeps what it measured. Peak memory covers
+        // the whole process: run one size per invocation to attribute it.
+        let report = json!({
+            "schema": "kaiwen-eval-scale/1",
+            "environment": crate::environment(&format!(
+                "KAIWEN_EVAL_SIZES={size} cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture scale_report"
+            )),
+            "seed": SEED,
+            "queries": QUERIES,
+            "repetitions": REPETITIONS,
+            "result": run(size),
+        });
+        crate::write_report(&format!("m5a-scale-{size}.json"), &report);
+    }
+}
