@@ -6,6 +6,7 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-05
 
+- Fixed (offline only): `memory_batch` bypassed the extraction duplicate and review checks. One policy now covers agent memory writes, updates, evidence notes, consolidation and checkpoints (`REVIEW_REQUIRED`; held conversations stay `local_only`); batch records also cite the originating user message. [ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md) (Proposed), [live run report](docs/reports/M4-R5-LIVE-RUN-REPORT.md).
 - Added (opt-in, offline only): automatic extraction from authorized user messages with per-project policies `disabled|manual|balanced` (`automatic` reserved), memory candidates with `candidate list|approve|reject`, `ALREADY_RECORDED` for a model repeating an extracted statement, process-report counts `promoted|pending|duplicates`. **Migration 8** (no in-place downgrade). [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) accepted (architecture), [report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md).
 - M4 [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md): NO_GO. [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) proposed (not implemented).
 - Fixed: `status` reported a false FTS5 checksum mismatch after writes.

@@ -394,6 +394,15 @@ impl<S: Store> MemoryService<S> {
         {
             return Err(E::invalid("note", "at most 500 characters"));
         }
+        // a note is text others read with the record (ADR-0040)
+        let screened = self.screened(p);
+        let _one_writer = screened.then(|| self.extraction_guard());
+        if let Some(note) = req.note.as_deref()
+            && screened
+            && !self.replayed(p, ws, idem.as_deref())?
+        {
+            self.screen_revision(p, ws, memory_id, None, &[note])?;
+        }
         if p.kind == PrincipalKind::Agent && req.kind == EvidenceKind::UserDecision {
             return Err(E::Forbidden(
                 "an agent cannot record user_decision evidence".into(),

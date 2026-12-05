@@ -1040,3 +1040,181 @@ fn a_backup_holding_a_pending_candidate_is_blanked_when_restored_after_a_purge()
         String::from_utf8_lossy(&doctor.stdout)
     );
 }
+
+// -------------------------------------------- one policy for agent writes (ADR-0040)
+
+/// The synthetic message of live M4-R5 Codex turn 2, and the two items the model then sent.
+const LIVE_PROMPT: &str = "I decided something about Lantern: the report server is named HERON-5309, and reports are kept for nine days. Let's use a blue banner for draft pages, tagged PLOVER-1530. Is nine days reasonable? Answer in one sentence.";
+const LIVE_STATEMENT: &str = "I decided something about Lantern: the report server is named HERON-5309, and reports are kept for nine days";
+const LIVE_PARAPHRASE: &str =
+    "User decided that Lantern reports are kept for nine days on report server HERON-5309.";
+const LIVE_BANNER: &str =
+    "User decided to use a blue banner for Lantern draft pages, tagged PLOVER-1530.";
+
+fn item(key: &str, content: &str) -> Value {
+    json!({"key": key, "title": key, "content": content, "kind": "note"})
+}
+
+fn live_setup() -> (Vault, PathBuf, String) {
+    let (v, dir, pr) = extraction_setup("balanced", "trusted_agents");
+    v.prompt("claude-code", "m", &dir, LIVE_PROMPT);
+    v.settle();
+    assert_eq!(v.memories().len(), 1);
+    (v, dir, pr)
+}
+
+fn batch(v: &Vault, session: &str, dir: &Path, items: Value) -> String {
+    let out = v.mcp_call_from(session, dir, "memory_batch", json!({"items": items}));
+    v.settle();
+    out
+}
+
+#[test]
+fn the_observed_live_batch_records_neither_the_paraphrase_nor_the_pending_statement() {
+    let (v, dir, _) = live_setup();
+    let out = batch(
+        &v,
+        "m",
+        &dir,
+        json!([
+            item("retention", LIVE_PARAPHRASE),
+            item("banner", LIVE_BANNER)
+        ]),
+    );
+    assert!(out.contains("REVIEW_REQUIRED"), "{out}");
+    assert!(!out.contains("mem_") && !out.contains("cnd_"), "{out}");
+    assert_eq!(v.memories().len(), 1, "{:?}", v.memories());
+    assert_eq!(holding(&v, "PLOVER"), 0);
+    let seen = claude_search(&v, &dir, "blue banner draft pages");
+    assert!(!seen.contains("PLOVER"), "{seen}");
+}
+
+#[test]
+fn an_exact_duplicate_and_a_paraphrase_are_each_refused_by_every_create_path() {
+    let (v, dir, _) = live_setup();
+    for (content, code) in [
+        (LIVE_STATEMENT, "ALREADY_RECORDED"),
+        (LIVE_PARAPHRASE, "REVIEW_REQUIRED"),
+    ] {
+        let single = v.mcp_call_from(
+            "m",
+            &dir,
+            "memory_remember",
+            json!({"title": "synthetic", "content": content}),
+        );
+        assert!(single.contains(code), "{content}: {single}");
+        // all or nothing: the unrelated item is not written either
+        let both = batch(
+            &v,
+            "m",
+            &dir,
+            json!([
+                item("other", "The Lantern logo is a small lighthouse"),
+                item("again", content)
+            ]),
+        );
+        assert!(both.contains(code), "{content}: {both}");
+        assert_eq!(v.memories().len(), 1, "{content}");
+    }
+}
+
+#[test]
+fn wording_the_rules_cannot_recognise_is_kept_but_not_disclosed() {
+    let (v, dir, _) = live_setup();
+    // a translation of the statement waiting for review
+    let reworded = "Taslak sayfalarda mavi şerit olacak, etiketi PLOVER-1530";
+    batch(&v, "m", &dir, json!([item("tr", reworded)]));
+    v.mcp_call_from(
+        "m",
+        &dir,
+        "memory_remember",
+        json!({"title": "stripe", "content": "Draft screens get an azure stripe, PLOVER-1530"}),
+    );
+    assert_eq!(holding(&v, "PLOVER"), 2);
+    let seen = claude_search(&v, &dir, "PLOVER-1530");
+    assert!(!seen.contains("şerit") && !seen.contains("azure"), "{seen}");
+    // the reader does work: the engine's record of the same conversation reaches it
+    let engine = claude_search(&v, &dir, "report server");
+    assert!(engine.contains("HERON-5309"), "{engine}");
+    // the record says why
+    for m in v.memories() {
+        if s(&m["content"]).contains("PLOVER") {
+            let evidence = v.w(&["evidence", "list", &s(&m["id"])]).to_string();
+            assert!(evidence.contains("awaiting review"), "{evidence}");
+        }
+    }
+}
+
+#[test]
+fn a_conversation_with_nothing_held_writes_as_before_with_its_user_event_cited() {
+    let (v, dir, _) = extraction_setup("balanced", "trusted_agents");
+    v.prompt("claude-code", "c", &dir, "What colour is the Lantern logo?");
+    v.settle();
+    let event = s(&v
+        .events()
+        .iter()
+        .find(|e| e["event_type"] == "USER_MESSAGE_CAPTURED")
+        .unwrap()["id"]);
+    let items = json!([item("logo", "The Lantern logo is a teal lighthouse")]);
+    batch(&v, "c", &dir, items);
+    let all = v.memories();
+    assert_eq!(all.len(), 1, "{all:?}");
+    let evidence = v.w(&["evidence", "list", &s(&all[0]["id"])]).to_string();
+    assert!(evidence.contains(&format!("event:{event}")), "{evidence}");
+    let seen = claude_search(&v, &dir, "logo");
+    assert!(seen.contains("teal lighthouse"), "{seen}");
+}
+
+#[test]
+fn updates_and_checkpoints_do_not_carry_a_held_statement_to_another_agent() {
+    let (v, dir, _) = live_setup();
+    let shared = v.memories()[0].clone();
+    for content in [
+        LIVE_BANNER,
+        "Draft screens get an azure stripe, PLOVER-1530",
+    ] {
+        let out = v.mcp_call_from(
+            "m",
+            &dir,
+            "memory_update",
+            json!({"memory_id": s(&shared["id"]), "expected_revision": 1, "content": content}),
+        );
+        assert!(out.contains("REVIEW_REQUIRED"), "{content}: {out}");
+    }
+    assert_eq!(holding(&v, "PLOVER"), 0);
+    v.mcp_call_from(
+        "m",
+        &dir,
+        "memory_checkpoint",
+        json!({"action": "save", "task": "Style the drafts with an azure stripe, PLOVER-1530"}),
+    );
+    let held: Vec<_> = v
+        .checkpoints()
+        .into_iter()
+        .filter(|c| c.to_string().contains("azure"))
+        .collect();
+    assert_eq!(held.len(), 1);
+    assert_eq!(s(&held[0]["privacy"]), "local_only", "{held:?}");
+}
+
+#[test]
+fn rejecting_a_statement_does_not_release_it_to_a_model_rewording() {
+    let (v, dir, _) = live_setup();
+    let waiting = candidates(&v)
+        .into_iter()
+        .find(|k| k["state"] == "pending")
+        .unwrap();
+    v.w(&["candidate", "reject", &s(&waiting["id"])]);
+    batch(
+        &v,
+        "m",
+        &dir,
+        json!([item(
+            "again",
+            "Draft screens get an azure stripe, PLOVER-1530"
+        )]),
+    );
+    assert_eq!(holding(&v, "PLOVER"), 1);
+    let seen = claude_search(&v, &dir, "azure stripe");
+    assert!(!seen.contains("PLOVER"), "{seen}");
+}

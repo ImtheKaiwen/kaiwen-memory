@@ -1505,3 +1505,137 @@ fn candidates_are_owner_only_bounded_expiring_and_final_once_decided() {
     );
     assert_eq!(f.count("memories"), 1);
 }
+
+#[test]
+fn the_agent_write_policy_keeps_retries_authorization_and_other_principals_intact() {
+    let mut f = fx();
+    let project = f.svc.create_project(&f.owner, &f.ws, "demo").unwrap().id;
+    f.limits.extraction.insert(
+        project.clone(),
+        ExtractionPolicy {
+            mode: ExtractionMode::Balanced,
+            ..Default::default()
+        },
+    );
+    let f = f.restart();
+    let (a, b) = (f.agent("writer"), f.agent("other"));
+    for x in [&a, &b] {
+        f.bind(x, "synthetic", "trusted");
+        f.svc
+            .set_default_sharing(&f.owner, &f.ws, &x.id, Privacy::TrustedAgents)
+            .unwrap();
+    }
+    let session = f
+        .svc
+        .create_session(&a, &f.ws, Some(&project), "synthetic-client")
+        .unwrap();
+    let words = "Let's ship the Gamma importer separately";
+    let new = |content: &str| NewMemory {
+        project_id: Some(project.clone()),
+        title: "synthetic".into(),
+        content: content.into(),
+        ..Default::default()
+    };
+    let before = "The Delta queue holds nine entries";
+    let items = |key: &str| {
+        let mut e = ev(
+            key,
+            EventType::AssistantMessageCaptured,
+            Some(&session.id),
+            json!({"candidates": [{"key": "g", "title": "queue", "content": before}]}),
+        );
+        e.project_id = Some(project.clone());
+        e
+    };
+    // accepted before anything is waiting
+    let first = f
+        .svc
+        .create_memory(&a, &f.ws, new(before), Some("once"))
+        .unwrap();
+    f.submit(&a, items("batch"));
+    f.process();
+    let mut said = msg("said", &format!("{words}."));
+    (said.session_id, said.project_id, said.source_kind) = (
+        Some(session.id.clone()),
+        Some(project.clone()),
+        "hook".into(),
+    );
+    f.submit(&a, said);
+    // not yet processed: already held, though nothing matches by wording
+    let early = f
+        .svc
+        .create_memory_from(&a, &f.ws, new("The sky is teal"), None, Some(&session.id))
+        .unwrap();
+    assert!(
+        early
+            .value
+            .body
+            .evidence
+            .iter()
+            .any(|e| e.reference == "kaiwen:held-for-review")
+    );
+    f.process();
+    // retries replay; the same words as a new write are refused
+    let again = f
+        .svc
+        .create_memory(&a, &f.ws, new(before), Some("once"))
+        .unwrap();
+    assert!(again.replayed && again.value.id == first.value.id);
+    assert!(
+        f.svc
+            .submit_events(&a, &f.ws, vec![items("batch")])
+            .unwrap()[0]
+            .duplicate
+    );
+    let refused = |e: E| {
+        assert!(
+            matches!(
+                e,
+                E::Blocked {
+                    code: "REVIEW_REQUIRED" | "ALREADY_RECORDED",
+                    ..
+                }
+            ),
+            "{e:?}"
+        )
+    };
+    refused(
+        f.svc
+            .create_memory(&a, &f.ws, new(words), Some("twice"))
+            .unwrap_err(),
+    );
+    refused(
+        f.svc
+            .submit_events(
+                &a,
+                &f.ws,
+                vec![{
+                    let mut e = items("batch-2");
+                    e.payload["candidates"][0]["content"] = json!(words);
+                    e
+                }],
+            )
+            .unwrap_err(),
+    );
+    // another principal learns nothing about it
+    f.svc.create_memory(&b, &f.ws, new(words), None).unwrap();
+    // without the write grant the answer is about authority, not about the statement
+    f.svc
+        .set_grant(
+            &f.owner,
+            &f.ws,
+            &a.id,
+            Grant {
+                read: true,
+                write: false,
+                verify: false,
+                admin: false,
+            },
+        )
+        .unwrap();
+    let denied = f
+        .svc
+        .create_memory(&a, &f.ws, new(words), None)
+        .unwrap_err();
+    assert!(!matches!(denied, E::Blocked { .. }), "{denied:?}");
+}

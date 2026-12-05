@@ -4,6 +4,7 @@
 
 use crate::deps::DependencyLimits;
 use crate::error::ServiceError as E;
+use crate::event::Privacy;
 use crate::ids::{is_valid_id, new_id, new_token, sha256_hex, token_hash};
 use crate::model::*;
 use crate::review::{self, DependencyReview};
@@ -630,6 +631,17 @@ impl<S: Store> MemoryService<S> {
     /// The turn a record came from: the session's latest captured user message. A link to follow,
     /// never evidence that the assertion is true: its state stays `asserted`.
     fn origin(&self, p: &Principal, ws: &str, session_id: &str) -> Result<Evidence, E> {
+        self.origin_before(p, ws, session_id, i64::MAX)
+    }
+
+    /// [`Self::origin`] as of a moment: later messages are not the origin.
+    pub(crate) fn origin_before(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        until_us: i64,
+    ) -> Result<Evidence, E> {
         let session = self
             .store
             .get_session(ws, session_id)
@@ -644,6 +656,7 @@ impl<S: Store> MemoryService<S> {
             .find(|e| {
                 e.session_id.as_deref() == Some(&session.id)
                     && e.event_type == crate::event::EventType::UserMessageCaptured
+                    && e.ingested_at_us <= until_us
             });
         Ok(Evidence {
             kind: "transcript".into(),
@@ -669,6 +682,37 @@ impl<S: Store> MemoryService<S> {
             return Err(E::Forbidden(
                 "links to events and sessions are written by the service".into(),
             ));
+        }
+        Ok(())
+    }
+
+    fn replayed(&self, p: &Principal, ws: &str, key: Option<&str>) -> Result<bool, E> {
+        match key {
+            Some(k) => self.store.operation_recorded(ws, &p.id, k).map_err(map),
+            None => Ok(false),
+        }
+    }
+
+    /// New text for an existing record, under the same policy as a new one (ADR-0040).
+    fn screen_revision(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        session: Option<&str>,
+        texts: &[&str],
+    ) -> Result<(), E> {
+        if texts.is_empty() {
+            return Ok(());
+        }
+        self.refuse_recognised(p, ws, None, session, texts, false)?;
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        if policy.label(id) != Privacy::LocalOnly && self.held(p, ws, session)? {
+            return Err(E::Blocked {
+                code: "REVIEW_REQUIRED",
+                message: "a statement of this conversation is waiting for the owner's review, so a record others receive is not changed from it".into(),
+                items: Vec::new(),
+            });
         }
         Ok(())
     }
@@ -735,19 +779,22 @@ impl<S: Store> MemoryService<S> {
         };
         // computed before the link, so a retry after another message is still the same request
         let d = digest("create", ws, &body);
-        // only where extraction can write the same statement; held across the check and the
-        // commit, as extraction holds it
-        let _one_writer = (origin_session.is_some()
-            && body
-                .project_id
-                .as_ref()
-                .is_some_and(|pid| self.limits.extraction.contains_key(pid)))
-        .then(|| self.extraction_guard());
-        if _one_writer.is_some() {
-            self.refuse_already_extracted(p, ws, body.project_id.as_deref(), &body.content)?;
+        // held across the checks and the commit, as extraction holds it (ADR-0040)
+        let screened = self.screened(p);
+        let _one_writer = screened.then(|| self.extraction_guard());
+        let mut held = false;
+        if screened && !self.replayed(p, ws, idem.as_deref())? {
+            let mut texts = vec![body.title.as_str(), body.content.as_str()];
+            texts.extend(body.evidence.iter().filter_map(|e| e.note.as_deref()));
+            let project = body.project_id.as_deref();
+            self.refuse_recognised(p, ws, project, origin_session, &texts, true)?;
+            held = self.held(p, ws, origin_session)?;
         }
         if let Some(sid) = origin_session {
             body.evidence.push(self.origin(p, ws, sid)?);
+        }
+        if held {
+            body.evidence.push(m3::held_note());
         }
         let memory_id = new_id("mem");
         let mut ops = vec![CommitOp::Memory(MemoryChange::Create {
@@ -758,7 +805,7 @@ impl<S: Store> MemoryService<S> {
         let (outcome, replayed) =
             self.submit_commit(self.commit_request(p, ws, idem, d, message, ops, None))?;
         let w = self.finish(WriteOutcome::Commit { outcome, replayed })?;
-        if !w.replayed {
+        if !w.replayed && !held {
             self.apply_default_label(p, ws, std::slice::from_ref(&w.value.id))?;
         }
         // the default label may have changed what the author can see: decide on the new policy
@@ -1129,6 +1176,25 @@ impl<S: Store> MemoryService<S> {
                 "expected_revision",
                 "required (>= 1): blind overwrites are not allowed",
             ));
+        }
+        let screened = self.screened(p);
+        let _one_writer = screened.then(|| self.extraction_guard());
+        if screened && !self.replayed(p, ws, idem)? {
+            // authorization first: a refusal must not say anything to a caller without it
+            self.access(p, ws, Need::Write)?;
+            self.visibility(p, ws)?.require(id)?;
+            let mut texts: Vec<&str> = [patch.title.as_deref(), patch.content.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            texts.extend(
+                patch
+                    .evidence
+                    .iter()
+                    .flatten()
+                    .filter_map(|e| e.note.as_deref()),
+            );
+            self.screen_revision(p, ws, id, origin_session, &texts)?;
         }
         let req = serde_json::json!({
             "kind": patch.kind.map(MemoryKind::as_str), "title": patch.title, "content": patch.content, "importance": patch.importance,

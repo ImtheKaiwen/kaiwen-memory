@@ -1026,6 +1026,42 @@ impl InboxReads for SqliteStore {
             .optional()
             .map_err(db_err)
     }
+    fn held_statements(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        self.readers
+            .get()?
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_candidates WHERE workspace_id = ?1 AND principal_id = ?2 \
+                 AND (?3 IS NULL OR session_id = ?3) AND state IN ('pending', 'rejected', 'expired')) \
+                 OR EXISTS(SELECT 1 FROM events WHERE workspace_id = ?1 AND principal_id = ?2 \
+                 AND (?3 IS NULL OR session_id = ?3) AND event_type = 'USER_MESSAGE_CAPTURED' \
+                 AND state IN ('accepted', 'processing', 'quarantined'))",
+                params![ws, principal_id, session_id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)
+    }
+    fn operation_recorded(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        key: &str,
+    ) -> Result<bool, StoreError> {
+        self.readers
+            .get()?
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM operations WHERE workspace_id = ?1 AND principal_id = ?2 AND idempotency_key = ?3)",
+                params![ws, principal_id, key],
+                |r| r.get(0),
+            )
+            .map_err(db_err)
+    }
     fn list_candidates(
         &self,
         ws: &str,

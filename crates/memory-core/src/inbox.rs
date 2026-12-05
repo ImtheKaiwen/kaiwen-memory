@@ -265,6 +265,21 @@ pub trait InboxReads {
     ) -> Result<Vec<Session>, StoreError>;
     fn get_checkpoint(&self, ws: &str, id: &str) -> Result<Option<Checkpoint>, StoreError>;
     fn get_candidate(&self, ws: &str, id: &str) -> Result<Option<MemoryCandidate>, StoreError>;
+    /// Whether this principal (in this session, if named) has a statement that is pending,
+    /// rejected or expired, or a user message not yet processed.
+    fn held_statements(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<bool, StoreError>;
+    /// Whether this idempotency key already completed a write.
+    fn operation_recorded(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        key: &str,
+    ) -> Result<bool, StoreError>;
     /// Newest first.
     fn list_candidates(
         &self,

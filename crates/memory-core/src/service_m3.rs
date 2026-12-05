@@ -188,6 +188,18 @@ fn compare(existing: Option<&[MemoryRecord]>, text: &str) -> (Option<String>, bo
     (None, related)
 }
 
+/// Why a record written from a held conversation stays `local_only` (ADR-0040).
+pub(crate) fn held_note() -> Evidence {
+    Evidence {
+        kind: "other".into(),
+        reference: "kaiwen:held-for-review".into(),
+        note: Some(
+            "kept local_only: a statement of this conversation is awaiting review or was not approved"
+                .into(),
+        ),
+    }
+}
+
 /// One structured memory candidate supplied inside an event payload.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -584,6 +596,11 @@ impl<S: Store> MemoryService<S> {
             .into_iter()
             .map(|i| self.event_record(p, ws, i))
             .collect::<Result<Vec<_>, _>>()?;
+        if self.screened(p) {
+            for e in &records {
+                self.screen_event(p, e)?;
+            }
+        }
         self.accept(records, None)
     }
 
@@ -674,54 +691,53 @@ impl<S: Store> MemoryService<S> {
             let mut created: Vec<String> = Vec::new();
             // the check for an identical record and the commit must not interleave with an
             // agent's own write
-            let guard = (e.event_type == EventType::UserMessageCaptured
-                && self.extraction_policy(&e).is_some())
-            .then(|| self.extraction_guard());
+            let guard = (!self.limits.extraction.is_empty()).then(|| self.extraction_guard());
+            let mut restricted = false;
             // records extracted from message text may be pasted material: they stay local_only
             // until the owner shares them, whatever the principal's default label says
             let extracted = e.event_type == EventType::UserMessageCaptured
                 && e.payload.as_ref().is_none_or(|p| p["candidates"].is_null());
             let mut counts = (0u32, 0u32, 0u32);
-            let result = self.consolidate(&e).and_then(|(mut commit, checkpoint)| {
-                let mut extraction = Extraction::default();
-                if commit.is_none() && checkpoint.is_none() {
-                    extraction = self.extract_event(&e)?;
-                    commit = extraction.commit.take();
-                }
-                for k in &extraction.candidates {
-                    match k.state.as_str() {
-                        "promoted" => counts.0 += 1,
-                        "pending" => counts.1 += 1,
-                        "duplicate" => counts.2 += 1,
-                        _ => {}
-                    }
-                }
-                created.extend(
-                    commit
-                        .iter()
-                        .flat_map(|c| &c.ops)
-                        .filter_map(|op| match op {
-                            CommitOp::Memory(MemoryChange::Create { memory_id, .. }) => {
-                                Some(memory_id.clone())
+            let result =
+                self.consolidate(&e, &mut restricted)
+                    .and_then(|(mut commit, checkpoint)| {
+                        let mut extraction = Extraction::default();
+                        if commit.is_none() && checkpoint.is_none() {
+                            extraction = self.extract_event(&e)?;
+                            commit = extraction.commit.take();
+                        }
+                        for k in &extraction.candidates {
+                            match k.state.as_str() {
+                                "promoted" => counts.0 += 1,
+                                "pending" => counts.1 += 1,
+                                "duplicate" => counts.2 += 1,
+                                _ => {}
                             }
-                            _ => None,
-                        }),
-                );
-                self.m3(M3Command::FinishEvent {
-                    workspace_id: e.workspace_id.clone(),
-                    event_id: e.id.clone(),
-                    commit,
-                    checkpoint,
-                    candidates: extraction.candidates,
-                    labels: extraction.labels,
-                    max_pending: self.limits.max_pending_candidates,
-                    now_us: now_us(),
-                })
-            });
+                        }
+                        created.extend(commit.iter().flat_map(|c| &c.ops).filter_map(
+                            |op| match op {
+                                CommitOp::Memory(MemoryChange::Create { memory_id, .. }) => {
+                                    Some(memory_id.clone())
+                                }
+                                _ => None,
+                            },
+                        ));
+                        self.m3(M3Command::FinishEvent {
+                            workspace_id: e.workspace_id.clone(),
+                            event_id: e.id.clone(),
+                            commit,
+                            checkpoint,
+                            candidates: extraction.candidates,
+                            labels: extraction.labels,
+                            max_pending: self.limits.max_pending_candidates,
+                            now_us: now_us(),
+                        })
+                    });
             drop(guard);
             match result {
                 Ok(o) => {
                     if !extracted
+                        && !restricted
                         && let Some(p) = self.store.principal(&e.principal_id).map_err(map)?
                     {
                         self.apply_default_label(&p, &e.workspace_id, &created)?;
@@ -777,6 +793,7 @@ impl<S: Store> MemoryService<S> {
     fn consolidate(
         &self,
         e: &EventRecord,
+        restricted: &mut bool,
     ) -> Result<(Option<CommitRequest>, Option<CheckpointDraft>), E> {
         let Some(payload) = &e.payload else {
             return Ok((None, None));
@@ -801,7 +818,18 @@ impl<S: Store> MemoryService<S> {
         let commit = if has_candidates {
             let list: Vec<Candidate> = serde_json::from_value(payload["candidates"].clone())
                 .map_err(|_| E::invalid("candidates", "does not match the candidate shape"))?;
-            Some(self.candidate_commit(&p, grant, e, list)?)
+            let mut held = false;
+            if self.screened(&p) {
+                let texts: Vec<&str> = list
+                    .iter()
+                    .flat_map(|c| [c.title.as_str(), c.content.as_str()])
+                    .collect();
+                let session = e.session_id.as_deref();
+                self.refuse_recognised(&p, ws, e.project_id.as_deref(), session, &texts, true)?;
+                held = self.held(&p, ws, session)?;
+            }
+            *restricted = held;
+            Some(self.candidate_commit(&p, grant, e, list, held)?)
         } else {
             None
         };
@@ -812,6 +840,7 @@ impl<S: Store> MemoryService<S> {
                 .ok_or_else(|| E::invalid("session_id", "a checkpoint needs a session"))?;
             let body: CheckpointBody = serde_json::from_value(payload["checkpoint"].clone())
                 .map_err(|_| E::invalid("checkpoint", "does not match the checkpoint shape"))?;
+            let privacy = self.checkpoint_privacy(&p, ws, sid, &body, None)?;
             Some(self.draft(
                 &p,
                 ws,
@@ -819,7 +848,7 @@ impl<S: Store> MemoryService<S> {
                 CheckpointInput {
                     body,
                     trigger: CheckpointTrigger::StateChange,
-                    privacy: None,
+                    privacy,
                 },
             )?)
         } else {
@@ -834,6 +863,7 @@ impl<S: Store> MemoryService<S> {
         grant: Grant,
         e: &EventRecord,
         list: Vec<Candidate>,
+        held: bool,
     ) -> Result<CommitRequest, E> {
         let ws = e.workspace_id.as_str();
         if list.is_empty() || list.len() > MAX_CANDIDATES {
@@ -843,6 +873,13 @@ impl<S: Store> MemoryService<S> {
             "tool_result"
         } else {
             "other"
+        };
+        // a model call is also linked to the user message it followed
+        let origin = match &e.session_id {
+            Some(sid) if p.kind == PrincipalKind::Agent && e.source_kind == "mcp" => {
+                Some(self.origin_before(p, ws, sid, e.ingested_at_us)?)
+            }
+            _ => None,
         };
         let mut ops = Vec::new();
         let mut keys: Vec<(String, String)> = Vec::new();
@@ -860,11 +897,15 @@ impl<S: Store> MemoryService<S> {
             if importance > 100 || c.depends_on.len() > 20 {
                 return Err(E::invalid("candidates", "importance or dependency bounds"));
             }
-            let evidence = vec![Evidence {
+            let mut evidence = vec![Evidence {
                 kind: evidence_kind.into(),
                 reference: format!("event:{}", e.id),
                 note: None,
             }];
+            evidence.extend(origin.clone());
+            if held {
+                evidence.push(held_note());
+            }
             // an event never confirms anything: always unverified
             self.check_trust(p, grant, kind, Verification::Unverified, &evidence)?;
             let id =
@@ -971,7 +1012,7 @@ impl<S: Store> MemoryService<S> {
             return Ok(None);
         };
         let grant = self.access(&p, ws, Need::Write)?;
-        self.candidate_commit(&p, grant, e, list).map(Some)
+        self.candidate_commit(&p, grant, e, list, false).map(Some)
     }
 
     /// A RECOVERY checkpoint: that there was activity, how much, and where the last summary of the
@@ -1342,42 +1383,159 @@ impl<S: Store> MemoryService<S> {
         Ok(id)
     }
 
-    /// An agent writing what the engine already recorded from that agent's user is told so
-    /// instead of creating a second record. Wording only: a paraphrase is not recognised. The
-    /// refusal names no record.
-    pub(crate) fn refuse_already_extracted(
+    // ------------------------------------------------------- agent writes (ADR-0040)
+
+    /// Whether this writer's text is subject to the review policy.
+    pub(crate) fn screened(&self, p: &Principal) -> bool {
+        p.kind == PrincipalKind::Agent
+            && self
+                .limits
+                .extraction
+                .values()
+                .any(|x| x.mode != ExtractionMode::Disabled)
+    }
+
+    /// Refuse a write whose wording is recognisably a recorded or a waiting statement. Refusals
+    /// name no record or candidate. `new_record` adds the check against what the engine recorded
+    /// in this conversation. Lexical: rewordings and translations are not recognised.
+    pub(crate) fn refuse_recognised(
         &self,
         p: &Principal,
         ws: &str,
         project: Option<&str>,
-        content: &str,
+        session: Option<&str>,
+        texts: &[&str],
+        new_record: bool,
     ) -> Result<(), E> {
-        if p.kind != PrincipalKind::Agent {
-            return Ok(());
-        }
-        for k in self
-            .store
-            .list_candidates(ws, Some("promoted"), 200)
-            .map_err(map)?
-        {
-            if k.principal_id != p.id || Some(k.project_id.as_str()) != project {
-                continue;
-            }
-            let Some(m) = k.memory_id else { continue };
-            if let Some(m) = self.store.get_memory(ws, &m).map_err(map)?
-                && m.body.status == Status::Active
-                && likeness(&m.body.content, content) == Likeness::Same
+        let refused = |code: &'static str, message: &str| E::Blocked {
+            code,
+            message: message.into(),
+            items: Vec::new(),
+        };
+        if new_record {
+            for k in self
+                .store
+                .list_candidates(ws, Some("promoted"), 200)
+                .map_err(map)?
             {
-                return Err(E::Blocked {
-                    code: "ALREADY_RECORDED",
-                    message:
-                        "this statement of your user is already recorded; nothing new was stored"
-                            .into(),
-                    items: Vec::new(),
-                });
+                if k.principal_id != p.id {
+                    continue;
+                }
+                let Some(id) = &k.memory_id else { continue };
+                let Some(m) = self.store.get_memory(ws, id).map_err(map)? else {
+                    continue;
+                };
+                if m.body.status != Status::Active {
+                    continue;
+                }
+                for t in texts {
+                    match likeness(&m.body.content, t) {
+                        Likeness::Same if Some(k.project_id.as_str()) == project => {
+                            return Err(refused(
+                                "ALREADY_RECORDED",
+                                "this statement of your user is already recorded; nothing new was stored",
+                            ));
+                        }
+                        Likeness::Related if session.is_none_or(|s| s == k.session_id) => {
+                            return Err(refused(
+                                "REVIEW_REQUIRED",
+                                "close to something already recorded from this conversation; nothing was stored. Recall it and use memory_update if it changed",
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
             }
+        }
+        if self.matches_pending(p, ws, texts)? {
+            return Err(refused(
+                "REVIEW_REQUIRED",
+                "a statement like this is waiting for the owner's review; nothing was stored",
+            ));
         }
         Ok(())
+    }
+
+    pub(crate) fn matches_pending(
+        &self,
+        p: &Principal,
+        ws: &str,
+        texts: &[&str],
+    ) -> Result<bool, E> {
+        Ok(self
+            .store
+            .list_candidates(
+                ws,
+                Some("pending"),
+                self.limits.max_pending_candidates as usize,
+            )
+            .map_err(map)?
+            .iter()
+            .filter(|k| k.principal_id == p.id)
+            .filter_map(|k| k.text.as_deref())
+            .any(|held| {
+                texts
+                    .iter()
+                    .any(|t| likeness(held, t) != Likeness::Different)
+            }))
+    }
+
+    /// Nothing new from a held conversation is disclosed, whatever its wording.
+    pub(crate) fn held(&self, p: &Principal, ws: &str, session: Option<&str>) -> Result<bool, E> {
+        self.store.held_statements(ws, &p.id, session).map_err(map)
+    }
+
+    /// The same checks for the items of an event, before it is accepted.
+    fn screen_event(&self, p: &Principal, e: &EventRecord) -> Result<(), E> {
+        let Some(items) = e.payload.as_ref().and_then(|x| x["candidates"].as_array()) else {
+            return Ok(());
+        };
+        let ws = e.workspace_id.as_str();
+        // a retry of an accepted event is answered as before
+        if self.store.get_event(ws, &e.id).map_err(map)?.is_some() {
+            return Ok(());
+        }
+        let texts: Vec<&str> = items
+            .iter()
+            .flat_map(|i| [i["title"].as_str(), i["content"].as_str()])
+            .flatten()
+            .collect();
+        self.refuse_recognised(
+            p,
+            ws,
+            e.project_id.as_deref(),
+            e.session_id.as_deref(),
+            &texts,
+            true,
+        )
+    }
+
+    fn checkpoint_privacy(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session: &str,
+        b: &CheckpointBody,
+        wanted: Option<Privacy>,
+    ) -> Result<Option<Privacy>, E> {
+        if !self.screened(p) {
+            return Ok(wanted);
+        }
+        let texts: Vec<&str> = std::iter::once(&b.task)
+            .chain(&b.completed)
+            .chain(&b.remaining)
+            .chain(&b.blockers)
+            .chain(&b.evidence)
+            .chain(&b.next_action)
+            .map(String::as_str)
+            .collect();
+        Ok(
+            if self.held(p, ws, Some(session))? || self.matches_pending(p, ws, &texts)? {
+                Some(Privacy::LocalOnly)
+            } else {
+                wanted
+            },
+        )
     }
 
     fn owner(&self, p: &Principal, ws: &str) -> Result<Grant, E> {
@@ -1854,6 +2012,9 @@ impl<S: Store> MemoryService<S> {
         if p.kind == PrincipalKind::Agent {
             self.warranted(p, ws, &input.body)?;
         }
+        let mut input = input;
+        let _one_writer = self.screened(p).then(|| self.extraction_guard());
+        input.privacy = self.checkpoint_privacy(p, ws, session_id, &input.body, input.privacy)?;
         let d = self.draft(p, ws, session_id, input)?;
         match self.m3(M3Command::CreateCheckpoint(d))? {
             M3Outcome::Checkpoint {

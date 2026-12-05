@@ -6,7 +6,9 @@
 
 ## M4 status
 
-**M4-R5 (2026-12-05): NO_GO.** Deterministic automatic extraction ([ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md), opt-in, migration 8) is implemented and tested offline; no live client has run it ([report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md)). Live verdicts of the [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md) are unchanged. Next: maintainer decisions on the purge dry run and the [live test plan](docs/M4-R5-LIVE-TEST-PLAN.md).
+**M4-R5 (2026-12-05): NO_GO.** Deterministic automatic extraction ([ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md), opt-in, migration 8) is implemented and tested offline; no live client has run it ([report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md)). Live verdicts of the [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md) are unchanged.
+
+**M4-R5 live run (2026-12-05): paused, NO_GO.** Codex turn 2: the engine recorded the decision, the model's `memory_batch` duplicated it and published a held statement; Codex K2e NOT MET. Fixed offline ([ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md), [report](docs/reports/M4-R5-LIVE-RUN-REPORT.md)); [continuation](docs/M4-R5-LIVE-CONTINUATION.md) awaits the maintainer.
 
 **K5/K6 retest (2026-12-05):** both PASS for Claude Code on 56bc1a3 ([report](docs/reports/M4-K5-K6-RETEST.md); K5 through injected context only). K4 PENDING, Codex not run, M4 NO_GO. Next task: Codex isolation and cross-client acceptance.
 
