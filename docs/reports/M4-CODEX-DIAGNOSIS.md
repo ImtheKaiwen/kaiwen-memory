@@ -91,6 +91,12 @@ Before it, the owner added a note depending on Claude's record, revised that rec
 
 Codex budget: 4 of 5 turns used.
 
+## Claude turn 2 (run by the maintainer)
+
+New conversation, native consent flow. Two `memory_recall` calls, both `binding: conversation` (`bound 4`, `unbound 0`), no writes. Claude reported the Codex-authored record (`KESTREL-5821`), the r2 export name, and the dependent awaiting review, whose id came from the `dependency_review` field. The r1 value and the `local_only` marker are absent from the transcript. Model: `claude-sonnet-4-6`.
+
+**K4 is not met.** Claude to Codex was shown with an automatically recorded decision. Codex to Claude was shown only with a record Codex wrote on explicit request. Claude budget: 2 of 2 used.
+
 ## Verification
 
 `cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified: everything marked above, K3, K5, K6, K7 and K8 for Codex, and K4 from Codex to Claude.
