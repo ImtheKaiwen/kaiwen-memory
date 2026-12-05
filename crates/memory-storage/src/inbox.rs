@@ -181,6 +181,67 @@ fn session_effect(c: &Connection, e: &EventRecord) -> Result<(), StoreError> {
     Ok(())
 }
 
+const CANDIDATE_COLS: &str = "workspace_id, id, event_id, session_id, principal_id, project_id, span_start, span_end, text, kind, label, rule, generator, rules_version, class, state, reason, memory_id, created_at_us, expires_at_us";
+
+fn candidate_from(r: &Row) -> rusqlite::Result<MemoryCandidate> {
+    Ok(MemoryCandidate {
+        workspace_id: r.get(0)?,
+        id: r.get(1)?,
+        event_id: r.get(2)?,
+        session_id: r.get(3)?,
+        principal_id: r.get(4)?,
+        project_id: r.get(5)?,
+        span_start: r.get::<_, i64>(6)? as u64,
+        span_end: r.get::<_, i64>(7)? as u64,
+        text: r.get(8)?,
+        kind: r.get(9)?,
+        label: r.get(10)?,
+        rule: r.get(11)?,
+        generator: r.get(12)?,
+        rules_version: r.get(13)?,
+        class: r.get(14)?,
+        state: r.get(15)?,
+        reason: r.get(16)?,
+        memory_id: r.get(17)?,
+        created_at_us: r.get(18)?,
+        expires_at_us: r.get(19)?,
+    })
+}
+
+/// A pending candidate over the quota is recorded as rejected, without its text.
+fn insert_candidate(
+    c: &Connection,
+    k: &MemoryCandidate,
+    max_pending: u64,
+    now: i64,
+) -> Result<(), StoreError> {
+    let (mut state, mut reason, mut text) = (k.state.clone(), k.reason.clone(), k.text.clone());
+    if state == "pending"
+        && count(
+            c,
+            "SELECT COUNT(*) FROM memory_candidates WHERE workspace_id = ?1 AND state = 'pending'",
+            &[&k.workspace_id],
+        )? >= max_pending
+    {
+        (state, reason, text) = (
+            "rejected".into(),
+            Some("pending quota reached".into()),
+            None,
+        );
+    }
+    c.execute(
+        &format!("INSERT INTO memory_candidates({CANDIDATE_COLS}, updated_at_us) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)"),
+        params![
+            k.workspace_id, k.id, k.event_id, k.session_id, k.principal_id, k.project_id,
+            k.span_start as i64, k.span_end as i64, text, k.kind, k.label, k.rule, k.generator,
+            k.rules_version, k.class, state, reason, k.memory_id, k.created_at_us, k.expires_at_us,
+            now
+        ],
+    )
+    .map_err(map_write)?;
+    Ok(())
+}
+
 /// `existing` is the count BEFORE the insert; checked inside the writer transaction.
 fn within_quota(existing: u64, max: u64, message: &str) -> Result<(), StoreError> {
     if existing >= max {
@@ -439,6 +500,9 @@ pub(crate) fn exec(
             event_id,
             commit,
             checkpoint,
+            candidates,
+            labels,
+            max_pending,
             now_us,
         } => {
             // state change first: a second processor of the same event fails here and its
@@ -470,7 +534,47 @@ pub(crate) fn exec(
                 )
                 .map_err(map_write)?;
             }
+            for k in candidates {
+                insert_candidate(c, k, *max_pending, *now_us)?;
+            }
+            for (memory, label, by) in labels {
+                c.execute(
+                    "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us)
+                     SELECT ?1, COALESCE(MAX(rev), 0) + 1, 'label', ?2, ?3, ?4, ?5 FROM sharing_policy WHERE workspace_id = ?1",
+                    params![workspace_id, memory, label, by, now_us],
+                )
+                .map_err(map_write)?;
+            }
             M3Outcome::Finished(seq)
+        }
+        M3Command::ResolveCandidate {
+            workspace_id,
+            id,
+            state,
+            memory_id,
+            commit,
+            now_us,
+        } => {
+            if let Some(req) = commit {
+                match exec_commit(c, req, cfg, faults)? {
+                    WriteOutcome::Commit { .. } => {}
+                    _ => return Err(StoreError::Internal("unexpected outcome".into())),
+                }
+            }
+            let n = c
+                .execute(
+                    "UPDATE memory_candidates SET state = ?3, memory_id = ?4, text = NULL, updated_at_us = ?5
+                     WHERE workspace_id = ?1 AND id = ?2 AND state = 'pending' AND expires_at_us > ?5",
+                    params![workspace_id, id, state, memory_id, now_us],
+                )
+                .map_err(map_write)?;
+            if n != 1 {
+                return Err(blocked(
+                    "CANDIDATE_STATE_CONFLICT",
+                    "the candidate is no longer pending",
+                ));
+            }
+            M3Outcome::Done
         }
         M3Command::TransitionEvent {
             workspace_id,
@@ -515,6 +619,11 @@ pub(crate) fn exec(
                     params![purge_before_us, now_us],
                 )
                 .map_err(map_write)?;
+            c.execute(
+                "UPDATE memory_candidates SET state = 'expired', text = NULL, updated_at_us = ?1 WHERE state = 'pending' AND expires_at_us <= ?1",
+                [now_us],
+            )
+            .map_err(map_write)?;
             c.execute(
                 "UPDATE sessions SET state = 'interrupted', revision = revision + 1 WHERE state = 'active' AND last_activity_us < ?1",
                 [idle_before_us],
@@ -903,6 +1012,37 @@ impl InboxReads for SqliteStore {
                 (limit as i64).into(),
             ],
             session_from,
+        )
+    }
+    fn get_candidate(&self, ws: &str, id: &str) -> Result<Option<MemoryCandidate>, StoreError> {
+        self.readers
+            .get()?
+            .conn()
+            .query_row(
+                &format!("SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND id = ?2"),
+                params![ws, id],
+                candidate_from,
+            )
+            .optional()
+            .map_err(db_err)
+    }
+    fn list_candidates(
+        &self,
+        ws: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemoryCandidate>, StoreError> {
+        rows(
+            self.readers.get()?.conn(),
+            &format!(
+                "SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND (?2 IS NULL OR state = ?2) ORDER BY created_at_us DESC, id LIMIT ?3"
+            ),
+            vec![
+                ws.to_string().into(),
+                state.map_or(Value::Null, |s| s.to_string().into()),
+                (limit as i64).into(),
+            ],
+            candidate_from,
         )
     }
     fn get_checkpoint(&self, ws: &str, id: &str) -> Result<Option<Checkpoint>, StoreError> {

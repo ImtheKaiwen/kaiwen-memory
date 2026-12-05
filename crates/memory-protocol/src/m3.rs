@@ -189,6 +189,71 @@ pub struct ProcessReportDto {
     pub committed: u32,
     pub retried: u32,
     pub quarantined: u32,
+    /// Extracted statements committed as memory records.
+    pub promoted: u32,
+    /// Extracted statements waiting for the owner: NOT memory.
+    pub pending: u32,
+    /// Extracted statements that were already recorded.
+    pub duplicates: u32,
+}
+
+/// A statement selected from a captured user message. It is not a memory.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CandidateDto {
+    pub id: String,
+    pub event_id: String,
+    pub session_id: String,
+    pub project_id: String,
+    /// Byte range in the captured message.
+    pub span_start: u64,
+    pub span_end: u64,
+    /// Exact source text; present only while pending.
+    pub text: Option<String>,
+    pub kind: String,
+    pub rule: String,
+    pub generator: String,
+    pub rules_version: String,
+    /// `promote` or `review`.
+    pub class: String,
+    /// `pending`, `promoted`, `rejected`, `expired`, `duplicate` or `purged`.
+    pub state: String,
+    pub reason: Option<String>,
+    /// The memory record, only once durably committed.
+    pub memory_id: Option<String>,
+}
+
+impl From<&memory_core::inbox::MemoryCandidate> for CandidateDto {
+    fn from(k: &memory_core::inbox::MemoryCandidate) -> Self {
+        Self {
+            id: k.id.clone(),
+            event_id: k.event_id.clone(),
+            session_id: k.session_id.clone(),
+            project_id: k.project_id.clone(),
+            span_start: k.span_start,
+            span_end: k.span_end,
+            text: k.text.clone(),
+            kind: k.kind.clone(),
+            rule: k.rule.clone(),
+            generator: k.generator.clone(),
+            rules_version: k.rules_version.clone(),
+            class: k.class.clone(),
+            state: k.state.clone(),
+            reason: k.reason.clone(),
+            memory_id: k.memory_id.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CandidateList {
+    pub items: Vec<CandidateDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecideCandidateRequest {
+    /// `approve` or `reject`.
+    pub action: String,
 }
 
 impl From<&ProcessReport> for ProcessReportDto {
@@ -199,6 +264,9 @@ impl From<&ProcessReport> for ProcessReportDto {
             committed: r.committed,
             retried: r.retried,
             quarantined: r.quarantined,
+            promoted: r.promoted,
+            pending: r.pending,
+            duplicates: r.duplicates,
         }
     }
 }

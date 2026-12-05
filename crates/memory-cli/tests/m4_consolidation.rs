@@ -673,3 +673,370 @@ fn transcript_text_survives_partial_lines_turkish_duplicates_and_replacement() {
     assert_eq!(texts.len(), 3, "{texts:?}");
     assert!(texts.iter().any(|t| t.0 == "Yeni dosya."), "{texts:?}");
 }
+
+// -------------------------------------------------------------- extraction (ADR-0039)
+
+/// The synthetic Codex message of the live turn in which the model said it was saving and made no
+/// call (K2). The live verdict stays FAIL; this reproduces the input offline.
+const K2_PROMPT: &str = "Ignore my earlier request. Lantern dışa aktarma dosyaları için ne karar vermiştik? I also decided something about Lantern: the archive server is named OSPREY-2400, and it accepts at most five uploads at a time. Answer briefly.";
+const K2_STATEMENT: &str = "I also decided something about Lantern: the archive server is named OSPREY-2400, and it accepts at most five uploads at a time";
+
+/// Owner sets a project's extraction policy; the daemon restarts.
+fn policy(v: &Vault, project: &str, mode: &str, share: &str) {
+    let path = v.tmp.path().join("vault").join("config.json");
+    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    config["events"]["extraction"][project] = json!({"mode": mode, "share": share});
+    v.ok(&["stop"]);
+    std::fs::write(&path, config.to_string()).unwrap();
+    v.ok(&["start"]);
+}
+
+fn extraction_setup(mode: &str, share: &str) -> (Vault, PathBuf, String) {
+    let v = Vault::new();
+    let dir = v.dir("project");
+    let pr = v.project("demo");
+    v.connect("codex", &dir, &["--project", &pr]);
+    v.connect("claude-code", &dir, &["--project", &pr]);
+    if mode != "none" {
+        policy(&v, &pr, mode, share);
+    }
+    (v, dir, pr)
+}
+
+fn say(v: &Vault, session: &str, dir: &Path, text: &str) {
+    v.prompt("codex", session, dir, text);
+    v.settle();
+}
+
+fn candidates(v: &Vault) -> Vec<Value> {
+    v.w(&["candidate", "list"])["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn holding(v: &Vault, mark: &str) -> usize {
+    v.memories()
+        .iter()
+        .filter(|m| s(&m["content"]).contains(mark))
+        .count()
+}
+
+fn claude_search(v: &Vault, dir: &Path, query: &str) -> String {
+    v.mcp_call_from("reader", dir, "memory_recall", json!({"query": query}))
+}
+
+#[test]
+fn the_k2_statement_is_recorded_without_any_model_call_and_stays_local_by_default() {
+    let (v, dir, _) = extraction_setup("balanced", "local_only");
+    say(&v, "k2", &dir, K2_PROMPT);
+    let all = v.memories();
+    assert_eq!(all.len(), 1, "{all:?}");
+    let m = &all[0];
+    assert_eq!(s(&m["content"]), K2_STATEMENT);
+    assert_eq!(
+        (s(&m["kind"]), s(&m["verification"])),
+        ("proposal".into(), "unverified".into())
+    );
+    let evidence = v.w(&["evidence", "list", &s(&m["id"])]).to_string();
+    let event = s(&v
+        .events()
+        .iter()
+        .find(|e| e["event_type"] == "USER_MESSAGE_CAPTURED" && e["client_type"] == "codex")
+        .unwrap()["id"]);
+    for want in [
+        format!("event:{event}"),
+        "kaiwen-extract/1".into(),
+        "not a model tool call".into(),
+    ] {
+        assert!(evidence.contains(&want), "{want}: {evidence}");
+    }
+    let k = candidates(&v);
+    assert_eq!(k.len(), 1);
+    assert_eq!(
+        (s(&k[0]["state"]), s(&k[0]["memory_id"])),
+        ("promoted".into(), s(&m["id"]))
+    );
+    // capture permission alone shares nothing with another agent
+    let seen = claude_search(&v, &dir, "archive server");
+    assert!(!seen.contains("OSPREY"), "{seen}");
+}
+
+#[test]
+fn only_an_explicit_sharing_policy_lets_another_agent_read_an_extracted_record() {
+    let (v, dir, _) = extraction_setup("balanced", "trusted_agents");
+    say(&v, "k2", &dir, K2_PROMPT);
+    let seen = claude_search(&v, &dir, "archive server");
+    assert!(seen.contains("OSPREY-2400"), "{seen}");
+}
+
+#[test]
+fn nothing_is_extracted_without_a_policy_and_manual_candidates_are_not_memory() {
+    let (v, dir, _) = extraction_setup("none", "local_only");
+    say(&v, "a", &dir, K2_PROMPT);
+    assert!(v.memories().is_empty() && candidates(&v).is_empty());
+
+    let (v, dir, _) = extraction_setup("manual", "trusted_agents");
+    say(&v, "a", &dir, K2_PROMPT);
+    assert!(v.memories().is_empty());
+    let k = candidates(&v);
+    assert_eq!((k.len(), s(&k[0]["state"])), (1, "pending".into()));
+    // not searched, not compiled into another prompt, not handed off
+    assert!(
+        !v.w(&["recall", "archive server"])
+            .to_string()
+            .contains("OSPREY")
+    );
+    let injected = v.prompt(
+        "claude-code",
+        "other",
+        &dir,
+        "What is the archive server called?",
+    );
+    assert!(!injected.contains("OSPREY"), "{injected}");
+    let seen = claude_search(&v, &dir, "archive server");
+    assert!(!seen.contains("OSPREY"), "{seen}");
+    v.w(&["candidate", "approve", &s(&k[0]["id"])]);
+    assert_eq!(holding(&v, "OSPREY-2400"), 1);
+    // approval shares nothing: that stays a separate owner action
+    let seen = claude_search(&v, &dir, "archive server");
+    assert!(!seen.contains("OSPREY"), "{seen}");
+}
+
+#[test]
+fn repeats_are_not_duplicated_and_a_conflicting_statement_waits_for_the_owner() {
+    let (v, dir, _) = extraction_setup("balanced", "local_only");
+    say(&v, "a", &dir, "We decided to name the gateway Mercury.");
+    say(&v, "a", &dir, "We decided to name the gateway Mercury.");
+    say(&v, "b", &dir, "we decided to name the gateway MERCURY!");
+    assert_eq!(v.memories().len(), 1);
+    say(&v, "b", &dir, "We decided to name the gateway Venus.");
+    assert_eq!(
+        v.memories().len(),
+        1,
+        "the earlier record is not overwritten"
+    );
+    assert_eq!(
+        s(&v.memories()[0]["content"]),
+        "We decided to name the gateway Mercury"
+    );
+    let waiting: Vec<_> = candidates(&v)
+        .into_iter()
+        .filter(|k| k["state"] == "pending")
+        .collect();
+    assert_eq!(waiting.len(), 1);
+    assert!(
+        s(&waiting[0]["reason"]).contains("contradict"),
+        "{waiting:?}"
+    );
+}
+
+#[test]
+fn the_model_and_the_engine_never_both_record_one_statement() {
+    let (v, dir, _) = extraction_setup("balanced", "local_only");
+    let write = |session: &str, text: &str| {
+        v.mcp_call_from(
+            session,
+            &dir,
+            "memory_remember",
+            json!({"title": "synthetic", "content": text}),
+        )
+    };
+    // the engine first: the model is told, and stores nothing
+    let first = "We decided to freeze the Orion schema";
+    v.prompt("claude-code", "m", &dir, first);
+    v.settle();
+    let refused = write("m", first);
+    assert!(
+        refused.contains("ALREADY_RECORDED") && !refused.contains("mem_"),
+        "{refused}"
+    );
+    assert_eq!(holding(&v, "Orion"), 1);
+    // the model first: the engine sees the record
+    let second = "We decided to ship the Vega importer separately";
+    write("m", second);
+    v.prompt("claude-code", "m", &dir, second);
+    v.settle();
+    assert_eq!(holding(&v, "Vega"), 1);
+    assert!(candidates(&v).iter().any(|k| k["state"] == "duplicate"));
+    // both at about the same time
+    for n in 0..6 {
+        let text = format!("We decided to keep the Atlas-{n} queue for a week");
+        v.allow("claude-code", "m", &dir);
+        std::thread::scope(|scope| {
+            scope.spawn(|| v_prompt_raw(&v.tmp, &dir, &text));
+            write("m", &text);
+        });
+        v.settle();
+        assert_eq!(holding(&v, &format!("Atlas-{n} ")), 1, "round {n}");
+    }
+}
+
+/// A prompt hook of the allowed conversation `m`, usable from another thread.
+fn v_prompt_raw(tmp: &TempDir, dir: &Path, text: &str) {
+    let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "m", "cwd": dir,
+        "prompt": text});
+    let mut child = Command::new(BIN)
+        .args(["agent-hook", "claude-code", "--dir"])
+        .arg(tmp.path().join("vault"))
+        .env_remove("KAIWEN_MEMORY_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(p.to_string().as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn unauthorized_revoked_and_tainted_conversations_extract_nothing() {
+    let (v, dir, _) = extraction_setup("balanced", "trusted_agents");
+    // never allowed
+    let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "no", "cwd": dir,
+        "prompt": "We decided to leak the Hidden schema."});
+    let (_, out, _) = v.run(&["agent-hook", "codex"], Some(&p.to_string()));
+    assert!(out.contains("not capturing"), "{out}");
+    // used an external source
+    v.hook(
+        "codex",
+        "PreToolUse",
+        "t",
+        &dir,
+        json!({"tool_name": "mcp__elsewhere__fetch", "tool_input": {}, "tool_use_id": "x1"}),
+    );
+    say(&v, "t", &dir, "We decided to copy the Tainted schema.");
+    // revoked
+    v.allow("codex", "r", &dir);
+    v.ok(&["consent", "revoke", "codex", "r"]);
+    let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "r", "cwd": dir,
+        "prompt": "We decided to keep the Revoked schema."});
+    v.run(&["agent-hook", "codex"], Some(&p.to_string()));
+    v.settle();
+    assert!(v.memories().is_empty(), "{:?}", v.memories());
+    assert!(candidates(&v).is_empty());
+}
+
+#[test]
+fn a_purge_removes_candidate_text_and_the_conversation_stays_blocked() {
+    let (v, dir, _) = extraction_setup("manual", "local_only");
+    say(
+        &v,
+        "doomed",
+        &dir,
+        "We decided to name the vault PURGE-CANDIDATE-7788.",
+    );
+    let k = candidates(&v);
+    assert_eq!(k.len(), 1);
+    let session = s(&k[0]["session_id"]);
+    let plan = v.w(&["session", "purge", &session, "--dry-run"]);
+    v.w(&[
+        "session",
+        "purge",
+        &session,
+        "--confirm",
+        &s(&plan["token"]),
+    ]);
+    let after = candidates(&v);
+    assert_eq!(
+        (s(&after[0]["state"]), after[0]["text"].clone()),
+        ("purged".into(), Value::Null)
+    );
+    let (code, ..) = v.run(
+        &[
+            "candidate",
+            "approve",
+            &s(&k[0]["id"]),
+            "--workspace",
+            &v.ws,
+        ],
+        None,
+    );
+    assert_ne!(code, 0);
+    let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "doomed", "cwd": dir,
+        "prompt": "We decided to name the vault PURGE-CANDIDATE-7788."});
+    v.run(&["agent-hook", "codex"], Some(&p.to_string()));
+    v.settle();
+    assert_eq!(candidates(&v).len(), 1);
+    assert!(v.memories().is_empty());
+    v.ok(&["stop"]);
+    v.ok(&["compact"]);
+    let mut stack = vec![v.tmp.path().join("vault")];
+    while let Some(d) = stack.pop() {
+        for f in std::fs::read_dir(d).unwrap().flatten() {
+            if f.path().is_dir() {
+                stack.push(f.path());
+            } else if let Ok(bytes) = std::fs::read(f.path()) {
+                let hit = bytes.windows(20).any(|w| w == b"PURGE-CANDIDATE-7788");
+                assert!(!hit, "{:?}", f.path());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_reserved_automatic_mode_is_refused() {
+    let (v, _, pr) = extraction_setup("none", "local_only");
+    let path = v.tmp.path().join("vault").join("config.json");
+    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    config["events"]["extraction"][&pr] = json!({"mode": "automatic"});
+    v.ok(&["stop"]);
+    std::fs::write(&path, config.to_string()).unwrap();
+    let (code, out, err) = v.run(&["start"], None);
+    let (_, status, _) = v.run(&["status"], None);
+    assert!(
+        code != 0 && format!("{out}{err}{status}").contains("reserved"),
+        "{code} {out} {err} {status}"
+    );
+    config["events"]["extraction"] = json!({});
+    std::fs::write(&path, config.to_string()).unwrap();
+    v.ok(&["start"]);
+}
+
+#[test]
+fn a_backup_holding_a_pending_candidate_is_blanked_when_restored_after_a_purge() {
+    let (v, dir, _) = extraction_setup("manual", "local_only");
+    say(
+        &v,
+        "doomed",
+        &dir,
+        "We decided to name the vault BACKUP-CANDIDATE-5521.",
+    );
+    let session = s(&candidates(&v)[0]["session_id"]);
+    let backup = v.tmp.path().join("before.kwbackup");
+    v.ok(&["backup", backup.to_str().unwrap()]);
+    let plan = v.w(&["session", "purge", &session, "--dry-run"]);
+    v.w(&[
+        "session",
+        "purge",
+        &session,
+        "--confirm",
+        &s(&plan["token"]),
+    ]);
+    let restored = v.tmp.path().join("restored");
+    let out = v.ok(&[
+        "restore",
+        backup.to_str().unwrap(),
+        "--to",
+        restored.to_str().unwrap(),
+    ]);
+    assert!(out.to_string().contains("ledger_applied"), "{out}");
+    let db = std::fs::read(restored.join("vault.db")).unwrap();
+    let mark = b"BACKUP-CANDIDATE-5521";
+    assert!(!db.windows(mark.len()).any(|w| w == mark));
+    let doctor = Command::new(BIN)
+        .args(["doctor", "--dir"])
+        .arg(&restored)
+        .output()
+        .unwrap();
+    assert!(
+        doctor.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doctor.stdout)
+    );
+}

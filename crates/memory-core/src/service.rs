@@ -38,6 +38,10 @@ pub struct Limits {
     /// Projects whose hook-captured user messages have marked statements recorded (ADR-0029).
     /// Empty (the default) disables it.
     pub extract_statements_projects: Vec<String>,
+    /// Automatic extraction per project id (ADR-0039). Empty (the default) disables it.
+    pub extraction: std::collections::BTreeMap<String, crate::extract::ExtractionPolicy>,
+    pub max_pending_candidates: u64,
+    pub candidate_ttl_days: u32,
     /// Checkpoint hook-captured sessions at compaction, session end and by activity.
     pub auto_checkpoint: bool,
     /// Activity threshold of automatic checkpoints (0 = compaction and session end only).
@@ -64,6 +68,9 @@ impl Default for Limits {
             checkpoint_every: 10,
             idle_session_hours: 24,
             extract_statements_projects: Vec::new(),
+            extraction: Default::default(),
+            max_pending_candidates: 500,
+            candidate_ttl_days: 14,
             auto_checkpoint: true,
             auto_checkpoint_every: 25,
         }
@@ -131,6 +138,8 @@ pub struct MemoryService<S: Store> {
     store: Arc<S>,
     limits: Limits,
     search: SearchConfig,
+    /// Serialises "is this already recorded?" with the write that follows (ADR-0039).
+    extraction_lock: std::sync::Mutex<()>,
 }
 
 fn map(e: StoreError) -> E {
@@ -185,6 +194,7 @@ impl<S: Store> MemoryService<S> {
             store,
             limits,
             search,
+            extraction_lock: Default::default(),
         }
     }
 
@@ -725,6 +735,17 @@ impl<S: Store> MemoryService<S> {
         };
         // computed before the link, so a retry after another message is still the same request
         let d = digest("create", ws, &body);
+        // only where extraction can write the same statement; held across the check and the
+        // commit, as extraction holds it
+        let _one_writer = (origin_session.is_some()
+            && body
+                .project_id
+                .as_ref()
+                .is_some_and(|pid| self.limits.extraction.contains_key(pid)))
+        .then(|| self.extraction_guard());
+        if _one_writer.is_some() {
+            self.refuse_already_extracted(p, ws, body.project_id.as_deref(), &body.content)?;
+        }
         if let Some(sid) = origin_session {
             body.evidence.push(self.origin(p, ws, sid)?);
         }

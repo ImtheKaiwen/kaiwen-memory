@@ -4,6 +4,7 @@
 
 use memory_core::context::{DeliveryState, PackKind, Profile};
 use memory_core::event::*;
+use memory_core::extract::{ExtractionMode, ExtractionPolicy};
 use memory_core::model::*;
 use memory_core::validity::Validity;
 use memory_core::{
@@ -1373,4 +1374,134 @@ fn the_observed_miss_is_a_candidate_retrieval_miss() {
     for term in ["kuyruğu", "kapasite", "Lantern"] {
         assert!(selected(&f, term).contains(&a), "{term}");
     }
+}
+
+// -------------------------------------------------------------- extraction (ADR-0039)
+
+fn extracting(mode: ExtractionMode, max_pending: u64) -> (Fx, Principal, String, String) {
+    let f = fx();
+    let project = f
+        .svc
+        .create_project(&f.owner, &f.ws, "synthetic")
+        .unwrap()
+        .id;
+    let mut limits = f.limits.clone();
+    limits.extraction.insert(
+        project.clone(),
+        ExtractionPolicy {
+            mode,
+            ..Default::default()
+        },
+    );
+    limits.max_pending_candidates = max_pending;
+    let mut f = f;
+    f.limits = limits;
+    let f = f.restart();
+    let agent = f.agent("hooked");
+    let session = f
+        .svc
+        .create_session(&agent, &f.ws, Some(&project), "synthetic-client")
+        .unwrap()
+        .id;
+    (f, agent, project, session)
+}
+
+fn said(f: &Fx, agent: &Principal, session: &str, key: &str, text: &str) -> String {
+    let mut e = ev(
+        key,
+        EventType::UserMessageCaptured,
+        Some(session),
+        serde_json::json!({"text": text}),
+    );
+    e.source_kind = "hook".into();
+    f.submit(agent, e)
+}
+
+#[test]
+fn an_interrupted_extraction_writes_nothing_and_a_retry_writes_once() {
+    let (f, agent, _, session) = extracting(ExtractionMode::Balanced, 500);
+    let event = said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. Let's use feature flags.",
+    );
+    f.store.faults().set(Some(Fault::AfterRevision));
+    let r = f.process();
+    assert_eq!(
+        (r.processed, r.retried, r.promoted, r.pending),
+        (0, 1, 0, 0)
+    );
+    assert_eq!((f.count("memories"), f.count("memory_candidates")), (0, 0));
+    // a daemon restart between the attempts changes nothing
+    let f = f.restart();
+    let r = f.process();
+    assert_eq!((r.promoted, r.pending), (1, 1));
+    assert_eq!((f.count("memories"), f.count("memory_candidates")), (1, 2));
+    assert_eq!(f.process().claimed, 0);
+    // a replay of the same event is acknowledged as a duplicate and adds nothing
+    let again = said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. Let's use feature flags.",
+    );
+    assert_eq!(again, event);
+    assert_eq!(f.process().claimed, 0);
+    assert_eq!(f.count("memories"), 1);
+}
+
+#[test]
+fn candidates_are_owner_only_bounded_expiring_and_final_once_decided() {
+    let (f, agent, _, session) = extracting(ExtractionMode::Manual, 2);
+    said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. We prefer small pull requests. We must support Linux.",
+    );
+    let r = f.process();
+    assert_eq!((r.promoted, r.pending, r.committed), (0, 2, 0));
+    assert_eq!(f.count("memories"), 0);
+    assert!(f.svc.list_candidates(&agent, &f.ws, None, None).is_err());
+    let all = f.svc.list_candidates(&f.owner, &f.ws, None, None).unwrap();
+    let over: Vec<_> = all.iter().filter(|k| k.state == "rejected").collect();
+    assert_eq!(over.len(), 1, "the third exceeds the quota: {all:?}");
+    assert!(over[0].text.is_none());
+    let pending: Vec<_> = all.iter().filter(|k| k.state == "pending").collect();
+    assert!(
+        f.svc
+            .decide_candidate(&agent, &f.ws, &pending[0].id, true)
+            .is_err()
+    );
+    let done = f
+        .svc
+        .decide_candidate(&f.owner, &f.ws, &pending[0].id, true)
+        .unwrap();
+    assert_eq!((done.state.as_str(), done.text), ("promoted", None));
+    let m = f.get(&done.memory_id.unwrap());
+    assert_eq!(m.body.verification, Verification::Unverified);
+    assert_eq!(m.body.content, pending[0].text.clone().unwrap());
+    assert!(
+        f.svc
+            .decide_candidate(&f.owner, &f.ws, &pending[0].id, true)
+            .is_err()
+    );
+    // the other one expires: its text goes and it cannot be approved
+    let later = memory_core::time::now_us() + 15 * 24 * 3_600_000_000;
+    f.svc.maintain(later).unwrap();
+    let k = f
+        .svc
+        .list_candidates(&f.owner, &f.ws, Some("expired"), None)
+        .unwrap();
+    assert_eq!((k.len(), &k[0].text), (1, &None));
+    assert!(
+        f.svc
+            .decide_candidate(&f.owner, &f.ws, &k[0].id, true)
+            .is_err()
+    );
+    assert_eq!(f.count("memories"), 1);
 }

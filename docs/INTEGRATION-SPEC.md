@@ -96,3 +96,7 @@ Not supported: context deltas from hooks; delivery confirmation; the MCP 2026-07
 ## Capture authorization (M4-R2, offline verified only)
 
 Hooks do nothing for a session until the owner runs `consent allow`. MCP writes need an authorized session proven by the client's call id in `_meta`; reads work unbound and say `binding: unbound`. Tool events carry name and sizes only unless the tool is listed with `--capture-tool-content`.
+
+## Extraction from user messages (ADR-0039, M4-R5)
+
+Opt-in per project (`events.extraction`). The application service, not an adapter or model, selects exact spans from hook-captured user messages while processing the event. An adapter must mark a message captured after an external source with `payload.external = true`, and must treat `ALREADY_RECORDED` as nothing stored. `GET /v1/workspaces/{ws}/candidates` and `POST .../candidates/{id}` are owner-only; candidates are not memory and no retrieval path reads them. Process reports distinguish `promoted` (committed) from `pending` (not memory). Offline tests only.

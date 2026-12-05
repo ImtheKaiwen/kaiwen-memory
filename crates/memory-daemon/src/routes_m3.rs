@@ -120,6 +120,31 @@ pub(super) fn route(
                 to_value(200, &EventDto::from(&e))
             }),
         ),
+        ("GET", ["candidates"]) => (
+            "candidates",
+            Box::new(move || {
+                let q = query_params(query, &["state", "limit"])?;
+                let items = svc
+                    .list_candidates(p, ws, qget(&q, "state"), number(&q, "limit")?)?
+                    .iter()
+                    .map(Into::into)
+                    .collect();
+                to_value(200, &CandidateList { items })
+            }),
+        ),
+        ("POST", ["candidates", id]) => (
+            "candidates/{candidate_id}",
+            Box::new(move || {
+                let r: DecideCandidateRequest = parse_json(body)?;
+                let approve = match r.action.as_str() {
+                    "approve" => true,
+                    "reject" => false,
+                    _ => return Err(ServiceError::invalid("action", "approve or reject").into()),
+                };
+                let k = svc.decide_candidate(p, ws, id, approve)?;
+                to_value(200, &CandidateDto::from(&k))
+            }),
+        ),
         ("POST", ["capture"]) => (
             "capture",
             Box::new(move || {

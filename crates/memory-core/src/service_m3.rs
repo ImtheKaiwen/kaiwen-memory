@@ -9,6 +9,10 @@ use crate::consolidate::statements;
 use crate::context::*;
 use crate::event::RECOVERY_CHECKPOINT_TASK;
 use crate::event::*;
+use crate::extract::{
+    Class, ExtractionMode, ExtractionPolicy, ExtractionShare, GENERATOR, Likeness, RULES_VERSION,
+    extract, likeness,
+};
 use crate::inbox::*;
 use crate::inbox::{RedactionReport, RedactionRequest};
 use crate::redact::{redact, redact_json};
@@ -74,6 +78,10 @@ pub struct ProcessReport {
     pub committed: u32,
     pub retried: u32,
     pub quarantined: u32,
+    /// Extracted statements committed as memory, waiting for the owner, or already recorded.
+    pub promoted: u32,
+    pub pending: u32,
+    pub duplicates: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -157,6 +165,27 @@ pub struct Replay {
     pub reasons: Vec<String>,
     /// Replayed records that are no longer current. Historical output is not current fact.
     pub now_invalid: Vec<String>,
+}
+
+/// What extraction adds when an event is finished.
+#[derive(Default)]
+struct Extraction {
+    commit: Option<CommitRequest>,
+    candidates: Vec<MemoryCandidate>,
+    labels: Vec<(String, String, String)>,
+}
+
+/// `(a record saying the same, whether a related one exists)`.
+fn compare(existing: Option<&[MemoryRecord]>, text: &str) -> (Option<String>, bool) {
+    let mut related = false;
+    for m in existing.unwrap_or_default() {
+        match likeness(&m.body.content, text) {
+            Likeness::Same => return (Some(m.id.clone()), false),
+            Likeness::Related => related = true,
+            Likeness::Different => {}
+        }
+    }
+    (None, related)
 }
 
 /// One structured memory candidate supplied inside an event payload.
@@ -643,11 +672,30 @@ impl<S: Store> MemoryService<S> {
         };
         for e in events {
             let mut created: Vec<String> = Vec::new();
+            // the check for an identical record and the commit must not interleave with an
+            // agent's own write
+            let guard = (e.event_type == EventType::UserMessageCaptured
+                && self.extraction_policy(&e).is_some())
+            .then(|| self.extraction_guard());
             // records extracted from message text may be pasted material: they stay local_only
             // until the owner shares them, whatever the principal's default label says
             let extracted = e.event_type == EventType::UserMessageCaptured
                 && e.payload.as_ref().is_none_or(|p| p["candidates"].is_null());
-            let result = self.consolidate(&e).and_then(|(commit, checkpoint)| {
+            let mut counts = (0u32, 0u32, 0u32);
+            let result = self.consolidate(&e).and_then(|(mut commit, checkpoint)| {
+                let mut extraction = Extraction::default();
+                if commit.is_none() && checkpoint.is_none() {
+                    extraction = self.extract_event(&e)?;
+                    commit = extraction.commit.take();
+                }
+                for k in &extraction.candidates {
+                    match k.state.as_str() {
+                        "promoted" => counts.0 += 1,
+                        "pending" => counts.1 += 1,
+                        "duplicate" => counts.2 += 1,
+                        _ => {}
+                    }
+                }
                 created.extend(
                     commit
                         .iter()
@@ -664,9 +712,13 @@ impl<S: Store> MemoryService<S> {
                     event_id: e.id.clone(),
                     commit,
                     checkpoint,
+                    candidates: extraction.candidates,
+                    labels: extraction.labels,
+                    max_pending: self.limits.max_pending_candidates,
                     now_us: now_us(),
                 })
             });
+            drop(guard);
             match result {
                 Ok(o) => {
                     if !extracted
@@ -680,6 +732,9 @@ impl<S: Store> MemoryService<S> {
                     if matches!(o, M3Outcome::Finished(Some(_))) {
                         r.committed += 1;
                     }
+                    r.promoted += counts.0;
+                    r.pending += counts.1;
+                    r.duplicates += counts.2;
                 }
                 Err(err) => {
                     let give_up = permanent(&err) || e.attempts >= self.limits.events.max_attempts;
@@ -730,6 +785,10 @@ impl<S: Store> MemoryService<S> {
         let has_checkpoint =
             e.event_type == EventType::CheckpointRequested && !payload["checkpoint"].is_null();
         if !has_candidates && !has_checkpoint {
+            // a project with an extraction policy is handled by `extract_event` instead
+            if self.extraction_policy(e).is_some() {
+                return Ok((None, None));
+            }
             return Ok((self.statement_commit(e)?, None));
         }
         let p = self
@@ -1070,6 +1129,342 @@ impl<S: Store> MemoryService<S> {
             M3Outcome::Count(n) => Ok(n),
             _ => Err(E::Internal("unexpected outcome".into())),
         }
+    }
+
+    // ------------------------------------------------------------------ extraction (ADR-0039)
+
+    pub(crate) fn extraction_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        // guards no data: a poisoned lock is still a lock
+        self.extraction_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn extraction_policy(&self, e: &EventRecord) -> Option<ExtractionPolicy> {
+        e.project_id
+            .as_ref()
+            .and_then(|p| self.limits.extraction.get(p))
+            .copied()
+    }
+
+    /// Active records of one project. `None`: more than can be compared.
+    fn project_records(&self, ws: &str, project: &str) -> Result<Option<Vec<MemoryRecord>>, E> {
+        let mut all = Vec::new();
+        let mut after = None;
+        for _ in 0..20 {
+            let page = self
+                .store
+                .list_memories(
+                    ws,
+                    &ListQuery {
+                        project_id: Some(project.into()),
+                        status: Some(Status::Active),
+                        validity: ValidityFilter::Any,
+                        limit: 200,
+                        after,
+                    },
+                )
+                .map_err(map)?;
+            after = page.last().map(|m| (m.updated_at_us, m.id.clone()));
+            let last = page.len() < 200;
+            all.extend(page);
+            if last {
+                return Ok(Some(all));
+            }
+        }
+        Ok(None)
+    }
+
+    /// What one captured user message adds under the project's policy. Nothing is written here:
+    /// the result is committed with the event's state change, or not at all.
+    fn extract_event(&self, e: &EventRecord) -> Result<Extraction, E> {
+        let mut out = Extraction::default();
+        let (Some(policy), Some(payload), Some(project), Some(session)) = (
+            self.extraction_policy(e),
+            &e.payload,
+            &e.project_id,
+            &e.session_id,
+        ) else {
+            return Ok(out);
+        };
+        // only what a hook captured of the user's own message, in a conversation that used no
+        // external source
+        if policy.mode == ExtractionMode::Disabled
+            || e.event_type != EventType::UserMessageCaptured
+            || e.source_kind != "hook"
+            || payload["external"] == serde_json::json!(true)
+        {
+            return Ok(out);
+        }
+        let Some(message) = payload["text"].as_str() else {
+            return Ok(out);
+        };
+        let found = extract(message);
+        if found.is_empty() {
+            return Ok(out);
+        }
+        let ws = e.workspace_id.as_str();
+        let Some(p) = self.store.principal(&e.principal_id).map_err(map)? else {
+            return Ok(out);
+        };
+        let grant = self.access(&p, ws, Need::Write)?;
+        let existing = self.project_records(ws, project)?;
+        let now = now_us();
+        let mut ops = Vec::new();
+        // so that the report says what is really kept; the writer enforces the same bound
+        let max_pending = self.limits.max_pending_candidates as usize;
+        let mut waiting = self
+            .store
+            .list_candidates(ws, Some("pending"), max_pending)
+            .map_err(map)?
+            .len();
+        for x in found {
+            let mut k = MemoryCandidate {
+                workspace_id: ws.into(),
+                id: derived(
+                    "cnd",
+                    &[ws, &e.id, &x.start.to_string(), &x.end.to_string()],
+                ),
+                event_id: e.id.clone(),
+                session_id: session.clone(),
+                principal_id: p.id.clone(),
+                project_id: project.clone(),
+                span_start: x.start as u64,
+                span_end: x.end as u64,
+                text: Some(x.text.clone()),
+                kind: x.kind.as_str().into(),
+                label: x.label.into(),
+                rule: x.rule.into(),
+                generator: GENERATOR.into(),
+                rules_version: RULES_VERSION.into(),
+                class: x.class.as_str().into(),
+                state: "pending".into(),
+                reason: None,
+                memory_id: None,
+                created_at_us: now,
+                expires_at_us: now + i64::from(self.limits.candidate_ttl_days) * 24 * 3_600_000_000,
+            };
+            let (same, related) = compare(existing.as_deref(), &x.text);
+            if let Some(m) = same {
+                (k.state, k.text, k.memory_id) = ("duplicate".into(), None, Some(m));
+                k.reason = Some("already recorded".into());
+            } else if existing.is_none() {
+                k.reason = Some("too many records to compare".into());
+            } else if related {
+                k.reason = Some("may revise or contradict an existing record".into());
+            } else if x.class == Class::Review {
+                k.reason = Some("ambiguous".into());
+            } else if policy.mode == ExtractionMode::Manual {
+                k.reason = Some("manual policy".into());
+            } else {
+                let id = self.candidate_record(&p, grant, e, &k, &x.text, &mut ops)?;
+                if policy.share == ExtractionShare::TrustedAgents {
+                    out.labels.push((
+                        id.clone(),
+                        Privacy::TrustedAgents.as_str().into(),
+                        p.id.clone(),
+                    ));
+                }
+                (k.state, k.text, k.memory_id) = ("promoted".into(), None, Some(id));
+            }
+            if k.state == "pending" {
+                if waiting >= max_pending {
+                    (k.state, k.text) = ("rejected".into(), None);
+                    k.reason = Some("pending quota reached".into());
+                } else {
+                    waiting += 1;
+                }
+            }
+            out.candidates.push(k);
+        }
+        if !ops.is_empty() {
+            out.commit = Some(self.commit_request(
+                &p,
+                ws,
+                Some(format!("event:{}", e.id)),
+                e.payload_sha256.clone(),
+                format!(
+                    "extract event {} ({GENERATOR}/{RULES_VERSION}; not a model tool call)",
+                    e.id
+                ),
+                ops,
+                None,
+            ));
+        }
+        Ok(out)
+    }
+
+    /// The canonical record of one candidate: unverified, citing its source event, saying which
+    /// rule selected it. Appends to `ops` and returns the id.
+    fn candidate_record(
+        &self,
+        p: &Principal,
+        grant: Grant,
+        e: &EventRecord,
+        k: &MemoryCandidate,
+        text: &str,
+        ops: &mut Vec<CommitOp>,
+    ) -> Result<String, E> {
+        let kind = MemoryKind::parse(&k.kind).ok_or_else(|| E::Internal("corrupt kind".into()))?;
+        let short: String = text.chars().take(60).collect();
+        let title = format!("{}: {short}", k.label);
+        self.check_text(&title, text)?;
+        let evidence = vec![Evidence {
+            kind: "transcript".into(),
+            reference: format!("event:{}", e.id),
+            note: Some(format!(
+                "selected by {}/{} rule {} at bytes {}..{} of the user's message; engine extraction, not a model tool call",
+                k.generator, k.rules_version, k.rule, k.span_start, k.span_end
+            )),
+        }];
+        self.check_trust(p, grant, kind, Verification::Unverified, &evidence)?;
+        // from the event and span, never from the words: an identifier must not reveal content
+        let id = derived("mem", &["extract", &k.workspace_id, &k.id]);
+        let body = RevisionBody {
+            project_id: Some(k.project_id.clone()),
+            kind,
+            title,
+            content: text.to_string(),
+            status: Status::Active,
+            importance: 60,
+            pinned: false,
+            verification: Verification::Unverified,
+            source_kind: Self::source(p),
+            evidence,
+            valid_from: None,
+            valid_to: None,
+        };
+        ops.push(CommitOp::Memory(MemoryChange::Create {
+            memory_id: id.clone(),
+            body: body.clone(),
+        }));
+        ops.extend(self.evidence_ops(p, grant, &id, 1, &body.evidence));
+        Ok(id)
+    }
+
+    /// An agent writing what the engine already recorded from that agent's user is told so
+    /// instead of creating a second record. Wording only: a paraphrase is not recognised. The
+    /// refusal names no record.
+    pub(crate) fn refuse_already_extracted(
+        &self,
+        p: &Principal,
+        ws: &str,
+        project: Option<&str>,
+        content: &str,
+    ) -> Result<(), E> {
+        if p.kind != PrincipalKind::Agent {
+            return Ok(());
+        }
+        for k in self
+            .store
+            .list_candidates(ws, Some("promoted"), 200)
+            .map_err(map)?
+        {
+            if k.principal_id != p.id || Some(k.project_id.as_str()) != project {
+                continue;
+            }
+            let Some(m) = k.memory_id else { continue };
+            if let Some(m) = self.store.get_memory(ws, &m).map_err(map)?
+                && m.body.status == Status::Active
+                && likeness(&m.body.content, content) == Likeness::Same
+            {
+                return Err(E::Blocked {
+                    code: "ALREADY_RECORDED",
+                    message:
+                        "this statement of your user is already recorded; nothing new was stored"
+                            .into(),
+                    items: Vec::new(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn owner(&self, p: &Principal, ws: &str) -> Result<Grant, E> {
+        let grant = self.access(p, ws, Need::Write)?;
+        if p.kind != PrincipalKind::User || !grant.verify {
+            return Err(E::Forbidden(
+                "only a user with the verify grant may see or decide candidates".into(),
+            ));
+        }
+        Ok(grant)
+    }
+
+    pub fn list_candidates(
+        &self,
+        p: &Principal,
+        ws: &str,
+        state: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Vec<MemoryCandidate>, E> {
+        self.owner(p, ws)?;
+        self.store
+            .list_candidates(ws, state, self.limit(limit)?)
+            .map_err(map)
+    }
+
+    /// Approve (write the record through the canonical path) or reject a pending candidate. An
+    /// approved record stays unverified and local_only.
+    pub fn decide_candidate(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        approve: bool,
+    ) -> Result<MemoryCandidate, E> {
+        let grant = self.owner(p, ws)?;
+        let _one_writer = self.extraction_guard();
+        let get = || {
+            self.store
+                .get_candidate(ws, id)
+                .map_err(map)?
+                .ok_or(E::NotFound)
+        };
+        let k = get()?;
+        let (Some(text), "pending") = (k.text.clone(), k.state.as_str()) else {
+            return Err(E::Blocked {
+                code: "CANDIDATE_STATE_CONFLICT",
+                message: "the candidate is no longer pending".into(),
+                items: Vec::new(),
+            });
+        };
+        let (mut state, mut memory_id, mut commit) = ("rejected", None, None);
+        if approve {
+            let existing = self.project_records(ws, &k.project_id)?;
+            if let (Some(m), _) = compare(existing.as_deref(), &text) {
+                (state, memory_id) = ("duplicate", Some(m));
+            } else {
+                let e = self
+                    .store
+                    .get_event(ws, &k.event_id)
+                    .map_err(map)?
+                    .ok_or(E::NotFound)?;
+                let mut ops = Vec::new();
+                let created = self.candidate_record(p, grant, &e, &k, &text, &mut ops)?;
+                commit = Some(self.commit_request(
+                    p,
+                    ws,
+                    Some(format!("candidate:{}", k.id)),
+                    sha256_hex(k.id.as_bytes()),
+                    format!(
+                        "approve candidate from event {} ({}/{})",
+                        k.event_id, k.generator, k.rules_version
+                    ),
+                    ops,
+                    None,
+                ));
+                (state, memory_id) = ("promoted", Some(created));
+            }
+        }
+        self.m3(M3Command::ResolveCandidate {
+            workspace_id: ws.into(),
+            id: k.id.clone(),
+            state,
+            memory_id,
+            commit,
+            now_us: now_us(),
+        })?;
+        get()
     }
 
     // ------------------------------------------------------------------ transcript capture

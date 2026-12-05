@@ -66,6 +66,35 @@ pub struct RedactionReport {
     pub dependents: Vec<String>,
 }
 
+/// A statement selected from a captured user message (ADR-0039). Not a memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryCandidate {
+    pub workspace_id: String,
+    pub id: String,
+    pub event_id: String,
+    pub session_id: String,
+    pub principal_id: String,
+    pub project_id: String,
+    /// Byte range in the captured message.
+    pub span_start: u64,
+    pub span_end: u64,
+    /// Exact source text, kept only while pending.
+    pub text: Option<String>,
+    pub kind: String,
+    pub label: String,
+    pub rule: String,
+    pub generator: String,
+    pub rules_version: String,
+    /// `promote` or `review`.
+    pub class: String,
+    /// `pending`, `promoted`, `rejected`, `expired`, `duplicate` or `purged`.
+    pub state: String,
+    pub reason: Option<String>,
+    pub memory_id: Option<String>,
+    pub created_at_us: i64,
+    pub expires_at_us: i64,
+}
+
 #[derive(Clone, Debug)]
 pub struct CheckpointDraft {
     /// Per-workspace checkpoint quota.
@@ -99,12 +128,28 @@ pub enum M3Command {
         limit: usize,
         now_us: i64,
     },
-    /// processing -> processed, together with the memory commit and checkpoint it produced.
+    /// processing -> processed, together with the memory commit, checkpoint, candidates and
+    /// sharing labels it produced.
     FinishEvent {
         workspace_id: String,
         event_id: String,
         commit: Option<CommitRequest>,
         checkpoint: Option<CheckpointDraft>,
+        candidates: Vec<MemoryCandidate>,
+        /// `(memory id, label, labelled by)`.
+        labels: Vec<(String, String, String)>,
+        /// Pending candidates beyond this number are not kept.
+        max_pending: u64,
+        now_us: i64,
+    },
+    /// The owner's decision on a pending candidate: with a commit it is promoted, without one it
+    /// takes `state`. Atomic with the commit.
+    ResolveCandidate {
+        workspace_id: String,
+        id: String,
+        state: &'static str,
+        memory_id: Option<String>,
+        commit: Option<CommitRequest>,
         now_us: i64,
     },
     TransitionEvent {
@@ -219,6 +264,14 @@ pub trait InboxReads {
         limit: usize,
     ) -> Result<Vec<Session>, StoreError>;
     fn get_checkpoint(&self, ws: &str, id: &str) -> Result<Option<Checkpoint>, StoreError>;
+    fn get_candidate(&self, ws: &str, id: &str) -> Result<Option<MemoryCandidate>, StoreError>;
+    /// Newest first.
+    fn list_candidates(
+        &self,
+        ws: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemoryCandidate>, StoreError>;
     fn list_checkpoints(
         &self,
         ws: &str,

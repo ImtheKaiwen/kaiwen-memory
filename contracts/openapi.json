@@ -645,6 +645,198 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/candidates": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Owner only: statements selected from captured user messages. Candidates are not memory.",
+        "operationId": "list_candidates",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "state filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/candidates/{candidate_id}": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Owner only: approve or reject a pending candidate.",
+        "operationId": "decide_candidate",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidate_id",
+            "in": "path",
+            "description": "candidate id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideCandidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No longer pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/capture": {
       "post": {
         "tags": [
@@ -6078,6 +6270,103 @@
           }
         }
       },
+      "CandidateDto": {
+        "type": "object",
+        "description": "A statement selected from a captured user message. It is not a memory.",
+        "required": [
+          "id",
+          "event_id",
+          "session_id",
+          "project_id",
+          "span_start",
+          "span_end",
+          "kind",
+          "rule",
+          "generator",
+          "rules_version",
+          "class",
+          "state"
+        ],
+        "properties": {
+          "class": {
+            "type": "string",
+            "description": "`promote` or `review`."
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "generator": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "memory_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The memory record, only once durably committed."
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule": {
+            "type": "string"
+          },
+          "rules_version": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "span_end": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "span_start": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Byte range in the captured message.",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending`, `promoted`, `rejected`, `expired`, `duplicate` or `purged`."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exact source text; present only while pending."
+          }
+        }
+      },
+      "CandidateList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateDto"
+            }
+          }
+        }
+      },
       "CaptureReportDto": {
         "type": "object",
         "required": [
@@ -6894,6 +7183,19 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DecideCandidateRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`approve` or `reject`."
           }
         },
         "additionalProperties": false
@@ -8291,7 +8593,10 @@
           "processed",
           "committed",
           "retried",
-          "quarantined"
+          "quarantined",
+          "promoted",
+          "pending",
+          "duplicates"
         ],
         "properties": {
           "claimed": {
@@ -8304,9 +8609,27 @@
             "format": "int32",
             "minimum": 0
           },
+          "duplicates": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Extracted statements that were already recorded.",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Extracted statements waiting for the owner: NOT memory.",
+            "minimum": 0
+          },
           "processed": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "promoted": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Extracted statements committed as memory records.",
             "minimum": 0
           },
           "quarantined": {

@@ -44,4 +44,4 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0036](0036-channel-fusion-and-eligibility.md) | Retrieval channels, fusion and one eligibility rule | Proposed |
 | [0037](0037-hardware-profiles-and-resource-manager.md) | Hardware profiles and resource manager | Proposed |
 | [0038](0038-dependency-review-status-in-retrieval.md) | Dependency review status in retrieval | Accepted (architecture; not production) |
-| [0039](0039-hook-generated-memory-candidates.md) | Hook-generated memory candidates | Proposed |
+| [0039](0039-hook-generated-memory-candidates.md) | Hook-generated memory candidates with controlled automatic promotion | Accepted (architecture; not production) |

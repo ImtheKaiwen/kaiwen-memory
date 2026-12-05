@@ -86,6 +86,65 @@ fn event_line(e: &Value) -> String {
     )
 }
 
+pub fn cmd_candidate(ctx: &Ctx, a: &[String]) -> R {
+    const U: &str = "candidate list|approve <id>|reject <id> --workspace W [--state S]";
+    let p = parse(
+        a,
+        &spec(&[("workspace", true), ("state", true), ("limit", true)]),
+    )?;
+    let action = sub(&p, U)?;
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let base = format!("/v1/workspaces/{ws}/candidates");
+    let line = |k: &Value| {
+        format!(
+            "{}  {}  {}/{} {}{}{}",
+            s(&k["id"]),
+            s(&k["state"]),
+            s(&k["generator"]),
+            s(&k["rules_version"]),
+            s(&k["rule"]),
+            k["memory_id"]
+                .as_str()
+                .map(|m| format!("  memory {m}"))
+                .unwrap_or_default(),
+            k["text"]
+                .as_str()
+                .map(|t| format!("\n    not memory, waiting: {}", one_line(t, 200)))
+                .unwrap_or_default(),
+        )
+    };
+    match action {
+        "list" => {
+            arity(&p, 1, U)?;
+            let mut query = Vec::new();
+            for key in ["state", "limit"] {
+                if let Some(v) = p.get(key) {
+                    query.push(format!("{key}={}", id_arg(v, key)?));
+                }
+            }
+            let path = match query.is_empty() {
+                true => base,
+                false => format!("{base}?{}", query.join("&")),
+            };
+            let r = ctx.api("GET", &path, None, None)?;
+            ctx.print(&r, || lines(&r["items"], line));
+        }
+        "approve" | "reject" => {
+            arity(&p, 2, U)?;
+            let id = id_arg(&p.positional[1], "candidate id")?;
+            let r = ctx.api(
+                "POST",
+                &format!("{base}/{id}"),
+                Some(json!({"action": action})),
+                None,
+            )?;
+            ctx.print(&r, || line(&r));
+        }
+        _ => return Err(UsageError(format!("usage: {U}")).into()),
+    }
+    Ok(())
+}
+
 pub fn cmd_event(ctx: &Ctx, a: &[String]) -> R {
     const U: &str = "event submit|status <id>|list|process|resolve <id> --workspace W";
     let p = parse(

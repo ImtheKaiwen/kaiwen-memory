@@ -81,6 +81,13 @@ pub struct EventSettings {
     pub idle_session_hours: u32,
     /// Project ids in which marked statements of user messages are recorded. Default: none.
     pub extract_statements_projects: Vec<String>,
+    /// Automatic extraction per project id (ADR-0039). Default: none; a listed project replaces
+    /// the marked-statement list above.
+    pub extraction: std::collections::BTreeMap<String, memory_core::extract::ExtractionPolicy>,
+    /// Candidates waiting for the owner, per workspace.
+    pub max_pending_candidates: u64,
+    /// A waiting candidate expires after this many days.
+    pub candidate_ttl_days: u32,
     /// Automatic checkpoints for hook-captured sessions.
     pub auto_checkpoint: bool,
     /// Activity threshold of automatic checkpoints (0 = compaction and session end only).
@@ -98,6 +105,9 @@ impl Default for EventSettings {
             checkpoint_every: 10,
             idle_session_hours: 24,
             extract_statements_projects: Vec::new(),
+            extraction: Default::default(),
+            max_pending_candidates: 500,
+            candidate_ttl_days: 14,
             auto_checkpoint: true,
             auto_checkpoint_every: 25,
         }
@@ -210,6 +220,20 @@ impl VaultConfig {
                 "config: events settings out of range".into(),
             ));
         }
+        if e.extraction
+            .values()
+            .any(|p| p.mode == memory_core::extract::ExtractionMode::Automatic)
+        {
+            return Err(StoreError::Invalid(
+                "config: extraction mode `automatic` is reserved (no broader rules are validated): use `balanced`, `manual` or `disabled`".into(),
+            ));
+        }
+        if e.max_pending_candidates == 0 || e.candidate_ttl_days == 0 || e.candidate_ttl_days > 365
+        {
+            return Err(StoreError::Invalid(
+                "config: candidate settings out of range".into(),
+            ));
+        }
         let q = &self.quotas;
         if [
             q.max_active_sessions_per_principal,
@@ -256,6 +280,9 @@ impl VaultConfig {
             checkpoint_every: e.checkpoint_every,
             idle_session_hours: e.idle_session_hours,
             extract_statements_projects: e.extract_statements_projects.clone(),
+            extraction: e.extraction.clone(),
+            max_pending_candidates: e.max_pending_candidates,
+            candidate_ttl_days: e.candidate_ttl_days,
             auto_checkpoint: e.auto_checkpoint,
             auto_checkpoint_every: e.auto_checkpoint_every,
             ..memory_core::Limits::default()

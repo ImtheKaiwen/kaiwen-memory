@@ -1211,6 +1211,7 @@ Admin:      principal create <name> --kind user|agent [--admin] [--token-out FIL
             grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]
             session purge <id> --workspace W [--conversation REF,..] --dry-run | --confirm <token>
             redact --workspace W [--session ID] [--memories ID,..] ... --dry-run | --confirm <token>
+            candidate list|approve <id>|reject <id> --workspace W [--state pending]
             reindex | compact | backup <file> | backups list|delete <name> --confirm <name>
             restore <file> --to <new dir> [--purge-ledger <file> | --no-purge-ledger]
 Structure:  workspace create <name> | workspace list
@@ -1323,6 +1324,7 @@ fn run() -> R {
         "impact" => m2::cmd_impact(&ctx, rest),
         "token" => m2::cmd_token(&ctx, rest),
         "event" => m3::cmd_event(&ctx, rest),
+        "candidate" => m3::cmd_candidate(&ctx, rest),
         "capture" => m3::cmd_capture(&ctx, rest),
         "session" => m3::cmd_session(&ctx, rest),
         "redact" => m3::cmd_redact(&ctx, rest),

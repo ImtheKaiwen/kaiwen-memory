@@ -496,11 +496,12 @@ pub fn run(api: &Api, profile: &Profile, input: &[u8]) -> HookResult {
                 return h.out;
             };
             if profile.capture_prompts {
-                h.event(
-                    "USER_MESSAGE_CAPTURED",
-                    name,
-                    json!({"text": clip(prompt, MAX_TEXT)}),
-                );
+                let mut payload = json!({"text": clip(prompt, MAX_TEXT)});
+                // after an external source the message may repeat it: nothing is extracted
+                if used_external(&api.layout, &h.grant.code) {
+                    payload["external"] = json!(true);
+                }
+                h.event("USER_MESSAGE_CAPTURED", name, payload);
             }
             if !h.hold() {
                 return h.out;

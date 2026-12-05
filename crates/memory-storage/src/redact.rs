@@ -418,6 +418,16 @@ fn apply(
             &[&ws, e],
         )?;
     }
+    for (column, refs) in [("event_id", &spec.events), ("memory_id", &spec.memories)] {
+        for r in refs {
+            exec(
+                &format!(
+                    "UPDATE memory_candidates SET state = 'purged', text = NULL, updated_at_us = ?3 WHERE workspace_id = ?1 AND {column} = ?2"
+                ),
+                &[&ws, r, &now_us],
+            )?;
+        }
+    }
     faults.hit(Fault::DuringRedaction)?;
     // an empty recovery checkpoint is never offered as a summary
     let blank = serde_json::to_string(&CheckpointBody {

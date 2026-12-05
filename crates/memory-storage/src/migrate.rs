@@ -42,6 +42,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "redaction",
         include_str!("../migrations/0007_redaction.sql"),
     ),
+    (
+        8,
+        "memory_candidates",
+        include_str!("../migrations/0008_memory_candidates.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -235,6 +240,7 @@ mod tests {
             "22941263ba0010d8618df3263fdf1acef0a04ee1a51c919cf1a8b77865c00584",
             "da3478ed4f72b253710165aa072897ef9411ad37131bba88f83c60e815f2aa56",
             "5094155fa71029505177532cdc6312f37806567f8c59a3d6cf8049c3d861c519",
+            "47f757b47ed978b496f45ff6821a53c4411e6dc80ec97389fb4e181661155f75",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

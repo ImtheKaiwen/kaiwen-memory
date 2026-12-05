@@ -6,6 +6,7 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-05
 
+- Added (opt-in, offline only): automatic extraction from authorized user messages with per-project policies `disabled|manual|balanced` (`automatic` reserved), memory candidates with `candidate list|approve|reject`, `ALREADY_RECORDED` for a model repeating an extracted statement, process-report counts `promoted|pending|duplicates`. **Migration 8** (no in-place downgrade). [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) accepted (architecture), [report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md).
 - M4 [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md): NO_GO. [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) proposed (not implemented).
 - Fixed: `status` reported a false FTS5 checksum mismatch after writes.
 - Codex cross-agent acceptance started; automatic memory creation failed in Codex ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). The input driver knows Codex's prompt and dialogs; the bridge can send Escape and Down.

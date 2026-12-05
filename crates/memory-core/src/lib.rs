@@ -8,6 +8,7 @@ pub mod deps;
 pub mod diff;
 pub mod error;
 pub mod event;
+pub mod extract;
 pub mod ids;
 pub mod inbox;
 pub mod model;
