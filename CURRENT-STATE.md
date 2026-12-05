@@ -1,6 +1,6 @@
 # Current state
 
-> **Status:** M4 open: both clients tested; NO_GO · **Date:** 2026-12-05
+> **Status:** M4 assessed; closure recommended with conditions; NO_GO until the maintainer decides · **Date:** 2026-12-05
 
 **Stage:** **M0 is closed, M1 and M2 are accepted** (M2 conditionally, [ADR-0023](docs/adr/0023-m2-closure-conditions-and-credential-backup-policy.md)). **M3 (automatic memory and context compiler) is conditionally accepted and closed** on local branch `feat/m3-automatic-memory-context` (base `b9c1b03`). M4 is authorized next. **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/`. No licence applied; nothing pushed, merged or published; **remote CI has not run**.
 
@@ -8,7 +8,7 @@
 
 **M4-R5 (2026-12-05): NO_GO.** Deterministic automatic extraction ([ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md), opt-in, migration 8) is implemented and tested offline; no live client has run it ([report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md)). Live verdicts of the [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md) are unchanged.
 
-**M4-R5 live run (2026-12-05): paused, NO_GO.** Codex turn 2: the engine recorded the decision, the model's `memory_batch` duplicated it and published a held statement; Codex K2e NOT MET. Fixed offline ([ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md), [report](docs/reports/M4-R5-LIVE-RUN-REPORT.md)); [continuation](docs/M4-R5-LIVE-CONTINUATION.md) awaits the maintainer.
+**M4 final assessment (2026-12-05): NO_GO pending the maintainer's decision; recommendation: close with conditions** ([assessment](docs/reports/M4-FINAL-ASSESSMENT.md)). Live: K4e PASS both ways, Codex K6 PASS; Codex K2 FAIL, K4 and K2e NOT MET stay on record. The write-path defect of Codex turn 2 is fixed ([ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md), accepted architecture). No live turn is pending; M5 not started.
 
 **K5/K6 retest (2026-12-05):** both PASS for Claude Code on 56bc1a3 ([report](docs/reports/M4-K5-K6-RETEST.md); K5 through injected context only). K4 PENDING, Codex not run, M4 NO_GO. Next task: Codex isolation and cross-client acceptance.
 

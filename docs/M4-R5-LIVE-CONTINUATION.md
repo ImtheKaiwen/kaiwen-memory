@@ -1,6 +1,6 @@
 # M4-R5: shortest continuation
 
-> **Status:** prepared, **paused**; needs maintainer go-ahead · **Date:** 2026-12-05 · [Run so far](reports/M4-R5-LIVE-RUN-REPORT.md)
+> **Status:** completed 2026-12-05; results in the [final assessment](reports/M4-FINAL-ASSESSMENT.md)
 
 Same environment, same budget: one Claude and two Codex turns. Nothing is recreated. Codex K2e stays NOT MET and no turn is repeated, so these turns **cannot close M4**; they supply K4e and Codex K6.
 

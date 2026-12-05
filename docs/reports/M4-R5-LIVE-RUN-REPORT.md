@@ -1,6 +1,6 @@
 # M4-R5 live run (partial) and the agent write-policy fix
 
-> **Status:** live run **paused** after Codex turn 2; **M4 stays NO_GO** · **Date:** 2026-12-05 · Synthetic data only
+> **Status:** run paused here after Codex turn 2, later completed ([final assessment](M4-FINAL-ASSESSMENT.md)) · **Date:** 2026-12-05 · Synthetic data only
 
 The maintainer typed every prompt and answered every dialog. Earlier verdicts ([consolidated acceptance](M4-CONSOLIDATED-ACCEPTANCE.md)) are unchanged: Codex K2 **FAIL**, K4 **NOT MET**.
 

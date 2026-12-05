@@ -1,6 +1,6 @@
 # ADR-0040: One review and disclosure policy for agent writes
 
-- Status: Proposed
+- Status: Accepted (architecture; not production). Accepted by the maintainer 2026-12-05, including the lexical and conversation-level limits
 - Date: 2026-12-05
 - Builds on: ADR-0029, ADR-0031, ADR-0039.
 
@@ -55,7 +55,7 @@ Owner writes, redaction, labels and approval are unchanged. Refusals name no rec
 
 ## Verification
 
-`crates/memory-cli/tests/m4_consolidation.rs`, section "one policy for agent writes": the synthetic live message and items, exact and reworded duplicates, unrecognised rewordings, updates, checkpoints, provenance. Synthetic data only; no live client has run it.
+`crates/memory-cli/tests/m4_consolidation.rs`, section "one policy for agent writes": the synthetic live message and items, exact and reworded duplicates, unrecognised rewordings, updates, checkpoints, provenance. Synthetic data only. Live: one refused single write in Claude Code ([assessment](../reports/M4-FINAL-ASSESSMENT.md)); the batch path is verified offline only.
 
 ## Reversal
 
