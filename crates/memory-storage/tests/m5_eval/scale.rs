@@ -165,15 +165,27 @@ fn percentiles(mut ms: Vec<f64>) -> [f64; 3] {
     [50, 95, 99].map(|p| ms[(ms.len() * p).div_ceil(100) - 1])
 }
 
-fn search_once(svc: &MemoryService<SqliteStore>, p: &Principal, ws: &str, q: &str) -> f64 {
+fn search_once(
+    svc: &MemoryService<SqliteStore>,
+    p: &Principal,
+    ws: &str,
+    _session: &str,
+    q: &str,
+) -> f64 {
     time_ms(|| {
         svc.search(p, ws, q, None, Some(20), None).unwrap();
     })
 }
 
-fn compile_once(svc: &MemoryService<SqliteStore>, p: &Principal, ws: &str, q: &str) -> f64 {
+fn compile_once(
+    svc: &MemoryService<SqliteStore>,
+    p: &Principal,
+    ws: &str,
+    session: &str,
+    q: &str,
+) -> f64 {
     let input = CompileInput {
-        session_id: svc.create_session(p, ws, None, "eval").unwrap().id,
+        session_id: session.into(),
         query: Some(q.into()),
         project_id: None,
         profile: Profile::Task,
@@ -188,7 +200,7 @@ fn compile_once(svc: &MemoryService<SqliteStore>, p: &Principal, ws: &str, q: &s
     })
 }
 
-type Once = fn(&MemoryService<SqliteStore>, &Principal, &str, &str) -> f64;
+type Once = fn(&MemoryService<SqliteStore>, &Principal, &str, &str, &str) -> f64;
 
 fn run(size: usize) -> Value {
     let base: Vec<&str> = WORDS.split_whitespace().collect();
@@ -231,16 +243,26 @@ fn run(size: usize) -> Value {
             .map(|i| {
                 let svc = open(dir.path(), expansion);
                 let owner = svc.authenticate(&init.owner_token).unwrap();
-                once(&svc, &owner, &ws, &queries[i * 4 + 2])
+                let session = svc.create_session(&owner, &ws, None, "eval").unwrap().id;
+                once(&svc, &owner, &ws, &session, &queries[i * 4 + 2])
             })
             .collect();
         let svc = open(dir.path(), expansion);
         let owner = svc.authenticate(&init.owner_token).unwrap();
+        // one session per surface: the service limits active sessions
+        let session = svc.create_session(&owner, &ws, None, "eval").unwrap().id;
         for q in &queries {
-            once(&svc, &owner, &ws, q);
+            once(&svc, &owner, &ws, &session, q);
         }
         let reps: Vec<[f64; 3]> = (0..REPETITIONS)
-            .map(|_| percentiles(queries.iter().map(|q| once(&svc, &owner, &ws, q)).collect()))
+            .map(|_| {
+                percentiles(
+                    queries
+                        .iter()
+                        .map(|q| once(&svc, &owner, &ws, &session, q))
+                        .collect(),
+                )
+            })
             .collect();
         let at = |i: usize| spread(&reps.iter().map(|r| r[i]).collect::<Vec<_>>());
         let entry = json!({
