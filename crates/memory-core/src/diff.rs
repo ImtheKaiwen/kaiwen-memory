@@ -261,6 +261,7 @@ mod tests {
             } else {
                 ChangeOp::Update
             },
+            author_kind: SourceKind::User,
             before_rev: rev.checked_sub(1).filter(|r| *r > 0),
             commit: CommitInfo {
                 commit_id: format!("c{rev}"),

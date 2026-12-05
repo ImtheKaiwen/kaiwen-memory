@@ -68,6 +68,67 @@ pub fn is_rfc3339_utc(s: &str) -> bool {
         && num(17, 19) < 61
 }
 
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = i64::from(if m > 2 { m - 3 } else { m + 9 });
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+/// The instant of `YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM)`, in nanoseconds since the Unix
+/// epoch. `None` for anything else, including a missing offset, a day that does not exist, a leap
+/// second or more than nine fraction digits.
+pub fn instant_ns(s: &str) -> Option<i128> {
+    let b = s.as_bytes();
+    if b.len() < 20 || !s.is_ascii() {
+        return None;
+    }
+    let num = |t: &str| -> Option<u32> {
+        (!t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| t.parse().ok())
+            .flatten()
+    };
+    if [b[4], b[7], b[10], b[13], b[16]] != *b"--T::" {
+        return None;
+    }
+    let (y, m, d) = (num(&s[..4])?, num(&s[5..7])?, num(&s[8..10])?);
+    let (h, min, sec) = (num(&s[11..13])?, num(&s[14..16])?, num(&s[17..19])?);
+    if !(1..=12).contains(&m) || h > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    let days = days_from_civil(i64::from(y), m, d);
+    // rejects 30 February and day zero
+    if civil_from_days(days) != (i64::from(y), m, d) {
+        return None;
+    }
+    let mut rest = &s[19..];
+    let mut nanos = 0;
+    if let Some(after) = rest.strip_prefix('.') {
+        let end = after.find(|c: char| !c.is_ascii_digit())?;
+        if end == 0 || end > 9 {
+            return None;
+        }
+        nanos = num(&after[..end])? * 10u32.pow(9 - end as u32);
+        rest = &after[end..];
+    }
+    let offset = match rest.as_bytes() {
+        b"Z" => 0,
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let (oh, om) = (num(&rest[1..3])?, num(&rest[4..6])?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let secs = i64::from(oh * 3600 + om * 60);
+            if *sign == b'-' { -secs } else { secs }
+        }
+        _ => return None,
+    };
+    let secs = days * 86_400 + i64::from(h * 3600 + min * 60 + sec) - offset;
+    Some(i128::from(secs) * 1_000_000_000 + i128::from(nanos))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +146,12 @@ mod tests {
                 && !is_rfc3339_utc("2026-12-03T10:00:00+03:00")
         );
         assert!(is_rfc3339_utc(&rfc3339_from_us(now_us())));
+        assert_eq!(instant_ns("1970-01-01T00:00:00Z"), Some(0));
+        let us = 951_782_400_000_001;
+        assert_eq!(
+            instant_ns(&rfc3339_from_us(us)),
+            Some(i128::from(us) * 1000)
+        );
+        assert_eq!(instant_ns("1970-01-01T01:30:00.5+01:30"), Some(500_000_000));
     }
 }

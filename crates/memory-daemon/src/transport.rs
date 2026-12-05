@@ -320,6 +320,13 @@ mod tests {
     fn roundtrip_timed(
         send: impl FnOnce(&mut TcpStream) + Send + 'static,
     ) -> (Result<HttpRequest, ReadError>, Duration) {
+        roundtrip_with(lim(), send)
+    }
+
+    fn roundtrip_with(
+        limits: TransportLimits,
+        send: impl FnOnce(&mut TcpStream) + Send + 'static,
+    ) -> (Result<HttpRequest, ReadError>, Duration) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
         let t = std::thread::spawn(move || {
@@ -329,7 +336,7 @@ mod tests {
         });
         let (mut s, _) = l.accept().unwrap();
         let t0 = Instant::now();
-        let r = read_request(&mut s, &lim());
+        let r = read_request(&mut s, &limits);
         let took = t0.elapsed();
         t.join().unwrap();
         (r, took)
@@ -408,14 +415,22 @@ mod tests {
     fn fragmented_but_timely_requests_are_reassembled() {
         let wire: &'static [u8] =
             b"POST /v1/x HTTP/1.1\r\nHost: h\r\nContent-Length: 6\r\n\r\nabcdef";
+        // This test is about reassembly, not timing: dozens of 1 ms sleeps can exceed the 300 ms
+        // test deadline on a loaded machine. The deadline tests keep the short limits.
+        let patient = || TransportLimits {
+            header_deadline: Duration::from_secs(30),
+            body_deadline: Duration::from_secs(30),
+            ..lim()
+        };
         for step in [1usize, 2, 3, 7] {
-            let r = roundtrip(move |c| {
+            let r = roundtrip_with(patient(), move |c| {
                 for part in wire.chunks(step) {
                     c.write_all(part).unwrap();
                     c.flush().unwrap();
                     std::thread::sleep(Duration::from_millis(1));
                 }
             })
+            .0
             .unwrap();
             assert_eq!(r.body, b"abcdef", "step {step}");
             assert_eq!(r.target, "/v1/x");

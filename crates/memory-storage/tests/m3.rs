@@ -4,6 +4,7 @@
 
 use memory_core::context::{DeliveryState, PackKind, Profile};
 use memory_core::event::*;
+use memory_core::extract::{ExtractionMode, ExtractionPolicy};
 use memory_core::model::*;
 use memory_core::validity::Validity;
 use memory_core::{
@@ -738,7 +739,9 @@ fn compilation_is_deterministic_closed_over_dependencies_and_excludes_stale_reco
     f.edit(&decision, "codec Y is chosen");
     assert_eq!(f.get(&dependent).validity, Validity::NeedsReview);
     let c = f.compile(&f.owner, req(&s.id));
-    assert!(!c.text.contains(&dependent), "{}", c.text);
+    // the stale record is not delivered; only the warning on its support names it
+    assert!(!c.text.contains(&format!("[{dependent}@")), "{}", c.text);
+    assert!(c.text.contains("dependents awaiting review"), "{}", c.text);
     let mut hist = req(&s.id);
     hist.profile = Profile::Detailed;
     hist.include_historical = true;
@@ -1084,4 +1087,603 @@ fn quotas_refuse_new_work_explicitly_and_keep_everything_acknowledged() {
     f.svc
         .inspect_receipt(&f.owner, &f.ws, &a.receipt.id)
         .unwrap();
+}
+
+// ----------------------------------------------------------------------------- M4 live defects
+
+#[test]
+fn a_query_matching_an_invalidated_dependent_never_returns_it_as_current() {
+    let f = fx();
+    let (decision, dependent) = dependent_pair(&f);
+    let s = f.session(&f.owner);
+    let mut by_title = req(&s.id);
+    by_title.query = Some("Codec token format".into());
+    // positive control: the query matches the dependent record while it is current
+    assert!(
+        f.compile(&f.owner, by_title.clone())
+            .text
+            .contains(&dependent)
+    );
+    f.edit(&decision, "codec Y is chosen");
+    assert_eq!(f.get(&dependent).validity, Validity::NeedsReview);
+    let after = f.compile(&f.owner, by_title);
+    assert!(
+        !after.text.contains(&format!("[{dependent}@")),
+        "{}",
+        after.text
+    );
+    assert!(after.receipt.items.iter().all(|i| i.memory_id != dependent));
+}
+
+#[test]
+fn a_summary_that_cannot_be_checked_is_withheld_after_memory_changes() {
+    let f = fx();
+    let (decision, dependent) = dependent_pair(&f);
+    let s = f.session(&f.owner);
+    let handoff = |input: CheckpointInput| {
+        let (c, _) = f
+            .svc
+            .create_checkpoint(&f.owner, &f.ws, &s.id, input)
+            .unwrap();
+        c.id
+    };
+    let mut unreferenced = checkpoint("OLDWORDS no references");
+    unreferenced.body.next_action = Some("OLDWORDS next".into());
+    let unreferenced = handoff(unreferenced);
+    let mut named = checkpoint("OLDWORDS depends");
+    named.body.completed = vec![format!("OLDWORDS see {dependent}@1")];
+    let named = handoff(named);
+    let get = |id: &str| f.svc.handoff(&f.owner, &f.ws, id, None).unwrap();
+    assert_eq!(get(&unreferenced).status.freshness, "current");
+    assert!(get(&named).text.contains("OLDWORDS see"));
+
+    f.edit(&decision, "codec Y is chosen");
+    let h = get(&unreferenced);
+    assert_eq!(h.status.freshness, "needs_review");
+    assert!(
+        h.status.outdated && !h.text.contains("OLDWORDS"),
+        "{}",
+        h.text
+    );
+    // a reference found only in the text, whose record was invalidated by its support
+    let h = get(&named);
+    assert_ne!(h.status.freshness, "current");
+    assert!(!h.text.contains("OLDWORDS"), "{}", h.text);
+    assert!(
+        h.text.contains(&format!("INVALID {dependent}")),
+        "{}",
+        h.text
+    );
+    // the historical checkpoint itself is untouched
+    let kept = f.svc.get_checkpoint(&f.owner, &f.ws, &named).unwrap();
+    assert_eq!(kept.checkpoint.body.task, "OLDWORDS depends");
+}
+
+#[test]
+fn an_agent_cannot_cite_events_or_sessions_as_its_origin() {
+    let f = fx();
+    let agent = f.agent("synthetic-agent");
+    f.bind(&agent, "vendor-a", "trusted");
+    for (reference, allowed) in [
+        ("https://example.invalid/synthetic", true),
+        ("event:evt_forged", false),
+        ("session:ses_forged", false),
+    ] {
+        let input = NewMemory {
+            title: "t".into(),
+            content: "c".into(),
+            kind: Some(MemoryKind::Note),
+            evidence: vec![Evidence {
+                kind: "transcript".into(),
+                reference: reference.into(),
+                note: None,
+            }],
+            ..Default::default()
+        };
+        let r = f.svc.create_memory(&agent, &f.ws, input, None);
+        assert_eq!(r.is_ok(), allowed, "{reference}: {:?}", r.err());
+    }
+    // nor name another principal's session as the origin of a record
+    let other = f.session(&f.owner);
+    let input = NewMemory {
+        title: "t2".into(),
+        content: "c".into(),
+        kind: Some(MemoryKind::Note),
+        ..Default::default()
+    };
+    let r = f
+        .svc
+        .create_memory_from(&agent, &f.ws, input, None, Some(&other.id));
+    assert!(r.is_err());
+}
+
+#[test]
+fn an_owner_purge_destroys_session_content_and_nothing_returns_to_it() {
+    const MARK: &str = "SYNTHETICPURGEMARKER";
+    let f = fx();
+    let agent = f.agent("capture");
+    let s = f.session(&agent);
+    let kept = f.session(&agent);
+    let event = |key: &str, session: &Session| {
+        ev(
+            key,
+            EventType::UserMessageCaptured,
+            Some(&session.id),
+            json!({"text": format!("{MARK} {key}")}),
+        )
+    };
+    let gone = f.submit(&agent, event("a", &s));
+    f.process();
+    let unprocessed = f.submit(&agent, event("b", &s));
+    let other = f.submit(&agent, event("c", &kept));
+    f.svc
+        .create_checkpoint(&agent, &f.ws, &s.id, {
+            let mut c = checkpoint(&format!("{MARK} task"));
+            c.body.next_action = Some("continue".into());
+            c
+        })
+        .unwrap();
+
+    assert!(matches!(
+        f.svc.purge_session(&agent, &f.ws, &s.id, None),
+        Err(E::Forbidden(_))
+    ));
+    let (dry, _) = f.svc.purge_session(&f.owner, &f.ws, &s.id, None).unwrap();
+    assert_eq!((dry.events, dry.checkpoints), (2, 1));
+    assert!(
+        f.event(&gone).payload.is_some(),
+        "a dry run changes nothing"
+    );
+
+    let (done, wal_emptied) = f
+        .svc
+        .purge_session(&f.owner, &f.ws, &s.id, Some(&dry.token))
+        .unwrap();
+    assert_eq!((done.events, done.checkpoints), (2, 1));
+    assert!(wal_emptied);
+    for id in [&gone, &unprocessed] {
+        assert!(f.event(id).payload.is_none(), "{id}");
+    }
+    assert!(f.event(&other).payload.is_some());
+    let c = f
+        .svc
+        .list_checkpoints(&f.owner, &f.ws, Some(&s.id), None, None)
+        .unwrap();
+    assert!(!format!("{c:?}").contains(MARK) && c[0].body.is_recovery());
+    // neither a retry nor a new record comes back into the session
+    let again = f.svc.submit_events(&agent, &f.ws, vec![event("a", &s)]);
+    assert!(again.is_ok_and(|r| r[0].duplicate));
+    assert!(f.event(&gone).payload.is_none());
+    assert!(
+        f.svc
+            .submit_events(&agent, &f.ws, vec![event("late", &s)])
+            .is_err()
+    );
+    f.process();
+    // the bytes are gone from the database and its log (the other session's text remains)
+    for name in ["vault.db", "vault.db-wal"] {
+        let bytes = std::fs::read(f.dir.path().join(name)).unwrap_or_default();
+        for needle in [
+            format!("{MARK} a"),
+            format!("{MARK} b"),
+            format!("{MARK} task"),
+        ] {
+            assert!(
+                !bytes.windows(needle.len()).any(|w| w == needle.as_bytes()),
+                "{needle} left in {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_owner_revision_of_an_agent_memory_is_attributed_and_not_verified() {
+    let f = fx();
+    let agent = f.agent("author");
+    f.bind(&agent, "synthetic-provider", "trusted");
+    let id = f
+        .svc
+        .create_memory(
+            &agent,
+            &f.ws,
+            NewMemory {
+                title: "codec".into(),
+                content: "codec ALPHA".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    let origin = |m: &MemoryRecord| (m.body.source_kind, m.author_kind);
+    assert_eq!(origin(&f.get(&id)), (SourceKind::Agent, SourceKind::Agent));
+    f.label(&id, Privacy::Shareable);
+    f.edit(&id, "codec BETA");
+    let m = f.get(&id);
+    assert_eq!(origin(&m), (SourceKind::Agent, SourceKind::User));
+    assert_eq!(m.body.verification, Verification::Unverified);
+    let s = f.session(&f.owner);
+    let compiled = f.compile(&f.owner, req(&s.id));
+    assert!(format!("{compiled:?}").contains("by_agent revised_by_user"));
+    let patch = MemoryPatch {
+        expected_revision: 2,
+        content: Some("codec GAMMA".into()),
+        ..Default::default()
+    };
+    f.svc
+        .update_memory(&agent, &f.ws, &id, patch, None)
+        .unwrap();
+    assert_eq!(origin(&f.get(&id)), (SourceKind::Agent, SourceKind::Agent));
+    let history = f.svc.history(&f.owner, &f.ws, &id, true).unwrap();
+    let kinds: Vec<_> = history.iter().map(|e| e.author_kind).collect();
+    assert_eq!(
+        kinds,
+        [SourceKind::Agent, SourceKind::User, SourceKind::Agent]
+    );
+}
+
+/// The live miss (conversation C): synthetic records and the exact prompt of the retest.
+fn lantern(f: &Fx) -> (String, String) {
+    let a = f.mem(
+        "Lantern: retry queue — HERON-1492 halka tampon kararları",
+        "Kullanıcı kararları:\n- Lantern servisinin yeniden deneme kuyruğu HERON-1492 adlı bir halka tampon (ring buffer).\n- Kapasite: 128 slot.\n- Taşma politikası: dolunca en eski girdi silinir (overwrite oldest).\n- Taşma testinin adı: TERN-2433.\nSıradaki adım: TERN-2433 testini yazmak.",
+    );
+    let b = f.mem(
+        "Lantern: ölü mektup arşivi — OSPREY-5127, 7 gün saklama, gece 03:00 temizleme işi",
+        "Kullanıcı kararı: Lantern servisinde işlenemeyen ölü mektuplar OSPREY-5127 adlı arşivde yedi gün saklanacak. Silme mekanizması TTL değil, her gece 03:00'te çalışan aktif bir temizleme işi (cron job) olacak. Sıradaki adım: bu temizleme işinin testini yazmak.",
+    );
+    (a, b)
+}
+
+fn selected(f: &Fx, query: &str) -> Vec<String> {
+    let s = f.session(&f.owner);
+    let mut r = req(&s.id);
+    r.query = Some(query.into());
+    r.budget_tokens = Some(800);
+    f.compile(&f.owner, r)
+        .receipt
+        .items
+        .iter()
+        .map(|i| i.memory_id.clone())
+        .collect()
+}
+
+#[test]
+fn multi_topic_queries_select_every_topic_whose_words_match_exactly() {
+    let f = fx();
+    let (a, b) = lantern(&f);
+    let got = selected(&f, "ölü mektuplar ve kapasite");
+    assert!(got.contains(&a) && got.contains(&b), "{got:?}");
+}
+
+/// Known defect, cause established: matching is by exact token. The prompt says `kuyruk`,
+/// `kapasitesi` and `Lantern'da` (searched as the phrase "lantern da"); the record says `kuyruğu`,
+/// `Kapasite` and `Lantern servisinin`. Not one term matches, so it is never a candidate: ranking,
+/// budget and deduplication are not involved.
+#[test]
+fn the_observed_miss_is_a_candidate_retrieval_miss() {
+    let f = fx();
+    let (a, b) = lantern(&f);
+    let prompt = "Lantern'da ölü mektuplar nasıl siliniyor ve kuyruk kapasitesi kaç?";
+    assert_eq!(selected(&f, prompt), [b]);
+    // each suffix form alone explains it
+    for term in ["kuyruk", "kapasitesi", "Lantern'da"] {
+        assert!(!selected(&f, term).contains(&a), "{term}");
+    }
+    for term in ["kuyruğu", "kapasite", "Lantern"] {
+        assert!(selected(&f, term).contains(&a), "{term}");
+    }
+}
+
+// -------------------------------------------------------------- extraction (ADR-0039)
+
+fn extracting(mode: ExtractionMode, max_pending: u64) -> (Fx, Principal, String, String) {
+    let f = fx();
+    let project = f
+        .svc
+        .create_project(&f.owner, &f.ws, "synthetic")
+        .unwrap()
+        .id;
+    let mut limits = f.limits.clone();
+    limits.extraction.insert(
+        project.clone(),
+        ExtractionPolicy {
+            mode,
+            ..Default::default()
+        },
+    );
+    limits.max_pending_candidates = max_pending;
+    let mut f = f;
+    f.limits = limits;
+    let f = f.restart();
+    let agent = f.agent("hooked");
+    let session = f
+        .svc
+        .create_session(&agent, &f.ws, Some(&project), "synthetic-client")
+        .unwrap()
+        .id;
+    (f, agent, project, session)
+}
+
+fn said(f: &Fx, agent: &Principal, session: &str, key: &str, text: &str) -> String {
+    let mut e = ev(
+        key,
+        EventType::UserMessageCaptured,
+        Some(session),
+        serde_json::json!({"text": text}),
+    );
+    e.source_kind = "hook".into();
+    f.submit(agent, e)
+}
+
+#[test]
+fn an_interrupted_extraction_writes_nothing_and_a_retry_writes_once() {
+    let (f, agent, _, session) = extracting(ExtractionMode::Balanced, 500);
+    let event = said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. Let's use feature flags.",
+    );
+    f.store.faults().set(Some(Fault::AfterRevision));
+    let r = f.process();
+    assert_eq!(
+        (r.processed, r.retried, r.promoted, r.pending),
+        (0, 1, 0, 0)
+    );
+    assert_eq!((f.count("memories"), f.count("memory_candidates")), (0, 0));
+    // a daemon restart between the attempts changes nothing
+    let f = f.restart();
+    let r = f.process();
+    assert_eq!((r.promoted, r.pending), (1, 1));
+    assert_eq!((f.count("memories"), f.count("memory_candidates")), (1, 2));
+    assert_eq!(f.process().claimed, 0);
+    // a replay of the same event is acknowledged as a duplicate and adds nothing
+    let again = said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. Let's use feature flags.",
+    );
+    assert_eq!(again, event);
+    assert_eq!(f.process().claimed, 0);
+    assert_eq!(f.count("memories"), 1);
+}
+
+#[test]
+fn candidates_are_owner_only_bounded_expiring_and_final_once_decided() {
+    let (f, agent, _, session) = extracting(ExtractionMode::Manual, 2);
+    said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. We prefer small pull requests. We must support Linux.",
+    );
+    let r = f.process();
+    assert_eq!((r.promoted, r.pending, r.committed), (0, 2, 0));
+    assert_eq!(f.count("memories"), 0);
+    assert!(f.svc.list_candidates(&agent, &f.ws, None, None).is_err());
+    let all = f.svc.list_candidates(&f.owner, &f.ws, None, None).unwrap();
+    let over: Vec<_> = all.iter().filter(|k| k.state == "rejected").collect();
+    assert_eq!(over.len(), 1, "the third exceeds the quota: {all:?}");
+    assert!(over[0].text.is_none());
+    let pending: Vec<_> = all.iter().filter(|k| k.state == "pending").collect();
+    assert!(
+        f.svc
+            .decide_candidate(&agent, &f.ws, &pending[0].id, true)
+            .is_err()
+    );
+    let done = f
+        .svc
+        .decide_candidate(&f.owner, &f.ws, &pending[0].id, true)
+        .unwrap();
+    assert_eq!((done.state.as_str(), done.text), ("promoted", None));
+    let m = f.get(&done.memory_id.unwrap());
+    assert_eq!(m.body.verification, Verification::Unverified);
+    assert_eq!(m.body.content, pending[0].text.clone().unwrap());
+    assert!(
+        f.svc
+            .decide_candidate(&f.owner, &f.ws, &pending[0].id, true)
+            .is_err()
+    );
+    // the other one expires: its text goes and it cannot be approved
+    let later = memory_core::time::now_us() + 15 * 24 * 3_600_000_000;
+    f.svc.maintain(later).unwrap();
+    let k = f
+        .svc
+        .list_candidates(&f.owner, &f.ws, Some("expired"), None)
+        .unwrap();
+    assert_eq!((k.len(), &k[0].text), (1, &None));
+    assert!(
+        f.svc
+            .decide_candidate(&f.owner, &f.ws, &k[0].id, true)
+            .is_err()
+    );
+    assert_eq!(f.count("memories"), 1);
+}
+
+#[test]
+fn the_agent_write_policy_keeps_retries_authorization_and_other_principals_intact() {
+    let mut f = fx();
+    let project = f.svc.create_project(&f.owner, &f.ws, "demo").unwrap().id;
+    f.limits.extraction.insert(
+        project.clone(),
+        ExtractionPolicy {
+            mode: ExtractionMode::Balanced,
+            ..Default::default()
+        },
+    );
+    let f = f.restart();
+    let (a, b) = (f.agent("writer"), f.agent("other"));
+    for x in [&a, &b] {
+        f.bind(x, "synthetic", "trusted");
+        f.svc
+            .set_default_sharing(&f.owner, &f.ws, &x.id, Privacy::TrustedAgents)
+            .unwrap();
+    }
+    let session = f
+        .svc
+        .create_session(&a, &f.ws, Some(&project), "synthetic-client")
+        .unwrap();
+    let words = "Let's ship the Gamma importer separately";
+    let new = |content: &str| NewMemory {
+        project_id: Some(project.clone()),
+        title: "synthetic".into(),
+        content: content.into(),
+        ..Default::default()
+    };
+    let before = "The Delta queue holds nine entries";
+    let items = |key: &str| {
+        let mut e = ev(
+            key,
+            EventType::AssistantMessageCaptured,
+            Some(&session.id),
+            json!({"candidates": [{"key": "g", "title": "queue", "content": before}]}),
+        );
+        e.project_id = Some(project.clone());
+        e
+    };
+    // accepted before anything is waiting
+    let first = f
+        .svc
+        .create_memory(&a, &f.ws, new(before), Some("once"))
+        .unwrap();
+    f.submit(&a, items("batch"));
+    f.process();
+    let mut said = msg("said", &format!("{words}."));
+    (said.session_id, said.project_id, said.source_kind) = (
+        Some(session.id.clone()),
+        Some(project.clone()),
+        "hook".into(),
+    );
+    f.submit(&a, said);
+    // not yet processed: already held, though nothing matches by wording
+    let early = f
+        .svc
+        .create_memory_from(&a, &f.ws, new("The sky is teal"), None, Some(&session.id))
+        .unwrap();
+    assert!(
+        early
+            .value
+            .body
+            .evidence
+            .iter()
+            .any(|e| e.reference == "kaiwen:held-for-review")
+    );
+    f.process();
+    // retries replay; the same words as a new write are refused
+    let again = f
+        .svc
+        .create_memory(&a, &f.ws, new(before), Some("once"))
+        .unwrap();
+    assert!(again.replayed && again.value.id == first.value.id);
+    assert!(
+        f.svc
+            .submit_events(&a, &f.ws, vec![items("batch")])
+            .unwrap()[0]
+            .duplicate
+    );
+    let refused = |e: E| {
+        assert!(
+            matches!(
+                e,
+                E::Blocked {
+                    code: "REVIEW_REQUIRED" | "ALREADY_RECORDED",
+                    ..
+                }
+            ),
+            "{e:?}"
+        )
+    };
+    refused(
+        f.svc
+            .create_memory(&a, &f.ws, new(words), Some("twice"))
+            .unwrap_err(),
+    );
+    refused(
+        f.svc
+            .submit_events(
+                &a,
+                &f.ws,
+                vec![{
+                    let mut e = items("batch-2");
+                    e.payload["candidates"][0]["content"] = json!(words);
+                    e
+                }],
+            )
+            .unwrap_err(),
+    );
+    // another principal learns nothing about it
+    f.svc.create_memory(&b, &f.ws, new(words), None).unwrap();
+    // without the write grant the answer is about authority, not about the statement
+    f.svc
+        .set_grant(
+            &f.owner,
+            &f.ws,
+            &a.id,
+            Grant {
+                read: true,
+                write: false,
+                verify: false,
+                admin: false,
+            },
+        )
+        .unwrap();
+    let denied = f
+        .svc
+        .create_memory(&a, &f.ws, new(words), None)
+        .unwrap_err();
+    assert!(!matches!(denied, E::Blocked { .. }), "{denied:?}");
+}
+
+#[test]
+fn resuming_finds_an_old_summary_and_offers_only_what_the_recipient_may_receive() {
+    let f = fx();
+    let agent = f.agent("claude");
+    f.bind(&agent, "anthropic", "trusted");
+    let save = |task: &str, privacy: Privacy| {
+        let s = f.session(&f.owner);
+        let mut input = checkpoint(task);
+        input.privacy = Some(privacy);
+        f.svc
+            .create_checkpoint(&f.owner, &f.ws, &s.id, input)
+            .unwrap()
+            .0
+            .id
+    };
+    let ids = |p: &Principal| -> Vec<String> {
+        f.svc
+            .resumable_checkpoints(p, &f.ws, None)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+    };
+    assert!(ids(&agent).is_empty());
+    let shared = save("a summary agents may receive", Privacy::TrustedAgents);
+    let private = save("a summary only this machine may read", Privacy::LocalOnly);
+    let mut recovery = Vec::new();
+    for _ in 0..15 {
+        recovery.push(save(
+            memory_core::event::RECOVERY_CHECKPOINT_TASK,
+            Privacy::TrustedAgents,
+        ));
+    }
+    let newest = recovery.last().unwrap().clone();
+    // the withheld summary is neither offered nor mentioned
+    assert_eq!(ids(&agent), [newest.clone(), shared.clone()]);
+    assert_eq!(ids(&f.owner), [newest, private]);
+    // what is offered can be handed over
+    f.svc.handoff(&agent, &f.ws, &shared, None).unwrap();
+    // no access, no answer
+    let stranger = f
+        .svc
+        .create_principal(&f.owner, "stranger", PrincipalKind::Agent, false)
+        .unwrap();
+    let stranger = f.svc.authenticate(&stranger.token).unwrap();
+    assert!(f.svc.resumable_checkpoints(&stranger, &f.ws, None).is_err());
 }

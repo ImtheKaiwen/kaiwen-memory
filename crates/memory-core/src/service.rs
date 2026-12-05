@@ -4,8 +4,10 @@
 
 use crate::deps::DependencyLimits;
 use crate::error::ServiceError as E;
+use crate::event::Privacy;
 use crate::ids::{is_valid_id, new_id, new_token, sha256_hex, token_hash};
 use crate::model::*;
+use crate::review::{self, DependencyReview};
 use crate::search::{SearchConfig, build_fts_query};
 use crate::store::*;
 use crate::time::{is_rfc3339_utc, now_us};
@@ -34,6 +36,17 @@ pub struct Limits {
     pub checkpoint_every: u64,
     /// Active sessions idle longer than this are marked interrupted.
     pub idle_session_hours: u32,
+    /// Projects whose hook-captured user messages have marked statements recorded (ADR-0029).
+    /// Empty (the default) disables it.
+    pub extract_statements_projects: Vec<String>,
+    /// Automatic extraction per project id (ADR-0039). Empty (the default) disables it.
+    pub extraction: std::collections::BTreeMap<String, crate::extract::ExtractionPolicy>,
+    pub max_pending_candidates: u64,
+    pub candidate_ttl_days: u32,
+    /// Checkpoint hook-captured sessions at compaction, session end and by activity.
+    pub auto_checkpoint: bool,
+    /// Activity threshold of automatic checkpoints (0 = compaction and session end only).
+    pub auto_checkpoint_every: u64,
 }
 
 impl Default for Limits {
@@ -55,6 +68,12 @@ impl Default for Limits {
             priorities: Default::default(),
             checkpoint_every: 10,
             idle_session_hours: 24,
+            extract_statements_projects: Vec::new(),
+            extraction: Default::default(),
+            max_pending_candidates: 500,
+            candidate_ttl_days: 14,
+            auto_checkpoint: true,
+            auto_checkpoint_every: 25,
         }
     }
 }
@@ -120,6 +139,8 @@ pub struct MemoryService<S: Store> {
     store: Arc<S>,
     limits: Limits,
     search: SearchConfig,
+    /// Serialises "is this already recorded?" with the write that follows (ADR-0039).
+    extraction_lock: std::sync::Mutex<()>,
 }
 
 fn map(e: StoreError) -> E {
@@ -174,6 +195,7 @@ impl<S: Store> MemoryService<S> {
             store,
             limits,
             search,
+            extraction_lock: Default::default(),
         }
     }
 
@@ -606,6 +628,95 @@ impl<S: Store> MemoryService<S> {
             .collect()
     }
 
+    /// The turn a record came from: the session's latest captured user message. A link to follow,
+    /// never evidence that the assertion is true: its state stays `asserted`.
+    fn origin(&self, p: &Principal, ws: &str, session_id: &str) -> Result<Evidence, E> {
+        self.origin_before(p, ws, session_id, i64::MAX)
+    }
+
+    /// [`Self::origin`] as of a moment: later messages are not the origin.
+    pub(crate) fn origin_before(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        until_us: i64,
+    ) -> Result<Evidence, E> {
+        let session = self
+            .store
+            .get_session(ws, session_id)
+            .map_err(map)?
+            .filter(|s| s.principal_id == p.id)
+            .ok_or_else(|| E::invalid("origin_session_id", "unknown session of this principal"))?;
+        let message = self
+            .store
+            .list_events(ws, Some(&p.id), None, 500)
+            .map_err(map)?
+            .into_iter()
+            .find(|e| {
+                e.session_id.as_deref() == Some(&session.id)
+                    && e.event_type == crate::event::EventType::UserMessageCaptured
+                    && e.ingested_at_us <= until_us
+            });
+        Ok(Evidence {
+            kind: "transcript".into(),
+            reference: match message {
+                Some(e) => format!("event:{}", e.id),
+                None => format!("session:{}", session.id),
+            },
+            note: Some(format!(
+                "originating turn in {}; related, not proof",
+                session.id
+            )),
+        })
+    }
+
+    /// An agent cannot write a link to an event or session: only the service does.
+    fn check_links(p: &Principal, new: &[Evidence], existing: &[Evidence]) -> Result<(), E> {
+        let link = |e: &&Evidence| {
+            e.reference.trim_start().starts_with("event:")
+                || e.reference.trim_start().starts_with("session:")
+        };
+        if p.kind == PrincipalKind::Agent && new.iter().filter(link).any(|e| !existing.contains(e))
+        {
+            return Err(E::Forbidden(
+                "links to events and sessions are written by the service".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn replayed(&self, p: &Principal, ws: &str, key: Option<&str>) -> Result<bool, E> {
+        match key {
+            Some(k) => self.store.operation_recorded(ws, &p.id, k).map_err(map),
+            None => Ok(false),
+        }
+    }
+
+    /// New text for an existing record, under the same policy as a new one (ADR-0040).
+    fn screen_revision(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        session: Option<&str>,
+        texts: &[&str],
+    ) -> Result<(), E> {
+        if texts.is_empty() {
+            return Ok(());
+        }
+        self.refuse_recognised(p, ws, None, session, texts, false)?;
+        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        if policy.label(id) != Privacy::LocalOnly && self.held(p, ws, session)? {
+            return Err(E::Blocked {
+                code: "REVIEW_REQUIRED",
+                message: "a statement of this conversation is waiting for the owner's review, so a record others receive is not changed from it".into(),
+                items: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn create_memory(
         &self,
         p: &Principal,
@@ -613,12 +724,25 @@ impl<S: Store> MemoryService<S> {
         req: NewMemory,
         idem: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
+        self.create_memory_from(p, ws, req, idem, None)
+    }
+
+    /// [`Self::create_memory`], linked to the session the record came from.
+    pub fn create_memory_from(
+        &self,
+        p: &Principal,
+        ws: &str,
+        req: NewMemory,
+        idem: Option<&str>,
+        origin_session: Option<&str>,
+    ) -> Result<Written<MemoryRecord>, E> {
         let grant = self.access(p, ws, Need::Write)?;
         let vis = self.visibility(p, ws)?;
         let idem = self.idem(idem)?;
         self.check_text(&req.title, &req.content)?;
         self.check_evidence(&req.evidence)?;
         self.check_evidence_authority(p, &req.evidence)?;
+        Self::check_links(p, &req.evidence, &[])?;
         self.check_validity(&req.valid_from, &req.valid_to)?;
         let importance = req.importance.unwrap_or(50);
         if importance > 100 {
@@ -639,7 +763,7 @@ impl<S: Store> MemoryService<S> {
             ));
         }
         let message = self.message(&req.message, "create memory")?;
-        let body = RevisionBody {
+        let mut body = RevisionBody {
             project_id: req.project_id,
             kind,
             title: req.title.trim().to_string(),
@@ -653,7 +777,25 @@ impl<S: Store> MemoryService<S> {
             valid_from: req.valid_from,
             valid_to: req.valid_to,
         };
+        // computed before the link, so a retry after another message is still the same request
         let d = digest("create", ws, &body);
+        // held across the checks and the commit, as extraction holds it (ADR-0040)
+        let screened = self.screened(p);
+        let _one_writer = screened.then(|| self.extraction_guard());
+        let mut held = false;
+        if screened && !self.replayed(p, ws, idem.as_deref())? {
+            let mut texts = vec![body.title.as_str(), body.content.as_str()];
+            texts.extend(body.evidence.iter().filter_map(|e| e.note.as_deref()));
+            let project = body.project_id.as_deref();
+            self.refuse_recognised(p, ws, project, origin_session, &texts, true)?;
+            held = self.held(p, ws, origin_session)?;
+        }
+        if let Some(sid) = origin_session {
+            body.evidence.push(self.origin(p, ws, sid)?);
+        }
+        if held {
+            body.evidence.push(m3::held_note());
+        }
         let memory_id = new_id("mem");
         let mut ops = vec![CommitOp::Memory(MemoryChange::Create {
             memory_id: memory_id.clone(),
@@ -663,7 +805,7 @@ impl<S: Store> MemoryService<S> {
         let (outcome, replayed) =
             self.submit_commit(self.commit_request(p, ws, idem, d, message, ops, None))?;
         let w = self.finish(WriteOutcome::Commit { outcome, replayed })?;
-        if !w.replayed {
+        if !w.replayed && !held {
             self.apply_default_label(p, ws, std::slice::from_ref(&w.value.id))?;
         }
         // the default label may have changed what the author can see: decide on the new policy
@@ -673,6 +815,81 @@ impl<S: Store> MemoryService<S> {
             vis
         };
         vis.written(w)
+    }
+
+    /// A record with the review status of its dependents, both from one read snapshot.
+    pub fn get_memory_reviewed(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+    ) -> Result<(MemoryRecord, DependencyReview), E> {
+        let vis = self.visibility(p, ws)?;
+        if !is_valid_id(id) {
+            return Err(E::NotFound);
+        }
+        vis.require(id)?;
+        let mut out = None;
+        self.store
+            .read_view(ws, &mut |view| {
+                if let Some(r) = view.record(id)? {
+                    let own = r.body.project_id.clone();
+                    let scope = review::same_project(own.as_deref());
+                    let status = review::review(view, id, &scope, &|m| vis.sees(m))?;
+                    out = Some((vis.record(r), status));
+                }
+                Ok(())
+            })
+            .map_err(map)?;
+        out.ok_or(E::NotFound)
+    }
+
+    /// Search, then give every hit the review status of its dependents. Hits and statuses are
+    /// read again in one snapshot, so a status always belongs to the revision returned with it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_reviewed(
+        &self,
+        p: &Principal,
+        ws: &str,
+        query: &str,
+        project_id: Option<&str>,
+        validity: ValidityFilter,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<Page<(SearchHit, DependencyReview)>, E> {
+        let page = self.search_filtered(p, ws, query, project_id, validity, limit, cursor)?;
+        let vis = self.visibility(p, ws)?;
+        let mut items = Vec::new();
+        self.store
+            .read_view(ws, &mut |view| {
+                for hit in &page.items {
+                    let Some(r) = view.record(&hit.record.id)? else {
+                        continue;
+                    };
+                    // changed since the search: apply the search's own filters again
+                    if !vis.sees(&r.id)
+                        || r.body.status != Status::Active
+                        || (validity == ValidityFilter::default()
+                            && r.validity != Validity::Current)
+                    {
+                        continue;
+                    }
+                    let own = r.body.project_id.clone();
+                    let scope = review::same_project(project_id.or(own.as_deref()));
+                    let status = review::review(view, &r.id, &scope, &|m| vis.sees(m))?;
+                    let hit = SearchHit {
+                        record: vis.record(r),
+                        score: hit.score,
+                    };
+                    items.push((hit, status));
+                }
+                Ok(())
+            })
+            .map_err(map)?;
+        Ok(Page {
+            items,
+            next_cursor: page.next_cursor,
+        })
     }
 
     pub fn get_memory(&self, p: &Principal, ws: &str, id: &str) -> Result<MemoryRecord, E> {
@@ -905,6 +1122,7 @@ impl<S: Store> MemoryService<S> {
         if let Some(ev) = &patch.evidence {
             self.check_evidence(ev)?;
             self.check_evidence_authority(p, ev)?;
+            Self::check_links(p, ev, &cur.body.evidence)?;
             b.evidence = ev.clone();
             new_evidence = ev.clone();
         }
@@ -937,11 +1155,46 @@ impl<S: Store> MemoryService<S> {
         patch: MemoryPatch,
         idem: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
+        self.update_memory_from(p, ws, id, patch, idem, None)
+    }
+
+    /// [`Self::update_memory`], linking the new revision to the session it came from.
+    pub fn update_memory_from(
+        &self,
+        p: &Principal,
+        ws: &str,
+        id: &str,
+        patch: MemoryPatch,
+        idem: Option<&str>,
+        origin_session: Option<&str>,
+    ) -> Result<Written<MemoryRecord>, E> {
+        let origin = origin_session
+            .map(|sid| self.origin(p, ws, sid))
+            .transpose()?;
         if patch.expected_revision == 0 {
             return Err(E::invalid(
                 "expected_revision",
                 "required (>= 1): blind overwrites are not allowed",
             ));
+        }
+        let screened = self.screened(p);
+        let _one_writer = screened.then(|| self.extraction_guard());
+        if screened && !self.replayed(p, ws, idem)? {
+            // authorization first: a refusal must not say anything to a caller without it
+            self.access(p, ws, Need::Write)?;
+            self.visibility(p, ws)?.require(id)?;
+            let mut texts: Vec<&str> = [patch.title.as_deref(), patch.content.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            texts.extend(
+                patch
+                    .evidence
+                    .iter()
+                    .flatten()
+                    .filter_map(|e| e.note.as_deref()),
+            );
+            self.screen_revision(p, ws, id, origin_session, &texts)?;
         }
         let req = serde_json::json!({
             "kind": patch.kind.map(MemoryKind::as_str), "title": patch.title, "content": patch.content, "importance": patch.importance,
@@ -964,7 +1217,17 @@ impl<S: Store> MemoryService<S> {
             "update memory",
             ChangeOp::Update,
             token,
-            |cur, grant| self.patched_body(&principal, grant, cur, &patch),
+            |cur, grant| {
+                let (mut body, mut evidence) = self.patched_body(&principal, grant, cur, &patch)?;
+                if let Some(link) = &origin
+                    && !body.evidence.contains(link)
+                    && body.evidence.len() < self.limits.max_evidence
+                {
+                    body.evidence.push(link.clone());
+                    evidence.push(link.clone());
+                }
+                Ok((body, evidence))
+            },
             req,
         )
     }

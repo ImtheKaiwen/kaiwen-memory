@@ -1,7 +1,7 @@
 //! `config.json` of a vault. Missing keys take defaults. Search normalisation is EXPERIMENTAL.
 
 use memory_core::StoreError;
-use memory_core::search::{Normalization, SearchConfig};
+use memory_core::search::{Expansion, Normalization, SearchConfig};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -12,6 +12,8 @@ pub struct SearchSettings {
     pub normalization: String,
     /// 0 = exact terms. 4..=12: prefix matching on the first N characters (experimental).
     pub prefix_len: u8,
+    /// `off` (default), `prefix5`, `hybrid` or `fallback`: EXPERIMENTAL context retrieval.
+    pub expansion: String,
 }
 
 impl Default for SearchSettings {
@@ -19,6 +21,7 @@ impl Default for SearchSettings {
         Self {
             normalization: "none".into(),
             prefix_len: 0,
+            expansion: "off".into(),
         }
     }
 }
@@ -40,6 +43,8 @@ pub struct DaemonSettings {
     pub auth_window_secs: u64,
     /// Delay applied to throttled failed attempts.
     pub auth_tarpit_ms: u64,
+    /// Requests per minute for one agent principal (users are never limited).
+    pub agent_requests_per_minute: u32,
 }
 
 impl Default for DaemonSettings {
@@ -55,6 +60,7 @@ impl Default for DaemonSettings {
             auth_max_failures: 10,
             auth_window_secs: 60,
             auth_tarpit_ms: 250,
+            agent_requests_per_minute: 600,
         }
     }
 }
@@ -73,6 +79,19 @@ pub struct EventSettings {
     /// Recommend a checkpoint after this many captured messages (0 = never).
     pub checkpoint_every: u64,
     pub idle_session_hours: u32,
+    /// Project ids in which marked statements of user messages are recorded. Default: none.
+    pub extract_statements_projects: Vec<String>,
+    /// Automatic extraction per project id (ADR-0039). Default: none; a listed project replaces
+    /// the marked-statement list above.
+    pub extraction: std::collections::BTreeMap<String, memory_core::extract::ExtractionPolicy>,
+    /// Candidates waiting for the owner, per workspace.
+    pub max_pending_candidates: u64,
+    /// A waiting candidate expires after this many days.
+    pub candidate_ttl_days: u32,
+    /// Automatic checkpoints for hook-captured sessions.
+    pub auto_checkpoint: bool,
+    /// Activity threshold of automatic checkpoints (0 = compaction and session end only).
+    pub auto_checkpoint_every: u64,
 }
 
 impl Default for EventSettings {
@@ -85,6 +104,12 @@ impl Default for EventSettings {
             retention_days: 30,
             checkpoint_every: 10,
             idle_session_hours: 24,
+            extract_statements_projects: Vec::new(),
+            extraction: Default::default(),
+            max_pending_candidates: 500,
+            candidate_ttl_days: 14,
+            auto_checkpoint: true,
+            auto_checkpoint_every: 25,
         }
     }
 }
@@ -148,6 +173,11 @@ impl VaultConfig {
         Ok(SearchConfig {
             normalization,
             prefix_len: self.search.prefix_len,
+            expansion: Expansion::parse(&self.search.expansion).ok_or_else(|| {
+                StoreError::Invalid(
+                    "config: search.expansion must be off, prefix5, hybrid or fallback".into(),
+                )
+            })?,
         })
     }
 
@@ -168,6 +198,8 @@ impl VaultConfig {
             || d.auth_max_failures == 0
             || d.auth_window_secs == 0
             || d.auth_tarpit_ms > 5000
+            || d.agent_requests_per_minute == 0
+            || d.agent_requests_per_minute > 100_000
         {
             return Err(StoreError::Invalid(
                 "config: daemon settings out of range".into(),
@@ -186,6 +218,20 @@ impl VaultConfig {
         {
             return Err(StoreError::Invalid(
                 "config: events settings out of range".into(),
+            ));
+        }
+        if e.extraction
+            .values()
+            .any(|p| p.mode == memory_core::extract::ExtractionMode::Automatic)
+        {
+            return Err(StoreError::Invalid(
+                "config: extraction mode `automatic` is reserved (no broader rules are validated): use `balanced`, `manual` or `disabled`".into(),
+            ));
+        }
+        if e.max_pending_candidates == 0 || e.candidate_ttl_days == 0 || e.candidate_ttl_days > 365
+        {
+            return Err(StoreError::Invalid(
+                "config: candidate settings out of range".into(),
             ));
         }
         let q = &self.quotas;
@@ -233,6 +279,12 @@ impl VaultConfig {
             quotas: self.quotas,
             checkpoint_every: e.checkpoint_every,
             idle_session_hours: e.idle_session_hours,
+            extract_statements_projects: e.extract_statements_projects.clone(),
+            extraction: e.extraction.clone(),
+            max_pending_candidates: e.max_pending_candidates,
+            candidate_ttl_days: e.candidate_ttl_days,
+            auto_checkpoint: e.auto_checkpoint,
+            auto_checkpoint_every: e.auto_checkpoint_every,
             ..memory_core::Limits::default()
         }
     }

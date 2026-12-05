@@ -188,6 +188,11 @@ pub enum WriteCommand {
         new_token_sha256: String,
         now_us: i64,
     },
+    /// After this instant the token no longer authenticates. `None` removes the limit.
+    SetTokenExpiry {
+        principal_id: String,
+        expires_at_us: Option<i64>,
+    },
     /// The principal can no longer authenticate (its history stays).
     DisablePrincipal {
         principal_id: String,
@@ -247,6 +252,11 @@ pub struct BackupInfo {
 }
 
 pub trait Store: crate::inbox::InboxReads + Send + Sync + 'static {
+    /// Fold the write-ahead log into the database and empty it. `false`: a reader kept it busy.
+    fn truncate_wal(&self) -> Result<bool, StoreError>;
+    /// Write the identifiers of every redaction beside the vault, so that a restore of an older
+    /// backup can apply them again.
+    fn write_purge_ledger(&self) -> Result<(), StoreError>;
     fn authenticate(&self, token_sha256: &str) -> Result<Option<Principal>, StoreError>;
     fn workspace(&self, id: &str) -> Result<Option<Workspace>, StoreError>;
     fn grant(&self, principal_id: &str, workspace_id: &str) -> Result<Option<Grant>, StoreError>;
@@ -255,6 +265,12 @@ pub trait Store: crate::inbox::InboxReads + Send + Sync + 'static {
     fn principal_exists(&self, principal_id: &str) -> Result<bool, StoreError>;
     fn project(&self, workspace_id: &str, project_id: &str) -> Result<Option<Project>, StoreError>;
     fn list_projects(&self, workspace_id: &str) -> Result<Vec<Project>, StoreError>;
+    /// Run `f` over one consistent read snapshot of the workspace.
+    fn read_view(
+        &self,
+        workspace_id: &str,
+        f: &mut dyn FnMut(&dyn crate::review::ReadView) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError>;
     fn get_memory(
         &self,
         workspace_id: &str,

@@ -62,3 +62,11 @@ These decisions refine this document; see ADR-0009 to ADR-0012.
 Current-mode retrieval is **validity-aware** (the mandatory filtering of ADR-0011): default `recall`/`list` return only memories that are `active` AND `validity = current`. `needs_review`, `disputed`, `superseded` or `any` are explicit, authorised filters (`--validity`, API `validity`); direct reads (`get`), `history` and archived listings are never hidden. Search results carry `validity`, the active marks (reason, trigger, path) and an evidence summary of the current revision, so a caller can show why a record was excluded or flagged. FTS indexes all active memories; validity is filtered at read time from the projected column, so flagging never requires re-indexing. Relevance (BM25) stays separate from trust and validity.
 
 Not implemented: graph-expansion retrieval, closure attachment of supports, vectors/ANN/RRF, the Context Compiler. Graph expansion stays opt-in and bounded per ADR-0011.
+
+## Experimental expansion (M4-R2)
+
+`search.expansion` (`off` default, `prefix5`, `hybrid`, `fallback`) widens context compilation only ([ADR-0032](adr/0032-experimental-prefix-retrieval.md)); [evaluation](reports/M4-R2-RETRIEVAL-EVALUATION.md).
+
+## M5 proposal
+
+Exact-token retrieval remains the default. The expansion strategies are experimental research evidence from a small synthetic benchmark, not proof of production-quality multilingual retrieval. Planned engine: [M5 architecture](M5-ARCHITECTURE.md).

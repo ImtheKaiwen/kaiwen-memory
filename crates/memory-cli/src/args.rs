@@ -74,6 +74,11 @@ impl Parsed {
             .map(String::as_str)
     }
 
+    /// Every value given for a repeatable option.
+    pub fn all(&self, name: &str) -> Vec<String> {
+        self.values.get(name).cloned().unwrap_or_default()
+    }
+
     pub fn require(&self, name: &str) -> Result<&str, UsageError> {
         self.get(name)
             .ok_or_else(|| UsageError(format!("--{name} is required")))

@@ -1,10 +1,79 @@
 # Changelog
 
-> **Status:** M3 `READY_FOR_REVIEW` · **Date:** 2026-12-03
+> **Status:** M4 closed, accepted with conditions · **Date:** 2026-12-06
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
-## [Unreleased] — 2026-12-03
+## [Unreleased] — 2026-12-06
+
+- Fixed (pre-merge review; offline only): captured events could be stored without a session and escape session purge (**behaviour change:** at a session quota the text is now dropped and reported); transcript authorization compared whole seconds; a summary was lost behind ten recovery checkpoints (new `resumable=true` query on checkpoints). [Details](docs/reports/M4-FINAL-ASSESSMENT.md#pre-merge-review-findings-and-fixes-2026-12-06).
+- **M4 closed, accepted with conditions** for continued development, not production ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). ADR-0028, 0029, 0030 (as amended by 0031) and 0031 accepted as architecture; 0032 stays Proposed. Deferred requirements recorded in the [roadmap](ROADMAP.md#deferred-requirements-from-m4). Documentation only; no code change.
+- M4 [final assessment](docs/reports/M4-FINAL-ASSESSMENT.md): live K4e and Codex K6 pass; closure recommended with conditions, not yet decided. ADR-0040 accepted as architecture; ADR-0028 to 0032 reviewed, still Proposed.
+- Fixed (offline only): `memory_batch` bypassed the extraction duplicate and review checks. One policy now covers agent memory writes, updates, evidence notes, consolidation and checkpoints (`REVIEW_REQUIRED`; held conversations stay `local_only`); batch records also cite the originating user message. [ADR-0040](docs/adr/0040-one-policy-for-agent-writes.md) (Proposed), [live run report](docs/reports/M4-R5-LIVE-RUN-REPORT.md).
+- Added (opt-in, offline only): automatic extraction from authorized user messages with per-project policies `disabled|manual|balanced` (`automatic` reserved), memory candidates with `candidate list|approve|reject`, `ALREADY_RECORDED` for a model repeating an extracted statement, process-report counts `promoted|pending|duplicates`. **Migration 8** (no in-place downgrade). [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) accepted (architecture), [report](docs/reports/M4-R5-AUTOMATIC-MEMORY-REPORT.md).
+- M4 [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md): NO_GO. [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) proposed (not implemented).
+- Fixed: `status` reported a false FTS5 checksum mismatch after writes.
+- Codex cross-agent acceptance started; automatic memory creation failed in Codex ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). The input driver knows Codex's prompt and dialogs; the bridge can send Escape and Down.
+- Claude Code K5/K6 live retest passed ([report](docs/reports/M4-K5-K6-RETEST.md)); boundary tests for the dependency review; the bridge accepts another launcher (`KM_LAUNCHER`).
+- Get and search results report dependents awaiting review (`dependency_review`); compiled context adds `REVIEW` lines (compiler `dacc-3`, older packages are not replayable). MCP instructions, tool descriptions and skill explain current-only search. [ADR-0038](docs/adr/0038-dependency-review-status-in-retrieval.md) (Proposed), [report](docs/reports/M4-K5-REMEDIATION.md). Offline only; live K5 stays FAIL until retested.
+- Removed a committed Python cache file that embedded a local path (still present in history).
+
+
+- Claude Code live acceptance run ([report](docs/reports/M4-CLAUDE-LIVE-ACCEPTANCE.md)). Known defect: records awaiting review are invisible to `memory_recall` by default, with no hint.
+
+- M4 test tooling: slash-command-only terminal driver with offline test, offline isolation probe, marketplace auto-install off in the launcher, [isolation investigation](docs/reports/M4-ISOLATION-INVESTIGATION.md). G1 stays BLOCKED.
+
+### Changed
+
+- Licensed under Apache-2.0 (`LICENSE`, `NOTICE`, Cargo metadata).
+
+### Fixed (M4 preflight; offline only)
+
+- Concurrent purge-ledger writes, ledger skipped on a busy log, silent or stale restores, processor batch aborted by a purge, stale temporary files. `--conversation` and `unidentified_sessions` for sessions without a recorded conversation. [Report](docs/reports/M4-PREFLIGHT.md).
+- Live acceptance plan prepared, not run: [M4-LIVE-ACCEPTANCE](docs/M4-LIVE-ACCEPTANCE.md).
+
+### Security (M4-R4; offline only)
+
+- Owner redaction (migration 7) with dry-run and state-bound confirmation; `redact`, `compact`, `backups` commands; purge ledger applied on restore. ADR-0033 (Proposed). [Report](docs/reports/M4-R4-PRIVACY-LIFECYCLE.md).
+- **Breaking:** `session purge` needs a plan token; `restore` needs a purge ledger or `--no-purge-ledger` when none is found.
+- Hook-based context and handoff are linearized with revocation; a failed external-content marker now withdraws authorization; a direct API purge blocks re-ingestion.
+
+### Security (M4-R3, independent review; offline only)
+
+- **Breaking:** reading memory needs its own per-conversation permission; earlier authorizations are capture-only and queued events from them are discarded.
+- Strict per-client call-id field, single consumption across processes, authorization generations, no storage of replies after recognised external content, purged conversations blocked. `SECURITY.md` rewritten. [Report](docs/reports/M4-R3-REVIEW-REMEDIATION.md).
+
+### Fixed
+
+- Correction: an earlier entry said a Windows checkout with line-ending conversion changed migration checksums and refused existing vaults. That was wrong: checksums already ignore CRLF. The first remote CI failure was a defect in the migration test, which converted CRLF text a second time. The test is fixed, the checksums are now pinned by a test, and `.gitattributes` keeps SQL files LF.
+
+### Documentation (planning only)
+
+- M5 architecture proposal and ADR-0034 to ADR-0037; ADR-0033 implementation steps; licence recommendation; public release audit.
+
+### Added (M4-R2; experimental, off by default)
+
+- `search.expansion`: `prefix5`, `hybrid`, `fallback` for context compilation; end-to-end Turkish evaluation. ADR-0032, ADR-0033 (Proposed). [Report](docs/reports/M4-R2-RETRIEVAL-EVALUATION.md).
+
+### Security (M4-R2; offline only)
+
+- **Breaking:** nothing is captured until the owner allows the session (`consent`); tool results are metadata only by default; MCP writes need call-id binding. Owner `session purge` (migration 6). Revision attribution. Fixed a Windows race in claim consumption. ADR-0031 (Proposed). [Report](docs/reports/M4-R2-PRIVACY-REMEDIATION-REPORT.md).
+
+### Fixed (M4-R, after the live run; offline only)
+
+- MCP calls are bound to their conversation by a new `PreToolUse` hook, or reported unbound. Agent memories record their originating message. Agent checkpoints have trigger `agent`, carry structured references and are refused for pure lookups. Stale or unverifiable checkpoint text is withheld at handoff; handoffs are receipted. Transcript parser accepts Codex 0.171. API gains optional fields; no migration. ADR-0030 (Proposed). [Report](docs/reports/M4-REMEDIATION-REPORT.md).
+
+### Added (M4 consolidation; offline only)
+
+- Standing instructions to agents; automatic recovery checkpoints (no summary); marked-statement candidates, opt-in per project (`events.extract_statements_projects`) and `local_only`; experimental transcript capture (`connect --experimental-transcripts`). Context is never replaced by pointers. ADR-0029 (Proposed). [Report](docs/reports/M4-CONSOLIDATION-REPORT.md).
+
+### Added (M4 live validation preparation)
+
+- `integration package codex` (local Codex plugin), `connect --plugin`, capture of Claude Code `PostToolUseFailure`. Live procedure rewritten for the installed versions; [report](docs/reports/M4-LIVE-PREPARATION-REPORT.md).
+
+### Added (M4: agent integrations; branch `feat/m4-agent-integrations`; live behavior unverified)
+
+- `memory-agent`: stdio MCP server with ten tools, Claude Code and Codex hook adapters, bounded spool, reversible installer, doctor, generated skills and a local Claude Code plugin. Agent token expiry (migration 5) and per-agent rate limit (`daemon.agent_requests_per_minute`). Skills rewritten for the real tools. Test-only dependencies `rmcp`, `tokio`. ADR-0028 (Proposed). [M4 report](docs/reports/M4-PRODUCTION-INTEGRATIONS-REPORT.md).
 
 ### Changed (M3 closure)
 

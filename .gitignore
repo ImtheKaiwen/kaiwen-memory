@@ -42,3 +42,20 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Kaiwen Memory vault and client integration artifacts. Test fixtures are tracked explicitly.
+*.token
+credentials/
+integrations/
+*.jsonl
+# synthetic, hand-labelled evaluation sets (no transcripts)
+!crates/memory-core/tests/data/extraction-*.jsonl
+*.kwbackup
+*.log
+.mcp.json
+.codex/
+.claude/
+
+# Python caches embed local paths
+__pycache__/
+*.py[cod]

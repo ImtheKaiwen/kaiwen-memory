@@ -27,6 +27,26 @@ pub const MIGRATIONS: &[Migration] = &[
         "events_sessions_context",
         include_str!("../migrations/0004_events_sessions_context.sql"),
     ),
+    (
+        5,
+        "token_expiry",
+        include_str!("../migrations/0005_token_expiry.sql"),
+    ),
+    (
+        6,
+        "session_purge",
+        include_str!("../migrations/0006_session_purge.sql"),
+    ),
+    (
+        7,
+        "redaction",
+        include_str!("../migrations/0007_redaction.sql"),
+    ),
+    (
+        8,
+        "memory_candidates",
+        include_str!("../migrations/0008_memory_candidates.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -145,6 +165,50 @@ mod tests {
     }
 
     #[test]
+    fn the_purge_migration_upgrades_and_keeps_checkpoints_immutable() {
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_with(&mut c, &MIGRATIONS[..5]).unwrap();
+        let mut broken = MIGRATIONS[..5].to_vec();
+        broken.push((
+            6,
+            "broken",
+            "CREATE TABLE leftover(x); SELECT * FROM missing;",
+        ));
+        assert!(apply_with(&mut c, &broken).is_err());
+        assert_eq!(current_version(&c).unwrap(), 5);
+        assert_eq!(apply(&mut c).unwrap(), latest());
+        let count: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('purged_sessions', 'checkpoints_immutable_update', 'events_not_into_purged', 'checkpoints_not_into_purged')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 4);
+    }
+
+    /// A session that existed before migration 7 gets no conversation: none is invented.
+    #[test]
+    fn sessions_from_before_migration_7_keep_an_unknown_conversation() {
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_with(&mut c, &MIGRATIONS[..6]).unwrap();
+        c.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO sessions VALUES ('w', 's', 'p', NULL, 'x', 'active', 1, 0, 0, 0, 0, 0);",
+        )
+        .unwrap();
+        assert_eq!(apply(&mut c).unwrap(), latest());
+        let conversation: Option<String> = c
+            .query_row(
+                "SELECT conversation_ref FROM sessions WHERE id = 's'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(conversation, None);
+    }
+
+    #[test]
     fn tampered_and_newer_schemas_are_refused() {
         let mut c = Connection::open_in_memory().unwrap();
         apply(&mut c).unwrap();
@@ -173,6 +237,10 @@ mod tests {
             "0e318e56acfb9f04c1aed791f3e150c56ee4a01b943be6c23540159d987aa3f0",
             "64fa081f97aaa2d1d9460cbedf0d74a4aea9caeb1968131a46cc62bf9842ede1",
             "10b7e9d3fea0ebc89a5111d477e35832a9462cf18de7cb955454e5bbc189b810",
+            "22941263ba0010d8618df3263fdf1acef0a04ee1a51c919cf1a8b77865c00584",
+            "da3478ed4f72b253710165aa072897ef9411ad37131bba88f83c60e815f2aa56",
+            "5094155fa71029505177532cdc6312f37806567f8c59a3d6cf8049c3d861c519",
+            "47f757b47ed978b496f45ff6821a53c4411e6dc80ec97389fb4e181661155f75",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

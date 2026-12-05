@@ -17,6 +17,84 @@ pub struct CursorAdvance {
     pub next: Cursor,
 }
 
+/// What the owner asks to have redacted. Only these records and what is directly linked to them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RedactionRequest {
+    /// Purge a session: its events and checkpoints, and the other sessions of its conversation.
+    pub session_id: Option<String>,
+    /// Client conversations to block, named by the owner: for sessions that recorded none.
+    pub conversations: Vec<String>,
+    pub memory_ids: Vec<String>,
+    pub event_ids: Vec<String>,
+    pub checkpoint_ids: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+/// The identifiers one redaction covers, as kept in the ledger: no content, names or digests.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RedactionSpec {
+    pub sessions: Vec<String>,
+    pub conversations: Vec<String>,
+    pub memories: Vec<String>,
+    pub events: Vec<String>,
+    pub checkpoints: Vec<String>,
+    /// `commit sequence/creation time` of each tag.
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RedactionReport {
+    pub dry_run: bool,
+    pub redaction_id: Option<String>,
+    /// Confirms exactly this plan; it stops matching when the records change.
+    pub token: String,
+    pub sessions: Vec<String>,
+    pub events: u64,
+    pub checkpoints: u64,
+    pub memories: Vec<String>,
+    pub commits: u64,
+    pub operations: u64,
+    pub tags: u64,
+    /// Possibly derived, NOT redacted unless the owner names them.
+    pub derived_memories: Vec<String>,
+    pub candidate_events: Vec<String>,
+    pub candidate_checkpoints: Vec<String>,
+    /// Purged sessions with no recorded conversation and none named: their client conversation is
+    /// NOT blocked and could be captured again.
+    pub unidentified_sessions: Vec<String>,
+    /// Memories resting on a redacted one: marked for review, text kept.
+    pub dependents: Vec<String>,
+}
+
+/// A statement selected from a captured user message (ADR-0039). Not a memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryCandidate {
+    pub workspace_id: String,
+    pub id: String,
+    pub event_id: String,
+    pub session_id: String,
+    pub principal_id: String,
+    pub project_id: String,
+    /// Byte range in the captured message.
+    pub span_start: u64,
+    pub span_end: u64,
+    /// Exact source text, kept only while pending.
+    pub text: Option<String>,
+    pub kind: String,
+    pub label: String,
+    pub rule: String,
+    pub generator: String,
+    pub rules_version: String,
+    /// `promote` or `review`.
+    pub class: String,
+    /// `pending`, `promoted`, `rejected`, `expired`, `duplicate` or `purged`.
+    pub state: String,
+    pub reason: Option<String>,
+    pub memory_id: Option<String>,
+    pub created_at_us: i64,
+    pub expires_at_us: i64,
+}
+
 #[derive(Clone, Debug)]
 pub struct CheckpointDraft {
     /// Per-workspace checkpoint quota.
@@ -50,12 +128,28 @@ pub enum M3Command {
         limit: usize,
         now_us: i64,
     },
-    /// processing -> processed, together with the memory commit and checkpoint it produced.
+    /// processing -> processed, together with the memory commit, checkpoint, candidates and
+    /// sharing labels it produced.
     FinishEvent {
         workspace_id: String,
         event_id: String,
         commit: Option<CommitRequest>,
         checkpoint: Option<CheckpointDraft>,
+        candidates: Vec<MemoryCandidate>,
+        /// `(memory id, label, labelled by)`.
+        labels: Vec<(String, String, String)>,
+        /// Pending candidates beyond this number are not kept.
+        max_pending: u64,
+        now_us: i64,
+    },
+    /// The owner's decision on a pending candidate: with a commit it is promoted, without one it
+    /// takes `state`. Atomic with the commit.
+    ResolveCandidate {
+        workspace_id: String,
+        id: String,
+        state: &'static str,
+        memory_id: Option<String>,
+        commit: Option<CommitRequest>,
         now_us: i64,
     },
     TransitionEvent {
@@ -78,7 +172,15 @@ pub enum M3Command {
         idle_before_us: i64,
         now_us: i64,
     },
-    CreateSession(Session, Quotas),
+    /// Owner redaction; without `confirm` only a plan is made.
+    Redact {
+        workspace_id: String,
+        request: RedactionRequest,
+        confirm: Option<String>,
+        by: String,
+        now_us: i64,
+    },
+    CreateSession(Session, Option<String>, Quotas),
     /// Resume, end or reset the context of a session. Always bumps the session revision.
     UpdateSession {
         workspace_id: String,
@@ -114,6 +216,7 @@ pub enum M3Outcome {
     /// Commit sequence produced by processing, if any.
     Finished(Option<u64>),
     Count(u64),
+    Redacted(RedactionReport),
     Session(Session),
     Checkpoint {
         checkpoint: Box<Checkpoint>,
@@ -128,6 +231,8 @@ pub struct SnapshotQuery {
     /// Safe FTS5 expression from `search::build_fts_query`.
     pub fts: Option<String>,
     pub fts_limit: usize,
+    /// `(exact, prefix)` expressions from `search::expansion_terms`.
+    pub expansions: Vec<(String, String)>,
     /// Also include records of these kinds (bounded, newest first).
     pub kinds: Vec<crate::model::MemoryKind>,
     /// Always include these (a previous baseline or a checkpoint's references).
@@ -159,6 +264,29 @@ pub trait InboxReads {
         limit: usize,
     ) -> Result<Vec<Session>, StoreError>;
     fn get_checkpoint(&self, ws: &str, id: &str) -> Result<Option<Checkpoint>, StoreError>;
+    fn get_candidate(&self, ws: &str, id: &str) -> Result<Option<MemoryCandidate>, StoreError>;
+    /// Whether this principal (in this session, if named) has a statement that is pending,
+    /// rejected or expired, or a user message not yet processed.
+    fn held_statements(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<bool, StoreError>;
+    /// Whether this idempotency key already completed a write.
+    fn operation_recorded(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        key: &str,
+    ) -> Result<bool, StoreError>;
+    /// Newest first.
+    fn list_candidates(
+        &self,
+        ws: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemoryCandidate>, StoreError>;
     fn list_checkpoints(
         &self,
         ws: &str,
@@ -166,6 +294,14 @@ pub trait InboxReads {
         project_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Checkpoint>, StoreError>;
+    /// The newest checkpoint with one of these privacy labels, optionally skipping one task text.
+    fn latest_checkpoint(
+        &self,
+        ws: &str,
+        project_id: Option<&str>,
+        privacy: &[Privacy],
+        without_task: Option<&str>,
+    ) -> Result<Option<Checkpoint>, StoreError>;
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError>;
     fn get_receipt(&self, ws: &str, id: &str) -> Result<Option<Receipt>, StoreError>;
     /// Candidates, their dependency closure, the sharing policy and the commit head, all read in

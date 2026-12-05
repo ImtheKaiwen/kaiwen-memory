@@ -762,6 +762,7 @@ impl ImpactRequest {
             "update" => {
                 let u = self.update.unwrap_or_default();
                 let req = crate::UpdateMemoryRequest {
+                    origin_session_id: None,
                     expected_revision: need(self.expected_revision, "expected_revision")?,
                     kind: u.kind,
                     title: u.title,

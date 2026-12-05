@@ -4,7 +4,8 @@
     "title": "Kaiwen Memory local API",
     "description": "Local-only, loopback HTTP API of the Kaiwen Memory daemon. All routes except /v1/health require a bearer token. Mutations are atomic commits; retries are safe with Idempotency-Key; updates require expected_revision. Version control, evidence, typed relations and a dependency engine (needs_review validity) are part of v1. M3 adds the durable event inbox, sessions, checkpoints, handoff, the sharing firewall and the context compiler with receipts.",
     "license": {
-      "name": ""
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
     },
     "version": "1.0.0"
   },
@@ -251,6 +252,93 @@
           },
           "409": {
             "description": "Revision conflict or name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/principals/{principal_id}/expiry": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set or clear an agent token expiry (administrator).",
+        "operationId": "set_token_expiry",
+        "parameters": [
+          {
+            "name": "principal_id",
+            "in": "path",
+            "description": "principal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetExpiryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
             "content": {
               "application/json": {
                 "schema": {
@@ -557,6 +645,198 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/candidates": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Owner only: statements selected from captured user messages. Candidates are not memory.",
+        "operationId": "list_candidates",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "state filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/candidates/{candidate_id}": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Owner only: approve or reject a pending candidate.",
+        "operationId": "decide_candidate",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidate_id",
+            "in": "path",
+            "description": "candidate id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideCandidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No longer pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/capture": {
       "post": {
         "tags": [
@@ -707,6 +987,15 @@
             "schema": {
               "type": "integer",
               "minimum": 0
+            }
+          },
+          {
+            "name": "resumable",
+            "in": "query",
+            "description": "only the newest deliverable checkpoint and, if older, the newest deliverable summary; combine with project_id only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4136,6 +4425,103 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/redactions": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Owner only: plan or apply a redaction of immutable history.",
+        "operationId": "redact",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The plan is stale",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/relations": {
       "get": {
         "tags": [
@@ -4845,6 +5231,102 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/sessions/{session_id}/purge": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Owner only: destroy the captured content of a session.",
+        "operationId": "purge_session",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeDto"
                 }
               }
             }
@@ -5797,6 +6279,103 @@
           }
         }
       },
+      "CandidateDto": {
+        "type": "object",
+        "description": "A statement selected from a captured user message. It is not a memory.",
+        "required": [
+          "id",
+          "event_id",
+          "session_id",
+          "project_id",
+          "span_start",
+          "span_end",
+          "kind",
+          "rule",
+          "generator",
+          "rules_version",
+          "class",
+          "state"
+        ],
+        "properties": {
+          "class": {
+            "type": "string",
+            "description": "`promote` or `review`."
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "generator": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "memory_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The memory record, only once durably committed."
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule": {
+            "type": "string"
+          },
+          "rules_version": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "span_end": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "span_start": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Byte range in the captured message.",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending`, `promoted`, `rejected`, `expired`, `duplicate` or `purged`."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exact source text; present only while pending."
+          }
+        }
+      },
+      "CandidateList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateDto"
+            }
+          }
+        }
+      },
       "CaptureReportDto": {
         "type": "object",
         "required": [
@@ -5900,6 +6479,7 @@
           "decisions",
           "blockers",
           "evidence",
+          "references",
           "created_at"
         ],
         "properties": {
@@ -5973,6 +6553,13 @@
               "null"
             ]
           },
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryRefDto"
+            },
+            "description": "Every memory revision the summary names, found by the service."
+          },
           "remaining": {
             "type": "array",
             "items": {
@@ -6014,11 +6601,16 @@
         "required": [
           "checkpoint",
           "outdated",
-          "reasons"
+          "reasons",
+          "freshness"
         ],
         "properties": {
           "checkpoint": {
             "$ref": "#/components/schemas/CheckpointDto"
+          },
+          "freshness": {
+            "type": "string",
+            "description": "`current`, `stale` or `needs_review`."
           },
           "outdated": {
             "type": "boolean"
@@ -6314,6 +6906,17 @@
           "supports"
         ],
         "properties": {
+          "dependency_review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DependencyReviewDto",
+                "description": "Dependents of this entry awaiting review; absent when none was found in a complete check."
+              }
+            ]
+          },
           "label": {
             "type": "string"
           },
@@ -6454,6 +7057,13 @@
             ],
             "description": "Commit message."
           },
+          "origin_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's own session; links the record to its latest user message."
+          },
           "pinned": {
             "type": [
               "boolean",
@@ -6533,6 +7143,13 @@
           "client_type": {
             "type": "string"
           },
+          "conversation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque identifier of the client conversation (hexadecimal). Purging a session blocks it."
+          },
           "project_id": {
             "type": [
               "string",
@@ -6575,6 +7192,19 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DecideCandidateRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`approve` or `reject`."
           }
         },
         "additionalProperties": false
@@ -6631,6 +7261,32 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "DependencyReviewDto": {
+        "type": "object",
+        "description": "Records that depend on a memory and are `needs_review`. They are NOT current facts and ordinary\ncurrent-only search does not return them. Only records the caller may receive are considered.",
+        "required": [
+          "needs_review_count",
+          "dependents",
+          "complete"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "True: every dependent you may see was examined and every one found is listed. False: the\nlist or the traversal was cut off, so absence proves nothing."
+          },
+          "dependents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewDependentDto"
+            }
+          },
+          "needs_review_count": {
+            "type": "integer",
+            "description": "Found dependents awaiting review; a lower bound when `complete` is false.",
+            "minimum": 0
           }
         }
       },
@@ -7197,6 +7853,23 @@
           }
         }
       },
+      "ExpiryDto": {
+        "type": "object",
+        "required": [
+          "principal_id"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "principal_id": {
+            "type": "string"
+          }
+        }
+      },
       "FieldChangeDto": {
         "type": "object",
         "required": [
@@ -7229,16 +7902,27 @@
           "reasons",
           "incomplete",
           "text",
-          "context_sha256"
+          "context_sha256",
+          "freshness"
         ],
         "properties": {
           "checkpoint_id": {
             "type": "string"
           },
+          "context_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The delivery receipt, if a session was named."
+          },
           "context_sha256": {
             "type": "string"
           },
           "destination": {
+            "type": "string"
+          },
+          "freshness": {
             "type": "string"
           },
           "incomplete": {
@@ -7267,6 +7951,20 @@
               "string",
               "null"
             ]
+          },
+          "purpose": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`startup`, `resume` or `handoff` (default)."
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `purpose`, leaves a receipt for what is delivered into this session."
           }
         },
         "additionalProperties": false
@@ -7639,6 +8337,7 @@
           "pinned",
           "verification",
           "source_kind",
+          "revision_author_kind",
           "evidence",
           "author",
           "created_at",
@@ -7662,6 +8361,17 @@
           },
           "created_at": {
             "type": "string"
+          },
+          "dependency_review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DependencyReviewDto",
+                "description": "Dependents of this record that await review. Present on get and search only; an absent\nfield says nothing about dependents."
+              }
+            ]
           },
           "evidence": {
             "type": "array",
@@ -7698,6 +8408,10 @@
             "format": "int64",
             "description": "Current revision number, starting at 1.",
             "minimum": 0
+          },
+          "revision_author_kind": {
+            "type": "string",
+            "description": "Who wrote this revision; `source_kind` is who originally asserted the memory."
           },
           "source_kind": {
             "type": "string",
@@ -7888,7 +8602,10 @@
           "processed",
           "committed",
           "retried",
-          "quarantined"
+          "quarantined",
+          "promoted",
+          "pending",
+          "duplicates"
         ],
         "properties": {
           "claimed": {
@@ -7901,9 +8618,27 @@
             "format": "int32",
             "minimum": 0
           },
+          "duplicates": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Extracted statements that were already recorded.",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Extracted statements waiting for the owner: NOT memory.",
+            "minimum": 0
+          },
           "processed": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "promoted": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Extracted statements committed as memory records.",
             "minimum": 0
           },
           "quarantined": {
@@ -7958,6 +8693,138 @@
             }
           }
         }
+      },
+      "PurgeDto": {
+        "type": "object",
+        "required": [
+          "dry_run",
+          "token",
+          "sessions",
+          "events",
+          "checkpoints",
+          "memories",
+          "commits",
+          "operations",
+          "tags",
+          "derived_memories",
+          "candidate_events",
+          "candidate_checkpoints",
+          "dependents",
+          "unidentified_sessions",
+          "cleaned"
+        ],
+        "properties": {
+          "candidate_checkpoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "candidate_events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "checkpoints": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cleaned": {
+            "type": "boolean",
+            "description": "Write-ahead log emptied and purge ledger written; if false, restart the daemon."
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "dependents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Resting on a redacted memory: marked for review, text kept."
+          },
+          "derived_memories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Possibly derived from what is redacted; NOT redacted unless named."
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "memories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "operations": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "redaction_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "token": {
+            "type": "string"
+          },
+          "unidentified_sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Purged sessions whose client conversation is unknown and therefore NOT blocked."
+          }
+        }
+      },
+      "PurgeRequest": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The token of the plan being applied. Required unless `dry_run`."
+          },
+          "conversations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client conversations to block as well, for a session that recorded none."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only report what would be redacted, and the token that confirms it."
+          }
+        },
+        "additionalProperties": false
       },
       "ReceiptDto": {
         "type": "object",
@@ -8121,6 +8988,57 @@
             "type": "string"
           }
         }
+      },
+      "RedactRequest": {
+        "type": "object",
+        "properties": {
+          "checkpoint_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "event_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "memory_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "RelationDto": {
         "type": "object",
@@ -8391,6 +9309,34 @@
         },
         "additionalProperties": false
       },
+      "ReviewDependentDto": {
+        "type": "object",
+        "required": [
+          "memory_id",
+          "relation",
+          "validity",
+          "depth"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 is a direct dependent.",
+            "minimum": 0
+          },
+          "memory_id": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string",
+            "description": "`depends_on` or `derived_from`."
+          },
+          "validity": {
+            "type": "string",
+            "description": "Always `needs_review`."
+          }
+        }
+      },
       "RevisionDiffDto": {
         "type": "object",
         "required": [
@@ -8434,6 +9380,7 @@
           "pinned",
           "verification",
           "source_kind",
+          "revision_author_kind",
           "evidence",
           "content_sha256"
         ],
@@ -8487,6 +9434,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "revision_author_kind": {
+            "type": "string",
+            "description": "Who wrote this revision; `source_kind` is who originally asserted the memory."
           },
           "source_kind": {
             "type": "string"
@@ -8709,6 +9660,21 @@
           "privacy": {
             "type": "string",
             "description": "Label for records this agent principal creates from now on."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetExpiryRequest": {
+        "type": "object",
+        "properties": {
+          "expires_in_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds from now; `null` removes the limit.",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -9025,6 +9991,12 @@
             ]
           },
           "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin_session_id": {
             "type": [
               "string",
               "null"

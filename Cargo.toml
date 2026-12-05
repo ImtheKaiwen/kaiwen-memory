@@ -6,6 +6,7 @@ members = [
     "crates/memory-protocol",
     "crates/memory-daemon",
     "crates/memory-cli",
+    "crates/memory-agent",
     "spikes/storage-validation",
     "spikes/retrieval-validation",
     "spikes/integration-validation",
@@ -15,8 +16,7 @@ members = [
 edition = "2024"
 rust-version = "1.99"
 publish = false
-# No `license` key on purpose: the project license is pending maintainer approval
-# (see docs/adr/ and docs/reports/M0-A-STORAGE-VALIDATION-REPORT.md).
+license = "Apache-2.0"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

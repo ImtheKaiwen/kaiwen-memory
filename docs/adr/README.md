@@ -33,3 +33,16 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0025](0025-sharing-firewall-and-destination-binding.md) | Sharing firewall and server-side destination binding | Accepted (M3 closure) |
 | [0026](0026-context-compiler-receipts-and-delta.md) | Context compiler, receipts, delta and replay | Accepted (M3 closure) |
 | [0027](0027-central-disclosure-gate-and-operational-quotas.md) | Central disclosure gate and operational quotas | Accepted (M3 closure) |
+| [0028](0028-agent-integration-architecture.md) | Agent integration architecture (MCP, hooks, installer) | Accepted (architecture; not production); MCP security validation open |
+| [0029](0029-consolidation-checkpoints-transcripts.md) | Consolidation, recovery checkpoints, experimental transcript capture | Accepted (architecture; not production) as amended |
+| [0030](0030-session-binding-and-checkpoint-freshness.md) | Conversation binding, memory origin and checkpoint freshness | Accepted (architecture; not production) only as amended by 0031 |
+| [0031](0031-capture-authorization-and-session-purge.md) | Per-session capture authorization, call-id binding, session purge | Accepted (architecture; not production) as amended |
+| [0032](0032-experimental-prefix-retrieval.md) | Experimental prefix retrieval for context compilation | Proposed |
+| [0033](0033-owner-redaction-of-immutable-history.md) | Owner redaction of immutable history | Accepted (architecture; not production) |
+| [0034](0034-derived-index-and-embedding-spaces.md) | Derived vector index and embedding spaces | Proposed |
+| [0035](0035-local-inference-runtime-and-model-packages.md) | Local inference runtime and model packages | Proposed |
+| [0036](0036-channel-fusion-and-eligibility.md) | Retrieval channels, fusion and one eligibility rule | Proposed |
+| [0037](0037-hardware-profiles-and-resource-manager.md) | Hardware profiles and resource manager | Proposed |
+| [0038](0038-dependency-review-status-in-retrieval.md) | Dependency review status in retrieval | Accepted (architecture; not production) |
+| [0039](0039-hook-generated-memory-candidates.md) | Hook-generated memory candidates with controlled automatic promotion | Accepted (architecture; not production) |
+| [0040](0040-one-policy-for-agent-writes.md) | One review and disclosure policy for agent writes | Accepted (architecture; not production) |

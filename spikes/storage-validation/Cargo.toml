@@ -5,6 +5,7 @@ description = "M0-A experimental SQLite storage validation. Spike code, not prod
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true

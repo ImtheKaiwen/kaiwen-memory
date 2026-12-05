@@ -1,2 +1,4 @@
 # Migration SQL is embedded in the binary: keep one byte form on every platform.
 *.sql text eol=lf
+# The licence text stays byte-identical to the published one.
+LICENSE text eol=lf

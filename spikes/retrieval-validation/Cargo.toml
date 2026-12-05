@@ -5,6 +5,7 @@ description = "M0-B experimental retrieval and index validation. Spike code, not
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true

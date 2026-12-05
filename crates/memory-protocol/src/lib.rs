@@ -161,6 +161,9 @@ pub struct EvidenceDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMemoryRequest {
+    /// The caller's own session; links the record to its latest user message.
+    #[serde(default)]
+    pub origin_session_id: Option<String>,
     #[serde(default)]
     pub project_id: Option<String>,
     /// `decision`, `preference`, `observation`, `proposal`, `verified_result`, `note`,
@@ -199,6 +202,8 @@ pub(crate) fn double_option<'de, D: Deserializer<'de>>(
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateMemoryRequest {
+    #[serde(default)]
+    pub origin_session_id: Option<String>,
     /// Required: the revision this change is based on (no blind overwrite).
     pub expected_revision: u64,
     #[serde(default)]
@@ -361,6 +366,8 @@ pub struct MemoryDto {
     pub verification: String,
     /// Who asserted this: `user` or `agent`.
     pub source_kind: String,
+    /// Who wrote this revision; `source_kind` is who originally asserted the memory.
+    pub revision_author_kind: String,
     pub evidence: Vec<EvidenceDto>,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
@@ -378,6 +385,60 @@ pub struct MemoryDto {
     /// Evidence bound to the current revision.
     #[serde(default)]
     pub evidence_summary: EvidenceSummaryDto,
+    /// Dependents of this record that await review. Present on get and search only; an absent
+    /// field says nothing about dependents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_review: Option<DependencyReviewDto>,
+}
+
+/// Records that depend on a memory and are `needs_review`. They are NOT current facts and ordinary
+/// current-only search does not return them. Only records the caller may receive are considered.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DependencyReviewDto {
+    /// Found dependents awaiting review; a lower bound when `complete` is false.
+    pub needs_review_count: usize,
+    pub dependents: Vec<ReviewDependentDto>,
+    /// True: every dependent you may see was examined and every one found is listed. False: the
+    /// list or the traversal was cut off, so absence proves nothing.
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReviewDependentDto {
+    pub memory_id: String,
+    /// `depends_on` or `derived_from`.
+    pub relation: String,
+    /// Always `needs_review`.
+    pub validity: String,
+    /// 1 is a direct dependent.
+    pub depth: u32,
+}
+
+impl From<&memory_core::review::DependencyReview> for DependencyReviewDto {
+    fn from(d: &memory_core::review::DependencyReview) -> Self {
+        Self {
+            needs_review_count: d.needs_review_count,
+            dependents: d
+                .dependents
+                .iter()
+                .map(|x| ReviewDependentDto {
+                    memory_id: x.memory_id.clone(),
+                    relation: x.relation.as_str().into(),
+                    validity: "needs_review".into(),
+                    depth: x.depth,
+                })
+                .collect(),
+            complete: d.complete,
+        }
+    }
+}
+
+impl MemoryDto {
+    pub fn reviewed(r: &MemoryRecord, review: &memory_core::review::DependencyReview) -> Self {
+        let mut dto = Self::from(r);
+        dto.dependency_review = Some(review.into());
+        dto
+    }
 }
 
 fn evidence_dto(e: &Evidence) -> EvidenceDto {
@@ -403,6 +464,7 @@ impl From<&MemoryRecord> for MemoryDto {
             pinned: r.body.pinned,
             verification: r.body.verification.as_str().into(),
             source_kind: r.body.source_kind.as_str().into(),
+            revision_author_kind: r.author_kind.as_str().into(),
             evidence: r.body.evidence.iter().map(evidence_dto).collect(),
             valid_from: r.body.valid_from.clone(),
             valid_to: r.body.valid_to.clone(),
@@ -414,6 +476,7 @@ impl From<&MemoryRecord> for MemoryDto {
             validity: r.validity.as_str().into(),
             validity_marks: r.marks.iter().map(Into::into).collect(),
             evidence_summary: (&r.evidence_summary).into(),
+            dependency_review: None,
         }
     }
 }
@@ -512,6 +575,8 @@ pub struct RevisionDto {
     pub pinned: bool,
     pub verification: String,
     pub source_kind: String,
+    /// Who wrote this revision; `source_kind` is who originally asserted the memory.
+    pub revision_author_kind: String,
     pub evidence: Vec<EvidenceDto>,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
@@ -534,6 +599,7 @@ impl From<&RevisionEntry> for RevisionDto {
             pinned: e.body.pinned,
             verification: e.body.verification.as_str().into(),
             source_kind: e.body.source_kind.as_str().into(),
+            revision_author_kind: e.author_kind.as_str().into(),
             evidence: e.body.evidence.iter().map(evidence_dto).collect(),
             valid_from: e.body.valid_from.clone(),
             valid_to: e.body.valid_to.clone(),

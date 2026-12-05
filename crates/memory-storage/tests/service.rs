@@ -2224,3 +2224,27 @@ fn production_crates_never_depend_on_spikes_and_core_stays_free_of_sqlite_and_ht
         "the CLI never touches the database directly"
     );
 }
+
+/// SQLite 3.54 reports a false FTS5 checksum mismatch from a connection that already checked the
+/// index before another connection wrote to it. `status` must not reuse such a connection.
+#[test]
+fn status_integrity_stays_ok_after_writes_and_still_reports_a_damaged_index() {
+    use memory_core::store::Store;
+    let f = fx();
+    let ws = f.ws("w");
+    let check = || f.store.status().unwrap().integrity;
+    for n in 0..3 {
+        // more calls than pooled readers, so every reader has checked before the next write
+        for _ in 0..12 {
+            assert_eq!(check(), "ok", "before write {n}");
+        }
+        f.mem(&ws, "Lantern marker", &format!("synthetic record {n}"));
+        for _ in 0..12 {
+            assert_eq!(check(), "ok", "after write {n}");
+        }
+    }
+    raw(&f)
+        .execute("UPDATE memory_fts_content SET c2 = 'tampered'", [])
+        .unwrap();
+    assert_ne!(check(), "ok");
+}

@@ -131,6 +131,9 @@ pub fn apply_pragmas(conn: &Connection, busy: Duration, read_only: bool) -> Resu
         }
         conn.pragma_update(None, "synchronous", "FULL")
             .map_err(db_err)?;
+        // deleted and overwritten content is zeroed in the database file
+        conn.pragma_update(None, "secure_delete", "ON")
+            .map_err(db_err)?;
     }
     Ok(())
 }
@@ -445,6 +448,17 @@ pub fn restore_vault(
     target: &Path,
     opts: &InitOptions,
 ) -> Result<Restored, StoreError> {
+    restore_with_ledger(backup, target, opts, None)
+}
+
+/// Like `restore_vault`, applying every redaction of `ledger` that the backup predates, before the
+/// restored vault can be opened. A backup alone cannot know what was redacted after it was made.
+pub fn restore_with_ledger(
+    backup: &Path,
+    target: &Path,
+    opts: &InitOptions,
+    ledger: Option<&Path>,
+) -> Result<Restored, StoreError> {
     check_location(target, opts.allow_synced_dir, opts.allow_in_repository)?;
     let paths = VaultPaths::new(target);
     if paths.db().exists()
@@ -504,6 +518,15 @@ pub fn restore_vault(
             ));
         }
     }
+    // read and checked before anything is created
+    let ledger = ledger
+        .map(|p| read_ledger(p, &manifest.vault_id))
+        .transpose()?;
+    if let Some(l) = &ledger {
+        let c = Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(db_err)?;
+        require_recorded(&c, l, "than the backup")?;
+    }
     for d in [
         paths.dir.clone(),
         paths.credentials(),
@@ -547,12 +570,42 @@ pub fn restore_vault(
             params![owner, token_hash(&token)],
         )
         .map_err(db_err)?;
-        // the derived index follows the CONFIGURATION of the new vault: rebuild it
-        tx.execute_batch("DROP TABLE IF EXISTS memory_fts")
-            .map_err(db_err)?;
-        create_fts(&tx, search.normalization)?;
-        index_all(&tx, search)?;
+        // before the redactions are replayed, which rebuild it themselves
+        reindex(&tx, search)?;
+        for e in ledger.iter().flat_map(|l| &l.entries) {
+            let skip: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM redactions WHERE id = ?1)
+                         OR NOT EXISTS(SELECT 1 FROM workspaces WHERE id = ?2)",
+                    params![e.id, e.workspace_id],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            if skip {
+                continue;
+            }
+            let known: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM principals WHERE id = ?1)",
+                    [&e.by],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            let by = if known { &e.by } else { &owner };
+            crate::redact::replay(
+                &tx,
+                &e.workspace_id,
+                &e.id,
+                e.spec.clone(),
+                by,
+                e.at_us,
+                search,
+            )?;
+        }
         tx.commit().map_err(db_err)?;
+    }
+    if ledger.is_some() {
+        write_purge_ledger(&conn, &paths)?;
     }
     let vault_id = meta_get(&conn, "vault_id")?.unwrap_or_default();
     let schema = migrate::current_version(&conn)?;
@@ -566,6 +619,277 @@ pub fn restore_vault(
         token_path: paths.owner_token(),
         paths,
     })
+}
+
+fn redaction_ids(c: &Connection) -> Result<Vec<String>, StoreError> {
+    let present: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'redactions')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    if !present {
+        return Ok(Vec::new());
+    }
+    c.prepare("SELECT id FROM redactions")
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .map_err(db_err)
+}
+
+/// A ledger that lacks a redaction already recorded in `c` is out of date.
+fn require_recorded(c: &Connection, ledger: &Ledger, than: &str) -> Result<(), StoreError> {
+    let known: std::collections::HashSet<&str> =
+        ledger.entries.iter().map(|e| e.id.as_str()).collect();
+    if redaction_ids(c)?
+        .iter()
+        .any(|id| !known.contains(id.as_str()))
+    {
+        return Err(StoreError::Invalid(format!(
+            "this purge ledger is older {than}: use the newest copy"
+        )));
+    }
+    Ok(())
+}
+
+/// Which ledger a restore of `backup` must apply. `current` is the vault the owner is working
+/// with, `explicit` a file they named. `Ok(None)` only when the backup's own vault records no
+/// redaction; anything that cannot be established is an error, never silently unprotected.
+pub fn ledger_for_restore(
+    backup: &Path,
+    current: &Path,
+    explicit: Option<&Path>,
+) -> Result<Option<PathBuf>, StoreError> {
+    let manifest: BackupManifest = std::fs::read_to_string(manifest_path(backup))
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+        .map_err(|e| StoreError::Invalid(format!("backup manifest unreadable: {e}")))?;
+    let paths = VaultPaths::new(current);
+    let same = if paths.db().is_file() {
+        let c = open_reader(&paths.db(), Duration::from_secs(5))?;
+        (meta_get(&c, "vault_id")?.as_deref() == Some(manifest.vault_id.as_str())).then_some(c)
+    } else {
+        None
+    };
+    if let Some(file) = explicit {
+        let ledger = read_ledger(file, &manifest.vault_id)?;
+        if let Some(c) = &same {
+            require_recorded(c, &ledger, "than the current vault")?;
+        }
+        return Ok(Some(file.to_path_buf()));
+    }
+    let Some(c) = same else {
+        return Err(StoreError::Invalid(
+            "the vault that made this backup is not available to check: give --purge-ledger <file>, or --no-purge-ledger to restore without protection".into(),
+        ));
+    };
+    // brought up to date from the database before it is used
+    if !redaction_ids(&c)?.is_empty() {
+        write_purge_ledger(&c, &paths)?;
+    }
+    Ok(Some(purge_ledger_path(current)).filter(|f| f.exists()))
+}
+
+/// Drop and rebuild the derived index, so that no earlier term stays in its segments.
+pub(crate) fn reindex(c: &Connection, cfg: SearchConfig) -> Result<u64, StoreError> {
+    c.execute_batch("DROP TABLE IF EXISTS memory_fts")
+        .map_err(db_err)?;
+    create_fts(c, cfg.normalization)?;
+    index_all(c, cfg)
+}
+
+const LEDGER_FORMAT: &str = "kaiwen-purge-ledger/1";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Ledger {
+    format: String,
+    vault_id: String,
+    entries: Vec<LedgerEntry>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LedgerEntry {
+    id: String,
+    workspace_id: String,
+    by: String,
+    at_us: i64,
+    spec: memory_core::inbox::RedactionSpec,
+}
+
+/// The file kept beside the vault: identifiers only.
+pub fn purge_ledger_path(dir: &Path) -> PathBuf {
+    dir.join("purge-ledger.json")
+}
+
+fn read_ledger(path: &Path, vault_id: &str) -> Result<Ledger, StoreError> {
+    let bad = |m: String| {
+        StoreError::Invalid(format!(
+            "purge ledger {}: {m}. Do not delete it: it may be the only record of a redaction",
+            path.display()
+        ))
+    };
+    let ledger: Ledger =
+        serde_json::from_slice(&std::fs::read(path).map_err(|e| bad(e.to_string()))?)
+            .map_err(|e| bad(e.to_string()))?;
+    if ledger.format != LEDGER_FORMAT || ledger.vault_id != vault_id {
+        return Err(bad("it belongs to another vault or format".into()));
+    }
+    Ok(ledger)
+}
+
+/// Rewritten whole from the database, so it can be repeated after any interruption. Entries only
+/// the existing file knows (a vault restored without it) are kept.
+pub(crate) fn write_purge_ledger(c: &Connection, paths: &VaultPaths) -> Result<(), StoreError> {
+    let io =
+        |e: std::io::Error| StoreError::Internal(format!("cannot write the purge ledger: {e}"));
+    // one writer at a time, across threads and processes, held from before the database is read:
+    // otherwise an older snapshot could replace a newer one
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(paths.dir.join("purge-ledger.lock"))
+        .map_err(io)?;
+    lock.lock().map_err(io)?;
+    // left by an interrupted writer: identifiers only
+    for entry in std::fs::read_dir(&paths.dir).map_err(io)?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("purge-ledger") && name.ends_with(".tmp") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let vault_id = meta_get(c, "vault_id")?.unwrap_or_default();
+    let mut entries: Vec<LedgerEntry> = c
+        .prepare("SELECT id, workspace_id, redacted_by, at_us, spec_json FROM redactions ORDER BY at_us, id")
+        .map_err(db_err)?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, String>(4)?))
+        })
+        .map_err(db_err)?
+        .map(|row| {
+            let (id, workspace_id, by, at_us, spec) = row.map_err(db_err)?;
+            let spec = serde_json::from_str(&spec)
+                .map_err(|e| StoreError::Internal(format!("corrupt ledger entry: {e}")))?;
+            Ok(LedgerEntry { id, workspace_id, by, at_us, spec })
+        })
+        .collect::<Result<_, StoreError>>()?;
+    let path = purge_ledger_path(&paths.dir);
+    if path.exists() {
+        let old = read_ledger(&path, &vault_id)?;
+        let known: std::collections::HashSet<String> =
+            entries.iter().map(|e| e.id.clone()).collect();
+        entries.extend(old.entries.into_iter().filter(|e| !known.contains(&e.id)));
+    } else if entries.is_empty() {
+        return Ok(());
+    }
+    let text = serde_json::to_string(&Ledger {
+        format: LEDGER_FORMAT.into(),
+        vault_id,
+        entries,
+    })
+    .map_err(|e| StoreError::Internal(e.to_string()))?;
+    let tmp = paths.dir.join(format!("purge-ledger.{}.tmp", new_id("w")));
+    std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(io)
+}
+
+/// What follows a committed redaction, repeated at every start in case it was interrupted.
+pub(crate) fn finish_redactions(c: &Connection, paths: &VaultPaths) -> Result<(), StoreError> {
+    let any: bool = c
+        .query_row("SELECT EXISTS(SELECT 1 FROM redactions)", [], |r| r.get(0))
+        .map_err(db_err)?;
+    if any {
+        // the ledger first: it must not depend on whether the log can be emptied now
+        write_purge_ledger(c, paths)?;
+        let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    }
+    Ok(())
+}
+
+/// Offline maintenance after redaction: empty the log, rebuild the index and the database file.
+/// Not forensic erasure: the file system and the storage device may keep old blocks.
+pub fn compact(paths: &VaultPaths, cfg: SearchConfig) -> Result<(), StoreError> {
+    let _lock = acquire_daemon_lock(paths)?;
+    let mut conn = Connection::open_with_flags(paths.db(), OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(db_err)?;
+    apply_pragmas(&conn, Duration::from_secs(5), false)?;
+    upgrade_schema(paths, &mut conn, migrate::MIGRATIONS)?;
+    let tx = conn.transaction().map_err(db_err)?;
+    reindex(&tx, cfg)?;
+    tx.commit().map_err(db_err)?;
+    conn.execute_batch("VACUUM").map_err(db_err)?;
+    let busy: i64 = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .map_err(db_err)?;
+    if busy != 0 {
+        return Err(StoreError::Internal(
+            "another connection kept the write-ahead log: close it and run again".into(),
+        ));
+    }
+    write_purge_ledger(&conn, paths)
+}
+
+pub struct ManagedBackup {
+    pub name: String,
+    pub created_at_us: i64,
+    /// Made before the latest redaction: it may still hold redacted text.
+    pub predates_redaction: bool,
+}
+
+/// Backups in the vault's own `backups` directory. Copies elsewhere are not known.
+pub fn managed_backups(paths: &VaultPaths) -> Result<Vec<ManagedBackup>, StoreError> {
+    let c = open_reader(&paths.db(), Duration::from_secs(5))?;
+    let latest: Option<i64> = c
+        .query_row("SELECT MAX(at_us) FROM redactions", [], |r| r.get(0))
+        .map_err(db_err)?;
+    let mut out = Vec::new();
+    for path in std::fs::read_dir(paths.backups())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+    {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".manifest.json") {
+            continue;
+        }
+        let created = std::fs::read(manifest_path(&path))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<BackupManifest>(&b).ok())
+            .map_or(0, |m| m.created_at_us);
+        out.push(ManagedBackup {
+            name: name.to_string(),
+            created_at_us: created,
+            // an unreadable manifest counts as old
+            predates_redaction: latest.is_some_and(|at| created <= at),
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// Delete one managed backup and its manifest. Only a plain file name inside `backups`.
+pub fn delete_managed_backup(paths: &VaultPaths, name: &str) -> Result<(), StoreError> {
+    if !managed_backups(paths)?.iter().any(|b| b.name == name) {
+        return Err(StoreError::NotFound);
+    }
+    let path = paths.backups().join(name);
+    let io = |e: std::io::Error| StoreError::Internal(e.to_string());
+    std::fs::remove_file(&path).map_err(io)?;
+    match std::fs::remove_file(manifest_path(&path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(e)),
+        _ => Ok(()),
+    }
 }
 
 fn index_all(c: &Connection, cfg: SearchConfig) -> Result<u64, StoreError> {

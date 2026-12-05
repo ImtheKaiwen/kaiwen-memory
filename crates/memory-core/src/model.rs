@@ -126,6 +126,8 @@ pub struct MemoryRecord {
     pub body: RevisionBody,
     /// Principal that authored the current revision.
     pub author: String,
+    /// Kind of that principal. `body.source_kind` is who originally asserted the memory.
+    pub author_kind: SourceKind,
     pub created_at_us: i64,
     pub updated_at_us: i64,
     /// Commit that produced the current revision.
@@ -165,6 +167,8 @@ pub struct RevisionEntry {
     pub before_rev: Option<u64>,
     pub commit: CommitInfo,
     pub body: RevisionBody,
+    /// Kind of the principal that authored this revision.
+    pub author_kind: SourceKind,
     pub content_sha256: String,
 }
 
@@ -202,4 +206,14 @@ pub struct StorageStatus {
     pub memories: u64,
     pub commits: u64,
     pub normalization: String,
+}
+
+/// Who asserted a memory and, if someone else, who wrote this revision of it. Says nothing about
+/// verification.
+pub fn attribution(origin: SourceKind, revision: SourceKind) -> String {
+    let mut s = format!("by_{}", origin.as_str());
+    if revision != origin {
+        s.push_str(&format!(" revised_by_{}", revision.as_str()));
+    }
+    s
 }

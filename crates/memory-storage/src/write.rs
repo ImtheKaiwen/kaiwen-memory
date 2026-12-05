@@ -25,6 +25,10 @@ pub enum Fault {
     AfterIndex = 4,
     AfterOperation = 5,
     AfterDependency = 6,
+    /// Part of a redaction is written.
+    DuringRedaction = 7,
+    /// Everything of a redaction is written, nothing committed.
+    BeforeRedactionCommit = 8,
 }
 
 #[derive(Clone, Default)]
@@ -34,7 +38,7 @@ impl Faults {
     pub fn set(&self, f: Option<Fault>) {
         self.0.store(f.map_or(0, |f| f as u8), Ordering::SeqCst);
     }
-    fn hit(&self, f: Fault) -> Result<(), StoreError> {
+    pub(crate) fn hit(&self, f: Fault) -> Result<(), StoreError> {
         if self.0.load(Ordering::SeqCst) == f as u8 {
             self.0.store(0, Ordering::SeqCst);
             return Err(StoreError::Internal(format!("injected fault {f:?}")));
@@ -175,6 +179,21 @@ fn exec_one(
                 .execute(
                     "UPDATE principals SET token_sha256 = ?2, token_rotated_at_us = ?3 WHERE id = ?1 AND disabled_at_us IS NULL",
                     params![principal_id, new_token_sha256, now_us],
+                )
+                .map_err(map_write)?;
+            if n == 0 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(WriteOutcome::Done)
+        }
+        WriteCommand::SetTokenExpiry {
+            principal_id,
+            expires_at_us,
+        } => {
+            let n = c
+                .execute(
+                    "UPDATE principals SET token_expires_at_us = ?2 WHERE id = ?1 AND disabled_at_us IS NULL",
+                    params![principal_id, expires_at_us],
                 )
                 .map_err(map_write)?;
             if n == 0 {
@@ -388,7 +407,7 @@ fn clear_marks(
     Ok(())
 }
 
-fn blocked(code: &'static str, message: &str, items: Vec<String>) -> StoreError {
+pub(crate) fn blocked(code: &'static str, message: &str, items: Vec<String>) -> StoreError {
     StoreError::Blocked {
         code,
         message: message.into(),
@@ -883,6 +902,56 @@ fn preview_seeds(c: &Connection, m: &CommitRequest) -> Result<Vec<Seed>, StoreEr
         }
     }
     Ok(out)
+}
+
+/// One commit with no content change that marks memories for review.
+pub(crate) fn mark_needs_review(
+    c: &Connection,
+    ws: &str,
+    by: &str,
+    now_us: i64,
+    memories: &[String],
+    reason: &str,
+) -> Result<(), StoreError> {
+    let head: i64 = c
+        .query_row(
+            "SELECT commit_head FROM workspaces WHERE id = ?1",
+            [ws],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    let (seq, commit_id) = (head + 1, new_id("c"));
+    c.execute("INSERT INTO commits(workspace_id, seq, commit_id, parent_seq, principal_id, message, created_at_us) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![ws, seq, commit_id, (head > 0).then_some(head), by, "redaction", now_us]).map_err(map_write)?;
+    c.execute(
+        "UPDATE workspaces SET commit_head = ?2 WHERE id = ?1",
+        params![ws, seq],
+    )
+    .map_err(map_write)?;
+    let mut ctx = Ctx {
+        ws,
+        seq,
+        commit_id,
+        principal: by,
+        now: now_us,
+        ord: 0,
+    };
+    let mut acc = Acc::default();
+    for m in memories {
+        add_mark(
+            c,
+            &mut ctx,
+            &mut acc,
+            m,
+            Validity::NeedsReview,
+            reason,
+            None,
+            None,
+            None,
+            0,
+            &[],
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn exec_commit(

@@ -120,6 +120,31 @@ pub(super) fn route(
                 to_value(200, &EventDto::from(&e))
             }),
         ),
+        ("GET", ["candidates"]) => (
+            "candidates",
+            Box::new(move || {
+                let q = query_params(query, &["state", "limit"])?;
+                let items = svc
+                    .list_candidates(p, ws, qget(&q, "state"), number(&q, "limit")?)?
+                    .iter()
+                    .map(Into::into)
+                    .collect();
+                to_value(200, &CandidateList { items })
+            }),
+        ),
+        ("POST", ["candidates", id]) => (
+            "candidates/{candidate_id}",
+            Box::new(move || {
+                let r: DecideCandidateRequest = parse_json(body)?;
+                let approve = match r.action.as_str() {
+                    "approve" => true,
+                    "reject" => false,
+                    _ => return Err(ServiceError::invalid("action", "approve or reject").into()),
+                };
+                let k = svc.decide_candidate(p, ws, id, approve)?;
+                to_value(200, &CandidateDto::from(&k))
+            }),
+        ),
         ("POST", ["capture"]) => (
             "capture",
             Box::new(move || {
@@ -132,7 +157,13 @@ pub(super) fn route(
             "sessions",
             Box::new(move || {
                 let r: CreateSessionRequest = parse_json(body)?;
-                let s = svc.create_session(p, ws, r.project_id.as_deref(), &r.client_type)?;
+                let s = svc.create_session_for(
+                    p,
+                    ws,
+                    r.project_id.as_deref(),
+                    &r.client_type,
+                    r.conversation.as_deref(),
+                )?;
                 to_value(201, &SessionDto::new(&s, svc.limits().checkpoint_every))
             }),
         ),
@@ -171,6 +202,34 @@ pub(super) fn route(
                 to_value(200, &SessionDto::new(&s, svc.limits().checkpoint_every))
             }),
         ),
+        ("POST", ["sessions", id, "purge"]) => (
+            "sessions/{session_id}/purge",
+            Box::new(move || {
+                let r: PurgeRequest = parse_json(body)?;
+                let confirm = confirmation(r.dry_run, r.confirm.as_deref())?;
+                let (report, cleaned) = svc.redact(
+                    p,
+                    ws,
+                    memory_core::inbox::RedactionRequest {
+                        session_id: Some(id.to_string()),
+                        conversations: r.conversations.clone(),
+                        ..Default::default()
+                    },
+                    confirm,
+                )?;
+                to_value(200, &PurgeDto::new(report, cleaned))
+            }),
+        ),
+        ("POST", ["redactions"]) => (
+            "redactions",
+            Box::new(move || {
+                let r: RedactRequest = parse_json(body)?;
+                let (dry_run, confirm) = (r.dry_run, r.confirm.clone());
+                let confirm = confirmation(dry_run, confirm.as_deref())?;
+                let (report, cleaned) = svc.redact(p, ws, r.into_core(), confirm)?;
+                to_value(200, &PurgeDto::new(report, cleaned))
+            }),
+        ),
         ("POST", ["sessions", id, "reset-context"]) => (
             "sessions/{session_id}/reset-context",
             Box::new(move || {
@@ -196,14 +255,29 @@ pub(super) fn route(
         ("GET", ["checkpoints"]) => (
             "checkpoints",
             Box::new(move || {
-                let q = query_params(query, &["session_id", "project_id", "limit"])?;
-                let items = svc.list_checkpoints(
-                    p,
-                    ws,
-                    qget(&q, "session_id"),
-                    qget(&q, "project_id"),
-                    number(&q, "limit")?,
-                )?;
+                let q = query_params(query, &["session_id", "project_id", "limit", "resumable"])?;
+                let items = match qget(&q, "resumable") {
+                    // takes only a project: at most two items, whatever lies between them
+                    Some("true")
+                        if q.iter().all(|(k, _)| k == "project_id" || k == "resumable") =>
+                    {
+                        svc.resumable_checkpoints(p, ws, qget(&q, "project_id"))?
+                    }
+                    Some(_) => {
+                        return Err(ServiceError::invalid(
+                            "resumable",
+                            "only `true`, with at most project_id",
+                        )
+                        .into());
+                    }
+                    None => svc.list_checkpoints(
+                        p,
+                        ws,
+                        qget(&q, "session_id"),
+                        qget(&q, "project_id"),
+                        number(&q, "limit")?,
+                    )?,
+                };
                 let items = items.iter().map(Into::into).collect();
                 to_value(200, &CheckpointList { items })
             }),
@@ -220,7 +294,9 @@ pub(super) fn route(
             "checkpoints/{checkpoint_id}/handoff",
             Box::new(move || {
                 let r: HandoffRequest = parse_json(body)?;
-                let h = svc.handoff(p, ws, id, r.destination.as_deref())?;
+                let purpose = r.purpose.as_deref().unwrap_or("handoff");
+                let delivery = r.session_id.as_deref().map(|s| (s, purpose));
+                let h = svc.handoff_for(p, ws, id, r.destination.as_deref(), delivery)?;
                 to_value(200, &HandoffDto::from(&h))
             }),
         ),
@@ -297,4 +373,19 @@ pub(super) fn route(
     };
     *template = format!("/v1/workspaces/{{workspace_id}}/{tail}");
     Some(run())
+}
+
+/// A dry run carries no confirmation; anything else needs the token of its plan.
+fn confirmation(
+    dry_run: bool,
+    token: Option<&str>,
+) -> Result<Option<&str>, memory_core::ServiceError> {
+    match (dry_run, token) {
+        (true, None) => Ok(None),
+        (false, Some(t)) => Ok(Some(t)),
+        _ => Err(memory_core::ServiceError::InvalidArgument {
+            field: "confirm".into(),
+            message: "give either dry_run or the token of a plan".into(),
+        }),
+    }
 }

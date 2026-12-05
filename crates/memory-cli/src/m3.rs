@@ -86,6 +86,65 @@ fn event_line(e: &Value) -> String {
     )
 }
 
+pub fn cmd_candidate(ctx: &Ctx, a: &[String]) -> R {
+    const U: &str = "candidate list|approve <id>|reject <id> --workspace W [--state S]";
+    let p = parse(
+        a,
+        &spec(&[("workspace", true), ("state", true), ("limit", true)]),
+    )?;
+    let action = sub(&p, U)?;
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let base = format!("/v1/workspaces/{ws}/candidates");
+    let line = |k: &Value| {
+        format!(
+            "{}  {}  {}/{} {}{}{}",
+            s(&k["id"]),
+            s(&k["state"]),
+            s(&k["generator"]),
+            s(&k["rules_version"]),
+            s(&k["rule"]),
+            k["memory_id"]
+                .as_str()
+                .map(|m| format!("  memory {m}"))
+                .unwrap_or_default(),
+            k["text"]
+                .as_str()
+                .map(|t| format!("\n    not memory, waiting: {}", one_line(t, 200)))
+                .unwrap_or_default(),
+        )
+    };
+    match action {
+        "list" => {
+            arity(&p, 1, U)?;
+            let mut query = Vec::new();
+            for key in ["state", "limit"] {
+                if let Some(v) = p.get(key) {
+                    query.push(format!("{key}={}", id_arg(v, key)?));
+                }
+            }
+            let path = match query.is_empty() {
+                true => base,
+                false => format!("{base}?{}", query.join("&")),
+            };
+            let r = ctx.api("GET", &path, None, None)?;
+            ctx.print(&r, || lines(&r["items"], line));
+        }
+        "approve" | "reject" => {
+            arity(&p, 2, U)?;
+            let id = id_arg(&p.positional[1], "candidate id")?;
+            let r = ctx.api(
+                "POST",
+                &format!("{base}/{id}"),
+                Some(json!({"action": action})),
+                None,
+            )?;
+            ctx.print(&r, || line(&r));
+        }
+        _ => return Err(UsageError(format!("usage: {U}")).into()),
+    }
+    Ok(())
+}
+
 pub fn cmd_event(ctx: &Ctx, a: &[String]) -> R {
     const U: &str = "event submit|status <id>|list|process|resolve <id> --workspace W";
     let p = parse(
@@ -225,7 +284,7 @@ fn session_line(x: &Value) -> String {
 }
 
 pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "session create|list|get|resume|end|reset <id> --workspace W";
+    const U: &str = "session create|list|get|resume|end|reset|purge <id> --workspace W [--conversation REF,..] [--dry-run | --confirm TOKEN]";
     let p = parse(
         a,
         &spec(&[
@@ -233,6 +292,9 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
             ("project", true),
             ("client-type", true),
             ("interrupted", false),
+            ("dry-run", false),
+            ("confirm", true),
+            ("conversation", true),
             ("limit", true),
         ]),
     )?;
@@ -254,6 +316,18 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
             let r = ctx.api("GET", &format!("{base}{qs}"), None, None)?;
             ctx.print(&r, || lines(&r["items"], session_line));
             return Ok(());
+        }
+        "purge" => {
+            arity(&p, 2, U)?;
+            let (_, id) = ws_and_id(&p, "session id")?;
+            let mut body = purge_body(p.flag("dry-run"), p.get("confirm"))?;
+            body["conversations"] = json!(crate::agent::conversations_for(
+                ctx,
+                id,
+                p.get("conversation")
+            ));
+            let r = ctx.api("POST", &format!("{base}/{id}/purge"), Some(body), None)?;
+            return report_redaction(ctx, &r);
         }
         "get" | "resume" | "end" | "reset" => {
             arity(&p, 2, U)?;
@@ -571,4 +645,104 @@ pub fn cmd_context(ctx: &Ctx, a: &[String]) -> R {
         _ => return Err(UsageError(U.into()).into()),
     }
     Ok(())
+}
+
+fn purge_body(dry_run: bool, confirm: Option<&str>) -> R<Value> {
+    if dry_run == confirm.is_some() {
+        return Err(UsageError(
+            "give --dry-run to see the plan, or --confirm TOKEN to apply it".into(),
+        )
+        .into());
+    }
+    Ok(json!({"dry_run": dry_run, "confirm": confirm}))
+}
+
+/// Also blocks the client conversations on this machine, whichever command redacted them.
+fn report_redaction(ctx: &Ctx, r: &Value) -> R {
+    if r["dry_run"] != json!(true) {
+        for id in r["sessions"].as_array().into_iter().flatten() {
+            crate::agent::block_purged(ctx, s(id))?;
+        }
+    }
+    ctx.print(r, || {
+        let warning = if r["unidentified_sessions"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            format!(
+                "
+WARNING: no client conversation is known for {}: it is NOT blocked from being captured again. Name it with --conversation (see `consent list --json`).",
+                r["unidentified_sessions"]
+            )
+        } else {
+            String::new()
+        };
+        let head = if r["dry_run"] == json!(true) {
+            format!("plan (apply with --confirm {})", s(&r["token"]))
+        } else if r["cleaned"] == json!(true) {
+            "redacted".to_string()
+        } else {
+            "redacted; restart the daemon to finish cleaning up".to_string()
+        };
+        format!(
+            "{head}\nsessions {}  events {}  checkpoints {}  memories {}  commits {}  stored results {}  tags {}\nNOT redacted unless named: memories {}  events {}  checkpoints {}\nmarked for review: {}\nBackups are not changed (`backups list`); run `compact` with the daemon stopped.{warning}",
+            r["sessions"],
+            r["events"],
+            r["checkpoints"],
+            r["memories"],
+            r["commits"],
+            r["operations"],
+            r["tags"],
+            r["derived_memories"],
+            r["candidate_events"],
+            r["candidate_checkpoints"],
+            r["dependents"],
+        )
+    });
+    Ok(())
+}
+
+pub fn cmd_redact(ctx: &Ctx, a: &[String]) -> R {
+    const U: &str = "redact --workspace W [--session ID] [--conversation REF,..] [--memories ID,..] [--events ID,..] [--checkpoints ID,..] [--tags NAME,..] (--dry-run | --confirm TOKEN)";
+    let p = parse(
+        a,
+        &spec(&[
+            ("workspace", true),
+            ("session", true),
+            ("conversation", true),
+            ("memories", true),
+            ("events", true),
+            ("checkpoints", true),
+            ("tags", true),
+            ("dry-run", false),
+            ("confirm", true),
+        ]),
+    )?;
+    arity(&p, 0, U)?;
+    let ws = id_arg(p.require("workspace")?, "--workspace")?;
+    let list = |key: &str| -> Vec<&str> {
+        p.get(key)
+            .map(|v| v.split(',').filter(|x| !x.is_empty()).collect())
+            .unwrap_or_default()
+    };
+    let mut body = purge_body(p.flag("dry-run"), p.get("confirm"))?;
+    body["session_id"] = json!(p.get("session"));
+    body["conversations"] = json!(match p.get("session") {
+        Some(id) => crate::agent::conversations_for(ctx, id, p.get("conversation")),
+        None => list("conversation")
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+    });
+    body["memory_ids"] = json!(list("memories"));
+    body["event_ids"] = json!(list("events"));
+    body["checkpoint_ids"] = json!(list("checkpoints"));
+    body["tags"] = json!(list("tags"));
+    let r = ctx.api(
+        "POST",
+        &format!("/v1/workspaces/{ws}/redactions"),
+        Some(body),
+        None,
+    )?;
+    report_redaction(ctx, &r)
 }

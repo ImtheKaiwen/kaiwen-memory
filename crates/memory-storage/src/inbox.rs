@@ -8,7 +8,7 @@ use crate::read;
 use crate::write::{Faults, exec_commit, map_write};
 use memory_core::StoreError;
 use memory_core::capture::Cursor;
-use memory_core::context::{DeliveryState, DepLink, Receipt, Snapshot};
+use memory_core::context::{DeliveryState, DepLink, Receipt, Snapshot, TermHits};
 use memory_core::event::*;
 use memory_core::inbox::*;
 use memory_core::model::Principal;
@@ -181,6 +181,67 @@ fn session_effect(c: &Connection, e: &EventRecord) -> Result<(), StoreError> {
     Ok(())
 }
 
+const CANDIDATE_COLS: &str = "workspace_id, id, event_id, session_id, principal_id, project_id, span_start, span_end, text, kind, label, rule, generator, rules_version, class, state, reason, memory_id, created_at_us, expires_at_us";
+
+fn candidate_from(r: &Row) -> rusqlite::Result<MemoryCandidate> {
+    Ok(MemoryCandidate {
+        workspace_id: r.get(0)?,
+        id: r.get(1)?,
+        event_id: r.get(2)?,
+        session_id: r.get(3)?,
+        principal_id: r.get(4)?,
+        project_id: r.get(5)?,
+        span_start: r.get::<_, i64>(6)? as u64,
+        span_end: r.get::<_, i64>(7)? as u64,
+        text: r.get(8)?,
+        kind: r.get(9)?,
+        label: r.get(10)?,
+        rule: r.get(11)?,
+        generator: r.get(12)?,
+        rules_version: r.get(13)?,
+        class: r.get(14)?,
+        state: r.get(15)?,
+        reason: r.get(16)?,
+        memory_id: r.get(17)?,
+        created_at_us: r.get(18)?,
+        expires_at_us: r.get(19)?,
+    })
+}
+
+/// A pending candidate over the quota is recorded as rejected, without its text.
+fn insert_candidate(
+    c: &Connection,
+    k: &MemoryCandidate,
+    max_pending: u64,
+    now: i64,
+) -> Result<(), StoreError> {
+    let (mut state, mut reason, mut text) = (k.state.clone(), k.reason.clone(), k.text.clone());
+    if state == "pending"
+        && count(
+            c,
+            "SELECT COUNT(*) FROM memory_candidates WHERE workspace_id = ?1 AND state = 'pending'",
+            &[&k.workspace_id],
+        )? >= max_pending
+    {
+        (state, reason, text) = (
+            "rejected".into(),
+            Some("pending quota reached".into()),
+            None,
+        );
+    }
+    c.execute(
+        &format!("INSERT INTO memory_candidates({CANDIDATE_COLS}, updated_at_us) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)"),
+        params![
+            k.workspace_id, k.id, k.event_id, k.session_id, k.principal_id, k.project_id,
+            k.span_start as i64, k.span_end as i64, text, k.kind, k.label, k.rule, k.generator,
+            k.rules_version, k.class, state, reason, k.memory_id, k.created_at_us, k.expires_at_us,
+            now
+        ],
+    )
+    .map_err(map_write)?;
+    Ok(())
+}
+
 /// `existing` is the count BEFORE the insert; checked inside the writer transaction.
 fn within_quota(existing: u64, max: u64, message: &str) -> Result<(), StoreError> {
     if existing >= max {
@@ -216,13 +277,26 @@ fn accept(
             .optional()
             .map_err(db_err)?;
         if let Some((id, sha, state)) = prior {
-            if sha != e.payload_sha256 {
+            // a purged event keeps no digest: its key alone is recognised, and nothing is written
+            if !sha.is_empty() && sha != e.payload_sha256 {
                 return Err(StoreError::IdempotencyMismatch);
             }
             let state = EventState::parse(&state)
                 .ok_or_else(|| StoreError::Internal("corrupt event state".into()))?;
             out.push((id, state, true));
             continue;
+        }
+        if let Some(sid) = &e.session_id {
+            let purged: bool = c
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM purged_sessions WHERE workspace_id = ?1 AND session_id = ?2)",
+                    params![e.workspace_id, sid],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            if purged {
+                return Err(blocked("SESSION_PURGED", "the session was purged"));
+            }
         }
         let payload = e
             .payload
@@ -426,6 +500,9 @@ pub(crate) fn exec(
             event_id,
             commit,
             checkpoint,
+            candidates,
+            labels,
+            max_pending,
             now_us,
         } => {
             // state change first: a second processor of the same event fails here and its
@@ -457,7 +534,47 @@ pub(crate) fn exec(
                 )
                 .map_err(map_write)?;
             }
+            for k in candidates {
+                insert_candidate(c, k, *max_pending, *now_us)?;
+            }
+            for (memory, label, by) in labels {
+                c.execute(
+                    "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us)
+                     SELECT ?1, COALESCE(MAX(rev), 0) + 1, 'label', ?2, ?3, ?4, ?5 FROM sharing_policy WHERE workspace_id = ?1",
+                    params![workspace_id, memory, label, by, now_us],
+                )
+                .map_err(map_write)?;
+            }
             M3Outcome::Finished(seq)
+        }
+        M3Command::ResolveCandidate {
+            workspace_id,
+            id,
+            state,
+            memory_id,
+            commit,
+            now_us,
+        } => {
+            if let Some(req) = commit {
+                match exec_commit(c, req, cfg, faults)? {
+                    WriteOutcome::Commit { .. } => {}
+                    _ => return Err(StoreError::Internal("unexpected outcome".into())),
+                }
+            }
+            let n = c
+                .execute(
+                    "UPDATE memory_candidates SET state = ?3, memory_id = ?4, text = NULL, updated_at_us = ?5
+                     WHERE workspace_id = ?1 AND id = ?2 AND state = 'pending' AND expires_at_us > ?5",
+                    params![workspace_id, id, state, memory_id, now_us],
+                )
+                .map_err(map_write)?;
+            if n != 1 {
+                return Err(blocked(
+                    "CANDIDATE_STATE_CONFLICT",
+                    "the candidate is no longer pending",
+                ));
+            }
+            M3Outcome::Done
         }
         M3Command::TransitionEvent {
             workspace_id,
@@ -503,13 +620,49 @@ pub(crate) fn exec(
                 )
                 .map_err(map_write)?;
             c.execute(
+                "UPDATE memory_candidates SET state = 'expired', text = NULL, updated_at_us = ?1 WHERE state = 'pending' AND expires_at_us <= ?1",
+                [now_us],
+            )
+            .map_err(map_write)?;
+            c.execute(
                 "UPDATE sessions SET state = 'interrupted', revision = revision + 1 WHERE state = 'active' AND last_activity_us < ?1",
                 [idle_before_us],
             )
             .map_err(map_write)?;
             M3Outcome::Count(n as u64)
         }
-        M3Command::CreateSession(s, quotas) => {
+        M3Command::Redact {
+            workspace_id,
+            request,
+            confirm,
+            by,
+            now_us,
+        } => M3Outcome::Redacted(crate::redact::request(
+            c,
+            workspace_id,
+            request,
+            confirm.as_deref(),
+            by,
+            *now_us,
+            cfg,
+            faults,
+        )?),
+        M3Command::CreateSession(s, conversation, quotas) => {
+            if let Some(r) = conversation {
+                let purged: bool = c
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM blocked_conversations WHERE workspace_id = ?1 AND conversation_ref = ?2)",
+                        params![s.workspace_id, r],
+                        |r| r.get(0),
+                    )
+                    .map_err(db_err)?;
+                if purged {
+                    return Err(blocked(
+                        "CONVERSATION_PURGED",
+                        "this conversation was purged and is not accepted again",
+                    ));
+                }
+            }
             within_quota(
                 count(
                     c,
@@ -537,6 +690,13 @@ pub(crate) fn exec(
                 ],
             )
             .map_err(map_write)?;
+            if let Some(r) = conversation {
+                c.execute(
+                    "UPDATE sessions SET conversation_ref = ?3 WHERE workspace_id = ?1 AND id = ?2",
+                    params![s.workspace_id, s.id, r],
+                )
+                .map_err(map_write)?;
+            }
             M3Outcome::Session(s.clone())
         }
         M3Command::UpdateSession {
@@ -713,6 +873,26 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
             snap.scores.insert(id, -score);
         }
     }
+    for (exact, prefix) in &q.expansions {
+        let run = |fts: &str| {
+            rows(
+                c,
+                "SELECT s.memory_id, bm25(memory_fts, 0.0, 4.0, 1.0) AS score
+                 FROM memory_fts JOIN current_state s ON s.rid = memory_fts.rowid
+                 WHERE memory_fts MATCH ?1 AND s.workspace_id = ?2 AND s.status = 'active'
+                 ORDER BY score, s.memory_id LIMIT ?3",
+                vec![fts.to_string().into(), w(), (q.fts_limit as i64).into()],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
+            )
+        };
+        let hits = TermHits {
+            exact: run(exact)?.into_iter().map(|h| h.0).collect(),
+            prefix: run(prefix)?.into_iter().map(|h| (h.0, -h.1)).collect(),
+        };
+        ids.extend(hits.exact.iter().cloned());
+        ids.extend(hits.prefix.iter().map(|h| h.0.clone()));
+        snap.term_hits.push(hits);
+    }
     for k in &q.kinds {
         ids.extend(rows(
             c,
@@ -834,6 +1014,73 @@ impl InboxReads for SqliteStore {
             session_from,
         )
     }
+    fn get_candidate(&self, ws: &str, id: &str) -> Result<Option<MemoryCandidate>, StoreError> {
+        self.readers
+            .get()?
+            .conn()
+            .query_row(
+                &format!("SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND id = ?2"),
+                params![ws, id],
+                candidate_from,
+            )
+            .optional()
+            .map_err(db_err)
+    }
+    fn held_statements(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        self.readers
+            .get()?
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_candidates WHERE workspace_id = ?1 AND principal_id = ?2 \
+                 AND (?3 IS NULL OR session_id = ?3) AND state IN ('pending', 'rejected', 'expired')) \
+                 OR EXISTS(SELECT 1 FROM events WHERE workspace_id = ?1 AND principal_id = ?2 \
+                 AND (?3 IS NULL OR session_id = ?3) AND event_type = 'USER_MESSAGE_CAPTURED' \
+                 AND state IN ('accepted', 'processing', 'quarantined'))",
+                params![ws, principal_id, session_id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)
+    }
+    fn operation_recorded(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        key: &str,
+    ) -> Result<bool, StoreError> {
+        self.readers
+            .get()?
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM operations WHERE workspace_id = ?1 AND principal_id = ?2 AND idempotency_key = ?3)",
+                params![ws, principal_id, key],
+                |r| r.get(0),
+            )
+            .map_err(db_err)
+    }
+    fn list_candidates(
+        &self,
+        ws: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemoryCandidate>, StoreError> {
+        rows(
+            self.readers.get()?.conn(),
+            &format!(
+                "SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND (?2 IS NULL OR state = ?2) ORDER BY created_at_us DESC, id LIMIT ?3"
+            ),
+            vec![
+                ws.to_string().into(),
+                state.map_or(Value::Null, |s| s.to_string().into()),
+                (limit as i64).into(),
+            ],
+            candidate_from,
+        )
+    }
     fn get_checkpoint(&self, ws: &str, id: &str) -> Result<Option<Checkpoint>, StoreError> {
         let lease = self.readers.get()?;
         lease
@@ -868,6 +1115,33 @@ impl InboxReads for SqliteStore {
             ],
             checkpoint_from,
         )
+    }
+    fn latest_checkpoint(
+        &self,
+        ws: &str,
+        project_id: Option<&str>,
+        privacy: &[Privacy],
+        without_task: Option<&str>,
+    ) -> Result<Option<Checkpoint>, StoreError> {
+        let allowed = privacy
+            .iter()
+            .map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        Ok(rows(
+            self.readers.get()?.conn(),
+            &format!(
+                "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND (?2 IS NULL OR project_id = ?2) AND instr(?3, ',' || privacy || ',') > 0 AND (?4 IS NULL OR json_extract(body_json, '$.task') IS NOT ?4) ORDER BY created_at_us DESC, number DESC LIMIT 1"
+            ),
+            vec![
+                ws.to_string().into(),
+                project_id.map(str::to_string).into(),
+                format!(",{allowed},").into(),
+                without_task.map(str::to_string).into(),
+            ],
+            checkpoint_from,
+        )?
+        .pop())
     }
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
         policy(self.readers.get()?.conn(), ws)

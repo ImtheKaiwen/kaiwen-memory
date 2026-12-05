@@ -1,0 +1,8 @@
+Kaiwen Memory
+Copyright 2026 Kaiwen
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party Rust dependencies, their declared licences and the notices they ship
+are listed in docs/licensing/THIRD-PARTY.md. SQLite (public domain) is compiled
+in through libsqlite3-sys.

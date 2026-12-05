@@ -12,19 +12,23 @@ pub mod config;
 mod inbox;
 pub mod migrate;
 mod read;
+mod redact;
 pub mod vault;
 mod versioning;
 mod write;
 
 pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
+pub use redact::MARKER as REDACTION_MARKER;
 pub use vault::{
-    Check, CheckStatus, InitOptions, Initialized, Restored, VaultPaths, acquire_daemon_lock,
-    backup_database, check_location, default_data_dir, diagnose, init_vault, lock_is_held,
-    manifest_path, rebuild_index, replace_secret, reset_owner_token, restore_vault, upgrade_schema,
-    verify_backup, write_new_secret,
+    Check, CheckStatus, InitOptions, Initialized, ManagedBackup, Restored, VaultPaths,
+    acquire_daemon_lock, backup_database, check_location, compact, default_data_dir,
+    delete_managed_backup, diagnose, init_vault, ledger_for_restore, lock_is_held, managed_backups,
+    manifest_path, purge_ledger_path, rebuild_index, replace_secret, reset_owner_token,
+    restore_vault, restore_with_ledger, upgrade_schema, verify_backup, write_new_secret,
 };
 pub use write::{Fault, Faults};
 
+use crate::migrate::db_err;
 use memory_core::StoreError;
 use memory_core::model::*;
 use memory_core::search::SearchConfig;
@@ -169,6 +173,7 @@ impl SqliteStore {
         vault::apply_pragmas(&conn, opts.busy_timeout, false)?;
         let schema_version = vault::upgrade_schema(&paths, &mut conn, migrate::MIGRATIONS)?;
         vault::ensure_fts(&conn, opts.search)?;
+        vault::finish_redactions(&conn, &paths)?;
         let faults = Faults::default();
         let (tx, rx) = sync_channel::<Job>(opts.queue_capacity.max(1));
         let (cfg, group_max, delay, f2) = (
@@ -251,6 +256,34 @@ fn writer_loop(
 }
 
 impl Store for SqliteStore {
+    fn read_view(
+        &self,
+        workspace_id: &str,
+        f: &mut dyn FnMut(&dyn memory_core::review::ReadView) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let lease = self.readers.get()?;
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        f(&versioning::SqlGraph {
+            c: &tx,
+            ws: workspace_id,
+        })
+    }
+
+    fn write_purge_ledger(&self) -> Result<(), StoreError> {
+        let c = rusqlite::Connection::open(self.paths.db()).map_err(migrate::db_err)?;
+        c.busy_timeout(self.opts.busy_timeout)
+            .map_err(migrate::db_err)?;
+        vault::write_purge_ledger(&c, &self.paths)
+    }
+    fn truncate_wal(&self) -> Result<bool, StoreError> {
+        let c = rusqlite::Connection::open(self.paths.db()).map_err(migrate::db_err)?;
+        c.busy_timeout(self.opts.busy_timeout)
+            .map_err(migrate::db_err)?;
+        let busy: i64 = c
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .map_err(migrate::db_err)?;
+        Ok(busy == 0)
+    }
     fn authenticate(&self, token_sha256: &str) -> Result<Option<Principal>, StoreError> {
         read::authenticate(self.readers.get()?.conn(), token_sha256)
     }
@@ -465,7 +498,11 @@ impl Store for SqliteStore {
             journal_mode: txt("PRAGMA journal_mode")?,
             synchronous: "FULL (enforced on the writer connection)".into(),
             foreign_keys: cnt("PRAGMA foreign_keys")? == 1,
-            integrity: txt("PRAGMA quick_check")?,
+            // On a fresh connection: one that checked the FTS5 index before another connection
+            // wrote to it reports a false checksum mismatch (seen with SQLite 3.54.1).
+            integrity: vault::open_reader(&self.paths.db(), self.opts.busy_timeout)?
+                .query_row("PRAGMA quick_check", [], |r| r.get(0))
+                .map_err(migrate::db_err)?,
             database_bytes: len(self.paths.db()),
             wal_bytes: len(wal.into()),
             workspaces: cnt("SELECT COUNT(*) FROM workspaces")?,

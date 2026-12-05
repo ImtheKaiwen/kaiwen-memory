@@ -704,3 +704,34 @@ fn a_failed_m3_migration_leaves_the_m2_vault_untouched() {
     assert_eq!(tables, 0);
     assert_eq!(backups(d.path()).len(), 1);
 }
+
+#[test]
+fn a_schema_7_vault_gains_the_candidate_table_and_keeps_its_records() {
+    let (d, token, _) = m1_vault();
+    upgrade_schema(
+        &VaultPaths::new(d.path()),
+        &mut Connection::open(d.path().join("vault.db")).unwrap(),
+        &MIGRATIONS[..7],
+    )
+    .unwrap();
+    assert_eq!(version(d.path()), 7);
+    let count = |sql: &str| -> i64 {
+        Connection::open(d.path().join("vault.db"))
+            .unwrap()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    };
+    let memories = count("SELECT COUNT(*) FROM memories");
+    upgrade_schema(
+        &VaultPaths::new(d.path()),
+        &mut Connection::open(d.path().join("vault.db")).unwrap(),
+        MIGRATIONS,
+    )
+    .unwrap();
+    assert_eq!(version(d.path()), 8);
+    assert_eq!(count("SELECT COUNT(*) FROM memory_candidates"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM memories"), memories);
+    assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
+    let (_, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+}

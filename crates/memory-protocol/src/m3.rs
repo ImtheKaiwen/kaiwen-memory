@@ -189,6 +189,71 @@ pub struct ProcessReportDto {
     pub committed: u32,
     pub retried: u32,
     pub quarantined: u32,
+    /// Extracted statements committed as memory records.
+    pub promoted: u32,
+    /// Extracted statements waiting for the owner: NOT memory.
+    pub pending: u32,
+    /// Extracted statements that were already recorded.
+    pub duplicates: u32,
+}
+
+/// A statement selected from a captured user message. It is not a memory.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CandidateDto {
+    pub id: String,
+    pub event_id: String,
+    pub session_id: String,
+    pub project_id: String,
+    /// Byte range in the captured message.
+    pub span_start: u64,
+    pub span_end: u64,
+    /// Exact source text; present only while pending.
+    pub text: Option<String>,
+    pub kind: String,
+    pub rule: String,
+    pub generator: String,
+    pub rules_version: String,
+    /// `promote` or `review`.
+    pub class: String,
+    /// `pending`, `promoted`, `rejected`, `expired`, `duplicate` or `purged`.
+    pub state: String,
+    pub reason: Option<String>,
+    /// The memory record, only once durably committed.
+    pub memory_id: Option<String>,
+}
+
+impl From<&memory_core::inbox::MemoryCandidate> for CandidateDto {
+    fn from(k: &memory_core::inbox::MemoryCandidate) -> Self {
+        Self {
+            id: k.id.clone(),
+            event_id: k.event_id.clone(),
+            session_id: k.session_id.clone(),
+            project_id: k.project_id.clone(),
+            span_start: k.span_start,
+            span_end: k.span_end,
+            text: k.text.clone(),
+            kind: k.kind.clone(),
+            rule: k.rule.clone(),
+            generator: k.generator.clone(),
+            rules_version: k.rules_version.clone(),
+            class: k.class.clone(),
+            state: k.state.clone(),
+            reason: k.reason.clone(),
+            memory_id: k.memory_id.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CandidateList {
+    pub items: Vec<CandidateDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecideCandidateRequest {
+    /// `approve` or `reject`.
+    pub action: String,
 }
 
 impl From<&ProcessReport> for ProcessReportDto {
@@ -199,6 +264,9 @@ impl From<&ProcessReport> for ProcessReportDto {
             committed: r.committed,
             retried: r.retried,
             quarantined: r.quarantined,
+            promoted: r.promoted,
+            pending: r.pending,
+            duplicates: r.duplicates,
         }
     }
 }
@@ -253,6 +321,9 @@ pub struct CreateSessionRequest {
     #[serde(default)]
     pub project_id: Option<String>,
     pub client_type: String,
+    /// Opaque identifier of the client conversation (hexadecimal). Purging a session blocks it.
+    #[serde(default)]
+    pub conversation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -367,6 +438,7 @@ impl CreateCheckpointRequest {
                     git_branch: self.git_branch,
                     git_commit: self.git_commit,
                     next_action: self.next_action,
+                    references: Vec::new(),
                 },
             },
         ))
@@ -393,6 +465,8 @@ pub struct CheckpointDto {
     pub git_branch: Option<String>,
     pub git_commit: Option<String>,
     pub next_action: Option<String>,
+    /// Every memory revision the summary names, found by the service.
+    pub references: Vec<MemoryRefDto>,
     pub created_at: String,
 }
 
@@ -425,6 +499,14 @@ impl From<&Checkpoint> for CheckpointDto {
             git_branch: b.git_branch.clone(),
             git_commit: b.git_commit.clone(),
             next_action: b.next_action.clone(),
+            references: b
+                .references
+                .iter()
+                .map(|r| MemoryRefDto {
+                    memory_id: r.memory_id.clone(),
+                    revision: r.rev,
+                })
+                .collect(),
             created_at: ts(c.created_at_us),
         }
     }
@@ -442,6 +524,8 @@ pub struct CheckpointStatusDto {
     pub checkpoint: CheckpointDto,
     pub outdated: bool,
     pub reasons: Vec<String>,
+    /// `current`, `stale` or `needs_review`.
+    pub freshness: String,
 }
 
 impl From<&CheckpointStatus> for CheckpointStatusDto {
@@ -450,6 +534,7 @@ impl From<&CheckpointStatus> for CheckpointStatusDto {
             checkpoint: (&s.checkpoint).into(),
             outdated: s.outdated,
             reasons: s.reasons.clone(),
+            freshness: s.freshness.into(),
         }
     }
 }
@@ -459,11 +544,112 @@ pub struct CheckpointList {
     pub items: Vec<CheckpointDto>,
 }
 
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PurgeRequest {
+    /// Client conversations to block as well, for a session that recorded none.
+    #[serde(default)]
+    pub conversations: Vec<String>,
+    /// Only report what would be redacted, and the token that confirms it.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// The token of the plan being applied. Required unless `dry_run`.
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RedactRequest {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub conversations: Vec<String>,
+    #[serde(default)]
+    pub memory_ids: Vec<String>,
+    #[serde(default)]
+    pub event_ids: Vec<String>,
+    #[serde(default)]
+    pub checkpoint_ids: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+impl RedactRequest {
+    pub fn into_core(self) -> memory_core::inbox::RedactionRequest {
+        memory_core::inbox::RedactionRequest {
+            session_id: self.session_id,
+            conversations: self.conversations,
+            memory_ids: self.memory_ids,
+            event_ids: self.event_ids,
+            checkpoint_ids: self.checkpoint_ids,
+            tags: self.tags,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PurgeDto {
+    pub dry_run: bool,
+    pub redaction_id: Option<String>,
+    pub token: String,
+    pub sessions: Vec<String>,
+    pub events: u64,
+    pub checkpoints: u64,
+    pub memories: Vec<String>,
+    pub commits: u64,
+    pub operations: u64,
+    pub tags: u64,
+    /// Possibly derived from what is redacted; NOT redacted unless named.
+    pub derived_memories: Vec<String>,
+    pub candidate_events: Vec<String>,
+    pub candidate_checkpoints: Vec<String>,
+    /// Resting on a redacted memory: marked for review, text kept.
+    pub dependents: Vec<String>,
+    /// Purged sessions whose client conversation is unknown and therefore NOT blocked.
+    pub unidentified_sessions: Vec<String>,
+    /// Write-ahead log emptied and purge ledger written; if false, restart the daemon.
+    pub cleaned: bool,
+}
+
+impl PurgeDto {
+    pub fn new(r: memory_core::inbox::RedactionReport, cleaned: bool) -> Self {
+        Self {
+            dry_run: r.dry_run,
+            redaction_id: r.redaction_id,
+            token: r.token,
+            sessions: r.sessions,
+            events: r.events,
+            checkpoints: r.checkpoints,
+            memories: r.memories,
+            commits: r.commits,
+            operations: r.operations,
+            tags: r.tags,
+            derived_memories: r.derived_memories,
+            candidate_events: r.candidate_events,
+            candidate_checkpoints: r.candidate_checkpoints,
+            dependents: r.dependents,
+            unidentified_sessions: r.unidentified_sessions,
+            cleaned,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffRequest {
     #[serde(default)]
     pub destination: Option<String>,
+    /// With `purpose`, leaves a receipt for what is delivered into this session.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// `startup`, `resume` or `handoff` (default).
+    #[serde(default)]
+    pub purpose: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -476,6 +662,9 @@ pub struct HandoffDto {
     /// Contextual data only: it authorises nothing.
     pub text: String,
     pub context_sha256: String,
+    pub freshness: String,
+    /// The delivery receipt, if a session was named.
+    pub context_id: Option<String>,
 }
 
 impl From<&Handoff> for HandoffDto {
@@ -488,6 +677,8 @@ impl From<&Handoff> for HandoffDto {
             incomplete: h.incomplete,
             text: h.text.clone(),
             context_sha256: h.context_sha256.clone(),
+            freshness: h.status.freshness.into(),
+            context_id: h.context_id.clone(),
         }
     }
 }
@@ -535,6 +726,20 @@ impl SetDefaultSharingRequest {
     pub fn privacy(&self) -> Result<Privacy, ServiceError> {
         privacy(&self.privacy)
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetExpiryRequest {
+    /// Seconds from now; `null` removes the limit.
+    #[serde(default)]
+    pub expires_in_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ExpiryDto {
+    pub principal_id: String,
+    pub expires_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -618,6 +823,9 @@ pub struct ContextItemDto {
     pub reason: String,
     pub mandatory: bool,
     pub supports: Vec<String>,
+    /// Dependents of this entry awaiting review; absent when none was found in a complete check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_review: Option<crate::DependencyReviewDto>,
 }
 
 impl From<&Item> for ContextItemDto {
@@ -629,6 +837,7 @@ impl From<&Item> for ContextItemDto {
             reason: i.reason.clone(),
             mandatory: i.mandatory,
             supports: i.supports.clone(),
+            dependency_review: i.review.as_ref().map(Into::into),
         }
     }
 }

@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL: &str = "kaiwen.event/0.1";
 pub const MAX_EVENT_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_CANDIDATES: usize = 20;
+/// Task text of every automatic checkpoint. It marks it as a recovery point, not a summary.
+pub const RECOVERY_CHECKPOINT_TASK: &str =
+    "Automatic recovery checkpoint: not a summary of progress";
 
 macro_rules! text_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -68,6 +71,8 @@ text_enum!(CheckpointTrigger {
     Periodic => "periodic",
     Compaction => "compaction",
     SessionEnd => "session_end",
+    // saved by an agent on its own account: never an explicit user request
+    AgentInitiated => "agent",
 });
 
 /// One event as stored. `principal_id` and `workspace_id` come from authentication and the URL,
@@ -160,7 +165,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// A hint only: nothing is ever summarised automatically.
+    /// A hint to the agent. Automatic checkpoints never summarise anything.
     pub fn checkpoint_recommended(&self, every: u64) -> bool {
         self.checkpoint_requested || (every > 0 && self.unsaved_events >= every)
     }
@@ -183,6 +188,46 @@ pub struct CheckpointBody {
     pub git_branch: Option<String>,
     pub git_commit: Option<String>,
     pub next_action: Option<String>,
+    /// Every memory revision the summary names, found by the service. Absent in older records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<MemoryRef>,
+}
+
+impl CheckpointBody {
+    pub fn is_recovery(&self) -> bool {
+        self.task == RECOVERY_CHECKPOINT_TASK
+    }
+
+    /// `(memory id, revision if written as `id@n`)` for every id named in the free text.
+    pub fn named_in_text(&self) -> Vec<(String, Option<u64>)> {
+        let lists = [
+            &self.completed,
+            &self.remaining,
+            &self.blockers,
+            &self.evidence,
+        ];
+        std::iter::once(&self.task)
+            .chain(lists.into_iter().flatten())
+            .chain(self.next_action.iter())
+            .flat_map(|s| memory_mentions(s))
+            .collect()
+    }
+}
+
+fn memory_mentions(text: &str) -> Vec<(String, Option<u64>)> {
+    text.match_indices("mem_")
+        .filter_map(|(at, _)| {
+            let rest = &text[at + 4..];
+            let hex = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
+            (hex == 32).then(|| {
+                let rev = rest[32..].strip_prefix('@').and_then(|r| {
+                    let digits = r.bytes().take_while(u8::is_ascii_digit).count();
+                    r[..digits].parse().ok()
+                });
+                (text[at..at + 36].to_string(), rev)
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
