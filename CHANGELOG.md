@@ -1,11 +1,12 @@
 # Changelog
 
-> **Status:** M4 open, Codex pending · **Date:** 2026-12-05
+> **Status:** M4 open, NO_GO · **Date:** 2026-12-05
 
 The changelog records actual repository changes, not features promised by a roadmap. Use an Unreleased section and dated release sections after release artifacts exist.
 
 ## [Unreleased] — 2026-12-05
 
+- M4 [consolidated acceptance](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md): NO_GO. [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) proposed (not implemented).
 - Fixed: `status` reported a false FTS5 checksum mismatch after writes.
 - Codex cross-agent acceptance started; automatic memory creation failed in Codex ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). The input driver knows Codex's prompt and dialogs; the bridge can send Escape and Down.
 - Claude Code K5/K6 live retest passed ([report](docs/reports/M4-K5-K6-RETEST.md)); boundary tests for the dependency review; the bridge accepts another launcher (`KM_LAUNCHER`).

@@ -125,6 +125,10 @@ Remaining occurrences of `KESTREL-5821`, none deleted:
 
 The two managed copies are the documented limit of linked redaction (ADR-0033): the plan listed no candidate for them. **The "no managed copy remains" condition of D8 is therefore not met**; whether that is acceptable is the maintainer's judgement.
 
+## Codex turn 5: purged conversation (run by the maintainer)
+
+Read and write both refused; nothing stored. Details and verdicts: [consolidated acceptance](M4-CONSOLIDATED-ACCEPTANCE.md#final-codex-turn-the-purged-conversation). Codex budget: 5 of 5.
+
 ## Verification
 
-`cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified live: the Codex unauthorized read/write check (K6), both for a conversation never authorized and for the purged one; the final Codex turn is pending.
+`cargo test --workspace --locked`: 350 passed, 0 failed, 4 ignored. `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check`: clean. `python scripts/test_pty_drive.py`: 8 passed (run before the live-testing stop). Not verified live: the unauthorized read/write check (K6) for a never-authorized Codex conversation.

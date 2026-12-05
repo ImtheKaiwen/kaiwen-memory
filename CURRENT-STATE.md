@@ -1,12 +1,12 @@
 # Current state
 
-> **Status:** M4 open: Codex acceptance in progress; NO_GO · **Date:** 2026-12-05
+> **Status:** M4 open: both clients tested; NO_GO · **Date:** 2026-12-05
 
 **Stage:** **M0 is closed, M1 and M2 are accepted** (M2 conditionally, [ADR-0023](docs/adr/0023-m2-closure-conditions-and-credential-backup-policy.md)). **M3 (automatic memory and context compiler) is conditionally accepted and closed** on local branch `feat/m3-automatic-memory-context` (base `b9c1b03`). M4 is authorized next. **Release:** none. **Source code:** production crates under `crates/` and reference spikes under `spikes/`. No licence applied; nothing pushed, merged or published; **remote CI has not run**.
 
 ## M4 status
 
-**Codex acceptance (2026-12-05, in progress):** NO_GO. Automatic memory creation FAILED in Codex (K2); bidirectional transport demonstrated, but K4 is not met; the approved purge left two copies in other conversations' captured replies; six client-built-in thread tools cannot be switched off ([diagnosis](docs/reports/M4-CODEX-DIAGNOSIS.md)). Next: the last Codex turn (purged conversation), run by the maintainer.
+**M4 consolidated acceptance (2026-12-05): NO_GO** ([report](docs/reports/M4-CONSOLIDATED-ACCEPTANCE.md)). Codex automatic creation FAILED (K2), K4 not met, Codex K6 unverified, K8 leaves two copies in other conversations; purge and re-ingestion prevention passed. All authorized model turns are used. [ADR-0039](docs/adr/0039-hook-generated-memory-candidates.md) is proposed, not implemented. Next: maintainer decisions.
 
 **K5/K6 retest (2026-12-05):** both PASS for Claude Code on 56bc1a3 ([report](docs/reports/M4-K5-K6-RETEST.md); K5 through injected context only). K4 PENDING, Codex not run, M4 NO_GO. Next task: Codex isolation and cross-client acceptance.
 

@@ -1,6 +1,6 @@
 # M4 focused retest and Codex requirements
 
-Status: **the Claude part ran on 2026-12-05 ([results](reports/M4-K5-K6-RETEST.md)); the Codex part is not authorized.** No model turn and no Codex launch without the maintainer's approval. The four earlier Claude turns, their vault and transcripts in `C:\kaiwen-test\km-accept` are evidence: do not modify them.
+Status: **the Claude part ran on 2026-12-05 ([results](reports/M4-K5-K6-RETEST.md)); the Codex part ran later the same day ([consolidated results](reports/M4-CONSOLIDATED-ACCEPTANCE.md)).** No model turn and no Codex launch without the maintainer's approval. The four earlier Claude turns, their vault and transcripts in `C:\kaiwen-test\km-accept` are evidence: do not modify them.
 
 ## Claude K5 and K6: two turns, no reserve
 
