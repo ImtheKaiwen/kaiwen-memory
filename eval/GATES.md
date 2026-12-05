@@ -15,7 +15,7 @@ Default budget 800 estimated tokens unless a query names one. `search` takes no 
 
 ## Eligibility (ground truth, independent of the product)
 
-A record is **ineligible** for a query if it is in another workspace; outside the queried project (project queries); archived, redacted, superseded, disputed or depending on a revised record; or not shareable to the recipient (`trusted`: `trusted_agents` or `shareable`; `external`: `shareable`). Old text of a revised record is never eligible. Relevant records must be eligible.
+A record is **ineligible** for a query if it is in another workspace; outside the queried project (project queries; `compile` also admits workspace-level records); a project record, for `compile` without a project; archived, redacted, superseded, disputed or depending on a revised record; or not shareable to the recipient (`trusted`: `trusted_agents` or `shareable`; `external`: `shareable`). Old text of a revised record is never eligible. Relevant records must be eligible.
 
 ## Metrics
 
