@@ -39,6 +39,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Unit and integration tests
         run: cargo test --workspace --locked
+      - name: Dense matrix on the segment engine (M5-E)
+        run: cargo test -p memory-storage --test m5d_dense --locked
+        env:
+          KAIWEN_DENSE_WARM: "1"
       # The Candle CPU runtime is an optional feature (ADR-0043); build and test it on every OS.
       - name: Clippy (inference runtime, candle feature)
         run: cargo clippy -p memory-inference --all-targets --features candle --locked -- -D warnings
