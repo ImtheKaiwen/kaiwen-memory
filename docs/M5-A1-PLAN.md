@@ -1,6 +1,6 @@
 # M5-A1: retrieval isolation (bounded implementation plan)
 
-> **Status:** steps 1 to 4 implemented and measured, awaiting review ([report](reports/M5-A1-RETRIEVAL-ISOLATION.md)) · **Date:** 2026-12-06
+> **Status:** **CLOSED / ACCEPTED** for continued development (maintainer, 2026-12-06; merged as PR #4, `2901bf6`) ([report](reports/M5-A1-RETRIEVAL-ISOLATION.md)) · **Date:** 2026-12-06
 
 Goal: no ineligible record changes any score, order, candidate set, fallback decision or compiled selection. Requirements: R-02, R-09, R-10, M5 architecture §6.
 

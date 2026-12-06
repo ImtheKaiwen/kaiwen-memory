@@ -730,7 +730,7 @@ fn a_schema_7_vault_gains_the_candidate_table_and_keeps_its_records() {
         MIGRATIONS,
     )
     .unwrap();
-    assert_eq!(version(d.path()), 9);
+    assert_eq!(version(d.path()), 10);
     assert_eq!(count("SELECT COUNT(*) FROM memory_candidates"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM memories"), memories);
     assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
@@ -775,7 +775,7 @@ fn migration_9_fills_labels_and_lengths_of_existing_records() {
     svc.authenticate(&token).unwrap();
     drop(svc);
     store.close();
-    assert_eq!(version(d.path()), 9);
+    assert_eq!(version(d.path()), 10);
     let active = "SELECT COUNT(*) FROM current_state WHERE status = 'active'";
     assert!(number(d.path(), active) > 0);
     // scope, title and body all have tokens
@@ -830,7 +830,7 @@ fn an_interrupted_migration_9_leaves_schema_8_and_can_be_repeated() {
     svc.authenticate(&token).unwrap();
     drop(svc);
     store.close();
-    assert_eq!(version(d.path()), 9);
+    assert_eq!(version(d.path()), 10);
     assert_eq!(number(d.path(), RANK_COLUMNS), 2);
 }
 
@@ -951,4 +951,66 @@ fn redaction_and_rebuild_leave_redacted_records_out_of_ranking() {
     rebuild_index(&VaultPaths::new(d.path()), cfg.search_config().unwrap()).unwrap();
     assert_eq!(number(d.path(), ranked), 1);
     found(&open(d.path()).unwrap().1);
+}
+
+// ------------------------------------------------------------------ migration 10 (ADR-0042)
+
+const INDEX_TABLES: &str = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN
+     ('embedding_spaces', 'embedding_space_state', 'index_jobs', 'memory_vectors')";
+
+#[test]
+fn a_schema_9_vault_gains_empty_index_tables_and_keeps_its_records() {
+    let (d, token, _) = m1_vault();
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    upgrade_schema(&VaultPaths::new(d.path()), &mut conn, &MIGRATIONS[..9]).unwrap();
+    drop(conn);
+    assert_eq!(version(d.path()), 9);
+    assert_eq!(number(d.path(), INDEX_TABLES), 0);
+    let memories = number(d.path(), "SELECT COUNT(*) FROM memories");
+    let (store, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+    drop(svc);
+    store.close();
+    assert_eq!(version(d.path()), 10);
+    assert_eq!(number(d.path(), INDEX_TABLES), 4);
+    assert_eq!(number(d.path(), "SELECT COUNT(*) FROM memory_vectors"), 0);
+    assert_eq!(number(d.path(), "SELECT COUNT(*) FROM index_jobs"), 0);
+    assert_eq!(number(d.path(), "SELECT COUNT(*) FROM memories"), memories);
+    assert_eq!(
+        number(d.path(), "SELECT COUNT(*) FROM pragma_foreign_key_check"),
+        0
+    );
+    let report = diagnose(d.path());
+    let check = report.iter().find(|c| c.name == "embedding index").unwrap();
+    assert!(
+        matches!(check.status, CheckStatus::Pass),
+        "{}",
+        check.detail
+    );
+}
+
+#[test]
+fn an_interrupted_migration_10_leaves_schema_9_and_can_be_repeated() {
+    let (d, token, _) = m1_vault();
+    let paths = VaultPaths::new(d.path());
+    let mut conn = Connection::open(paths.db()).unwrap();
+    upgrade_schema(&paths, &mut conn, &MIGRATIONS[..9]).unwrap();
+    // the real statements of migration 10, then a failure in the same transaction
+    let mut broken = MIGRATIONS[..9].to_vec();
+    broken.push((
+        10,
+        "broken",
+        "CREATE TABLE embedding_spaces (id TEXT PRIMARY KEY);
+         INSERT INTO table_that_does_not_exist VALUES (1);",
+    ));
+    upgrade_schema(&paths, &mut conn, &broken).unwrap_err();
+    drop(conn);
+    assert_eq!(version(d.path()), 9);
+    assert_eq!(number(d.path(), INDEX_TABLES), 0);
+    let (store, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+    drop(svc);
+    store.close();
+    assert_eq!(version(d.path()), 10);
+    assert_eq!(number(d.path(), INDEX_TABLES), 4);
 }

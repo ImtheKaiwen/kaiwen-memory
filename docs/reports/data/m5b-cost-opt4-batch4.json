@@ -1,0 +1,314 @@
+{
+  "base_records": 2000,
+  "commits_per_run": 400,
+  "dimension": 64,
+  "note": "a fresh vault per run; the worker has a backlog of the base records for the whole run, so it works as hard as it can",
+  "rounds": 5,
+  "variants": [
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": 0.0,
+      "p95_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": 0.0,
+      "p95_overhead_vs_space_idle_pct": -99.98415213946117,
+      "p95_overhead_vs_sparse_idle_pct": -99.98947612131927,
+      "p99_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "variant": "indexing inactive: no space"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 3.9438,
+      "median_p95_ms": 6.31,
+      "p50_ms": [
+        3.8351,
+        3.9195,
+        3.9658999999999995,
+        3.9438,
+        3.9814999999999996
+      ],
+      "p50_overhead_vs_no_space_pct": 394280.0,
+      "p95_ms": [
+        6.2419,
+        6.2811,
+        6.5792,
+        15.6624,
+        6.31
+      ],
+      "p95_overhead_vs_no_space_pct": 630899.9999999999,
+      "p95_overhead_vs_space_idle_pct": 0.0,
+      "p95_overhead_vs_sparse_idle_pct": -33.59432552461536,
+      "p99_ms": [
+        14.6879,
+        15.8914,
+        17.1652,
+        25.4706,
+        18.2116
+      ],
+      "variant": "indexing inactive: space exists, jobs queue, no worker"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": 0.0,
+      "p95_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": 0.0,
+      "p95_overhead_vs_space_idle_pct": -99.98415213946117,
+      "p95_overhead_vs_sparse_idle_pct": -99.98947612131927,
+      "p99_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "variant": "CPU only: embedding thread, no store writes"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": 0.0,
+      "p95_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": 0.0,
+      "p95_overhead_vs_space_idle_pct": -99.98415213946117,
+      "p95_overhead_vs_sparse_idle_pct": -99.98947612131927,
+      "p99_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "variant": "writer only: worker with an instant embedder"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": 0.0,
+      "p95_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": 0.0,
+      "p95_overhead_vs_space_idle_pct": -99.98415213946117,
+      "p95_overhead_vs_sparse_idle_pct": -99.98947612131927,
+      "p99_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "variant": "full worker"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": 0.0,
+      "p95_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": 0.0,
+      "p95_overhead_vs_space_idle_pct": -99.98415213946117,
+      "p95_overhead_vs_sparse_idle_pct": -99.98947612131927,
+      "p99_ms": [
+        0.001,
+        0.001,
+        0.001,
+        0.001,
+        0.001
+      ],
+      "variant": "full worker, 50 ms pause between batches"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 5.434900000000001,
+      "median_p95_ms": 9.5022,
+      "p50_ms": [
+        5.5773,
+        5.325500000000001,
+        5.867500000000001,
+        5.434900000000001,
+        4.6552
+      ],
+      "p50_overhead_vs_no_space_pct": 543390.0,
+      "p95_ms": [
+        8.835799999999999,
+        14.884400000000001,
+        9.5022,
+        10.597900000000001,
+        9.3212
+      ],
+      "p95_overhead_vs_no_space_pct": 950120.0000000001,
+      "p95_overhead_vs_space_idle_pct": 50.58954041204438,
+      "p95_overhead_vs_sparse_idle_pct": 0.0,
+      "p99_ms": [
+        22.5741,
+        34.6908,
+        18.6038,
+        21.5625,
+        23.570899999999998
+      ],
+      "variant": "sparse foreground (50/s): space exists, no worker"
+    },
+    {
+      "indexed_per_s": [
+        429.5688987118712,
+        426.4789042888483,
+        423.2227314468052,
+        426.4131715307262,
+        415.2169461359817
+      ],
+      "median_p50_ms": 4.790100000000001,
+      "median_p95_ms": 13.5141,
+      "p50_ms": [
+        4.790100000000001,
+        4.6583,
+        4.9834,
+        4.7227,
+        5.0402
+      ],
+      "p50_overhead_vs_no_space_pct": 478910.00000000006,
+      "p95_ms": [
+        8.206,
+        14.1111,
+        13.5141,
+        12.6953,
+        14.4442
+      ],
+      "p95_overhead_vs_no_space_pct": 1351309.9999999998,
+      "p95_overhead_vs_space_idle_pct": 114.16957210776543,
+      "p95_overhead_vs_sparse_idle_pct": 42.2207488792069,
+      "p99_ms": [
+        14.5477,
+        20.4548,
+        17.748199999999997,
+        16.7969,
+        20.092200000000002
+      ],
+      "variant": "sparse foreground (50/s): full worker"
+    }
+  ],
+  "worker_alone": {
+    "bytes_per_indexed_record": 886.784,
+    "per_second": 2258.1947629753613,
+    "records": 2000,
+    "seconds": 0.8856632,
+    "stored": 2000,
+    "vault_bytes_after": 7827456,
+    "vault_bytes_before": 6053888
+  }
+}

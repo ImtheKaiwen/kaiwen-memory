@@ -539,6 +539,8 @@ fn apply(
             "a source record was redacted by the owner",
         )?;
     }
+    // vectors derive from the text: gone with it, every revision, every space
+    crate::index::purge_memories(c, ws, &spec.memories)?;
     // dropping the index, not deleting rows, so that no old term stays in its segments
     if !spec.memories.is_empty() {
         crate::vault::reindex(c, cfg)?;

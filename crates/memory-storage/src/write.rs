@@ -29,6 +29,8 @@ pub enum Fault {
     DuringRedaction = 7,
     /// Everything of a redaction is written, nothing committed.
     BeforeRedactionCommit = 8,
+    /// Vectors of an index job are written, the job is not yet finished.
+    AfterVectors = 9,
 }
 
 #[derive(Clone, Default)]
@@ -247,6 +249,7 @@ fn exec_one(
         }
         WriteCommand::Commit(m) => exec_commit(c, m, cfg, faults),
         WriteCommand::M3(m) => crate::inbox::exec(c, m, cfg, faults),
+        WriteCommand::Index(m) => crate::index::exec(c, m, faults),
     }
 }
 
@@ -600,6 +603,8 @@ fn apply_memory(
         .map_err(map_write)?;
     }
     faults.hit(Fault::AfterIndex)?;
+    // the derived vector index learns of the revision in this transaction, and only queues it
+    crate::index::on_revision(c, ws, memory_id, rev, body.status == Status::Active)?;
     let _ = head;
     if let Some(old) = &old_body
         && let Some(seed) = seed_for_change(memory_id, old, body, rev)

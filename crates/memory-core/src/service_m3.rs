@@ -2918,3 +2918,62 @@ impl<S: Store> MemoryService<S> {
         })
     }
 }
+
+// ---------------------------------------------------------------------- derived vector index
+
+/// Administration of the derived vector index (ADR-0042). Owner-class users only; nothing here is
+/// reachable by an agent, and nothing here changes a canonical record.
+impl<S: Store> MemoryService<S> {
+    pub fn index_create_space(
+        &self,
+        p: &Principal,
+        ws: &str,
+        spec: &crate::index::SpaceSpec,
+    ) -> Result<crate::index::SpaceStatus, E> {
+        self.user_admin(p, ws)?;
+        self.store
+            .create_space(ws, spec, crate::time::now_us())
+            .map_err(map)
+    }
+
+    pub fn index_status(
+        &self,
+        p: &Principal,
+        ws: &str,
+    ) -> Result<Vec<crate::index::SpaceStatus>, E> {
+        self.user_admin(p, ws)?;
+        self.store.space_statuses(ws).map_err(map)
+    }
+
+    /// Switch the active pointer. Refused while the space lacks a vector for any current record.
+    pub fn index_activate(&self, p: &Principal, ws: &str, space: &str) -> Result<(), E> {
+        self.user_admin(p, ws)?;
+        self.store
+            .activate_space(ws, space, crate::time::now_us())
+            .map_err(map)
+    }
+
+    pub fn index_discard(&self, p: &Principal, ws: &str, space: &str) -> Result<(), E> {
+        self.user_admin(p, ws)?;
+        self.store.discard_space(ws, space).map_err(map)
+    }
+
+    pub fn index_rebuild(&self, p: &Principal, ws: &str, space: &str) -> Result<(), E> {
+        self.user_admin(p, ws)?;
+        self.store.rebuild_space(ws, space).map_err(map)
+    }
+
+    pub fn index_retry_dead(&self, p: &Principal, ws: &str, space: &str) -> Result<u64, E> {
+        self.user_admin(p, ws)?;
+        self.store.retry_dead_jobs(ws, space).map_err(map)
+    }
+
+    pub fn index_reconcile(
+        &self,
+        p: &Principal,
+        ws: &str,
+    ) -> Result<crate::index::ReconcileReport, E> {
+        self.user_admin(p, ws)?;
+        self.store.reconcile(ws).map_err(map)
+    }
+}

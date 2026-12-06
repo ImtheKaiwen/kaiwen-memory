@@ -1,6 +1,6 @@
 # ADR-0041: Ranking sees only records the caller may receive
 
-- Status: Accepted as architecture (maintainer, 2026-12-06): option B, option C as fallback if correctness or performance gates fail, the tie order below, M5-A1 mandatory before M5-B, eligibility before every ranking operation and candidate limit. Implementation not yet approved for merge ([report](../reports/M5-A1-RETRIEVAL-ISOLATION.md)).
+- Status: Accepted as architecture (maintainer, 2026-12-06): option B, option C as fallback if correctness or performance gates fail, the tie order below, M5-A1 mandatory before M5-B, eligibility before every ranking operation and candidate limit. Implementation merged and **CLOSED / ACCEPTED for continued development** (maintainer, 2026-12-06; PR #4, merge `2901bf6`). Accepted with the documented trade-offs and limits; the review-warning allowance is provisional and may be revisited in M5-F ([report](../reports/M5-A1-RETRIEVAL-ISOLATION.md)).
 - Date: 2026-12-06
 - Builds on: ADR-0036 (one eligibility rule), ADR-0033. Evidence: [M5-A finding F1](../reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant), prototype `crates/memory-storage/tests/m5a1_isolation_prototype.rs`.
 

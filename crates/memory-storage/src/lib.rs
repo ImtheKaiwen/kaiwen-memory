@@ -10,6 +10,7 @@
 pub mod acl;
 pub mod config;
 mod inbox;
+mod index;
 pub mod migrate;
 pub mod rank;
 mod read;
@@ -77,6 +78,50 @@ impl StoreOptions {
 struct Job {
     cmd: WriteCommand,
     reply: SyncSender<Result<WriteOutcome, StoreError>>,
+}
+
+// the channel slot was a `Job` before; boxing would add an allocation to every canonical write
+#[allow(clippy::large_enum_variant)]
+enum Msg {
+    Fg(Job),
+    /// Background work was queued; wakes an idle writer. Carries nothing.
+    Wake,
+}
+
+/// Maximum background jobs waiting for the writer. Index work waits here, not in the foreground
+/// queue, so canonical writes are never queued behind it.
+const BACKGROUND_CAP: usize = 4;
+/// A background job starts only after the writer has seen no foreground job for this long, so a
+/// canonical write that follows closely does not find the writer busy with derived data.
+const QUIET: Duration = Duration::from_millis(2);
+/// While foreground writes are active (seen within `ACTIVE`), the writer rests this many times
+/// as long as a background job took before starting the next: the background duty cycle is at
+/// most 1 in `REST_FACTOR + 1`, so few canonical writes can find the writer busy with it.
+/// With no recent foreground write the index catches up at full speed.
+const REST_FACTOR: u32 = 15;
+const ACTIVE: Duration = Duration::from_secs(1);
+/// While background work waits, one job is let through at least this often even if foreground
+/// writes never pause, so that indexing cannot starve (about 2 transactions per second).
+const STARVATION_LIMIT: Duration = Duration::from_millis(500);
+
+#[derive(Default)]
+struct Background {
+    queue: Mutex<std::collections::VecDeque<Job>>,
+    room: Condvar,
+}
+
+impl Background {
+    fn pop(&self) -> Option<Job> {
+        let job = self
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        if job.is_some() {
+            self.room.notify_one();
+        }
+        job
+    }
 }
 
 struct ReadPool {
@@ -152,7 +197,8 @@ pub struct SqliteStore {
     paths: VaultPaths,
     opts: StoreOptions,
     readers: ReadPool,
-    tx: Mutex<Option<SyncSender<Job>>>,
+    tx: Mutex<Option<SyncSender<Msg>>>,
+    background: std::sync::Arc<Background>,
     handle: Mutex<Option<JoinHandle<()>>>,
     faults: Faults,
     read_hook: ReadHook,
@@ -196,7 +242,9 @@ impl SqliteStore {
         vault::ensure_fts(&conn, opts.search)?;
         vault::finish_redactions(&conn, &paths)?;
         let faults = Faults::default();
-        let (tx, rx) = sync_channel::<Job>(opts.queue_capacity.max(1));
+        let (tx, rx) = sync_channel::<Msg>(opts.queue_capacity.max(1));
+        let background = std::sync::Arc::new(Background::default());
+        let bg = background.clone();
         let (cfg, group_max, delay, f2) = (
             opts.search,
             opts.group_max.max(1),
@@ -205,7 +253,7 @@ impl SqliteStore {
         );
         let handle = std::thread::Builder::new()
             .name("kaiwen-writer".into())
-            .spawn(move || writer_loop(conn, &rx, cfg, group_max, delay, &f2))
+            .spawn(move || writer_loop(conn, &rx, &bg, cfg, group_max, delay, &f2))
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let readers = ReadPool {
             path: paths.db(),
@@ -219,6 +267,7 @@ impl SqliteStore {
             opts,
             readers,
             tx: Mutex::new(Some(tx)),
+            background,
             handle: Mutex::new(Some(handle)),
             faults,
             read_hook: ReadHook::default(),
@@ -254,29 +303,346 @@ impl Drop for SqliteStore {
     }
 }
 
+fn run_jobs(
+    conn: &mut Connection,
+    jobs: Vec<Job>,
+    cfg: SearchConfig,
+    delay: Duration,
+    faults: &Faults,
+    background: bool,
+) {
+    if !delay.is_zero() {
+        std::thread::sleep(delay);
+    }
+    let cmds: Vec<WriteCommand> = jobs.iter().map(|j| j.cmd.clone()).collect();
+    // Derived-data transactions (job claims, vectors) skip the log flush at COMMIT: the WAL is
+    // sequential, so the next canonical commit's flush makes them durable too, and a lost tail
+    // only returns jobs to leased/pending, which expiry and `reconcile` repair. Canonical
+    // transactions always run with FULL: it is restored before anything else is executed.
+    if background {
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+    }
+    let results = write::exec_group(conn, &cmds, cfg, faults);
+    if background {
+        conn.pragma_update(None, "synchronous", "FULL")
+            .expect("cannot restore synchronous=FULL on the writer connection");
+    }
+    for (job, res) in jobs.into_iter().zip(results) {
+        let _ = job.reply.send(res); // the caller may have timed out; the outcome is durable anyway
+    }
+}
+
+/// The next waiting foreground job, without blocking. `Err` once the store is closed.
+fn try_foreground(rx: &Receiver<Msg>) -> Result<Option<Job>, ()> {
+    loop {
+        match rx.try_recv() {
+            Ok(Msg::Fg(j)) => return Ok(Some(j)),
+            Ok(Msg::Wake) => {}
+            Err(TryRecvError::Empty) => return Ok(None),
+            Err(TryRecvError::Disconnected) => return Err(()),
+        }
+    }
+}
+
+/// Foreground groups first; one background job (derived data: the vector index) only after a quiet
+/// period without foreground jobs, or when it has waited too long (`STARVATION_LIMIT`). A
+/// background transaction is one bounded job; a foreground write that arrives meanwhile waits for
+/// it, never for more. An idle writer blocks, it does not poll.
 fn writer_loop(
     mut conn: Connection,
-    rx: &Receiver<Job>,
+    rx: &Receiver<Msg>,
+    background: &Background,
     cfg: SearchConfig,
     group_max: usize,
     delay: Duration,
     faults: &Faults,
 ) {
-    while let Ok(first) = rx.recv() {
+    let mut carry: Option<Job> = None;
+    let mut last_background = Instant::now();
+    let mut last_foreground = Instant::now();
+    let mut rest_until = Instant::now();
+    loop {
+        let first = match carry.take() {
+            Some(j) => Some(j),
+            None => match try_foreground(rx) {
+                Ok(j) => j,
+                Err(()) => return,
+            },
+        };
+        let now = Instant::now();
+        let quiet = last_foreground.elapsed() >= QUIET && now >= rest_until;
+        if ((first.is_none() && quiet) || last_background.elapsed() >= STARVATION_LIMIT)
+            && let Some(job) = background.pop()
+        {
+            let began = Instant::now();
+            run_jobs(&mut conn, vec![job], cfg, Duration::ZERO, faults, true);
+            last_background = Instant::now();
+            rest_until = if last_foreground.elapsed() < ACTIVE {
+                last_background + (last_background - began) * REST_FACTOR
+            } else {
+                last_background
+            };
+            carry = first;
+            continue;
+        }
+        let Some(first) = first else {
+            // nothing to run now: block until a message arrives, or, with background work
+            // waiting for the quiet period, until that period is over. Never a polling loop.
+            let waiting = !background
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty();
+            let got = if waiting && !quiet {
+                let wait = QUIET
+                    .saturating_sub(last_foreground.elapsed())
+                    .max(rest_until.saturating_duration_since(Instant::now()))
+                    .max(Duration::from_micros(200));
+                match rx.recv_timeout(wait) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    Ok(m) => m,
+                }
+            } else {
+                match rx.recv() {
+                    Ok(m) => m,
+                    Err(_) => return,
+                }
+            };
+            if let Msg::Fg(j) = got {
+                carry = Some(j);
+            }
+            continue;
+        };
         let mut jobs = vec![first];
         while jobs.len() < group_max {
-            match rx.try_recv() {
-                Ok(j) => jobs.push(j),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            match try_foreground(rx) {
+                Ok(Some(j)) => jobs.push(j),
+                Ok(None) | Err(()) => break,
             }
         }
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
+        run_jobs(&mut conn, jobs, cfg, delay, faults, false);
+        last_foreground = Instant::now();
+    }
+}
+
+impl memory_core::index::IndexStore for SqliteStore {
+    fn create_space(
+        &self,
+        workspace_id: &str,
+        spec: &memory_core::index::SpaceSpec,
+        now_us: i64,
+    ) -> Result<memory_core::index::SpaceStatus, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::CreateSpace {
+            workspace_id: workspace_id.into(),
+            spec: spec.clone(),
+            now_us,
+        })? {
+            memory_core::index::IndexOutcome::Status(s) => Ok(s),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
         }
-        let cmds: Vec<WriteCommand> = jobs.iter().map(|j| j.cmd.clone()).collect();
-        let results = write::exec_group(&mut conn, &cmds, cfg, faults);
-        for (job, res) in jobs.into_iter().zip(results) {
-            let _ = job.reply.send(res); // the caller may have timed out; the outcome is durable anyway
+    }
+    fn space_statuses(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<memory_core::index::SpaceStatus>, StoreError> {
+        let lease = self.readers.get()?;
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        index::statuses(&tx, workspace_id)
+    }
+    fn activate_space(
+        &self,
+        workspace_id: &str,
+        space_id: &str,
+        now_us: i64,
+    ) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Activate {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+            now_us,
+        })
+        .map(drop)
+    }
+    fn discard_space(&self, workspace_id: &str, space_id: &str) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Discard {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+        })
+        .map(drop)
+    }
+    fn rebuild_space(&self, workspace_id: &str, space_id: &str) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Rebuild {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+        })
+        .map(drop)
+    }
+    fn retry_dead_jobs(&self, workspace_id: &str, space_id: &str) -> Result<u64, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::RetryDead {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+        })? {
+            memory_core::index::IndexOutcome::Count(n) => Ok(n),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn reconcile(
+        &self,
+        workspace_id: &str,
+    ) -> Result<memory_core::index::ReconcileReport, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::Reconcile {
+            workspace_id: workspace_id.into(),
+        })? {
+            memory_core::index::IndexOutcome::Report(r) => Ok(r),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn claim_jobs(
+        &self,
+        space_id: &str,
+        worker: &str,
+        now_us: i64,
+        lease_us: i64,
+        max: usize,
+    ) -> Result<Vec<memory_core::index::IndexJob>, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::Claim {
+            space_id: space_id.into(),
+            worker: worker.into(),
+            now_us,
+            lease_us,
+            max,
+        })? {
+            memory_core::index::IndexOutcome::Jobs(j) => Ok(j),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn complete_jobs(
+        &self,
+        items: &[(memory_core::index::IndexJob, Vec<Vec<f32>>)],
+    ) -> Result<Vec<memory_core::index::Completion>, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::CompleteBatch {
+            items: items.to_vec(),
+        })? {
+            memory_core::index::IndexOutcome::Completions(c) => Ok(c),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn fail_job(
+        &self,
+        job: &memory_core::index::IndexJob,
+        error_code: &str,
+        now_us: i64,
+    ) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Fail {
+            job: job.clone(),
+            error_code: error_code.into(),
+            now_us,
+        })
+        .map(drop)
+    }
+    fn eligible_vectors(
+        &self,
+        workspace_id: &str,
+        space_id: Option<&str>,
+        eligibility: &memory_core::search::Eligibility,
+    ) -> Result<memory_core::index::EligibleVectors, StoreError> {
+        let lease = self.readers.get()?;
+        // one snapshot: eligibility, current revisions and vectors agree
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        index::eligible(&tx, workspace_id, space_id, eligibility)
+    }
+}
+
+impl SqliteStore {
+    /// `background`: derived-data work that must not delay canonical writes (ADR-0042).
+    fn submit_lane(&self, cmd: WriteCommand, background: bool) -> Result<WriteOutcome, StoreError> {
+        let (reply, rx) = sync_channel(1);
+        let sender = self
+            .tx
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| StoreError::Internal("the store is shutting down".into()))?;
+        let deadline = Instant::now() + self.opts.enqueue_wait;
+        let job = Job { cmd, reply };
+        if background {
+            // wait for room in the small background queue, then wake the writer if it is idle
+            let mut q = self
+                .background
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            while q.len() >= BACKGROUND_CAP {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(StoreError::QueueFull); // nothing was admitted
+                }
+                q = self
+                    .background
+                    .room
+                    .wait_timeout(q, left)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            }
+            q.push_back(job);
+            drop(q);
+            // a full channel already holds messages that wake the writer
+            let _ = sender.try_send(Msg::Wake);
+            return self.await_reply(&rx);
+        }
+        let mut backoff = Duration::from_micros(200);
+        let mut msg = Msg::Fg(job);
+        loop {
+            match sender.try_send(msg) {
+                Ok(()) => break,
+                Err(TrySendError::Disconnected(_)) => {
+                    return Err(StoreError::Internal("the store is shutting down".into()));
+                }
+                Err(TrySendError::Full(m)) => {
+                    if Instant::now() >= deadline {
+                        return Err(StoreError::QueueFull); // nothing was admitted
+                    }
+                    msg = m;
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_millis(10));
+                }
+            }
+        }
+        drop(sender);
+        self.await_reply(&rx)
+    }
+
+    fn await_reply(
+        &self,
+        rx: &Receiver<Result<WriteOutcome, StoreError>>,
+    ) -> Result<WriteOutcome, StoreError> {
+        match rx.recv_timeout(self.opts.ack_timeout) {
+            Ok(r) => r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(StoreError::Timeout), // admitted: outcome unknown
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(StoreError::Internal("the writer stopped".into()))
+            }
+        }
+    }
+
+    fn index_cmd(
+        &self,
+        cmd: memory_core::index::IndexCommand,
+    ) -> Result<memory_core::index::IndexOutcome, StoreError> {
+        use memory_core::index::IndexCommand as C;
+        let background = matches!(
+            cmd,
+            C::Claim { .. } | C::CompleteBatch { .. } | C::Fail { .. }
+        );
+        let cmd = WriteCommand::Index(Box::new(cmd));
+        let out = if background {
+            self.submit_lane(cmd, true)?
+        } else {
+            self.submit(cmd)?
+        };
+        match out {
+            WriteOutcome::Index(o) => Ok(o),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
         }
     }
 }
@@ -455,42 +821,8 @@ impl Store for SqliteStore {
     }
 
     fn submit(&self, cmd: WriteCommand) -> Result<WriteOutcome, StoreError> {
-        let (reply, rx) = sync_channel(1);
-        let sender = self
-            .tx
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| StoreError::Internal("the store is shutting down".into()))?;
-        let deadline = Instant::now() + self.opts.enqueue_wait;
-        let mut job = Job { cmd, reply };
-        let mut backoff = Duration::from_micros(200);
-        loop {
-            match sender.try_send(job) {
-                Ok(()) => break,
-                Err(TrySendError::Disconnected(_)) => {
-                    return Err(StoreError::Internal("the store is shutting down".into()));
-                }
-                Err(TrySendError::Full(j)) => {
-                    if Instant::now() >= deadline {
-                        return Err(StoreError::QueueFull); // nothing was admitted
-                    }
-                    job = j;
-                    std::thread::sleep(backoff);
-                    backoff = (backoff * 2).min(Duration::from_millis(10));
-                }
-            }
-        }
-        drop(sender);
-        match rx.recv_timeout(self.opts.ack_timeout) {
-            Ok(r) => r,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(StoreError::Timeout), // admitted: outcome unknown
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                Err(StoreError::Internal("the writer stopped".into()))
-            }
-        }
+        self.submit_lane(cmd, false)
     }
-
     fn health(&self) -> Result<Health, StoreError> {
         let c = self.readers.get()?;
         c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))

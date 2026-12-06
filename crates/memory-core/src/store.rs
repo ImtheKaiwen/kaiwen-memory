@@ -209,6 +209,7 @@ pub enum WriteCommand {
     Commit(CommitRequest),
     /// Events, sessions, checkpoints, policy and receipts (M3).
     M3(Box<crate::inbox::M3Command>),
+    Index(Box<crate::index::IndexCommand>),
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +217,7 @@ pub enum WriteCommand {
 #[allow(clippy::large_enum_variant)]
 pub enum WriteOutcome {
     M3(crate::inbox::M3Outcome),
+    Index(crate::index::IndexOutcome),
     Workspace(Workspace),
     Project(Project),
     Principal(Principal),
@@ -251,7 +253,9 @@ pub struct BackupInfo {
     pub schema_version: u32,
 }
 
-pub trait Store: crate::inbox::InboxReads + Send + Sync + 'static {
+pub trait Store:
+    crate::inbox::InboxReads + crate::index::IndexStore + Send + Sync + 'static
+{
     /// Fold the write-ahead log into the database and empty it. `false`: a reader kept it busy.
     fn truncate_wal(&self) -> Result<bool, StoreError>;
     /// Write the identifiers of every redaction beside the vault, so that a restore of an older

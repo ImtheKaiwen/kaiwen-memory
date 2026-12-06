@@ -11,6 +11,7 @@ pub mod event;
 pub mod extract;
 pub mod ids;
 pub mod inbox;
+pub mod index;
 pub mod model;
 pub mod redact;
 pub mod review;

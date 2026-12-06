@@ -37,6 +37,8 @@ pub struct BackupVerification {
     pub problems: Vec<String>,
     pub idempotency_probed: u64,
     pub idempotency_enforced: u64,
+    /// Probes that did not end in `IdempotencyMismatch`: what happened instead.
+    pub idempotency_unexpected: Vec<String>,
 }
 
 impl BackupVerification {
@@ -216,6 +218,13 @@ pub fn probe_idempotency(
         })?
         .collect::<Result<_, _>>()?
     };
+    if keys.len() < sample {
+        // too few operations to draw the sample from: say so, do not probe fewer silently
+        v.problems.push(format!(
+            "idempotency probe needs {sample} recorded operations, the backup holds {}",
+            keys.len()
+        ));
+    }
     let store = Store::open(restored, StoreConfig::default())?;
     for (workspace, principal, key) in keys {
         v.idempotency_probed += 1;
@@ -231,8 +240,16 @@ pub fn probe_idempotency(
                 content: "probe".into(),
             }],
         };
-        if store.write(req, Duration::from_secs(30)) == Err(StoreError::IdempotencyMismatch) {
-            v.idempotency_enforced += 1;
+        let (ws, pr, ik) = (
+            req.workspace.clone(),
+            req.principal.clone(),
+            req.idempotency_key.clone(),
+        );
+        match store.write(req, Duration::from_secs(30)) {
+            Err(StoreError::IdempotencyMismatch) => v.idempotency_enforced += 1,
+            other => v
+                .idempotency_unexpected
+                .push(format!("{ws}/{pr}/{ik}: {other:?}")),
         }
     }
     Ok(())
