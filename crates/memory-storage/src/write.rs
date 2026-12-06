@@ -591,6 +591,13 @@ fn apply_memory(
             ],
         )
         .map_err(map_write)?;
+        crate::rank::record_length(c, rid)?;
+    } else {
+        c.execute(
+            "UPDATE current_state SET fts_tokens = NULL WHERE rid = ?1",
+            [rid],
+        )
+        .map_err(map_write)?;
     }
     faults.hit(Fault::AfterIndex)?;
     let _ = head;

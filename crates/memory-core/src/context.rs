@@ -13,7 +13,7 @@ use crate::validity::{RelationKind, Validity};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-pub const COMPILER_VERSION: &str = "dacc-3";
+pub const COMPILER_VERSION: &str = "dacc-4";
 pub const POLICY_VERSION: &str = "firewall-1";
 pub const ESTIMATOR: &str = "estimate:utf8-bytes/4";
 pub const HARD_MAX_BYTES: usize = 64 * 1024;
@@ -76,6 +76,14 @@ pub enum Destination {
 }
 
 impl Destination {
+    /// Lowest `Privacy::rank` this destination may receive.
+    pub fn min_rank(&self) -> u8 {
+        match self {
+            Destination::Local => 0,
+            Destination::Trusted(_) => Privacy::TrustedAgents.rank(),
+            Destination::External(_) => Privacy::Shareable.rank(),
+        }
+    }
     pub fn permits(&self, p: Privacy) -> bool {
         match self {
             Destination::Local => true,
@@ -134,6 +142,11 @@ pub struct Snapshot {
     pub dependencies: Vec<DepLink>,
     /// Dependency review status per record, already limited to what the destination may see.
     pub reviews: BTreeMap<String, DependencyReview>,
+    /// Commit sequence of each record's current revision: the order among equal scores.
+    pub order: HashMap<String, i64>,
+    /// Permitted, in-scope query matches that may NOT be delivered. They are only reported as
+    /// exclusions; they take no part in ranking or in any limit of the eligible records.
+    pub withheld_matches: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -410,7 +423,8 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
         {
             continue;
         }
-        let Some(reason) = wanted(r, spec, scores.contains_key(&r.id)) else {
+        let hit = scores.contains_key(&r.id) || snap.withheld_matches.contains(&r.id);
+        let Some(reason) = wanted(r, spec, hit) else {
             continue;
         };
         if !is_current(r) && !historical {
@@ -436,9 +450,12 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
             reason,
         ));
     }
+    // equal relevance: newer current revision first, then identifier (ADR-0041)
+    let seq = |id: &str| snap.order.get(id).copied().unwrap_or(0);
     cands.sort_by(|a, b| {
         a.0.cmp(&b.0)
             .then(b.1.total_cmp(&a.1))
+            .then_with(|| seq(b.2).cmp(&seq(a.2)))
             .then_with(|| a.2.cmp(b.2))
     });
 

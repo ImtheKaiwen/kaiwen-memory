@@ -17,7 +17,9 @@ use crate::inbox::*;
 use crate::inbox::{RedactionReport, RedactionRequest};
 use crate::redact::{redact, redact_json};
 use crate::review::{self, DependencyReview};
-use crate::search::{Expansion, expansion_terms, fts_expression, prefix_clauses};
+use crate::search::{
+    Eligibility, Expansion, ProjectScope, expansion_terms, prefix_clauses, query_clauses,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -2494,19 +2496,22 @@ impl<S: Store> MemoryService<S> {
         };
         let searching = matches!(input.profile, Profile::Task | Profile::Detailed);
         let searched = query.as_deref().filter(|_| searching);
-        let snap_query = SnapshotQuery {
-            fts: searched.and_then(|q| match self.search.expansion {
-                Expansion::Prefix5 => fts_expression(&prefix_clauses(q, self.search), ws),
-                _ => build_fts_query(q, self.search, ws),
+        let historical = input.include_historical && input.profile == Profile::Detailed;
+        let eligibility = |dest: &Destination| Eligibility {
+            project: ProjectScope::Shared(project.clone()),
+            min_privacy: dest.min_rank(),
+            validity: (!historical).then_some("current"),
+            deliverable_supports: true,
+        };
+        let mut snap_query = SnapshotQuery {
+            eligibility: eligibility(&dest),
+            fts: searched.map_or_else(Vec::new, |q| match self.search.expansion {
+                Expansion::Prefix5 => prefix_clauses(q, self.search),
+                _ => query_clauses(q, self.search),
             }),
             expansions: match (searched, self.search.expansion) {
                 (Some(q), Expansion::Hybrid | Expansion::Fallback) => {
                     expansion_terms(q, self.search)
-                        .into_iter()
-                        .filter_map(|(e, p)| {
-                            Some((fts_expression(&[e], ws)?, fts_expression(&[p], ws)?))
-                        })
-                        .collect()
                 }
                 _ => Vec::new(),
             },
@@ -2532,11 +2537,25 @@ impl<S: Store> MemoryService<S> {
             attempt += 1;
             let mut snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
             // a policy change between the two reads must not widen what is sent
-            let dest = if snap.policy.revision == policy.revision {
+            let current = if snap.policy.revision == policy.revision {
                 dest.clone()
             } else {
                 destination(p, &snap.policy, input.destination.as_deref())?
             };
+            // the candidates were chosen for the destination read before: if the policy moved
+            // it, choose them again, so one snapshot and one eligibility describe the package
+            if snap_query.eligibility != eligibility(&current) {
+                if attempt == 3 {
+                    return Err(E::Blocked {
+                        code: "POLICY_CHANGING",
+                        message: "the sharing policy is changing: try again".into(),
+                        items: vec![],
+                    });
+                }
+                snap_query.eligibility = eligibility(&current);
+                continue;
+            }
+            let dest = current;
             if self.dependency_warnings(ws, &mut snap, &dest, project.as_deref())? {
                 break (snap, dest);
             }

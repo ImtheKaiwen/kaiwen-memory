@@ -47,6 +47,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "memory_candidates",
         include_str!("../migrations/0008_memory_candidates.sql"),
     ),
+    (
+        9,
+        "ranking_metadata",
+        include_str!("../migrations/0009_ranking_metadata.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -142,6 +147,10 @@ pub fn apply_with(conn: &mut Connection, migs: &[Migration]) -> Result<u32, Stor
     for (v, name, sql) in todo {
         tx.execute_batch(sql)
             .map_err(|e| StoreError::Internal(format!("migration {v} ({name}) failed: {e}")))?;
+        // data that SQL cannot derive, in the same transaction
+        if *name == "ranking_metadata" {
+            crate::rank::backfill_lengths(&tx)?;
+        }
         tx.execute("INSERT INTO schema_migrations(version, name, checksum, applied_at_us) VALUES (?1,?2,?3,?4)", params![*v as i64, name, checksum(sql), memory_core::time::now_us()]).map_err(db_err)?;
     }
     tx.commit().map_err(db_err)?;
@@ -241,6 +250,7 @@ mod tests {
             "da3478ed4f72b253710165aa072897ef9411ad37131bba88f83c60e815f2aa56",
             "5094155fa71029505177532cdc6312f37806567f8c59a3d6cf8049c3d861c519",
             "47f757b47ed978b496f45ff6821a53c4411e6dc80ec97389fb4e181661155f75",
+            "e6de9592bf280c14bd3b433d04ccba739f5805460d4d53e5fa0c03b5f240ffb1",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

@@ -18,7 +18,7 @@ use tempfile::TempDir;
 
 // ------------------------------------------------------------------ 1. candidate displacement
 
-/// Current behaviour, recorded so that the fix has a failing expectation to flip.
+/// Fixed by ADR-0041: this reproduced the defect before eligibility preceded the limit.
 #[test]
 fn candidate_displacement() {
     let compiled = |others: usize| {
@@ -69,8 +69,8 @@ fn candidate_displacement() {
     };
     assert!(compiled(5));
     // 30 is the candidate limit of the task profile; the records of the other project are never
-    // delivered, yet they take every candidate slot
-    assert!(!compiled(40));
+    // delivered and take no candidate slot
+    assert!(compiled(40));
 }
 
 // ------------------------------------------------------------------ 2. options

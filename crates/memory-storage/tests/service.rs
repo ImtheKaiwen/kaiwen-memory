@@ -1639,15 +1639,14 @@ fn full_text_search_ranks_filters_and_breaks_ties_deterministically() {
         .search(&f.owner, &w.id, "identical", None, None, None)
         .unwrap()
         .items;
-    let mut expect = [a.id.clone(), b.id.clone()];
-    expect.sort();
+    let expect = [b.id.clone(), a.id.clone()];
     assert_eq!(
         twins
             .iter()
             .map(|h| h.record.id.clone())
             .collect::<Vec<_>>(),
         expect,
-        "equal scores break ties by id"
+        "equal scores list the newer revision first"
     );
     for _ in 0..5 {
         assert_eq!(

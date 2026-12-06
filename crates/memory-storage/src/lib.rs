@@ -330,21 +330,18 @@ impl Store for SqliteStore {
     fn search(
         &self,
         workspace_id: &str,
-        fts_query: &str,
-        project_id: Option<&str>,
-        validity: ValidityFilter,
+        clauses: &[memory_core::search::Clause],
+        eligibility: &memory_core::search::Eligibility,
         limit: usize,
         offset: usize,
-    ) -> Result<Vec<SearchHit>, StoreError> {
-        read::search(
-            self.readers.get()?.conn(),
-            workspace_id,
-            fts_query,
-            project_id,
-            validity,
-            limit,
-            offset,
-        )
+    ) -> Result<(Vec<SearchHit>, u64), StoreError> {
+        let lease = self.readers.get()?;
+        // one read transaction: eligibility, statistics, records and policy revision agree
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        let hits = read::search(&tx, workspace_id, clauses, eligibility, limit, offset)?;
+        let revision = inbox::policy_revision(&tx, workspace_id)?;
+        drop(tx);
+        Ok((hits, revision))
     }
 
     fn list_commits(

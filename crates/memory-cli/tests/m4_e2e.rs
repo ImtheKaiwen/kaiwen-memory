@@ -35,7 +35,10 @@ fn run(dir: &Path, args: &[&str], stdin: Option<&str>) -> Out {
         .spawn()
         .unwrap();
     let mut pipe = child.stdin.take().unwrap();
-    pipe.write_all(stdin.unwrap_or("").as_bytes()).unwrap();
+    // a command may exit without reading its input and close the pipe first
+    if let Err(e) = pipe.write_all(stdin.unwrap_or("").as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     drop(pipe);
     let o = child.wait_with_output().unwrap();
     Out {

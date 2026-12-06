@@ -270,6 +270,31 @@ pub fn fts_expression(clauses: &[Clause], workspace_id: &str) -> Option<String> 
     ))
 }
 
+/// Projects a request may see.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ProjectScope {
+    /// every record of the workspace (recall without a project)
+    #[default]
+    All,
+    /// that project's records only (recall within a project)
+    Only(String),
+    /// workspace-level records and, if given, one project's (context compilation)
+    Shared(Option<String>),
+}
+
+/// What one request may be given (ADR-0041). Ranking statistics, candidate limits and fallback
+/// decisions are computed over exactly these records. Archived and redacted records never are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Eligibility {
+    pub project: ProjectScope,
+    /// lowest `Privacy::rank` the destination may receive
+    pub min_privacy: u8,
+    /// required validity of the record itself; `None` accepts any
+    pub validity: Option<&'static str>,
+    /// require every record it depends on, transitively, to be current, in scope and permitted
+    pub deliverable_supports: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
