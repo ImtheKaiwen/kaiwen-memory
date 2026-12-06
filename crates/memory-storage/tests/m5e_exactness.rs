@@ -107,13 +107,15 @@ fn same(a: &memory_core::DenseSearchResult, b: &memory_core::DenseSearchResult, 
     assert_eq!(a.complete, b.complete, "{what}: completeness");
 }
 
+type Make<'a> = &'a dyn Fn(usize, &[f32], &mut Rng) -> Vec<f32>;
+
 /// Builds records, overwrites their vectors with `make(i, q)`, then compares every engine and
 /// thread count with the oracle for the given query scales. Returns the f32 engine's last scan
 /// times for the first scale.
 fn check(
     dim: u32,
     n: usize,
-    make: &dyn Fn(usize, &[f32], &mut Rng) -> Vec<f32>,
+    make: Make,
     scales: &[f32],
     limits: &[usize],
 ) -> Vec<memory_storage::ScanTimes> {
