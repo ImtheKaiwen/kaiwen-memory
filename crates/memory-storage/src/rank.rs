@@ -329,13 +329,36 @@ pub(crate) struct Ranker<'a> {
 impl<'a> Ranker<'a> {
     /// The eligible records.
     pub fn new(c: &'a Connection, ws: &str, e: &Eligibility) -> Result<Self, StoreError> {
+        Self::new_with(c, ws, e, None)
+    }
+
+    /// As [`Ranker::new`]; with `elig`, a snapshot of exactly the generation read in this
+    /// connection's transaction decides eligibility, else SQLite does (the reference).
+    pub(crate) fn new_with(
+        c: &'a Connection,
+        ws: &str,
+        e: &Eligibility,
+        elig: Option<&std::sync::Arc<crate::eligibility::EligCache>>,
+    ) -> Result<Self, StoreError> {
         let name = crate::vault::meta_get(c, "fts_normalization")?.unwrap_or_default();
         let normalization = Normalization::parse(&name)
             .ok_or_else(|| StoreError::Internal("unknown index normalisation".into()))?;
         Ok(Self {
             c,
             tokenizer: Tokenizer::new(normalization.fts_tokenizer())?,
-            rows: eligible_rows(c, ws, e)?,
+            rows: match elig {
+                Some(cache) => match crate::eligibility::generation(c, ws) {
+                    Some(g) => match cache.get(ws, g) {
+                        Some(snap) => snap.rows(e),
+                        None => {
+                            cache.request_build(ws);
+                            eligible_rows(c, ws, e)?
+                        }
+                    },
+                    None => eligible_rows(c, ws, e)?,
+                },
+                None => eligible_rows(c, ws, e)?,
+            },
         })
     }
 

@@ -48,6 +48,7 @@ pub(crate) struct Runtime<'a> {
     pub tuning: DenseTuning,
     pub pool: Option<Arc<rayon::ThreadPool>>,
     pub times: &'a std::sync::Mutex<Option<segment::ScanTimes>>,
+    pub elig: &'a Arc<crate::eligibility::EligCache>,
 }
 
 /// `expected_space` is the space the query vector belongs to (its embedder's space id). It is
@@ -106,7 +107,17 @@ pub(crate) fn search(
             match rt.segments.lease(ws, &space, generation as u64, &epoch) {
                 Some(seg) => {
                     let t_eligible = std::time::Instant::now();
-                    let compact = rank::eligible_compact(c, ws, e)?;
+                    let compact = match crate::eligibility::generation(c, ws) {
+                        // fresh metadata of exactly this generation, read in this snapshot
+                        Some(g) => match rt.elig.get(ws, g) {
+                            Some(snap) => snap.compact(e),
+                            None => {
+                                rt.elig.request_build(ws);
+                                rank::eligible_compact(c, ws, e)?
+                            }
+                        },
+                        None => rank::eligible_compact(c, ws, e)?,
+                    };
                     let eligible_us = t_eligible.elapsed().as_micros();
                     let t_mask = std::time::Instant::now();
                     if let Some(mask) = Mask::from_compact(compact) {

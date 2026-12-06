@@ -10,6 +10,7 @@
 pub mod acl;
 pub mod config;
 mod dense;
+mod eligibility;
 mod inbox;
 mod index;
 pub mod migrate;
@@ -24,6 +25,7 @@ mod write;
 
 pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
 pub use dense::{DenseEngine, DenseTuning};
+pub use eligibility::EligibilityCounters;
 pub use redact::MARKER as REDACTION_MARKER;
 pub use segment::{ScanTimes, SegmentCounters};
 pub use vault::{
@@ -64,6 +66,11 @@ pub struct StoreOptions {
     pub writer_delay: Duration,
     /// Build and use derived vector segments for dense search (ADR-0045). Off: SQLite scan only.
     pub segments: bool,
+    /// Use the in-memory materialized eligibility metadata when it is fresh (ADR-0046). Off:
+    /// SQLite decides every request.
+    pub eligibility: bool,
+    /// Memory budget of the materialized eligibility metadata (all workspaces together).
+    pub eligibility_cache_bytes: usize,
     /// How long a purge waits for reader leases and a build in flight before it fails the
     /// acknowledgement (the data is already gone from SQLite and the segments are unusable).
     pub purge_wait: Duration,
@@ -82,6 +89,8 @@ impl StoreOptions {
             ack_timeout: Duration::from_millis(cfg.daemon.request_timeout_ms),
             writer_delay: Duration::ZERO,
             segments: true,
+            eligibility: true,
+            eligibility_cache_bytes: 64 << 20,
             purge_wait: Duration::from_secs(20),
         })
     }
@@ -229,6 +238,7 @@ pub struct SqliteStore {
     swept: std::sync::atomic::AtomicU64,
     /// purge obligations committed by this store's writer
     purges: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    elig: std::sync::Arc<eligibility::EligCache>,
     tuning: Mutex<dense::DenseTuning>,
     pools: Mutex<std::collections::HashMap<usize, std::sync::Arc<rayon::ThreadPool>>>,
     last_scan: Mutex<Option<segment::ScanTimes>>,
@@ -299,6 +309,12 @@ impl SqliteStore {
             opts.busy_timeout,
             opts.segments,
         );
+        let elig = eligibility::EligCache::new(
+            paths.db(),
+            opts.busy_timeout,
+            opts.eligibility,
+            opts.eligibility_cache_bytes,
+        );
         Ok(Self {
             paths,
             opts,
@@ -313,6 +329,7 @@ impl SqliteStore {
             // u64::MAX: the first sweep of a process always looks at every obligation
             swept: std::sync::atomic::AtomicU64::new(u64::MAX),
             purges,
+            elig,
             tuning: Mutex::new(dense::DenseTuning::default()),
             pools: Mutex::new(std::collections::HashMap::new()),
             last_scan: Mutex::new(None),
@@ -627,6 +644,7 @@ impl memory_core::index::IndexStore for SqliteStore {
             tuning,
             pool: self.pool_for(tuning.threads),
             times: &self.last_scan,
+            elig: &self.elig,
         };
         let read = dense::search(
             &tx,
@@ -707,6 +725,8 @@ impl SqliteStore {
             if self.segments.retired_seq(&ws) >= seq {
                 continue;
             }
+            // metadata of purged records must not linger in memory either
+            self.elig.drop_workspace(&ws);
             match self.segments.retire_workspace(&ws, self.opts.purge_wait) {
                 Ok(()) => self.segments.mark_retired(&ws, seq),
                 Err(()) => failed += 1,
@@ -772,6 +792,72 @@ impl SqliteStore {
     }
 
     /// Hold a reader lease on the workspace's segment, as a running search would (tests).
+    pub fn eligibility_counters(&self) -> EligibilityCounters {
+        self.elig.counters()
+    }
+
+    /// Wait until no eligibility snapshot is being built (tests and benchmarks).
+    pub fn wait_eligibility_idle(&self, wait: Duration) -> bool {
+        self.elig.wait_idle(wait)
+    }
+
+    /// Tests: the eligible records of a workspace as decided by SQLite (the reference) and, if a
+    /// fresh snapshot exists for the current generation, by the materialization:
+    /// `(rid, revision, commit, token count)`, sorted. The snapshot is read in the same read
+    /// transaction as the reference, as a request would.
+    #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
+    pub fn eligibility_sets_for_test(
+        &self,
+        workspace_id: &str,
+        e: &memory_core::search::Eligibility,
+    ) -> Result<(Vec<(i64, i64, i64, i64)>, Option<Vec<(i64, i64, i64, i64)>>), StoreError> {
+        let lease = self.readers.get()?;
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        let tokens = rank::eligible_rows(&tx, workspace_id, e)?;
+        let mut reference: Vec<(i64, i64, i64, i64)> =
+            rank::eligible_compact(&tx, workspace_id, e)?
+                .into_iter()
+                .map(|m| {
+                    (
+                        m.rid,
+                        m.rev,
+                        m.commit,
+                        tokens.get(&m.rid).copied().unwrap_or(-1),
+                    )
+                })
+                .collect();
+        reference.sort_unstable();
+        let fresh = eligibility::generation(&tx, workspace_id)
+            .and_then(|g| self.elig.get(workspace_id, g))
+            .map(|s| {
+                let rows = s.rows(e);
+                let mut v: Vec<(i64, i64, i64, i64)> = s
+                    .compact(e)
+                    .into_iter()
+                    .map(|m| {
+                        (
+                            m.rid,
+                            m.rev,
+                            m.commit,
+                            rows.get(&m.rid).copied().unwrap_or(-1),
+                        )
+                    })
+                    .collect();
+                v.sort_unstable();
+                v
+            });
+        Ok((reference, fresh))
+    }
+
+    /// Tests: ask for a snapshot of the workspace and wait for the build.
+    #[doc(hidden)]
+    pub fn build_eligibility_snapshot_for_test(&self, workspace_id: &str) {
+        self.elig.wait_idle(Duration::from_secs(60));
+        self.elig.request_build(workspace_id);
+        self.elig.wait_idle(Duration::from_secs(60));
+    }
+
     #[doc(hidden)]
     pub fn fault_fail_segment_removals(&self, on: bool) {
         self.segments
@@ -993,7 +1079,15 @@ impl Store for SqliteStore {
         let lease = self.readers.get()?;
         // one read transaction: eligibility, statistics, records and policy revision agree
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let hits = read::search(&tx, workspace_id, clauses, eligibility, limit, offset)?;
+        let hits = read::search_with(
+            &tx,
+            workspace_id,
+            clauses,
+            eligibility,
+            limit,
+            offset,
+            Some(&self.elig),
+        )?;
         let revision = inbox::policy_revision(&tx, workspace_id)?;
         drop(tx);
         Ok((hits, revision))
