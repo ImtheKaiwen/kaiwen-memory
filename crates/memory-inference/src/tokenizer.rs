@@ -163,23 +163,20 @@ pub enum Tokenizer {
 }
 
 impl Tokenizer {
-    pub fn load(path: &std::path::Path) -> Result<Self, InferenceError> {
-        let name = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        match name.as_str() {
+    /// `name` is the pinned file name (its extension picks the format), `bytes` its verified
+    /// content.
+    pub fn load(name: &str, bytes: &[u8]) -> Result<Self, InferenceError> {
+        let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        match ext.as_str() {
             "txt" => {
-                let text = std::fs::read_to_string(path).map_err(|_| {
+                let text = std::str::from_utf8(bytes).map_err(|_| {
                     InferenceError::Runtime("tokenizer file is not readable text".into())
                 })?;
-                Ok(Self::WordPiece(WordPiece::from_vocab(&text)?))
+                Ok(Self::WordPiece(WordPiece::from_vocab(text)?))
             }
             #[cfg(feature = "candle")]
             "json" => {
-                let bytes = std::fs::read(path)?;
-                let t = tokenizers::Tokenizer::from_bytes(&bytes)
+                let t = tokenizers::Tokenizer::from_bytes(bytes)
                     .map_err(|e| InferenceError::Runtime(format!("tokenizer.json: {e}")))?;
                 Ok(Self::Json(Box::new(t)))
             }
@@ -190,6 +187,17 @@ impl Tokenizer {
             _ => Err(InferenceError::Unsupported(
                 "the tokenizer file must be a .txt vocabulary or a tokenizer.json".into(),
             )),
+        }
+    }
+
+    /// Identity of the tokenizer *implementation*, part of the embedding space: the same file run
+    /// by different code may split text differently. Bump when the code's behaviour changes; the
+    /// golden token tests pin it.
+    pub fn implementation(&self) -> &'static str {
+        match self {
+            Self::WordPiece(_) => "wordpiece-builtin-1",
+            #[cfg(feature = "candle")]
+            Self::Json(_) => "hf-tokenizers-0.23.2",
         }
     }
 

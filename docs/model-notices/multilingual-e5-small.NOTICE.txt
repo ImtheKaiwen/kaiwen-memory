@@ -1,0 +1,23 @@
+NOTICE for the model package "multilingual-e5-small"
+
+Model:      intfloat/multilingual-e5-small
+Source:     https://huggingface.co/intfloat/multilingual-e5-small
+Revision:   614241f622f53c4eeff9890bdc4f31cfecc418b3
+Licence:    MIT, as declared by the upstream model card metadata ("license: mit") at the
+            revision above.
+
+This notice was written by the Kaiwen Memory project from the upstream model card. The upstream
+repository contains no separate LICENSE file and names no copyright holder in its files, so no
+copyright line is reproduced here and none is invented. The licence text of the MIT licence
+applies to the upstream weights and files as published by the authors. Anyone redistributing this
+package must retain this notice and should confirm the licence with the upstream authors.
+
+Authors (from the upstream model card citation): Liang Wang, Nan Yang, Xiaolong Huang, Linjun
+Yang, Rangan Majumder, Furu Wei. "Multilingual E5 Text Embeddings: A Technical Report",
+arXiv:2402.05672, 2024.
+
+Usage required by the model card: each input text starts with "query: " or "passage: ".
+
+The weight, tokenizer and configuration files in this package are unmodified copies of the
+upstream files at the revision above, pinned by SHA-256 in kaiwen-model.json. The Kaiwen Memory
+code that runs them is licensed separately (Apache-2.0).

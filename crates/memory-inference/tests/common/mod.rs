@@ -19,6 +19,8 @@ pub struct Spec {
     pub weights: Vec<u8>,
     pub vocab: String,
     pub tokenizer_name: &'static str,
+    pub document_template: &'static str,
+    pub query_template: &'static str,
     pub config: Option<String>,
 }
 
@@ -34,6 +36,8 @@ impl Default for Spec {
             weights: b"synthetic-weights-v1".to_vec(),
             vocab: VOCAB.to_string(),
             tokenizer_name: "vocab.txt",
+            document_template: "passage: {text}",
+            query_template: "query: {text}",
             config: None,
         }
     }
@@ -47,14 +51,14 @@ pub fn manifest_json(spec: &Spec) -> Value {
     let notice = "Synthetic licence text for tests.";
     let file = |path: &str, bytes: &[u8], role: &str| json!({"path": path, "size": bytes.len(), "sha256": sha256_hex(bytes), "role": role});
     json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "name": "synthetic-test-model",
         "upstream": {"source": "synthetic://tests", "revision": "0123456789abcdef0123456789abcdef01234567"},
         "licence": {"spdx": "Apache-2.0"},
         "runtime": {"kind": spec.kind, "format": "safetensors"},
         "space": {
             "dimension": spec.dimension, "precision": "f32", "pooling": spec.pooling,
-            "prompt_template": "passage: {text}", "normalization": spec.normalization,
+            "document_template": spec.document_template, "query_template": spec.query_template, "normalization": spec.normalization,
             "max_tokens": spec.max_tokens
         },
         "files": [

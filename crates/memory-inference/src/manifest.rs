@@ -4,7 +4,7 @@ use crate::InferenceError;
 use serde::{Deserialize, Serialize};
 
 pub const MANIFEST_FILE: &str = "kaiwen-model.json";
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 /// Upper bounds that keep a hostile manifest from asking for absurd resources.
 pub const MAX_FILES: usize = 64;
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -17,6 +17,9 @@ pub enum Role {
     Tokenizer,
     /// Licence and notice text: required, the package is refused without one.
     Notice,
+    /// Pinned provenance files that are not loaded (pooling or tokenizer configuration of the
+    /// upstream repository, for example). Hashed and listed like every other file.
+    Reference,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,8 +62,12 @@ pub struct SpaceParams {
     pub precision: String,
     /// `mean`, `cls` or `last-token`.
     pub pooling: String,
-    /// Must contain `{text}` exactly once. Query/document prefixes live here.
-    pub prompt_template: String,
+    /// Template for text that is stored and retrieved (documents, memories). Must contain
+    /// `{text}` exactly once.
+    pub document_template: String,
+    /// Template for text that searches the index. Must contain `{text}` exactly once. For
+    /// symmetric models it equals the document template. Both belong to the embedding space.
+    pub query_template: String,
     /// `l2` or `none`.
     pub normalization: String,
     /// Longest sequence the model accepts, including special tokens.
@@ -159,8 +166,16 @@ impl ModelManifest {
         if !matches!(s.normalization.as_str(), "l2" | "none") {
             return bad("space.normalization must be l2 or none");
         }
-        if s.prompt_template.matches("{text}").count() != 1 {
-            return bad("space.prompt_template must contain {text} exactly once");
+        for (name, t) in [
+            ("document_template", &s.document_template),
+            ("query_template", &s.query_template),
+        ] {
+            if t.matches("{text}").count() != 1 || t.len() > 100 || t.chars().any(char::is_control)
+            {
+                return Err(InferenceError::Manifest(format!(
+                    "space.{name} must contain {{text}} exactly once (at most 100 printable characters)"
+                )));
+            }
         }
         if s.precision.is_empty() || s.precision.len() > 32 {
             return bad("space.precision is required");

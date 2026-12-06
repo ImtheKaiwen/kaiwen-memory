@@ -12,6 +12,23 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+/// The bytes of a package that was verified **as they were read**: the digests were computed over
+/// exactly the buffers handed to the backend, so a file replaced after verification cannot be
+/// loaded (there is no second read). The notice and any other listed file are hashed too.
+pub struct LoadedPackage {
+    pub manifest: ModelManifest,
+    pub weights: Vec<u8>,
+    pub config: Vec<u8>,
+    pub tokenizer: Vec<u8>,
+}
+
+impl LoadedPackage {
+    /// File name of the tokenizer as pinned in the manifest (its extension picks the format).
+    pub fn tokenizer_name(&self) -> &str {
+        &self.manifest.file(crate::manifest::Role::Tokenizer).path
+    }
+}
+
 /// A package that passed verification. Holding one is the only way to ask for its file paths.
 #[derive(Clone, Debug)]
 pub struct VerifiedPackage {
@@ -39,11 +56,7 @@ fn sha256_file(path: &Path) -> Result<(String, u64), InferenceError> {
         n += r as u64;
     }
     let digest = h.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest.iter() {
-        hex.push_str(&format!("{b:02x}"));
-    }
-    Ok((hex, n))
+    Ok((hex(&digest), n))
 }
 
 /// Every entry below `root`, recursively, as `/`-separated relative paths.
@@ -78,9 +91,76 @@ fn list_files(root: &Path) -> Result<Vec<String>, InferenceError> {
     Ok(out)
 }
 
-/// Verify a package directory against its own manifest: every listed file is a regular file with
-/// the pinned size and SHA-256, and nothing else is present.
-pub fn verify_dir(root: &Path) -> Result<VerifiedPackage, InferenceError> {
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Read one listed file completely and check size and digest over the bytes read. The read is
+/// bounded by the pinned size, so a file that grows meanwhile is refused, not buffered.
+fn read_pinned(root: &Path, f: &crate::manifest::FileEntry) -> Result<Vec<u8>, InferenceError> {
+    let mut file = fs::File::open(root.join(&f.path))?;
+    let mut buf = Vec::with_capacity(f.size as usize);
+    file.by_ref().take(f.size + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 != f.size || hex(&Sha256::digest(&buf)) != f.sha256 {
+        return Err(InferenceError::Integrity(format!(
+            "{:?} does not match its pinned size and SHA-256",
+            f.path
+        )));
+    }
+    Ok(buf)
+}
+
+/// Verify and read a package in one pass for loading. The exact file set, sizes and digests are
+/// checked like `verify_dir`; the weights, config and tokenizer are returned as the verified
+/// buffers (no later re-read), other files are hashed by streaming.
+pub fn load_verified(root: &Path) -> Result<LoadedPackage, InferenceError> {
+    use crate::manifest::Role;
+    let structure = check_structure(root)?;
+    let manifest = structure.manifest;
+    let (mut weights, mut config, mut tokenizer) = (None, None, None);
+    for f in &manifest.files {
+        match f.role {
+            Role::Weights => weights = Some(read_pinned(root, f)?),
+            Role::Config => config = Some(read_pinned(root, f)?),
+            Role::Tokenizer => tokenizer = Some(read_pinned(root, f)?),
+            Role::Notice | Role::Reference => {
+                let (digest, n) = sha256_file(&root.join(&f.path))?;
+                if n != f.size || digest != f.sha256 {
+                    return Err(InferenceError::Integrity(format!(
+                        "{:?} does not match its pinned SHA-256",
+                        f.path
+                    )));
+                }
+            }
+        }
+    }
+    // the manifest must still be the one that was parsed (it pins everything else)
+    let again = ModelManifest::parse(&fs::read(root.join(MANIFEST_FILE))?)?;
+    if again != manifest {
+        return Err(InferenceError::Integrity(
+            "the manifest changed while the package was being read".into(),
+        ));
+    }
+    match (weights, config, tokenizer) {
+        (Some(weights), Some(config), Some(tokenizer)) => Ok(LoadedPackage {
+            manifest,
+            weights,
+            config,
+            tokenizer,
+        }),
+        _ => Err(InferenceError::Integrity(
+            "a required role is missing".into(),
+        )),
+    }
+}
+
+struct Structure {
+    manifest: ModelManifest,
+}
+
+/// Everything about a package except the digests: a real directory, the manifest, exactly the
+/// listed regular files (no symbolic links, nothing else) with the pinned sizes.
+fn check_structure(root: &Path) -> Result<Structure, InferenceError> {
     let meta = fs::symlink_metadata(root)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(InferenceError::Integrity(
@@ -124,7 +204,16 @@ pub fn verify_dir(root: &Path) -> Result<VerifiedPackage, InferenceError> {
                 f.size
             )));
         }
-        let (digest, n) = sha256_file(&path)?;
+    }
+    Ok(Structure { manifest })
+}
+
+/// Verify a package directory against its own manifest: every listed file is a regular file with
+/// the pinned size and SHA-256, and nothing else is present.
+pub fn verify_dir(root: &Path) -> Result<VerifiedPackage, InferenceError> {
+    let manifest = check_structure(root)?.manifest;
+    for f in &manifest.files {
+        let (digest, n) = sha256_file(&root.join(&f.path))?;
         if n != f.size || digest != f.sha256 {
             return Err(InferenceError::Integrity(format!(
                 "{:?} does not match its pinned SHA-256",

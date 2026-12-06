@@ -182,8 +182,9 @@ fn identity_fields_are_pinned() {
     for (field, value) in [
         ("pooling", json!("max")),
         ("normalization", json!("l3")),
-        ("prompt_template", json!("no placeholder")),
-        ("prompt_template", json!("{text}{text}")),
+        ("document_template", json!("no placeholder")),
+        ("document_template", json!("{text}{text}")),
+        ("query_template", json!("")),
         ("dimension", json!(0)),
         ("dimension", json!(100000)),
         ("max_tokens", json!(2)),

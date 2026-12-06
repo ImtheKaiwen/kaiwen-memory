@@ -3,11 +3,16 @@
 //! Lifecycle: the package is verified and loaded once at construction (which also proves that the
 //! space is consistent with the model), may be unloaded to free memory, and is verified and
 //! reloaded on the next use. Failures map to stable codes; no error carries input text.
+//!
+//! Verification and loading are one step: the digests are computed over the very buffers the
+//! backend is built from (`package::load_verified`), so a file replaced between "verify" and
+//! "load" cannot be used. A reload must reproduce the identical embedding space, including the
+//! tokenizer implementation and the effective token limit, or it is refused.
 
 use crate::InferenceError;
 use crate::backend::{Backend, BackendFactory, DeviceKind, DevicePolicy, select};
 use crate::manifest::Role;
-use crate::package::{VerifiedPackage, verify_dir};
+use crate::package::{LoadedPackage, load_verified};
 use crate::pooling::{Sequence, normalize, pool};
 use crate::tokenizer::Tokenizer;
 use memory_core::index::{CHUNKING_VERSION, EmbedError, Embedder, SpaceSpec};
@@ -19,6 +24,13 @@ use std::time::{Duration, Instant};
 /// Sequences per backend call: bounds memory, independent of the worker's job batch.
 const MICRO_BATCH: usize = 8;
 
+/// Version of the inference semantics that shape vectors and are not visible in any file:
+/// right padding with an attention mask, truncation that keeps the closing special token,
+/// special tokens from the tokenizer's own template, `f32` compute, mean/CLS/last-token pooling
+/// over the mask, L2 normalisation. Part of the space identity; bump on any behaviour change.
+pub const INFERENCE_SEMANTICS: &str =
+    "infer-v1:right-pad+mask;truncate-keep-closing-token;template-special-tokens;f32-compute";
+
 /// Stable error codes reported to the index worker (stored on jobs, never input text).
 pub mod code {
     pub const INTEGRITY: &str = "model_integrity";
@@ -28,9 +40,21 @@ pub mod code {
     pub const BAD_OUTPUT: &str = "inference_bad_output";
 }
 
+/// What a text is for. Asymmetric models (E5) embed searches and stored text differently; both
+/// kinds of vector live in the same space and are meant to be compared with each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// Text that is stored in the index (memories). This is what the index worker embeds.
+    Document,
+    /// Text that searches the index.
+    Query,
+}
+
 struct Loaded {
     backend: Box<dyn Backend>,
     tokenizer: Tokenizer,
+    /// Effective maximum sequence length: the smaller of the manifest value and the model's.
+    max_tokens: usize,
     last_used: Instant,
 }
 
@@ -47,9 +71,10 @@ pub struct LocalEmbedder {
     factories: Vec<Box<dyn BackendFactory>>,
     policy: DevicePolicy,
     spec: SpaceSpec,
+    document_template: String,
+    query_template: String,
     state: Mutex<Option<Loaded>>,
     resident_bytes: u64,
-    max_tokens: usize,
     device: Mutex<Option<DeviceKind>>,
     loads: AtomicU64,
     unloads: AtomicU64,
@@ -62,33 +87,50 @@ fn err(code: &'static str, retryable: bool) -> EmbedError {
 }
 
 /// Compatibility between what the manifest promises and what the loaded model is.
-fn check_compatible(pkg: &VerifiedPackage, loaded: &Loaded) -> Result<(), InferenceError> {
+fn check_compatible(pkg: &LoadedPackage, backend: &dyn Backend) -> Result<(), InferenceError> {
     let s = &pkg.manifest.space;
-    if loaded.backend.hidden_size() != s.dimension as usize {
+    if backend.hidden_size() != s.dimension as usize {
         return Err(InferenceError::Manifest(format!(
             "manifest says dimension {} but the model produces {}",
             s.dimension,
-            loaded.backend.hidden_size()
+            backend.hidden_size()
         )));
     }
-    if (s.max_tokens as usize) > loaded.backend.max_positions() {
+    if (s.max_tokens as usize) > backend.max_positions() {
         return Err(InferenceError::Manifest(format!(
             "max_tokens {} exceeds what the model accepts ({})",
             s.max_tokens,
-            loaded.backend.max_positions()
+            backend.max_positions()
         )));
     }
     Ok(())
 }
 
-fn space_spec(pkg: &VerifiedPackage) -> SpaceSpec {
+/// Both templates as one printable, unambiguous string (they are one fact: the space is only
+/// consistent if documents and queries were embedded with this exact pair).
+fn template_fingerprint(document: &str, query: &str) -> String {
+    format!(
+        "{{\"document\":{},\"query\":{}}}",
+        serde_json::to_string(document).expect("string"),
+        serde_json::to_string(query).expect("string")
+    )
+}
+
+/// The embedding space of a loaded package. `model_sha256` covers everything that shapes a
+/// vector: weight, config and tokenizer digests, the tokenizer implementation, the effective
+/// token limit, the runtime kind and the inference semantics. The templates, pooling,
+/// normalisation, precision and dimension are separate fields of the space.
+fn space_spec(pkg: &LoadedPackage, loaded: &Loaded) -> SpaceSpec {
     let m = &pkg.manifest;
-    // identity of the model bytes that shape vectors: weights, config and tokenizer
     let identity = format!(
-        "{}:{}:{}",
+        "weights={}\nconfig={}\ntokenizer={}\ntokenizer_impl={}\nmax_tokens={}\nruntime={}\nsemantics={}\n",
         m.file(Role::Weights).sha256,
         m.file(Role::Config).sha256,
-        m.file(Role::Tokenizer).sha256
+        m.file(Role::Tokenizer).sha256,
+        loaded.tokenizer.implementation(),
+        loaded.max_tokens,
+        m.runtime.kind,
+        INFERENCE_SEMANTICS,
     );
     SpaceSpec {
         model: m.name.clone(),
@@ -96,10 +138,29 @@ fn space_spec(pkg: &VerifiedPackage) -> SpaceSpec {
         precision: m.space.precision.clone(),
         dimension: m.space.dimension,
         pooling: m.space.pooling.clone(),
-        prompt_template: m.space.prompt_template.clone(),
+        prompt_template: template_fingerprint(&m.space.document_template, &m.space.query_template),
         chunking_version: CHUNKING_VERSION.into(),
         normalization: m.space.normalization.clone(),
     }
+}
+
+fn instantiate(
+    factories: &[Box<dyn BackendFactory>],
+    policy: &DevicePolicy,
+    pkg: &LoadedPackage,
+) -> Result<Loaded, InferenceError> {
+    let refs: Vec<&dyn BackendFactory> = factories.iter().map(|f| f.as_ref()).collect();
+    let selection = select(pkg, &refs, policy)?;
+    check_compatible(pkg, selection.backend.as_ref())?;
+    let tokenizer = Tokenizer::load(pkg.tokenizer_name(), &pkg.tokenizer)?;
+    let max_tokens =
+        (pkg.manifest.space.max_tokens as usize).min(selection.backend.max_positions());
+    Ok(Loaded {
+        tokenizer,
+        max_tokens,
+        last_used: Instant::now(),
+        backend: selection.backend,
+    })
 }
 
 impl LocalEmbedder {
@@ -109,26 +170,27 @@ impl LocalEmbedder {
         factories: Vec<Box<dyn BackendFactory>>,
         policy: DevicePolicy,
     ) -> Result<Self, InferenceError> {
-        let pkg = verify_dir(root)?;
-        let spec = space_spec(&pkg);
+        let pkg = load_verified(root)?;
+        let loaded = instantiate(&factories, &policy, &pkg)?;
+        let spec = space_spec(&pkg, &loaded);
         spec.validate()
             .map_err(|e| InferenceError::Manifest(format!("{e:?}")))?;
+        let device = loaded.backend.device();
         let e = Self {
             package_root: root.to_path_buf(),
             factories,
             policy,
             spec,
-            state: Mutex::new(None),
+            document_template: pkg.manifest.space.document_template.clone(),
+            query_template: pkg.manifest.space.query_template.clone(),
+            state: Mutex::new(Some(loaded)),
             resident_bytes: pkg.manifest.file(Role::Weights).size,
-            max_tokens: pkg.manifest.space.max_tokens as usize,
-            device: Mutex::new(None),
-            loads: AtomicU64::new(0),
+            device: Mutex::new(Some(device)),
+            loads: AtomicU64::new(1),
             unloads: AtomicU64::new(0),
             embedded: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
         };
-        let loaded = e.load(&pkg)?;
-        *e.lock() = Some(loaded);
         Ok(e)
     }
 
@@ -136,20 +198,6 @@ impl LocalEmbedder {
         // a panic inside the lock only ever happened around a backend call; the state it left is
         // dropped by the caller, so continuing with the guard is safe
         self.state.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    fn load(&self, pkg: &VerifiedPackage) -> Result<Loaded, InferenceError> {
-        let refs: Vec<&dyn BackendFactory> = self.factories.iter().map(|f| f.as_ref()).collect();
-        let selection = select(pkg, &refs, &self.policy)?;
-        let loaded = Loaded {
-            tokenizer: Tokenizer::load(&pkg.path(Role::Tokenizer))?,
-            last_used: Instant::now(),
-            backend: selection.backend,
-        };
-        check_compatible(pkg, &loaded)?;
-        *self.device.lock().unwrap_or_else(|p| p.into_inner()) = Some(loaded.backend.device());
-        self.loads.fetch_add(1, Ordering::Relaxed);
-        Ok(loaded)
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -167,6 +215,11 @@ impl LocalEmbedder {
 
     pub fn device(&self) -> Option<DeviceKind> {
         *self.device.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Effective maximum sequence length of the loaded model (tokens, special tokens included).
+    pub fn effective_max_tokens(&self) -> Option<usize> {
+        self.lock().as_ref().map(|l| l.max_tokens)
     }
 
     /// Release the model. The next `embed` verifies the package again and reloads it.
@@ -199,36 +252,65 @@ impl LocalEmbedder {
         }
     }
 
+    /// Token ids the model would see for `text` (after the template of `purpose`), for tests and
+    /// diagnostics. Loads the model if needed.
+    pub fn token_ids(&self, purpose: Purpose, text: &str) -> Result<Vec<u32>, EmbedError> {
+        let mut guard = self.lock();
+        let loaded = self.ensure_loaded(&mut guard)?;
+        let prompt = self.template(purpose).replacen("{text}", text, 1);
+        loaded
+            .tokenizer
+            .encode(&prompt, loaded.max_tokens)
+            .map(|e| e.ids)
+            .map_err(|_| err(code::FAILED, false))
+    }
+
+    fn template(&self, purpose: Purpose) -> &str {
+        match purpose {
+            Purpose::Document => &self.document_template,
+            Purpose::Query => &self.query_template,
+        }
+    }
+
     fn ensure_loaded<'a>(
         &'a self,
         guard: &'a mut Option<Loaded>,
     ) -> Result<&'a mut Loaded, EmbedError> {
         if guard.is_none() {
-            let pkg = verify_dir(&self.package_root).map_err(|_| err(code::INTEGRITY, false))?;
-            // the files must still be the ones this space was derived from
-            if space_spec(&pkg) != self.spec {
+            // verify and read in one step; the identity of what was read must be the identity
+            // this space was created for, or the package changed and the vectors would not be
+            // comparable
+            let pkg = load_verified(&self.package_root).map_err(|_| err(code::INTEGRITY, false))?;
+            let loaded = instantiate(&self.factories, &self.policy, &pkg)
+                .map_err(|_| err(code::UNAVAILABLE, false))?;
+            if space_spec(&pkg, &loaded) != self.spec
+                || pkg.manifest.space.document_template != self.document_template
+                || pkg.manifest.space.query_template != self.query_template
+            {
                 return Err(err(code::INTEGRITY, false));
             }
-            *guard = Some(self.load(&pkg).map_err(|_| err(code::UNAVAILABLE, false))?);
+            *self.device.lock().unwrap_or_else(|p| p.into_inner()) = Some(loaded.backend.device());
+            self.loads.fetch_add(1, Ordering::Relaxed);
+            *guard = Some(loaded);
         }
         Ok(guard.as_mut().expect("loaded above"))
     }
-}
 
-impl Embedder for LocalEmbedder {
-    fn space(&self) -> &SpaceSpec {
-        &self.spec
-    }
-
-    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+    /// Embed with an explicit purpose. `Embedder::embed` is `Purpose::Document`.
+    pub fn embed_with(
+        &self,
+        purpose: Purpose,
+        texts: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbedError> {
         let mut guard = self.lock();
         let loaded = self.ensure_loaded(&mut guard)?;
-        let max_tokens = self.spec_max_tokens(loaded);
+        let max_tokens = loaded.max_tokens;
+        let template = self.template(purpose).to_string();
         let mut out = Vec::with_capacity(texts.len());
         for group in texts.chunks(MICRO_BATCH) {
             let mut encoded = Vec::with_capacity(group.len());
             for t in group {
-                let prompt = self.spec.prompt_template.replacen("{text}", t, 1);
+                let prompt = template.replacen("{text}", t, 1);
                 let e = loaded
                     .tokenizer
                     .encode(&prompt, max_tokens)
@@ -275,11 +357,21 @@ impl Embedder for LocalEmbedder {
         self.embedded.fetch_add(out.len() as u64, Ordering::Relaxed);
         Ok(out)
     }
+
+    pub fn embed_query(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
+        Ok(self
+            .embed_with(Purpose::Query, &[text.to_string()])?
+            .remove(0))
+    }
 }
 
-impl LocalEmbedder {
-    fn spec_max_tokens(&self, loaded: &Loaded) -> usize {
-        // the manifest value was checked against the model at load; keep the smaller of the two
-        loaded.backend.max_positions().min(self.max_tokens)
+impl Embedder for LocalEmbedder {
+    fn space(&self) -> &SpaceSpec {
+        &self.spec
+    }
+
+    /// The index worker stores documents.
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+        self.embed_with(Purpose::Document, texts)
     }
 }

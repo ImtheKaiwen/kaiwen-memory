@@ -11,7 +11,7 @@ use memory_inference::backend::{
     Backend, BackendFactory, DeviceKind, DevicePolicy, ReferenceBackend, ReferenceFactory, select,
 };
 use memory_inference::engine::{LocalEmbedder, code};
-use memory_inference::package::{VerifiedPackage, verify_dir};
+use memory_inference::package::{LoadedPackage, load_verified, verify_dir};
 use memory_inference::pooling::{Sequence, normalize, pool};
 use memory_inference::tokenizer::WordPiece;
 use std::fs;
@@ -178,7 +178,10 @@ fn the_space_comes_from_the_package_and_changes_with_any_model_fact() {
     s.validate().unwrap();
     assert_eq!(s.dimension, 16);
     assert_eq!(s.pooling, "mean");
-    assert_eq!(s.prompt_template, "passage: {text}");
+    assert!(
+        s.prompt_template.contains("passage: {text}")
+            && s.prompt_template.contains("query: {text}")
+    );
     let (_d2, same) = fresh(&Spec::default());
     assert_eq!(s.id(), same.space().id());
     let (_d3, other_weights) = fresh(&Spec {
@@ -243,7 +246,7 @@ fn a_manifest_that_disagrees_with_the_model_is_refused_at_open() {
         fn probe(&self) -> Result<(), String> {
             Ok(())
         }
-        fn load(&self, _: &VerifiedPackage) -> Result<Box<dyn Backend>, InferenceError> {
+        fn load(&self, _: &LoadedPackage) -> Result<Box<dyn Backend>, InferenceError> {
             Ok(Box::new(ReferenceBackend::new(16, 32)))
         }
     }
@@ -397,7 +400,7 @@ impl BackendFactory for FlakyFactory {
     fn probe(&self) -> Result<(), String> {
         Ok(())
     }
-    fn load(&self, _: &VerifiedPackage) -> Result<Box<dyn Backend>, InferenceError> {
+    fn load(&self, _: &LoadedPackage) -> Result<Box<dyn Backend>, InferenceError> {
         self.0.loads.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(FlakyBackend(
             self.0.clone(),
@@ -481,13 +484,13 @@ fn an_unavailable_accelerator_falls_back_to_cpu_unless_strict() {
         fn probe(&self) -> Result<(), String> {
             Err("no device".into())
         }
-        fn load(&self, _: &VerifiedPackage) -> Result<Box<dyn Backend>, InferenceError> {
+        fn load(&self, _: &LoadedPackage) -> Result<Box<dyn Backend>, InferenceError> {
             unreachable!("probe failed")
         }
     }
     let d = TempDir::new().unwrap();
     write_package(d.path(), &Spec::default());
-    let pkg = verify_dir(d.path()).unwrap();
+    let pkg = load_verified(d.path()).unwrap();
     let cuda_first = DevicePolicy {
         preferred: vec![DeviceKind::Cuda, DeviceKind::Cpu],
         strict: false,
@@ -717,4 +720,125 @@ fn completeness_depends_only_on_records_the_caller_may_see() {
     let _ = mk(&project, "v2", "the mat");
     assert!(!store.eligible_vectors(&ws, None, &scoped).unwrap().complete);
     let _ = (visible, hidden);
+}
+
+// ---------------------------------------------------------------- purposes and identity
+
+use memory_inference::engine::Purpose;
+
+#[test]
+fn queries_and_documents_use_their_own_template_inside_one_space() {
+    // words of the test vocabulary, so that the two templates really tokenize differently
+    let (_d, e) = fresh(&Spec {
+        document_template: "the {text}",
+        query_template: "dog {text}",
+        ..Spec::default()
+    });
+    let q = e.token_ids(Purpose::Query, "the cat").unwrap();
+    let d = e.token_ids(Purpose::Document, "the cat").unwrap();
+    assert_ne!(q, d, "the two templates produce different input");
+    let qv = e.embed_with(Purpose::Query, &texts(&["the cat"])).unwrap();
+    let dv = e
+        .embed_with(Purpose::Document, &texts(&["the cat"]))
+        .unwrap();
+    assert_ne!(qv, dv);
+    assert_eq!(qv[0], e.embed_query("the cat").unwrap());
+    // the Embedder port (what the index worker calls) is the document purpose
+    assert_eq!(dv, e.embed(&texts(&["the cat"])).unwrap());
+}
+
+#[test]
+fn every_inference_fact_that_shapes_a_vector_changes_the_space() {
+    let base = fresh(&Spec::default()).1.space().id();
+    let id = |s: Spec| fresh(&s).1.space().id();
+    // each template, the token limit, the pooling and the normalisation are part of the identity
+    assert_ne!(
+        base,
+        id(Spec {
+            document_template: "doc: {text}",
+            ..Spec::default()
+        })
+    );
+    assert_ne!(
+        base,
+        id(Spec {
+            query_template: "search: {text}",
+            ..Spec::default()
+        })
+    );
+    assert_ne!(
+        base,
+        id(Spec {
+            max_tokens: 32,
+            ..Spec::default()
+        })
+    );
+    assert_ne!(
+        base,
+        id(Spec {
+            pooling: "last-token",
+            ..Spec::default()
+        })
+    );
+    assert_ne!(
+        base,
+        id(Spec {
+            normalization: "none",
+            ..Spec::default()
+        })
+    );
+    // swapping the two templates is a different space, not the same one
+    assert_ne!(
+        id(Spec {
+            document_template: "a: {text}",
+            query_template: "b: {text}",
+            ..Spec::default()
+        }),
+        id(Spec {
+            document_template: "b: {text}",
+            query_template: "a: {text}",
+            ..Spec::default()
+        })
+    );
+    // and identical packages share it
+    assert_eq!(base, id(Spec::default()));
+}
+
+#[test]
+fn a_manifest_edited_to_other_templates_is_not_accepted_on_reload() {
+    let (d, e) = fresh(&Spec::default());
+    e.unload();
+    // same weight, config and vocabulary files (same digests), different query template
+    write_package(
+        d.path(),
+        &Spec {
+            query_template: "other: {text}",
+            ..Spec::default()
+        },
+    );
+    assert!(verify_dir(d.path()).is_ok());
+    assert_eq!(e.embed(&texts(&["the"])).unwrap_err().code, code::INTEGRITY);
+    assert_eq!(e.embed_query("the").unwrap_err().code, code::INTEGRITY);
+}
+
+#[test]
+fn a_file_replaced_after_verification_is_never_loaded() {
+    // load_verified returns the verified bytes themselves; there is no second read to race with
+    let d = TempDir::new().unwrap();
+    write_package(d.path(), &Spec::default());
+    let pkg = load_verified(d.path()).unwrap();
+    fs::write(
+        d.path().join("model.safetensors"),
+        b"replaced-after-verifying",
+    )
+    .unwrap();
+    assert_eq!(pkg.weights, b"synthetic-weights-v1");
+    assert!(load_verified(d.path()).is_err());
+    // a file that grows is refused, not buffered
+    let d = TempDir::new().unwrap();
+    write_package(d.path(), &Spec::default());
+    let mut b = fs::read(d.path().join("config.json")).unwrap();
+    b.extend_from_slice(b" ");
+    fs::write(d.path().join("config.json"), b).unwrap();
+    assert!(load_verified(d.path()).is_err());
 }

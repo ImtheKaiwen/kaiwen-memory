@@ -6,8 +6,7 @@
 //! ships no accelerator; the interface exists so one can be added without touching callers.
 
 use crate::InferenceError;
-use crate::manifest::Role;
-use crate::package::VerifiedPackage;
+use crate::package::LoadedPackage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeviceKind {
@@ -32,7 +31,7 @@ pub trait BackendFactory: Send + Sync {
     fn device(&self) -> DeviceKind;
     /// `Ok` when the device can be used on this machine now; `Err` carries the reason.
     fn probe(&self) -> Result<(), String>;
-    fn load(&self, pkg: &VerifiedPackage) -> Result<Box<dyn Backend>, InferenceError>;
+    fn load(&self, pkg: &LoadedPackage) -> Result<Box<dyn Backend>, InferenceError>;
 }
 
 #[derive(Clone, Debug)]
@@ -61,7 +60,7 @@ pub struct Selection {
 /// Pick the first usable device of the policy. A device whose probe or load fails is skipped and
 /// recorded; with `strict` the first failure is returned instead of falling back.
 pub fn select(
-    pkg: &VerifiedPackage,
+    pkg: &LoadedPackage,
     factories: &[&dyn BackendFactory],
     policy: &DevicePolicy,
 ) -> Result<Selection, InferenceError> {
@@ -175,13 +174,13 @@ impl BackendFactory for ReferenceFactory {
     fn probe(&self) -> Result<(), String> {
         Ok(())
     }
-    fn load(&self, pkg: &VerifiedPackage) -> Result<Box<dyn Backend>, InferenceError> {
+    fn load(&self, pkg: &LoadedPackage) -> Result<Box<dyn Backend>, InferenceError> {
         if pkg.manifest.runtime.kind != "reference-hash" {
             return Err(InferenceError::Unsupported(
                 "the reference backend only runs reference-hash packages".into(),
             ));
         }
-        let cfg: ReferenceConfig = serde_json::from_slice(&std::fs::read(pkg.path(Role::Config))?)
+        let cfg: ReferenceConfig = serde_json::from_slice(&pkg.config)
             .map_err(|e| InferenceError::Runtime(format!("config.json: {e}")))?;
         if cfg.hidden_size == 0 || cfg.hidden_size > 4096 {
             return Err(InferenceError::Runtime("hidden_size out of range".into()));
@@ -275,20 +274,17 @@ mod candle_cpu {
         fn probe(&self) -> Result<(), String> {
             Ok(())
         }
-        fn load(&self, pkg: &VerifiedPackage) -> Result<Box<dyn Backend>, InferenceError> {
+        fn load(&self, pkg: &LoadedPackage) -> Result<Box<dyn Backend>, InferenceError> {
             if pkg.manifest.runtime.kind != "candle-bert" {
                 return Err(InferenceError::Unsupported(
                     "the candle backend only runs candle-bert packages".into(),
                 ));
             }
             let device = Device::Cpu;
-            let config_bytes = std::fs::read(pkg.path(Role::Config))?;
-            let config: Config = serde_json::from_slice(&config_bytes)
+            let config: Config = serde_json::from_slice(&pkg.config)
                 .map_err(|e| InferenceError::Runtime(format!("config.json: {e}")))?;
-            let weights = std::fs::read(pkg.path(Role::Weights))?;
-            let tensors =
-                candle_core::safetensors::load_buffer(&weights, &device).map_err(rt("weights"))?;
-            drop(weights);
+            let tensors = candle_core::safetensors::load_buffer(&pkg.weights, &device)
+                .map_err(rt("weights"))?;
             let vb = VarBuilder::from_tensors(tensors, DType::F32, &device);
             // Hugging Face checkpoints come with and without the `bert.` prefix
             let model = BertModel::load(vb.clone(), &config)
