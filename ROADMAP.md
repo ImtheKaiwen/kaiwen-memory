@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A and M5-A1 closed/accepted for continued development; M5-B closed/accepted for continued development (PR #5); M5-C closed/accepted for continued development (PR #6) · **Date:** 2026-12-06
+> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A and M5-A1 closed/accepted for continued development; M5-B closed/accepted for continued development (PR #5); M5-C closed/accepted for continued development (PR #6); M5-D implemented on a draft PR (not accepted) · **Date:** 2026-12-06
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 
@@ -91,5 +91,6 @@ M4 is merged into `main` (`b26540c`). [M5-A](docs/reports/M5-A-EVALUATION-BASELI
 |---|---|
 | Ineligible and other-workspace records must not change recall scores ([F1](docs/reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant)) | **proposed:** before production and before fusion (M5-F) |
 | M5-A1 retrieval isolation, including compilation candidate displacement ([ADR-0041](docs/adr/0041-eligibility-scoped-lexical-ranking.md), [report](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md)) | mandatory before M5-B (maintainer, 2026-12-06); merged and closed/accepted (2026-12-06); warning allowance provisional, revisit in M5-F. Open: timing side channel, same-batch identifier ties, final latency targets (search p95 below 50 ms, compile at most 150 ms). M5-B measured and reduced the commit cost: a running worker adds about 4 to 6 % to commit p95 (small harness, medians of 5 rounds); indexing is slow while canonical writes are active (open for M5-C) |
-| Reproducible ordering of equal scores (F2) | proposed: before M5-D comparisons |
+| Reproducible ordering of equal scores (F2) | resolved for the dense channel in M5-D (score, newer commit, identifier); lexical ties unchanged |
+| M5-D exact dense retrieval ([ADR-0044](docs/adr/0044-exact-dense-retrieval.md) Proposed, [report](docs/reports/M5-D-EXACT-DENSE-RETRIEVAL.md)) | implemented on a draft PR, awaiting maintainer decision. Experimental, no adapter, lexical stays the default. Q0 met; Q2 numerically met on 5 queries per direction (a count); **Q5 not met** (dense p95 1.9 s at 100 000 synthetic vectors; lexical 273 ms also misses). Open for M5-E: vector layout (contiguous or memory-mapped segment, reader cache, parallel scan), approximate index only against this exact reference. Open for M5-F: coverage, abstention, fusion. Independent v2 evaluation still required before any default changes |
 | Evaluation set v2 by an independent author, with the criteria defects fixed | before any retrieval default changes |

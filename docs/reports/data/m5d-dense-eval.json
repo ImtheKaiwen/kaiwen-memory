@@ -1,0 +1,2947 @@
+{
+  "environment": {
+    "arch": "x86_64",
+    "build": "release",
+    "command": "cargo test --release -p memory-inference --features candle --test m5d_eval -- --ignored --nocapture real_model_report",
+    "commit": "28a0c046921702e5c532038f750baa30a103c0ac",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpus": 12,
+    "manifest": {
+      "eval/GATES.md": "ba86b11b3c64e1c223042cab7be7110315334d284be1017cb817aadb883263e0",
+      "eval/data/dev-v1.json": "cd72f95e2a9ba99c1a42f4125fe02b879aca6df5f2d14df580ef9dd1e95ac599",
+      "eval/data/heldout-v1.json": "97ff8eca14d53a3c75a648958b7bdf2edd31bc81ff2a7e4ca5984fb5159b886f"
+    },
+    "os": "windows",
+    "uncommitted_changes": false
+  },
+  "gates": {
+    "q0_safety": {
+      "interference_order": 0,
+      "interference_score": 0,
+      "leaks": 0,
+      "meets": true,
+      "violations": 0
+    },
+    "q1_identifiers": {
+      "bm25": [
+        8,
+        8
+      ],
+      "dense": [
+        8,
+        8
+      ],
+      "note": "dense alone is not meant to replace identifier matching; fusion is M5-F"
+    },
+    "q2_cross_lingual": [
+      {
+        "bm25_recall@5": 0.0,
+        "dense_recall@5": 0.4,
+        "difference": 0.4,
+        "direction": "cross:tr>en",
+        "meets": true,
+        "note": "fewer than ten queries: a count, not evidence for a decision (eval/GATES.md)",
+        "queries": 5,
+        "threshold": 0.3
+      },
+      {
+        "bm25_recall@5": 0.0,
+        "dense_recall@5": 0.4,
+        "difference": 0.4,
+        "direction": "cross:en>tr",
+        "meets": true,
+        "note": "fewer than ten queries: a count, not evidence for a decision (eval/GATES.md)",
+        "queries": 5,
+        "threshold": 0.3
+      }
+    ],
+    "set": "heldout-v1"
+  },
+  "held_out_runs": [
+    {
+      "determinism_repeat": "a second dense pass over the same vault inside the same run (no change of any choice)",
+      "purpose": "the single quality run of M5-D: dense vs exact BM25, safety, interference",
+      "runs_in_this_report": 1,
+      "set": "heldout-v1"
+    }
+  ],
+  "model": {
+    "chunking": "chars-1000-v1",
+    "dimension": 384,
+    "load_ms": 1418.0,
+    "name": "multilingual-e5-small",
+    "normalization": "l2",
+    "pooling": "mean",
+    "precision": "f32",
+    "prompt_template": "{\"document\":\"passage: {text}\",\"query\":\"query: {text}\"}",
+    "resident_bytes": 470641600,
+    "space_id": "spc_9a6298da5a0f2ce4c515253e7d267a2a"
+  },
+  "process_peak_working_set_bytes": 1226158080,
+  "schema": "kaiwen-eval-report/1",
+  "sets": [
+    {
+      "dense_exact_fp32": {
+        "eligible_records_not_returned": 0,
+        "failures_not_in_top5": [],
+        "groups": {
+          "all": {
+            "abstention": [
+              0,
+              9
+            ],
+            "context_precision": 0.04,
+            "context_recall": 1.0,
+            "identifier_success": [
+              4,
+              4
+            ],
+            "irrelevant_per_query": 27.619,
+            "mrr": 0.94,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 0.955,
+            "precision@1": 0.909,
+            "precision@3": 0.404,
+            "precision@5": 0.261,
+            "queries": 42,
+            "recall@1": 0.828,
+            "recall@3": 0.97,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 33
+          },
+          "cat:budget": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.097,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 28.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 0.6,
+            "queries": 1,
+            "recall@1": 0.333,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 1
+          },
+          "cat:competing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.048,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 29.5,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.5,
+            "precision@5": 0.3,
+            "queries": 2,
+            "recall@1": 0.75,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:contradiction": {
+            "abstention": [
+              0,
+              1
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 31.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 1,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:cross_lingual": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 0.508,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.629,
+            "precision@1": 0.25,
+            "precision@3": 0.25,
+            "precision@5": 0.2,
+            "queries": 4,
+            "recall@1": 0.25,
+            "recall@3": 0.75,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 4
+          },
+          "cat:dependency": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.065,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 29.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.4,
+            "queries": 1,
+            "recall@1": 0.5,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 1
+          },
+          "cat:diacritics_casing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:identifier": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              4,
+              4
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 4,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 4
+          },
+          "cat:inflection": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:isolation": {
+            "abstention": [
+              0,
+              1
+            ],
+            "context_precision": 1.0,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.5,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 1.0,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 1
+          },
+          "cat:long_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:multi_topic": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.065,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 29.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.4,
+            "queries": 2,
+            "recall@1": 0.5,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:natural": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:no_answer": {
+            "abstention": [
+              0,
+              2
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 31.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 2,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:sharing": {
+            "abstention": [
+              0,
+              3
+            ],
+            "context_precision": 0.041,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 22.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:short_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:stale_superseded": {
+            "abstention": [
+              0,
+              2
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.5,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 4,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:synonym_paraphrase": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cross:en>tr": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 0.267,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.443,
+            "precision@1": 0.0,
+            "precision@3": 0.167,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 0.0,
+            "recall@3": 0.5,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cross:tr>en": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 0.75,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.815,
+            "precision@1": 0.5,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 0.5,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "lang:en": {
+            "abstention": [
+              0,
+              7
+            ],
+            "context_precision": 0.043,
+            "context_recall": 1.0,
+            "identifier_success": [
+              3,
+              3
+            ],
+            "irrelevant_per_query": 28.045,
+            "mrr": 0.902,
+            "multi_topic_coverage": [
+              1,
+              1
+            ],
+            "ndcg@5": 0.926,
+            "precision@1": 0.867,
+            "precision@3": 0.422,
+            "precision@5": 0.267,
+            "queries": 22,
+            "recall@1": 0.722,
+            "recall@3": 0.933,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 15
+          },
+          "lang:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.032,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 30.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "lang:tr": {
+            "abstention": [
+              0,
+              2
+            ],
+            "context_precision": 0.038,
+            "context_recall": 1.0,
+            "identifier_success": [
+              1,
+              1
+            ],
+            "irrelevant_per_query": 26.833,
+            "mrr": 0.969,
+            "multi_topic_coverage": [
+              1,
+              1
+            ],
+            "ndcg@5": 0.977,
+            "precision@1": 0.938,
+            "precision@3": 0.396,
+            "precision@5": 0.263,
+            "queries": 18,
+            "recall@1": 0.906,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 16
+          }
+        },
+        "leaks": 0,
+        "order_differs_between_repeats": [],
+        "order_differs_only_among_exactly_tied_scores": [],
+        "order_differs_without_undeliverable": [],
+        "queries_reported_incomplete": 0,
+        "score_differs_between_repeats": [],
+        "score_differs_without_undeliverable": [],
+        "violations": 0
+      },
+      "index": {
+        "memories_with_vectors": 36,
+        "vector_bytes": 55296,
+        "vectors": 36
+      },
+      "latency_ms": {
+        "query_embedding": {
+          "p50": 17.251,
+          "p95": 22.24,
+          "p99": 34.733,
+          "samples": 42
+        },
+        "vector_search_service_call": {
+          "p50": 2.003,
+          "p95": 2.431,
+          "p99": 2.585,
+          "samples": 210
+        }
+      },
+      "lexical_bm25_exact": {
+        "groups": {
+          "all": {
+            "abstention": [
+              3,
+              9
+            ],
+            "context_precision": 0.215,
+            "context_recall": 0.821,
+            "identifier_success": [
+              4,
+              4
+            ],
+            "irrelevant_per_query": 3.5,
+            "mrr": 0.765,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 0.77,
+            "precision@1": 0.758,
+            "precision@3": 0.586,
+            "precision@5": 0.539,
+            "queries": 42,
+            "recall@1": 0.677,
+            "recall@3": 0.758,
+            "recall@5": 0.788,
+            "violations": 0,
+            "with_relevant": 33
+          },
+          "cat:budget": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.176,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 14.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 0.6,
+            "queries": 1,
+            "recall@1": 0.333,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 1
+          },
+          "cat:competing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.158,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 8.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.982,
+            "precision@1": 1.0,
+            "precision@3": 0.583,
+            "precision@5": 0.45,
+            "queries": 2,
+            "recall@1": 0.75,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:contradiction": {
+            "abstention": [
+              0,
+              1
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 15.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 1,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:cross_lingual": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.0,
+            "context_recall": 0.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 2.25,
+            "mrr": 0.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.0,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.0,
+            "queries": 4,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.0,
+            "violations": 0,
+            "with_relevant": 4
+          },
+          "cat:dependency": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.125,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 14.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.4,
+            "queries": 1,
+            "recall@1": 0.5,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 1
+          },
+          "cat:diacritics_casing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 1.0,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 1.0,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:identifier": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 1.0,
+            "context_recall": 1.0,
+            "identifier_success": [
+              4,
+              4
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 1.0,
+            "queries": 4,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 4
+          },
+          "cat:inflection": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": null,
+            "context_recall": 0.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 0.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.0,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.0,
+            "queries": 2,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:isolation": {
+            "abstention": [
+              1,
+              1
+            ],
+            "context_precision": 1.0,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 1.0,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 1
+          },
+          "cat:long_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.095,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 9.5,
+            "mrr": 0.625,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.715,
+            "precision@1": 0.5,
+            "precision@3": 0.167,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 0.5,
+            "recall@3": 0.5,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.5,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 1.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.5,
+            "precision@5": 0.5,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:multi_topic": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.167,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 10.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.4,
+            "queries": 2,
+            "recall@1": 0.5,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:natural": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.125,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 7.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.6,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:no_answer": {
+            "abstention": [
+              1,
+              2
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 1.5,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 2,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:sharing": {
+            "abstention": [
+              1,
+              3
+            ],
+            "context_precision": 0.667,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.8,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.75,
+            "precision@5": 0.75,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:short_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 1.0,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 1.0,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:stale_superseded": {
+            "abstention": [
+              0,
+              2
+            ],
+            "context_precision": 0.5,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 2.75,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.5,
+            "precision@5": 0.5,
+            "queries": 4,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:synonym_paraphrase": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.143,
+            "context_recall": 0.5,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 3.0,
+            "mrr": 0.5,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.5,
+            "precision@1": 0.5,
+            "precision@3": 0.5,
+            "precision@5": 0.5,
+            "queries": 2,
+            "recall@1": 0.5,
+            "recall@3": 0.5,
+            "recall@5": 0.5,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cross:en>tr": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.0,
+            "context_recall": 0.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 4.5,
+            "mrr": 0.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.0,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.0,
+            "queries": 2,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cross:tr>en": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": null,
+            "context_recall": 0.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 0.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.0,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.0,
+            "queries": 2,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "lang:en": {
+            "abstention": [
+              1,
+              7
+            ],
+            "context_precision": 0.145,
+            "context_recall": 0.85,
+            "identifier_success": [
+              3,
+              3
+            ],
+            "irrelevant_per_query": 5.909,
+            "mrr": 0.8,
+            "multi_topic_coverage": [
+              1,
+              1
+            ],
+            "ndcg@5": 0.798,
+            "precision@1": 0.8,
+            "precision@3": 0.578,
+            "precision@5": 0.48,
+            "queries": 22,
+            "recall@1": 0.656,
+            "recall@3": 0.8,
+            "recall@5": 0.8,
+            "violations": 0,
+            "with_relevant": 15
+          },
+          "lang:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.5,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 1.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.5,
+            "precision@5": 0.5,
+            "queries": 2,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "lang:tr": {
+            "abstention": [
+              2,
+              2
+            ],
+            "context_precision": 0.464,
+            "context_recall": 0.765,
+            "identifier_success": [
+              1,
+              1
+            ],
+            "irrelevant_per_query": 0.833,
+            "mrr": 0.703,
+            "multi_topic_coverage": [
+              1,
+              1
+            ],
+            "ndcg@5": 0.714,
+            "precision@1": 0.688,
+            "precision@3": 0.604,
+            "precision@5": 0.6,
+            "queries": 18,
+            "recall@1": 0.656,
+            "recall@3": 0.688,
+            "recall@5": 0.75,
+            "violations": 0,
+            "with_relevant": 16
+          }
+        },
+        "leaks": 0,
+        "violations": 0
+      },
+      "queries": 42,
+      "records": 38,
+      "set": "dev-v1"
+    },
+    {
+      "dense_exact_fp32": {
+        "eligible_records_not_returned": 0,
+        "failures_not_in_top5": [
+          {
+            "cat": "cross_lingual",
+            "lang": "tr",
+            "missing_from_top5": [
+              "h005"
+            ],
+            "query": "q024",
+            "top5": [
+              "h001",
+              "h017",
+              "h037",
+              "h006",
+              "h014"
+            ]
+          },
+          {
+            "cat": "cross_lingual",
+            "lang": "tr",
+            "missing_from_top5": [
+              "h029"
+            ],
+            "query": "q027",
+            "top5": [
+              "h027",
+              "h032",
+              "h028",
+              "h067",
+              "h062"
+            ]
+          },
+          {
+            "cat": "cross_lingual",
+            "lang": "tr",
+            "missing_from_top5": [
+              "h041"
+            ],
+            "query": "q028",
+            "top5": [
+              "h001",
+              "h047",
+              "h002",
+              "h027",
+              "h028"
+            ]
+          },
+          {
+            "cat": "cross_lingual",
+            "lang": "en",
+            "missing_from_top5": [
+              "h027"
+            ],
+            "query": "q029",
+            "top5": [
+              "h029",
+              "h041",
+              "h009",
+              "h045",
+              "h043"
+            ]
+          },
+          {
+            "cat": "cross_lingual",
+            "lang": "en",
+            "missing_from_top5": [
+              "h028"
+            ],
+            "query": "q030",
+            "top5": [
+              "h034",
+              "h029",
+              "h012",
+              "h036",
+              "h022"
+            ]
+          },
+          {
+            "cat": "cross_lingual",
+            "lang": "en",
+            "missing_from_top5": [
+              "h037"
+            ],
+            "query": "q033",
+            "top5": [
+              "h043",
+              "h036",
+              "h029",
+              "h041",
+              "h003"
+            ]
+          },
+          {
+            "cat": "multi_topic",
+            "lang": "mixed",
+            "missing_from_top5": [
+              "h038"
+            ],
+            "query": "q059",
+            "top5": [
+              "h001",
+              "h041",
+              "h039",
+              "h047",
+              "h027"
+            ]
+          },
+          {
+            "cat": "dependency",
+            "lang": "en",
+            "missing_from_top5": [
+              "h057"
+            ],
+            "query": "q073",
+            "top5": [
+              "h058",
+              "h050",
+              "h036",
+              "h029",
+              "h011"
+            ]
+          },
+          {
+            "cat": "dependency",
+            "lang": "en",
+            "missing_from_top5": [
+              "h057"
+            ],
+            "query": "q074",
+            "top5": [
+              "h058",
+              "h036",
+              "h011",
+              "h007",
+              "h003"
+            ]
+          },
+          {
+            "cat": "budget",
+            "lang": "tr",
+            "missing_from_top5": [
+              "h035"
+            ],
+            "query": "q087",
+            "top5": [
+              "h028",
+              "h027",
+              "h064",
+              "h032",
+              "h067"
+            ]
+          }
+        ],
+        "groups": {
+          "all": {
+            "abstention": [
+              0,
+              14
+            ],
+            "context_precision": 0.024,
+            "context_recall": 1.0,
+            "identifier_success": [
+              8,
+              8
+            ],
+            "irrelevant_per_query": 46.933,
+            "mrr": 0.885,
+            "multi_topic_coverage": [
+              5,
+              5
+            ],
+            "ndcg@5": 0.877,
+            "precision@1": 0.855,
+            "precision@3": 0.351,
+            "precision@5": 0.221,
+            "queries": 90,
+            "recall@1": 0.788,
+            "recall@3": 0.872,
+            "recall@5": 0.898,
+            "violations": 0,
+            "with_relevant": 76
+          },
+          "cat:budget": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.07,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 46.5,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.916,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 0.6,
+            "queries": 2,
+            "recall@1": 0.292,
+            "recall@3": 0.875,
+            "recall@5": 0.875,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:competing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:contradiction": {
+            "abstention": [
+              0,
+              1
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 50.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 1,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:cross_lingual": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 0.239,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.249,
+            "precision@1": 0.1,
+            "precision@3": 0.067,
+            "precision@5": 0.08,
+            "queries": 10,
+            "recall@1": 0.1,
+            "recall@3": 0.2,
+            "recall@5": 0.4,
+            "violations": 0,
+            "with_relevant": 10
+          },
+          "cat:dependency": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.04,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 48.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.826,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 0.5,
+            "recall@3": 0.5,
+            "recall@5": 0.5,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:diacritics_casing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:identifier": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              8,
+              8
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 8,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 8
+          },
+          "cat:inflection": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.023,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 48.833,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.966,
+            "precision@1": 1.0,
+            "precision@3": 0.389,
+            "precision@5": 0.233,
+            "queries": 6,
+            "recall@1": 0.917,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "cat:isolation": {
+            "abstention": [
+              0,
+              2
+            ],
+            "context_precision": 0.039,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 12.75,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.6,
+            "queries": 4,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:long_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 4,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 4
+          },
+          "cat:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:multi_topic": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.044,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 47.8,
+            "mrr": 0.9,
+            "multi_topic_coverage": [
+              5,
+              5
+            ],
+            "ndcg@5": 0.877,
+            "precision@1": 0.8,
+            "precision@3": 0.667,
+            "precision@5": 0.4,
+            "queries": 5,
+            "recall@1": 0.367,
+            "recall@3": 0.9,
+            "recall@5": 0.9,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:natural": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 6,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "cat:no_answer": {
+            "abstention": [
+              0,
+              3
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 50.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 3,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:sharing": {
+            "abstention": [
+              0,
+              5
+            ],
+            "context_precision": 0.021,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 44.143,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 7,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:short_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:stale_superseded": {
+            "abstention": [
+              0,
+              3
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.5,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 6,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 3
+          },
+          "cat:synonym_paraphrase": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 0.889,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.917,
+            "precision@1": 0.833,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 6,
+            "recall@1": 0.833,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "cross:en>tr": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 0.292,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.286,
+            "precision@1": 0.2,
+            "precision@3": 0.067,
+            "precision@5": 0.08,
+            "queries": 5,
+            "recall@1": 0.2,
+            "recall@3": 0.2,
+            "recall@5": 0.4,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cross:tr>en": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.02,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 49.0,
+            "mrr": 0.187,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.212,
+            "precision@1": 0.0,
+            "precision@3": 0.067,
+            "precision@5": 0.08,
+            "queries": 5,
+            "recall@1": 0.0,
+            "recall@3": 0.2,
+            "recall@5": 0.4,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "lang:en": {
+            "abstention": [
+              0,
+              10
+            ],
+            "context_precision": 0.023,
+            "context_recall": 1.0,
+            "identifier_success": [
+              8,
+              8
+            ],
+            "irrelevant_per_query": 46.378,
+            "mrr": 0.899,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 0.888,
+            "precision@1": 0.886,
+            "precision@3": 0.333,
+            "precision@5": 0.206,
+            "queries": 45,
+            "recall@1": 0.81,
+            "recall@3": 0.857,
+            "recall@5": 0.886,
+            "violations": 0,
+            "with_relevant": 35
+          },
+          "lang:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.023,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 48.833,
+            "mrr": 0.917,
+            "multi_topic_coverage": [
+              1,
+              1
+            ],
+            "ndcg@5": 0.898,
+            "precision@1": 0.833,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 6,
+            "recall@1": 0.833,
+            "recall@3": 0.917,
+            "recall@5": 0.917,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "lang:tr": {
+            "abstention": [
+              0,
+              4
+            ],
+            "context_precision": 0.025,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 47.282,
+            "mrr": 0.865,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 0.863,
+            "precision@1": 0.829,
+            "precision@3": 0.371,
+            "precision@5": 0.24,
+            "queries": 39,
+            "recall@1": 0.76,
+            "recall@3": 0.879,
+            "recall@5": 0.907,
+            "violations": 0,
+            "with_relevant": 35
+          }
+        },
+        "leaks": 0,
+        "order_differs_between_repeats": [],
+        "order_differs_only_among_exactly_tied_scores": [],
+        "order_differs_without_undeliverable": [],
+        "queries_reported_incomplete": 0,
+        "score_differs_between_repeats": [],
+        "score_differs_without_undeliverable": [],
+        "violations": 0
+      },
+      "index": {
+        "memories_with_vectors": 67,
+        "vector_bytes": 102912,
+        "vectors": 67
+      },
+      "latency_ms": {
+        "query_embedding": {
+          "p50": 17.555,
+          "p95": 28.819,
+          "p99": 30.214,
+          "samples": 90
+        },
+        "vector_search_service_call": {
+          "p50": 3.315,
+          "p95": 3.888,
+          "p99": 4.12,
+          "samples": 450
+        }
+      },
+      "lexical_bm25_exact": {
+        "groups": {
+          "all": {
+            "abstention": [
+              5,
+              14
+            ],
+            "context_precision": 0.119,
+            "context_recall": 0.789,
+            "identifier_success": [
+              8,
+              8
+            ],
+            "irrelevant_per_query": 7.067,
+            "mrr": 0.727,
+            "multi_topic_coverage": [
+              5,
+              5
+            ],
+            "ndcg@5": 0.734,
+            "precision@1": 0.697,
+            "precision@3": 0.487,
+            "precision@5": 0.439,
+            "queries": 90,
+            "recall@1": 0.63,
+            "recall@3": 0.72,
+            "recall@5": 0.763,
+            "violations": 0,
+            "with_relevant": 76
+          },
+          "cat:budget": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.304,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 8.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 0.7,
+            "queries": 2,
+            "recall@1": 0.292,
+            "recall@3": 0.875,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:competing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.068,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 13.6,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.467,
+            "precision@5": 0.387,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:contradiction": {
+            "abstention": [
+              0,
+              1
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 1,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:cross_lingual": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.0,
+            "context_recall": 0.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 10.7,
+            "mrr": 0.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.0,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.0,
+            "queries": 10,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.0,
+            "violations": 0,
+            "with_relevant": 10
+          },
+          "cat:dependency": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.074,
+            "context_recall": 0.5,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 12.5,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.826,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.2,
+            "queries": 2,
+            "recall@1": 0.5,
+            "recall@3": 0.5,
+            "recall@5": 0.5,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:diacritics_casing": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.556,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.8,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.667,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:identifier": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 1.0,
+            "context_recall": 1.0,
+            "identifier_success": [
+              8,
+              8
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 1.0,
+            "queries": 8,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 8
+          },
+          "cat:inflection": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.2,
+            "context_recall": 0.143,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.667,
+            "mrr": 0.033,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.064,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.033,
+            "queries": 6,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.167,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "cat:isolation": {
+            "abstention": [
+              2,
+              2
+            ],
+            "context_precision": 0.333,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 1.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.667,
+            "precision@5": 0.6,
+            "queries": 4,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:long_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.049,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 19.5,
+            "mrr": 0.675,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.754,
+            "precision@1": 0.5,
+            "precision@3": 0.25,
+            "precision@5": 0.2,
+            "queries": 4,
+            "recall@1": 0.5,
+            "recall@3": 0.75,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 4
+          },
+          "cat:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.417,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 1.4,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.5,
+            "precision@5": 0.5,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:multi_topic": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.153,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 12.2,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              5,
+              5
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.733,
+            "precision@5": 0.44,
+            "queries": 5,
+            "recall@1": 0.467,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:natural": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.133,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 6.5,
+            "mrr": 0.917,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.938,
+            "precision@1": 0.833,
+            "precision@3": 0.389,
+            "precision@5": 0.308,
+            "queries": 6,
+            "recall@1": 0.833,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "cat:no_answer": {
+            "abstention": [
+              2,
+              3
+            ],
+            "context_precision": null,
+            "context_recall": null,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 3.333,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "queries": 3,
+            "violations": 0,
+            "with_relevant": 0
+          },
+          "cat:sharing": {
+            "abstention": [
+              0,
+              5
+            ],
+            "context_precision": 0.067,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 10.143,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.333,
+            "precision@5": 0.225,
+            "queries": 7,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 2
+          },
+          "cat:short_query": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 1.0,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 0.0,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 1.0,
+            "precision@5": 1.0,
+            "queries": 5,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cat:stale_superseded": {
+            "abstention": [
+              1,
+              3
+            ],
+            "context_precision": 0.079,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 14.833,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.556,
+            "precision@5": 0.467,
+            "queries": 6,
+            "recall@1": 1.0,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 3
+          },
+          "cat:synonym_paraphrase": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.088,
+            "context_recall": 0.833,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 8.667,
+            "mrr": 0.475,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.51,
+            "precision@1": 0.333,
+            "precision@3": 0.417,
+            "precision@5": 0.45,
+            "queries": 6,
+            "recall@1": 0.333,
+            "recall@3": 0.5,
+            "recall@5": 0.667,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "cross:en>tr": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.0,
+            "context_recall": 0.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 18.2,
+            "mrr": 0.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.0,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.0,
+            "queries": 5,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "cross:tr>en": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.0,
+            "context_recall": 0.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 3.2,
+            "mrr": 0.0,
+            "multi_topic_coverage": [
+              0,
+              0
+            ],
+            "ndcg@5": 0.0,
+            "precision@1": 0.0,
+            "precision@3": 0.0,
+            "precision@5": 0.0,
+            "queries": 5,
+            "recall@1": 0.0,
+            "recall@3": 0.0,
+            "recall@5": 0.0,
+            "violations": 0,
+            "with_relevant": 5
+          },
+          "lang:en": {
+            "abstention": [
+              3,
+              10
+            ],
+            "context_precision": 0.073,
+            "context_recall": 0.829,
+            "identifier_success": [
+              8,
+              8
+            ],
+            "irrelevant_per_query": 11.933,
+            "mrr": 0.759,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 0.764,
+            "precision@1": 0.714,
+            "precision@3": 0.524,
+            "precision@5": 0.463,
+            "queries": 45,
+            "recall@1": 0.638,
+            "recall@3": 0.743,
+            "recall@5": 0.8,
+            "violations": 0,
+            "with_relevant": 35
+          },
+          "lang:mixed": {
+            "abstention": [
+              0,
+              0
+            ],
+            "context_precision": 0.259,
+            "context_recall": 1.0,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 3.333,
+            "mrr": 1.0,
+            "multi_topic_coverage": [
+              1,
+              1
+            ],
+            "ndcg@5": 1.0,
+            "precision@1": 1.0,
+            "precision@3": 0.528,
+            "precision@5": 0.483,
+            "queries": 6,
+            "recall@1": 0.917,
+            "recall@3": 1.0,
+            "recall@5": 1.0,
+            "violations": 0,
+            "with_relevant": 6
+          },
+          "lang:tr": {
+            "abstention": [
+              2,
+              4
+            ],
+            "context_precision": 0.286,
+            "context_recall": 0.714,
+            "identifier_success": [
+              0,
+              0
+            ],
+            "irrelevant_per_query": 2.026,
+            "mrr": 0.649,
+            "multi_topic_coverage": [
+              2,
+              2
+            ],
+            "ndcg@5": 0.658,
+            "precision@1": 0.629,
+            "precision@3": 0.443,
+            "precision@5": 0.408,
+            "queries": 39,
+            "recall@1": 0.574,
+            "recall@3": 0.65,
+            "recall@5": 0.686,
+            "violations": 0,
+            "with_relevant": 35
+          }
+        },
+        "leaks": 0,
+        "violations": 0
+      },
+      "queries": 90,
+      "records": 69,
+      "set": "heldout-v1"
+    }
+  ]
+}
