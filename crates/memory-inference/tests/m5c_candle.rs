@@ -289,7 +289,7 @@ fn a_tokenizer_json_gives_the_same_vectors_as_the_built_in_wordpiece() {
     // truncation keeps the closing token and never exceeds the limit
     let long = "the cat ".repeat(200);
     assert_eq!(
-        json.embed(&[long.clone()]).unwrap(),
+        json.embed(std::slice::from_ref(&long)).unwrap(),
         builtin.embed(&[long]).unwrap()
     );
     assert_eq!(json.stats().truncated, 1);
