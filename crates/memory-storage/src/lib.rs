@@ -294,7 +294,7 @@ impl SqliteStore {
             opts.busy_timeout,
             opts.segments,
         );
-        let db_key = paths.db().to_string_lossy().into_owned();
+        let db_key = segment::db_key(&paths.db().to_string_lossy());
         Ok(Self {
             paths,
             opts,

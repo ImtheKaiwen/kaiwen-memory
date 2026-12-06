@@ -70,8 +70,17 @@ pub(crate) fn note_purge(c: &Connection, ws: &str) {
         NOTES
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push((db.to_string(), ws.to_string()));
+            .push((db_key(db), ws.to_string()));
     }
+}
+
+/// The key under which purge notes of one database file are filed. SQLite reports the resolved
+/// file name of a connection (on macOS `/private/var/...` for a vault opened as `/var/...`), so
+/// both sides canonicalize: a mismatch would silently skip the purge sweep.
+pub(crate) fn db_key(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
 }
 
 pub(crate) fn take_notes(db: &str) -> Vec<String> {
@@ -540,7 +549,7 @@ impl Segments {
     pub(crate) fn new(root: PathBuf, db: PathBuf, busy: Duration, enabled: bool) -> Arc<Self> {
         let _ = std::fs::remove_dir_all(&root);
         // notes of an earlier process or of a restore: nothing is mapped here
-        let _ = take_notes(&db.to_string_lossy());
+        let _ = take_notes(&db_key(&db.to_string_lossy()));
         Arc::new(Self {
             root,
             db,
