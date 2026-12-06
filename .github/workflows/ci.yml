@@ -20,7 +20,7 @@ jobs:
   rust:
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +39,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Unit and integration tests
         run: cargo test --workspace --locked
+      # The Candle CPU runtime is an optional feature (ADR-0043); build and test it on every OS.
+      - name: Clippy (inference runtime, candle feature)
+        run: cargo clippy -p memory-inference --all-targets --features candle --locked -- -D warnings
+      - name: Tests (inference runtime, candle feature)
+        run: cargo test -p memory-inference --features candle --locked
       - name: Rustdoc
         if: matrix.os == 'ubuntu-latest'
         run: cargo doc --workspace --no-deps --locked

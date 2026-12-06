@@ -1,6 +1,6 @@
 # M5-B: embedding spaces and durable indexing jobs
 
-> **Status:** implemented and optimised after the first review; draft PR, awaiting maintainer decision, not merged, not released · **Date:** 2026-12-06
+> **Status:** **CLOSED / ACCEPTED for continued development** (maintainer, 2026-12-06); PR #5 merged as `99fc53f` (head `ddeac18`), CI green; not released. Power-loss validation of the relaxed index flush is mandatory before production and has not been done. · **Date:** 2026-12-06
 > **Reviewed HEAD 3279933:** direction accepted (maintainer, 2026-12-06), not accepted for merge until the three points of the finalization were done (below).
 > **Design:** [ADR-0042](../adr/0042-vector-index-storage-and-jobs.md) (Proposed), [ADR-0034](../adr/0034-derived-index-and-embedding-spaces.md) · **Architecture:** [M5 §4, §6](../M5-ARCHITECTURE.md)
 

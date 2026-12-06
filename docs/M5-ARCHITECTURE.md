@@ -1,6 +1,6 @@
 # M5: Local Multilingual Hybrid Retrieval Engine
 
-> **Status:** Architecture proposal. Implemented so far: M5-A (evaluation), M5-A1 (retrieval isolation), both closed/accepted for continued development; M5-B (index and jobs) awaiting review. Everything else here is not implemented · **Date:** 2026-12-04
+> **Status:** Architecture proposal. Implemented so far: M5-A (evaluation), M5-A1 (retrieval isolation), both closed/accepted for continued development; M5-B (index and jobs) closed/accepted; M5-C (local runtime and packages) on a draft PR. Everything else here is not implemented · **Date:** 2026-12-04
 > M4 is closed with conditions and merged (2026-12-06). M5-A is ready for review ([report](reports/M5-A-EVALUATION-BASELINE.md)); M5-B is not started and starts only when the maintainer says so.
 
 ## 1. Requirements
