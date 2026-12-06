@@ -81,6 +81,9 @@ pub(crate) fn search(
     // it belongs to the memory's CURRENT revision; it is scored in place and dropped.
     let mut top = TopK::new(offset.saturating_add(limit));
     let mut covered: HashSet<i64> = HashSet::new();
+    // eligible records with at least one unusable chunk vector: never complete, even when other
+    // chunks of the record were scored
+    let mut damaged: HashSet<i64> = HashSet::new();
     let mut unusable = 0u64;
     let mut st = c
         .prepare_cached(
@@ -101,6 +104,7 @@ pub(crate) fn search(
         let blob = r.get_ref(2).map_err(db_err)?.as_blob().map_err(corrupt)?;
         let Some(score) = query.cosine_blob(blob) else {
             unusable += 1;
+            damaged.insert(rid);
             continue;
         };
         covered.insert(rid);
@@ -136,7 +140,9 @@ pub(crate) fn search(
         });
     }
     Ok(DenseRead::Ready(DenseHits {
-        complete: covered.len() == rows.len(),
+        // every eligible record has stored vectors for its current revision and none of them is
+        // unusable (a partly corrupted record is incomplete although it can still be scored)
+        complete: damaged.is_empty() && covered.len() == rows.len(),
         unusable,
         hits,
     }))

@@ -212,8 +212,11 @@ pub struct DenseHits {
 /// Embeds a search query into one embedding space. Implemented by the local inference engine.
 pub trait QueryEmbedder: Send + Sync {
     fn space(&self) -> &SpaceSpec;
-    /// Embed `text` with the space's QUERY template. Gives up with a retryable error when the
-    /// model could not be used within `deadline`.
+    /// Embed `text` with the space's QUERY template. `deadline` bounds only the time spent
+    /// waiting for the model (lock acquisition); it is **not** an end-to-end limit. An
+    /// implementation that already holds the model may run inference to completion past it, and
+    /// synchronous inference is not cancelled. Fails with a retryable error when the model could
+    /// not be obtained in time. End-to-end enforcement is required before adapter exposure.
     fn embed_query(&self, text: &str, deadline: Duration) -> Result<Vec<f32>, EmbedError>;
 }
 

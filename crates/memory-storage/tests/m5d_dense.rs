@@ -283,6 +283,11 @@ impl Vault {
         let c = rusqlite::Connection::open(self.dir.path().join("vault.db")).unwrap();
         c.execute(sql, []).unwrap();
     }
+
+    fn sql_scalar(&self, sql: &str) -> i64 {
+        let c = rusqlite::Connection::open(self.dir.path().join("vault.db")).unwrap();
+        c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
 }
 
 fn titles(r: &DenseSearchResult) -> Vec<String> {
@@ -966,4 +971,34 @@ fn a_provider_without_trust_gets_only_what_it_may_receive() {
     let mut owner = titles(&v.dense(&v.owner, None, 10, None));
     owner.sort();
     assert_eq!(owner, ["private", "shared"]);
+}
+
+#[test]
+fn a_multi_chunk_record_with_one_corrupted_chunk_is_scored_but_never_complete() {
+    let v = Vault::new();
+    let long_tail = format!("{} lantern harbour compass", "filler ".repeat(200));
+    v.add("long", &long_tail);
+    v.add("short", "lantern harbour compass");
+    v.index();
+    let clean = v.dense(&v.owner, None, 10, None);
+    assert!(clean.complete && clean.unusable_vectors == 0);
+    let chunks: i64 = v.sql_scalar(
+        "SELECT COUNT(*) FROM memory_vectors WHERE memory_id = (SELECT memory_id FROM current_state WHERE title = 'long')",
+    );
+    assert!(chunks >= 2, "fixture must be multi-chunk, got {chunks}");
+    // corrupt only the FIRST chunk of the multi-chunk record; the others stay valid
+    v.sql(
+        "UPDATE memory_vectors SET vector = X'0102030405' WHERE chunk = 0 AND memory_id = (SELECT memory_id FROM current_state WHERE title = 'long')",
+    );
+    let got = v.dense(&v.owner, None, 10, None);
+    assert_eq!(got.unusable_vectors, 1);
+    assert!(
+        !got.complete,
+        "a partly corrupted index must not claim to be complete"
+    );
+    assert!(
+        titles(&got).contains(&"long".to_string()),
+        "valid chunks still score the record"
+    );
+    assert_eq!(titles(&got).len(), 2);
 }

@@ -403,9 +403,16 @@ impl LocalEmbedder {
         self.embed_query_within(text, Duration::from_secs(30))
     }
 
-    /// Embed a search query with the query template. Waits for the model at most `deadline`
-    /// (the time a background group is running, plus loading the model if it was unloaded);
-    /// past it the call fails with the retryable `inference_busy`.
+    /// Embed a search query with the query template.
+    ///
+    /// **`deadline` bounds only the wait for the model lock** (the time a background group or
+    /// another query holds it). If the lock is not obtained within it the call fails with the
+    /// retryable `inference_busy`. Once the lock is held, loading an unloaded model and the
+    /// synchronous forward pass run to completion: they are **not** interrupted and **not**
+    /// counted against `deadline`, so end-to-end latency is at most
+    /// `deadline + (load) + (one forward pass)`. There is no hard cancellation. End-to-end
+    /// deadline enforcement is a mandatory requirement before any adapter exposes this path
+    /// (ADR-0044).
     pub fn embed_query_within(
         &self,
         text: &str,

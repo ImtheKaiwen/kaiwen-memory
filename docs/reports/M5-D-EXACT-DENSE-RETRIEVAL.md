@@ -1,6 +1,6 @@
 # M5-D: Exact dense retrieval
 
-> **Status:** implemented, tested and measured; draft PR, awaiting maintainer decision; not merged, not released. **Experimental: dense retrieval is not the default and is not reachable from any adapter (CLI, REST, MCP).** · **Date:** 2026-12-06
+> **Status:** implemented, tested and measured; draft PR with the maintainer's review corrections applied (2026-12-06), awaiting the merge decision; not merged, not released. **Experimental: dense retrieval is not the default and is not reachable from any adapter (CLI, REST, MCP).** · **Date:** 2026-12-06
 > Decision record: [ADR-0044](../adr/0044-exact-dense-retrieval.md) (Proposed). Builds on [ADR-0042](../adr/0042-vector-index-storage-and-jobs.md), [ADR-0043](../adr/0043-local-inference-runtime-and-model-packages.md), [ADR-0041](../adr/0041-eligibility-scoped-lexical-ranking.md). Criteria and gates: [eval/GATES.md](../../eval/GATES.md) (unchanged, frozen).
 
 **Not done, on purpose:** no fusion and no reranking (M5-F), no model comparison (M5-E), no approximate index, no score threshold, no CLI/daemon exposure, no additional model download, no paid API, no live Claude or Codex test, no million-record benchmark. The 100 000-record scale measurement uses **deterministic synthetic vectors**, not embeddings of 100 000 records.
@@ -17,7 +17,7 @@
 
 | Requirement (maintainer, 2026-12-06) | Where |
 |---|---|
-| Exact FP32 cosine as the reference | `QueryVector::cosine_blob` (f32 products, f64 accumulation, fixed 8-lane order); equal to an independent brute-force reference within 1e-12 (`scores_and_order_equal_a_brute_force_reference...`) |
+| Exact FP32 cosine as the reference | `QueryVector::cosine_blob`: stored `f32` components are widened exactly to `f64`, multiplied and accumulated in `f64` (no `f32` rounding of products or sums) in 8 fixed lanes (element index modulo 8) with a fixed pairwise fold; the stored vector's norm is recomputed per vector, the query norm once; the result is clamped to [-1, 1]. "FP32" means the stored data type, not `f32` arithmetic. Equal to an independent brute-force reference (plain `f64` loops) within 1e-12 (`scores_and_order_equal_a_brute_force_reference...`) |
 | Existing approved E5 package, query template for searches | `LocalEmbedder` implements `QueryEmbedder` through `Purpose::Query`; evaluation uses the installed package of M5-C |
 | Compare only vectors of the identical space | `expected_space` must equal the workspace's active space; otherwise `space_mismatch`; other spaces are never read (`vectors_of_another_space_are_never_compared`) |
 | Chunks aggregated to memories, no duplicates | best chunk per memory; one result per memory (tested with a three-chunk record) |
@@ -30,20 +30,20 @@
 | Ineligible records must not influence scores, order, completeness or fallback | `ineligible_records_do_not_change_scores_order_completeness_or_paging` (below) |
 | Concurrent revision, policy, archive, redaction changes | `changes_between_the_request_and_the_snapshot_are_honoured` |
 | Never expose raw embeddings | the store returns records and scores only; the serialized result has no vector field |
-| Bound query inference latency; unavailable, incomplete, failed models | deadline and `inference_busy`; fallback to lexical or an empty result by code |
-| Long background batches must not block queries | group-wise lock with a query lane; measured with the real model |
+| Bound query inference latency; unavailable, incomplete, failed models | **partly:** the deadline bounds only the wait for the model lock (`inference_busy`); loading and the forward pass run to completion and are not bounded (see "Query deadline contract"); fallback to lexical or an empty result by code |
+| Long background batches must not block queries | group-wise lock with a query lane: a query waits for at most one group; measured with the real model |
 | Lexical stays the default; dense explicit and experimental | `search` is unchanged; `search_dense` needs an explicit embedder; no adapter |
 | No fusion or reranking | none implemented |
 
 ## Tests
 
-`cargo test --workspace --locked`: **487 passed, 0 failed** (460 before). `cargo test -p memory-inference --features candle --locked`: **57 passed**. fmt, clippy (`-D warnings`, default and `candle` feature) clean. The new tests:
+`cargo test --workspace --locked`: **489 passed, 0 failed** (460 before the M5-D work). `cargo test -p memory-inference --features candle --locked`: **58 passed**. fmt, clippy (`-D warnings`, default and `candle` feature) clean. The new tests:
 
 | File | Tests | What they prove |
 |---|---|---|
 | `memory-core/src/dense.rs` | 5 | cosine on known vectors, invalid vectors refused, query vector validation, deterministic bounded top-K and tie order |
-| `memory-storage/tests/m5d_dense.rs` | 14 | service level, below |
-| `memory-inference/tests/m5d_engine.rs` | 5 | query latency behind a long background batch, deadline, group bounds, query template, no starvation |
+| `memory-storage/tests/m5d_dense.rs` | 15 | service level, below (includes the partly corrupted multi-chunk record) |
+| `memory-inference/tests/m5d_engine.rs` | 6 | query latency behind a long background batch, lock-wait deadline, what the deadline does not bound, group bounds, query template, no starvation |
 | `memory-inference/tests/m5d_eval.rs` | 1 (+2 ignored, real model) | zero violations, leaks, interference and repeat differences on every query of both frozen sets; frozen hashes still match |
 | `memory-storage/tests/m5_eval/scale.rs` | 1 (+1 ignored) | the synthetic vector generator is deterministic and unit-length |
 
@@ -57,12 +57,14 @@ Other cases: records revised after indexing are never scored with their old vect
 
 **Held-out run log (eval/GATES.md requires one):**
 
-| Run | Set | Purpose | Result |
-|---|---|---|---|
-| fake embedder, in CI | dev and held-out | safety, interference, repeat; no quality | pass |
-| real model, dev only (`KAIWEN_EVAL_SETS=dev-v1`) | dev | check the real-model harness path | not committed |
-| real model, first full run (`50b7c02` plus a working tree) | dev and held-out | the quality report | basis of the tables |
-| real model, reproduction at the clean commit `28a0c04` | dev and held-out | attribute the committed data to an exact commit after the scan code was restructured | quality figures **identical** to the first run; this is the committed file |
+| Run | Set | Purpose | In committed data? | Result |
+|---|---|---|---|---|
+| fake embedder, in CI | dev and held-out | safety, interference, repeat; no quality | no (CI log) | pass |
+| real model, dev only (`KAIWEN_EVAL_SETS=dev-v1`) | dev | check the real-model harness path | no | not committed |
+| real model, first full run (`50b7c02` plus an uncommitted working tree) | dev and held-out | the quality report | no (session log) | the quality figures were identical to the reproduction |
+| real model, reproduction at the clean commit `28a0c04` | dev and held-out | attribute the data to an exact commit after the scan code was restructured | **yes**: `m5d-dense-eval.json` records `commit` `28a0c04...`, `uncommitted_changes` false, `runs_in_this_report` 1 | quality figures **identical** to the first run; all tables below are read from this file |
+
+The committed JSON therefore documents one run; the run history above is from the session log and is not verifiable from the repository.
 
 No choice was made after any held-out run.
 
@@ -95,7 +97,7 @@ Precision@1/3/5, recall@1/3/5, MRR, nDCG@5. "n" is the number of queries with at
 | Turkish inflection (morphology) | 6 | 1.000/0.389/0.233 | 0.917/1.000/1.000 | 1.000 | 0.966 | 0.000/0.000/0.033 | 0.000/0.000/0.167 | 0.033 | 0.064 |
 | diacritics and casing | 5 | 1.000/0.333/0.200 | 1.000/1.000/1.000 | 1.000 | 1.000 | 1.000/0.667/0.667 | 1.000/1.000/1.000 | 1.000 | 1.000 |
 | exact identifiers | 8 | 1.000/0.333/0.200 | 1.000/1.000/1.000 | 1.000 | 1.000 | 1.000/1.000/1.000 | 1.000/1.000/1.000 | 1.000 | 1.000 |
-| multi-topic | 5 | 0.800/0.667/0.400 | 0.367/0.900/0.900 | 0.900 | 0.877 | 1.000/0.733/0.440 | 0.467/1.000/1.000 | 1.000 | 1.000 |
+| multi-topic (top-5 metrics) | 5 | 0.800/0.667/0.400 | 0.367/0.900/0.900 | 0.900 | 0.877 | 1.000/0.733/0.440 | 0.467/1.000/1.000 | 1.000 | 1.000 |
 | dependency | 2 | 1.000/0.333/0.200 | 0.500/0.500/0.500 | 1.000 | 0.826 | 1.000/0.333/0.200 | 0.500/0.500/0.500 | 1.000 | 0.826 |
 | long queries | 4 | 1.000/0.333/0.200 | 1.000/1.000/1.000 | 1.000 | 1.000 | 0.500/0.250/0.200 | 0.500/0.750/1.000 | 0.675 | 0.754 |
 
@@ -117,7 +119,7 @@ Precision@1/3/5, recall@1/3/5, MRR, nDCG@5. "n" is the number of queries with at
 ### What the numbers do and do not say
 
 - **A strong lexical gap closes:** Turkish inflection (BM25 recall@5 0.17, dense 1.00, n=6) and synonyms/paraphrases (0.67 to 1.00, n=6) are where a dense channel helps; cross-lingual retrieval goes from impossible (0) to partly possible (0.40).
-- **Dense alone is not enough:** held-out cross-lingual recall@5 is 0.40, 6 of 10 cross-lingual queries do not have their relevant record in the top 5 (`q024 q027 q028 q029 q030 q033`); multi-topic coverage (the five multi-topic queries) is 4 of 5 in the held-out set with dense against 5 of 5 with BM25 (one query lost a topic, `q059`), dependency and budget queries lose a relevant record that BM25 also or partly loses; mixed-language queries are below BM25 (n=6). These are the arguments for fusion (M5-F), not for replacing lexical search.
+- **Dense alone is not enough:** held-out cross-lingual recall@5 is 0.40, 6 of 10 cross-lingual queries do not have their relevant record in the top 5 (`q024 q027 q028 q029 q030 q033`); multi-topic: **full-page coverage** (every topic of the query found somewhere in the returned page of 50, raw field `multi_topic_coverage`) is 5 of 5 for dense and for BM25, but at the top five dense is behind (recall@5 0.90 against 1.00, MRR 0.90 against 1.00; the two are different measures and this report previously conflated them), dependency and budget queries lose a relevant record that BM25 also or partly loses; mixed-language queries are below BM25 (n=6). These are the arguments for fusion (M5-F), not for replacing lexical search.
 - **There is no abstention.** Exact top-K returns the nearest records for any query: queries without an answer return 14 of 14 non-empty pages (abstention 0 of 14 held-out, 0 of 9 development, BM25 5 of 14 and 3 of 9), and an average of 47 irrelevant records per query on a page of 50. A score floor was not added because none was tuned and a floor chosen on these sets would not be independent; M5-F must decide how coverage and abstention are handled.
 - **Small, self-authored sets.** 38 and 69 records, 42 and 90 queries, written by the same author as the harness and the channel; the cross-lingual, morphology and synonym cells have 5 to 8 queries. **The independent v2 evaluation set required before any retrieval default changes does not exist yet, and nothing here changes a default.**
 - **Development and held-out differ:** development cross-lingual recall@5 is 1.00 (2 per direction), held-out 0.40 (5 per direction). With so few queries this is expected noise, and it is the reason the gate reading above is "a count".
@@ -127,10 +129,12 @@ Precision@1/3/5, recall@1/3/5, MRR, nDCG@5. "n" is the number of queries with at
 | Quantity | Value |
 |---|---|
 | Query embedding (E5, CPU, 12 threads, release, short queries), clean-commit run | p50 17 ms, p95 22 to 29 ms, p99 30 to 35 ms (42 and 90 queries, one pass each, model warm) |
-| Query embedding, first run (same machine, busier) | p50 28 ms, p95 39 to 41 ms, p99 54 to 78 ms: run-to-run variation up to about 1.6 times |
-| Vector search through the service, 36 and 67 records, query vector given | p50 2.0 and 3.3 ms, p95 2.4 and 3.9 ms (first run: p50 4.5 and 8.8 ms, p95 7.2 and 21.7 ms) |
+| Query embedding, earlier run (session log, **not in the committed data**) | p50 28 ms, p95 39 to 41 ms, p99 54 to 78 ms: run-to-run variation up to about 1.6 times |
+| Vector search through the service, 36 and 67 records, query vector given | p50 2.0 and 3.3 ms, p95 2.4 and 3.9 ms (earlier run, session log only: p50 4.5 and 8.8 ms, p95 7.2 and 21.7 ms) |
 | Index storage | 1 536 bytes per vector (384 x f32); 55 296 bytes for the development set (36 vectors), 102 912 bytes for the held-out set (67 vectors); one chunk per record in these sets |
-| Model | cold open 1.07 s (M5-C: about 1 s), about 470 MB weights resident, process peak working set 1.23 GB while loading (M5-C figure, unchanged) |
+| Model load | `load_ms` 1418 in `m5d-dense-eval.json` (M5-C measured about 1 s; one run each, run-to-run variation not characterised) |
+| Model weight bytes | 470 641 600 (the `resident_bytes` field of the JSON is the size of the loaded weight tensors, **not** process memory) |
+| Process memory | peak working set of the whole evaluation process 1 226 158 080 bytes (about 1.14 GiB), also recorded in the JSON (`process_peak_working_set_bytes`); the model's own resident share is not measured separately |
 
 Query embedding and vector search are measured separately, as requested. The model must be loaded: a query after an idle unload pays the reload (about 1 s).
 
@@ -143,11 +147,11 @@ Query embedding and vector search are measured separately, as requested. The mod
 | query, model idle | 36 ms | 43 ms | 44 ms | 20 |
 | query, while the batch runs | **144 ms** | 176 ms | 176 ms | 8 |
 
-The query waits for at most one group of two full chunks (about 150 ms here); the background batch takes 1 492 ms with queries against 1 401 ms alone (6 % slower). Before this change a query waited for the whole batch. A query that cannot get the model within its deadline fails with the retryable `inference_busy` (tested with a slow backend: deadline 150 ms, returned in under 500 ms; the batch's vectors are bit-identical with and without interleaved queries).
+The query waits for at most one group of two full chunks (about 150 ms here); the background batch takes 1 492 ms with queries against 1 401 ms alone (6 % slower). Before this change a query waited for the whole batch. A query that cannot obtain the model lock within its deadline fails with the retryable `inference_busy` (tested with a slow backend: deadline 150 ms, returned in under 500 ms; the batch's vectors are bit-identical with and without interleaved queries). The deadline does not bound inference itself, see the next section.
 
 ## Scale with deterministic synthetic vectors (not embeddings; says nothing about quality)
 
-Same M5-A generator, seed and queries ([`m5d-scale-*.json`](data/)), synthetic 384-dimension unit vectors, one record is one chunk, release build, Windows, one machine, 100 queries x 5 repetitions (mean of the repetitions; spread in the files). Peak memory is the working set of the whole process, one size per run.
+**Provenance:** the three scale files record commit `50b7c02` with `uncommitted_changes: true`: they were measured on a **dirty** working tree (the identifier-map scan that was committed afterwards in `28a0c04`, formatted for clippy only after the run). `m5d-contention.json` records commit `28a0c04` and no dirty flag; the test that produced it was committed later (`9eca455`), so that run was also on a tree with uncommitted changes. Neither was repeated at a clean commit (the 100k run takes about 25 minutes and was not repeated on instruction); equivalence of the measured scan with the committed one is argued from the code, not proven by a rerun. Same M5-A generator, seed and queries ([`m5d-scale-*.json`](data/)), synthetic 384-dimension unit vectors, one record is one chunk, release build, Windows, one machine, 100 queries x 5 repetitions (mean of the repetitions; spread in the files). Peak memory is the working set of the whole process, one size per run.
 
 | Records | Dense p50 | Dense p95 | Dense p99 | Dense cold first query | BM25 search p95 (same run) | Raw scan of all blobs | Vector bytes | Vault on disk | Peak process memory |
 |---|---|---|---|---|---|---|---|---|---|
@@ -171,13 +175,35 @@ This is evidence for the open question of ADR-0034 (vector file placement): a co
 |---|---|
 | no active space, or a building or retired space | `no_active_space`; lexical fallback or an empty page |
 | active space differs from the embedder's (digest, template, tokenizer, token limit, semantics, dimension) | `space_mismatch`; no vector read |
-| model busy past the deadline, integrity failure, panic, bad output | the code of the engine (`inference_busy`, `model_integrity`, ...); fallback or empty |
+| model lock not obtained within the deadline, integrity failure, panic, bad output | the code of the engine (`inference_busy`, `model_integrity`, ...); fallback or empty |
 | query vector not finite, wrong size or zero | `query_vector_not_finite`, `query_vector_dimension`, `query_vector_zero` |
 | stored vector unusable | skipped, `unusable_vectors` counted, `complete` false |
 | record revised and not yet reindexed | absent, `complete` false |
+| eligible record with some chunk vectors usable and some not | scored by its usable chunks, counted in `unusable_vectors`, `complete` false |
 | policy changing during the request | retry, then `POLICY_CHANGING` |
 
 Codes carry no query text and no record identifier.
+
+## Query deadline contract
+
+`embed_query_within(text, deadline)` / `QueryEmbedder::embed_query(text, deadline)`:
+
+- `deadline` bounds **only the wait for the model lock** (a background group or another query holding it). Past it the call fails with the retryable `inference_busy`.
+- Once the lock is held, an unloaded model is (re)loaded and the synchronous forward pass runs **to completion**; neither is interrupted or counted against `deadline`. End-to-end latency is at most `deadline + (model load if unloaded) + one forward pass`. **There is no hard cancellation of synchronous inference**, and none was added (no cancellation runtime in this milestone).
+- Test `the_deadline_bounds_the_lock_wait_not_the_inference_that_follows` (slow backend, deterministic): with a free lock a 50 ms deadline still returns after the 400 ms pass; a query that gets the lock inside its deadline runs its own 400 ms pass uninterrupted; only a lock wait beyond the deadline returns `inference_busy`.
+- **Mandatory before any adapter (CLI, REST, MCP) exposes dense retrieval:** an end-to-end deadline (including load and inference) with a defined outcome for work that cannot be interrupted.
+
+## Reliability: Windows timeout in `eligibility_precedes_the_pinned_limit`
+
+Observed twice on the `windows-latest` job (main after the M5-C merge, and this PR's first run), both times `Result::unwrap()` on `Err(Timeout)` inside the test's fixture, never in an assertion; both passed on rerun.
+
+Bounded investigation:
+
+- The fixture is 405 iterations of create, share and supersede, plus setup: about 1 200 serial, durable (FULL) commits through the single writer. Locally the test takes 11 s: about 11 to 18 ms per create-and-share and 7 to 14 ms per supersede, rising by about 1.5 times over the 405 iterations (no quadratic growth), worst iteration 136 ms. On the CI runner the same test takes 78 s when it passes, about 7 times slower per commit.
+- `Timeout` has two origins in the store: the acknowledgement wait (`ack_timeout`, 10 s by default) and SQLite busy/locked results (`busy_timeout` 5 s). The test used a bare `unwrap`, so the failing step and the origin were not recorded.
+- **Conclusion: not established.** The evidence fits slow fsync or filesystem stalls on a loaded shared runner extending one commit beyond 10 s (a fixture and environment problem), but a rare writer-side stall cannot be ruled out, and no failure was reproduced locally. **It remains an explicit unresolved reliability issue.**
+- Changed (test code only; no assertion and no production timeout was weakened): the shared fixture helper now uses `expect` messages that name the step (`create_memory`, `set_sharing`, `add_relation`), so the next occurrence identifies it. The production writer was not changed.
+- Suggested next steps if it recurs: log the elapsed time of the failing call, and record whether the writer's ack or SQLite busy produced the error.
 
 ## Findings and limitations
 
@@ -185,11 +211,13 @@ Codes carry no query text and no record identifier.
 2. **Q2 numerically met on 5 queries per direction;** no decision can rest on it. The independent v2 set is still required.
 3. **No abstention and no score floor;** M5-F.
 4. **No exposure:** no adapter calls `search_dense`; there is no configuration to enable it. "Explicitly enabled" means: a caller must construct an embedder and pass it.
-5. **No query cache and no reuse of the loaded model across processes;** each process loads the model (about 1 s, about 470 MB).
+5. **No query cache and no reuse of the loaded model across processes;** each process loads the model (1.4 s in this run, 470.6 MB of weights; process peak 1.14 GiB).
 6. **Tied scores** follow the commit order, which depends on how a record was created; harmless for ranking, visible only for exactly equal scores. This resolves F2 for the dense channel ([ROADMAP](../../ROADMAP.md)); lexical ties are unchanged.
 7. **Intermittent CI failure** of a store write timeout under load (above) remains open.
 8. **ADR-0042's power-loss validation of the relaxed index flush is still mandatory before production** (not done here).
-9. The 100 000-record scale files record the commit before the scan code was reformatted for clippy (`chunks_exact` to `as_chunks`); the loop performs the same operations in the same order (the cosine is 0.2 microseconds per vector, so the change cannot move the figures), and the tests that compare scores with a brute-force reference pass on both forms.
+9. The scale and contention measurements were taken on dirty working trees (see their provenance above); the later change was a reformatting of the cosine loop (`chunks_exact` to `as_chunks`) with the same operations in the same order; this is argued, not re-measured.
+10. **Query deadline contract (open, mandatory before adapter exposure):** see below.
+11. **Completeness cannot detect chunks that were never stored:** the vector table does not record how many chunks a revision should have, so a revision missing a whole chunk is indistinguishable from a shorter record. Only unusable stored vectors are detected.
 
 ## Commands
 
@@ -197,8 +225,8 @@ Codes carry no query text and no record identifier.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy -p memory-inference --all-targets --features candle --locked -- -D warnings
-cargo test --workspace --locked                                   # 487 passed
-cargo test -p memory-inference --features candle --locked         # 57 passed
+cargo test --workspace --locked                                   # 489 passed
+cargo test -p memory-inference --features candle --locked         # 58 passed
 # real model (needs the verified package, local only)
 KAIWEN_E5_PACKAGE=<package> KAIWEN_EVAL_OUT=docs/reports/data \
   cargo test --release -p memory-inference --features candle --test m5d_eval -- --ignored --nocapture real_model_report

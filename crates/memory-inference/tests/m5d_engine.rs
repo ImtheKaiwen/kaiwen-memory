@@ -245,3 +245,53 @@ fn many_queries_do_not_starve_indexing_forever() {
     hammer.join().unwrap();
     assert_eq!(out.len(), 24);
 }
+
+#[test]
+fn the_deadline_bounds_the_lock_wait_not_the_inference_that_follows() {
+    // Documents the actual contract (no hard cancellation): with the lock free, a query whose
+    // deadline is far shorter than the forward pass still completes, late.
+    let r = rig(400);
+    let t = Instant::now();
+    let v = r
+        .engine
+        .embed_query_within("the cat", Duration::from_millis(50))
+        .expect("the lock was free, so the deadline never applied");
+    assert_eq!(v.len(), 16);
+    assert!(
+        t.elapsed() >= Duration::from_millis(400),
+        "inference ran to completion past the deadline: {:?}",
+        t.elapsed()
+    );
+
+    // Lock acquired inside the deadline, then a slow pass: still not interrupted.
+    let engine = r.engine.clone();
+    let holder =
+        std::thread::spawn(move || engine.embed_with(Purpose::Document, &docs(1)).unwrap());
+    std::thread::sleep(Duration::from_millis(100)); // holder has the lock, about 300 ms left
+    let t = Instant::now();
+    let v = r
+        .engine
+        .embed_query_within("the cat", Duration::from_millis(1500))
+        .expect("lock obtained within the deadline");
+    assert_eq!(v.len(), 16);
+    // waited about 300 ms for the lock, then ran its own 400 ms pass: more than the 400 ms pass
+    // alone, and the total is not bounded by anything but deadline + one pass.
+    assert!(
+        t.elapsed() >= Duration::from_millis(600),
+        "{:?}",
+        t.elapsed()
+    );
+    holder.join().unwrap();
+
+    // Lock wait beyond the deadline is the only thing that returns inference_busy.
+    let engine = r.engine.clone();
+    let holder =
+        std::thread::spawn(move || engine.embed_with(Purpose::Document, &docs(1)).unwrap());
+    std::thread::sleep(Duration::from_millis(100));
+    let e = r
+        .engine
+        .embed_query_within("the cat", Duration::from_millis(50))
+        .unwrap_err();
+    assert_eq!((e.code, e.retryable), (code::BUSY, true));
+    holder.join().unwrap();
+}
