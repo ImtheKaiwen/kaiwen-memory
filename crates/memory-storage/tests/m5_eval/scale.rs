@@ -828,3 +828,153 @@ fn dense_engine_report() {
         crate::write_report(&format!("m5e-engines-{size}.json"), &report);
     }
 }
+
+/// ADR-0046: warm dense and lexical search with the materialized eligibility metadata off and on,
+/// on the same vault; results must be bit-identical. Dense and lexical are reported separately.
+mod eligibility_run {
+    use super::dense::{Synthetic, SyntheticQuery};
+    use super::*;
+    use memory_storage::{DenseEngine, DenseTuning};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    pub fn run(size: usize) -> Value {
+        let base: Vec<&str> = WORDS.split_whitespace().collect();
+        let root = PathBuf::from(
+            std::env::var("KAIWEN_EVAL_VAULT").expect("KAIWEN_EVAL_VAULT: a built dense vault"),
+        );
+        let dir = root.join(format!("v{size}"));
+        let m: Value = serde_json::from_slice(&std::fs::read(dir.join("eval-built.json")).unwrap())
+            .expect("build the vault first with dense_engine_report");
+        let token = m["token"].as_str().unwrap().to_string();
+        let ws = m["ws"].as_str().unwrap().to_string();
+        let queries = queries(size, &base);
+        let mut sides = Vec::new();
+        let mut dense_ids: Vec<Vec<Vec<(String, u64)>>> = Vec::new();
+        let mut lexical_ids: Vec<Vec<Vec<(String, u64)>>> = Vec::new();
+        for on in [false, true] {
+            let mut options = StoreOptions::new(&dir, &VaultConfig::default()).unwrap();
+            options.eligibility = on;
+            let store = Arc::new(SqliteStore::open(options).unwrap());
+            let svc = MemoryService::new(
+                store.clone(),
+                Limits::default(),
+                VaultConfig::default().search_config().unwrap(),
+            );
+            let owner = svc.authenticate(&token).unwrap();
+            let q = SyntheticQuery(Arc::new(Synthetic::new()));
+            let opts = memory_core::DenseOptions {
+                fallback: memory_core::DenseFallback::None,
+                query_deadline: Duration::from_secs(60),
+            };
+            store.set_dense_tuning(DenseTuning {
+                engine: DenseEngine::SegmentF32,
+                threads: 1,
+            });
+            let dense = |text: &str| {
+                svc.search_dense(&owner, &ws, text, None, Some(20), None, &q, opts)
+                    .unwrap()
+            };
+            let lexical = |text: &str| svc.search(&owner, &ws, text, None, Some(20), None).unwrap();
+            // start the segment build (and the snapshot build, if enabled), then wait for both
+            let t = Instant::now();
+            let _ = dense(&queries[0]);
+            assert!(store.wait_segments_idle(Duration::from_secs(3600)));
+            let segment_s = t.elapsed().as_secs_f64();
+            let t = Instant::now();
+            for _ in 0..200 {
+                let _ = lexical(&queries[0]);
+                if !on || store.eligibility_counters().snapshots >= 1 {
+                    break;
+                }
+                store.wait_eligibility_idle(Duration::from_secs(600));
+            }
+            store.wait_eligibility_idle(Duration::from_secs(3600));
+            let snapshot_s = t.elapsed().as_secs_f64();
+            for text in &queries {
+                dense(text);
+                lexical(text);
+            }
+            let c0 = store.eligibility_counters();
+            let (mut d_reps, mut l_reps) = (Vec::new(), Vec::new());
+            for _ in 0..REPETITIONS {
+                let (mut dm, mut lm) = (Vec::new(), Vec::new());
+                for text in &queries {
+                    let t = Instant::now();
+                    dense(text);
+                    dm.push(t.elapsed().as_secs_f64() * 1000.0);
+                    let t = Instant::now();
+                    lexical(text);
+                    lm.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+                d_reps.push(percentiles(dm));
+                l_reps.push(percentiles(lm));
+            }
+            let c1 = store.eligibility_counters();
+            let mut di = Vec::new();
+            let mut li = Vec::new();
+            for text in queries.iter().take(25) {
+                di.push(
+                    dense(text)
+                        .page
+                        .items
+                        .iter()
+                        .map(|h| (h.record.id.clone(), h.score.to_bits()))
+                        .collect::<Vec<_>>(),
+                );
+                li.push(
+                    lexical(text)
+                        .items
+                        .iter()
+                        .map(|h| (h.record.id.clone(), h.score.to_bits()))
+                        .collect::<Vec<_>>(),
+                );
+            }
+            dense_ids.push(di);
+            lexical_ids.push(li);
+            let at = |reps: &Vec<[f64; 3]>, i: usize| {
+                spread(&reps.iter().map(|r| r[i]).collect::<Vec<_>>())
+            };
+            sides.push(json!({
+                "eligibility_snapshot": on,
+                "segment_build_seconds": segment_s,
+                "snapshot_build_seconds": snapshot_s,
+                "snapshot_hits_during_measurement": c1.hits - c0.hits,
+                "snapshot_misses_during_measurement": c1.misses - c0.misses,
+                "snapshot_bytes": c1.bytes,
+                "dense_warm_p50_ms": at(&d_reps, 0), "dense_warm_p95_ms": at(&d_reps, 1), "dense_warm_p99_ms": at(&d_reps, 2),
+                "lexical_warm_p50_ms": at(&l_reps, 0), "lexical_warm_p95_ms": at(&l_reps, 1), "lexical_warm_p99_ms": at(&l_reps, 2),
+                "peak_process_memory_bytes": peak_memory(),
+            }));
+        }
+        json!({
+            "records": size,
+            "dimension": super::dense::DIM,
+            "logical_cpus": std::thread::available_parallelism().map_or(0, |n| n.get()),
+            "dense_identical_on_25_queries": dense_ids[0] == dense_ids[1],
+            "lexical_identical_on_25_queries": lexical_ids[0] == lexical_ids[1],
+            "off": sides[0],
+            "on": sides[1],
+            "note": "synthetic vectors: speed and exactness only; dense and lexical are separate verdicts against Q5 (p95 below 50 ms at 100 000)",
+        })
+    }
+}
+
+#[test]
+#[ignore = "needs a vault built by dense_engine_report (KAIWEN_EVAL_VAULT); see eval/README.md"]
+fn eligibility_report() {
+    let sizes = std::env::var("KAIWEN_EVAL_SIZES").unwrap_or_else(|_| "1000".into());
+    for size in sizes.split(',').map(|s| s.trim().parse::<usize>().unwrap()) {
+        let report = json!({
+            "schema": "kaiwen-eval-eligibility/1",
+            "environment": crate::environment(&format!(
+                "KAIWEN_EVAL_SIZES={size} KAIWEN_EVAL_VAULT=<dir> cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture eligibility_report"
+            )),
+            "seed": SEED,
+            "queries": QUERIES,
+            "repetitions": REPETITIONS,
+            "result": eligibility_run::run(size),
+        });
+        crate::write_report(&format!("m5e-eligibility-{size}.json"), &report);
+    }
+}
