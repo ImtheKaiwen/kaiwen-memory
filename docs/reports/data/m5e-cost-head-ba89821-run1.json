@@ -1,0 +1,603 @@
+{
+  "base_records": 2000,
+  "commits_per_run": 400,
+  "dimension": 64,
+  "note": "a fresh vault per run; the worker has a backlog of the base records for the whole run, so it works as hard as it can",
+  "rounds": 2,
+  "variants": [
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 5.2097999999999995,
+      "median_p95_ms": 15.5,
+      "p50_ms": [
+        5.2097999999999995,
+        4.598
+      ],
+      "p50_overhead_vs_no_space_pct": 0.0,
+      "p95_ms": [
+        15.5,
+        6.581499999999999
+      ],
+      "p95_overhead_vs_no_space_pct": 0.0,
+      "p95_overhead_vs_space_idle_pct": 80.48229526903508,
+      "p95_overhead_vs_sparse_idle_pct": 1549900.0,
+      "p99_ms": [
+        22.7913,
+        18.381800000000002
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "indexing inactive: no space"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 4.9109,
+      "median_p95_ms": 8.588099999999999,
+      "p50_ms": [
+        4.4575,
+        4.9109
+      ],
+      "p50_overhead_vs_no_space_pct": -5.737264386348794,
+      "p95_ms": [
+        8.588099999999999,
+        7.952000000000001
+      ],
+      "p95_overhead_vs_no_space_pct": -44.59290322580646,
+      "p95_overhead_vs_space_idle_pct": 0.0,
+      "p95_overhead_vs_sparse_idle_pct": 858709.9999999999,
+      "p99_ms": [
+        22.2488,
+        21.6743
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "indexing inactive: space exists, jobs queue, no worker"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": -99.9808054051979,
+      "p95_ms": [
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": -99.99354838709678,
+      "p95_overhead_vs_space_idle_pct": -99.98835598095039,
+      "p95_overhead_vs_sparse_idle_pct": 0.0,
+      "p99_ms": [
+        0.001,
+        0.001
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "CPU only: embedding thread, no store writes"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": -99.9808054051979,
+      "p95_ms": [
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": -99.99354838709678,
+      "p95_overhead_vs_space_idle_pct": -99.98835598095039,
+      "p95_overhead_vs_sparse_idle_pct": 0.0,
+      "p99_ms": [
+        0.001,
+        0.001
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "writer only: worker with an instant embedder"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        21.88853455303544,
+        20.07065371875344
+      ],
+      "median_p50_ms": 5.4904,
+      "median_p95_ms": 18.7943,
+      "p50_ms": [
+        4.8327,
+        5.4904
+      ],
+      "p50_overhead_vs_no_space_pct": 5.386003301470321,
+      "p95_ms": [
+        8.6957,
+        18.7943
+      ],
+      "p95_overhead_vs_no_space_pct": 21.253548387096764,
+      "p95_overhead_vs_space_idle_pct": 118.8411872241823,
+      "p95_overhead_vs_sparse_idle_pct": 1879330.0,
+      "p99_ms": [
+        23.427500000000002,
+        42.8433
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "full worker"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": -99.9808054051979,
+      "p95_ms": [
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": -99.99354838709678,
+      "p95_overhead_vs_space_idle_pct": -99.98835598095039,
+      "p95_overhead_vs_sparse_idle_pct": 0.0,
+      "p99_ms": [
+        0.001,
+        0.001
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "full worker, 50 ms pause between batches"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": -99.9808054051979,
+      "p95_ms": [
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": -99.99354838709678,
+      "p95_overhead_vs_space_idle_pct": -99.98835598095039,
+      "p95_overhead_vs_sparse_idle_pct": 0.0,
+      "p99_ms": [
+        0.001,
+        0.001
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "sparse foreground (50/s): space exists, no worker"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 0.001,
+      "median_p95_ms": 0.001,
+      "p50_ms": [
+        0.001,
+        0.001
+      ],
+      "p50_overhead_vs_no_space_pct": -99.9808054051979,
+      "p95_ms": [
+        0.001,
+        0.001
+      ],
+      "p95_overhead_vs_no_space_pct": -99.99354838709678,
+      "p95_overhead_vs_space_idle_pct": -99.98835598095039,
+      "p95_overhead_vs_sparse_idle_pct": 0.0,
+      "p99_ms": [
+        0.001,
+        0.001
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "sparse foreground (50/s): full worker"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 4.7098,
+      "median_p95_ms": 9.366,
+      "p50_ms": [
+        4.7098,
+        4.4586
+      ],
+      "p50_overhead_vs_no_space_pct": -9.597297401051852,
+      "p95_ms": [
+        9.366,
+        6.8648
+      ],
+      "p95_overhead_vs_no_space_pct": -39.57419354838711,
+      "p95_overhead_vs_space_idle_pct": 9.057882418695652,
+      "p95_overhead_vs_sparse_idle_pct": 936500.0,
+      "p99_ms": [
+        25.5941,
+        20.9471
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "M5-E: space exists, no worker, covering index dropped"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 5.0371,
+      "median_p95_ms": 10.3297,
+      "p50_ms": [
+        4.729900000000001,
+        5.0371
+      ],
+      "p50_overhead_vs_no_space_pct": -3.314906522323313,
+      "p95_ms": [
+        10.3297,
+        8.1342
+      ],
+      "p95_overhead_vs_no_space_pct": -33.356774193548375,
+      "p95_overhead_vs_space_idle_pct": 20.2792235768098,
+      "p95_overhead_vs_sparse_idle_pct": 1032870.0000000001,
+      "p99_ms": [
+        21.5899,
+        22.952199999999998
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        0,
+        0
+      ],
+      "variant": "M5-E: space active+indexed, segments off, idle"
+    },
+    {
+      "builds_published": [
+        1,
+        1
+      ],
+      "indexed_per_s": [
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 12.697,
+      "median_p95_ms": 23.1095,
+      "p50_ms": [
+        12.697,
+        4.9117
+      ],
+      "p50_overhead_vs_no_space_pct": 143.71377020231103,
+      "p95_ms": [
+        23.1095,
+        7.6306
+      ],
+      "p95_overhead_vs_no_space_pct": 49.09354838709679,
+      "p95_overhead_vs_space_idle_pct": 169.0874582270817,
+      "p95_overhead_vs_sparse_idle_pct": 2310850.0,
+      "p99_ms": [
+        55.0082,
+        22.1051
+      ],
+      "queries": [
+        0,
+        0
+      ],
+      "segment_bytes": [
+        688352,
+        688352
+      ],
+      "segment_scans": [
+        1,
+        1
+      ],
+      "sqlite_scans": [
+        1,
+        1
+      ],
+      "variant": "M5-E: space active+indexed, segment built, idle"
+    },
+    {
+      "builds_published": [
+        0,
+        0
+      ],
+      "indexed_per_s": [
+        20.05818943436752,
+        16.330929250433822
+      ],
+      "median_p50_ms": 15.0571,
+      "median_p95_ms": 31.5979,
+      "p50_ms": [
+        7.709,
+        15.0571
+      ],
+      "p50_overhead_vs_no_space_pct": 189.01493339475607,
+      "p95_ms": [
+        13.1431,
+        31.5979
+      ],
+      "p95_overhead_vs_no_space_pct": 103.85741935483873,
+      "p95_overhead_vs_space_idle_pct": 267.92654952783505,
+      "p95_overhead_vs_sparse_idle_pct": 3159690.0,
+      "p99_ms": [
+        21.4599,
+        54.403
+      ],
+      "queries": [
+        411,
+        1303
+      ],
+      "segment_bytes": [
+        0,
+        0
+      ],
+      "segment_scans": [
+        0,
+        0
+      ],
+      "sqlite_scans": [
+        411,
+        1303
+      ],
+      "variant": "M5-E: worker + dense querier, segments off (control)"
+    },
+    {
+      "builds_published": [
+        3,
+        3
+      ],
+      "indexed_per_s": [
+        16.68472788460175,
+        16.21763087577437
+      ],
+      "median_p50_ms": 5.9906,
+      "median_p95_ms": 14.5725,
+      "p50_ms": [
+        5.8889,
+        5.9906
+      ],
+      "p50_overhead_vs_no_space_pct": 14.987139621482592,
+      "p95_ms": [
+        14.5725,
+        13.481
+      ],
+      "p95_overhead_vs_no_space_pct": -5.983870967741933,
+      "p95_overhead_vs_space_idle_pct": 69.68246760051701,
+      "p95_overhead_vs_sparse_idle_pct": 1457150.0,
+      "p99_ms": [
+        24.4192,
+        26.6483
+      ],
+      "queries": [
+        877,
+        928
+      ],
+      "segment_bytes": [
+        699360,
+        699360
+      ],
+      "segment_scans": [
+        859,
+        910
+      ],
+      "sqlite_scans": [
+        18,
+        18
+      ],
+      "variant": "M5-E: worker + dense querier, segments on (rebuilding)"
+    }
+  ],
+  "worker_alone": {
+    "bytes_per_indexed_record": 888.832,
+    "per_second": 914.2964141660354,
+    "records": 2000,
+    "seconds": 2.1874744,
+    "stored": 2000,
+    "vault_bytes_after": 8089600,
+    "vault_bytes_before": 6311936
+  }
+}
