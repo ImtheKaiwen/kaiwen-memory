@@ -245,6 +245,19 @@ pub trait IndexStore: Send + Sync + 'static {
         space_id: Option<&str>,
         eligibility: &Eligibility,
     ) -> Result<EligibleVectors, StoreError>;
+    /// Exact dense retrieval (M5-D, ADR-0044) in ONE read snapshot: the eligibility decides which
+    /// records are scored before any vector is read; vectors are streamed and scored in the
+    /// store and never returned. `expected_space` must be the workspace's active space. Also
+    /// returns the sharing-policy revision of the snapshot.
+    fn dense_search(
+        &self,
+        workspace_id: &str,
+        expected_space: &str,
+        query: &crate::dense::QueryVector,
+        eligibility: &Eligibility,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(crate::dense::DenseRead, u64), StoreError>;
 }
 
 /// Writes of the index layer. Each runs as one transaction on the store's writer.

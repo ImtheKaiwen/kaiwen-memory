@@ -1441,12 +1441,16 @@ impl<S: Store> MemoryService<S> {
 #[path = "service_disclosure.rs"]
 mod disclosure;
 
+#[path = "service_dense.rs"]
+mod dense;
+
 #[path = "service_m2.rs"]
 mod m2;
 
 #[path = "service_m3.rs"]
 mod m3;
 
+pub use dense::{DenseChannel, DenseFallback, DenseOptions, DenseSearchResult};
 pub use m3::*;
 
 pub use m2::{

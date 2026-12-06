@@ -1,0 +1,29 @@
+{
+  "background": {
+    "chunk_chars": 1000,
+    "chunks": 16,
+    "duration_ms_alone": 1400.6,
+    "duration_ms_with_queries": 1491.9,
+    "groups_of_at_most_chars": 2400
+  },
+  "environment": {
+    "build": "release",
+    "commit": "28a0c046921702e5c532038f750baa30a103c0ac",
+    "logical_cpus": 12
+  },
+  "query_latency_ms": {
+    "idle": {
+      "max": 44.4,
+      "p50": 36.329,
+      "p95": 42.748,
+      "samples": 20
+    },
+    "while_background_batch_runs": {
+      "max": 176.21,
+      "p50": 143.854,
+      "p95": 176.21,
+      "samples": 8
+    }
+  },
+  "schema": "kaiwen-eval-contention/1"
+}

@@ -13,7 +13,9 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 pub struct Vault {
-    _dir: TempDir,
+    dir: TempDir,
+    store: Arc<SqliteStore>,
+    other_ws: String,
     svc: MemoryService<SqliteStore>,
     owner: Principal,
     agents: BTreeMap<&'static str, Principal>,
@@ -49,7 +51,11 @@ impl Vault {
         .unwrap();
         let store =
             Arc::new(SqliteStore::open(StoreOptions::new(dir.path(), &cfg).unwrap()).unwrap());
-        let svc = MemoryService::new(store, Limits::default(), cfg.search_config().unwrap());
+        let svc = MemoryService::new(
+            store.clone(),
+            Limits::default(),
+            cfg.search_config().unwrap(),
+        );
         let owner = svc.authenticate(&init.owner_token).unwrap();
         let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
         let other = svc.create_workspace(&owner, "synthetic-other").unwrap().id;
@@ -173,7 +179,9 @@ impl Vault {
             }
         }
         Vault {
-            _dir: dir,
+            dir,
+            store,
+            other_ws: other,
             svc,
             owner,
             agents,
@@ -242,5 +250,78 @@ impl Vault {
                 }
             }
         }
+    }
+}
+
+/// M5-D: indexing and dense search through the same service. Used by the dense evaluation only.
+#[allow(dead_code)]
+impl Vault {
+    /// Create the embedding space in both workspaces, index every record, activate it.
+    pub fn index<E: memory_core::index::Embedder + 'static>(&self, embedder: Arc<E>) {
+        use memory_core::index::{IndexWorker, WorkerConfig};
+        let space = embedder.space().clone();
+        for ws in [&self.ws, &self.other_ws] {
+            self.svc
+                .index_create_space(&self.owner, ws, &space)
+                .unwrap();
+        }
+        let worker = IndexWorker::new(
+            self.store.clone(),
+            embedder,
+            "eval",
+            WorkerConfig::default(),
+        );
+        worker.run_until_idle().unwrap();
+        for ws in [&self.ws, &self.other_ws] {
+            self.svc
+                .index_activate(&self.owner, ws, &space.id())
+                .unwrap();
+        }
+    }
+
+    pub fn database(&self) -> std::path::PathBuf {
+        self.dir.path().join("vault.db")
+    }
+
+    /// The `search` surface through the dense channel (no fallback: an unavailable channel is a
+    /// failure of the run, not a silent lexical answer).
+    pub fn ask_dense(
+        &self,
+        q: &Query,
+        embedder: &dyn memory_core::dense::QueryEmbedder,
+    ) -> (Answer, memory_core::DenseSearchResult) {
+        let p = match q.principal.as_deref() {
+            None => &self.owner,
+            Some(level) => &self.agents[level],
+        };
+        let project = q.project.as_ref().map(|x| self.projects[x].as_str());
+        let options = memory_core::DenseOptions {
+            fallback: memory_core::DenseFallback::None,
+            query_deadline: std::time::Duration::from_secs(60),
+        };
+        let found = self
+            .svc
+            .search_dense(
+                p,
+                &self.ws,
+                &q.q,
+                project,
+                Some(50),
+                None,
+                embedder,
+                options,
+            )
+            .unwrap();
+        let answer = Answer {
+            ids: found
+                .page
+                .items
+                .iter()
+                .map(|h| self.name(&h.record.id))
+                .collect(),
+            scores: found.page.items.iter().map(|h| h.score).collect(),
+            raw: serde_json::to_string(&found.page.items).unwrap(),
+        };
+        (answer, found)
     }
 }

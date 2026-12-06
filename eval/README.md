@@ -9,6 +9,9 @@ Criteria and gates: [GATES.md](GATES.md). Frozen files and their SHA-256: [data/
 | Frozen hashes, set consistency, metric math, disclosure matrix (also in CI) | `cargo test --release -p memory-storage --test m5_eval` |
 | Quality baseline | `cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture baseline_report` |
 | Scale, one size per run | the same with `scale_report` and `KAIWEN_EVAL_SIZES=1000` (`10000`, `100000`) |
+| M5-D dense, safety on the frozen sets with the fake embedder (also in CI) | `cargo test -p memory-inference --features candle --test m5d_eval` |
+| M5-D dense quality, real model (needs the verified local package `KAIWEN_E5_PACKAGE`) | `cargo test --release -p memory-inference --features candle --test m5d_eval -- --ignored --nocapture real_model_report` |
+| M5-D dense scale, deterministic synthetic vectors, one size per run | `cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture dense_scale_report` with `KAIWEN_EVAL_SIZES` |
 
 Reports are written to `KAIWEN_EVAL_OUT` (relative to the repository root; default: the Cargo temporary directory). Committed reports are in `docs/reports/data/`. They contain data set identifiers only, never vault identifiers or the content of withheld records.
 

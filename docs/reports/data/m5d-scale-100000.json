@@ -1,0 +1,77 @@
+{
+  "environment": {
+    "arch": "x86_64",
+    "build": "release",
+    "command": "KAIWEN_EVAL_SIZES=100000 cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture dense_scale_report",
+    "commit": "50b7c02d5151533603e560986a06cc3307579f54",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpus": 12,
+    "manifest": {
+      "eval/GATES.md": "ba86b11b3c64e1c223042cab7be7110315334d284be1017cb817aadb883263e0",
+      "eval/data/dev-v1.json": "cd72f95e2a9ba99c1a42f4125fe02b879aca6df5f2d14df580ef9dd1e95ac599",
+      "eval/data/heldout-v1.json": "97ff8eca14d53a3c75a648958b7bdf2edd31bc81ff2a7e4ca5984fb5159b886f"
+    },
+    "os": "windows",
+    "uncommitted_changes": true
+  },
+  "queries": 100,
+  "repetitions": 5,
+  "result": {
+    "build_seconds_canonical_records": 655.6228209,
+    "dense_search": {
+      "cold_first_query_ms": {
+        "max": 1969.776,
+        "mean": 1934.921,
+        "min": 1896.682,
+        "sd": 27.67
+      },
+      "warm_p50_ms": {
+        "max": 2033.289,
+        "mean": 1810.499,
+        "min": 1023.809,
+        "sd": 440.036
+      },
+      "warm_p95_ms": {
+        "max": 2205.142,
+        "mean": 1929.259,
+        "min": 1122.499,
+        "sd": 453.416
+      },
+      "warm_p99_ms": {
+        "max": 2343.797,
+        "mean": 2005.072,
+        "min": 1198.46,
+        "sd": 459.598
+      }
+    },
+    "dimension": 384,
+    "index_seconds_synthetic_vectors": 854.4011713,
+    "lexical_search_same_run": {
+      "warm_p50_ms": {
+        "max": 62.688,
+        "mean": 58.701,
+        "min": 57.422,
+        "sd": 2.241
+      },
+      "warm_p95_ms": {
+        "max": 280.573,
+        "mean": 273.279,
+        "min": 262.234,
+        "sd": 8.275
+      }
+    },
+    "peak_process_memory_bytes": 30240768,
+    "query_embedding": "not included: synthetic query vectors are computed in microseconds",
+    "raw_scan_floor_ms": {
+      "max": 277.595,
+      "mean": 274.261,
+      "min": 272.035,
+      "sd": 2.05
+    },
+    "records": 100000,
+    "vault_bytes": 919847234,
+    "vector_bytes": 153600000
+  },
+  "schema": "kaiwen-eval-scale-dense/1",
+  "seed": 5422696065504509957
+}

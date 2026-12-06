@@ -320,3 +320,256 @@ fn scale_report() {
         crate::write_report(&format!("m5a-scale-{size}.json"), &report);
     }
 }
+
+// ------------------------------------------------------------------------------------ M5-D
+// Exact dense search at scale with DETERMINISTIC SYNTHETIC VECTORS (no model, no embedding of
+// 100 000 records). Says nothing about quality: it measures the scan, the eligibility step, the
+// memory held and the index size.
+
+mod dense {
+    use super::*;
+    use memory_core::dense::{QueryEmbedder, QueryVector};
+    use memory_core::index::{
+        CHUNKING_VERSION, EmbedError, Embedder, IndexWorker, SpaceSpec, WorkerConfig,
+    };
+    use std::time::Duration;
+
+    pub const DIM: u32 = 384;
+
+    /// Unit vectors drawn from a SplitMix64 stream seeded by a hash of the text.
+    pub struct Synthetic(SpaceSpec);
+
+    impl Synthetic {
+        pub fn new() -> Self {
+            Synthetic(SpaceSpec {
+                model: "synthetic-splitmix-384".into(),
+                model_sha256: memory_core::ids::sha256_hex(b"synthetic-splitmix-384-v1"),
+                precision: "f32".into(),
+                dimension: DIM,
+                pooling: "none".into(),
+                prompt_template: "{text}".into(),
+                chunking_version: CHUNKING_VERSION.into(),
+                normalization: "l2".into(),
+            })
+        }
+
+        pub fn vector(text: &str) -> Vec<f32> {
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            for b in text.bytes() {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            let mut rng = Rng(h);
+            let mut v: Vec<f32> = (0..DIM)
+                .map(|_| (rng.next() >> 40) as f32 / (1u64 << 23) as f32 - 1.0)
+                .collect();
+            let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            v.iter_mut().for_each(|x| *x /= norm);
+            v
+        }
+    }
+
+    impl Embedder for Synthetic {
+        fn space(&self) -> &SpaceSpec {
+            &self.0
+        }
+        fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedError> {
+            Ok(texts.iter().map(|t| Self::vector(t)).collect())
+        }
+    }
+
+    pub struct SyntheticQuery(pub Arc<Synthetic>);
+
+    impl QueryEmbedder for SyntheticQuery {
+        fn space(&self) -> &SpaceSpec {
+            Embedder::space(&*self.0)
+        }
+        fn embed_query(&self, text: &str, _: Duration) -> Result<Vec<f32>, EmbedError> {
+            Ok(Synthetic::vector(text))
+        }
+    }
+
+    /// Time to stream and score every stored vector with nothing else (no eligibility, no join,
+    /// no records): the floor of an exact scan on this machine.
+    fn scan_floor_ms(dir: &Path, query: &[f32]) -> f64 {
+        let c = rusqlite::Connection::open_with_flags(
+            dir.join("vault.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let q = QueryVector::new(query.to_vec(), DIM).unwrap();
+        time_ms(|| {
+            let mut st = c.prepare("SELECT vector FROM memory_vectors").unwrap();
+            let mut rows = st.query([]).unwrap();
+            let mut best = f64::MIN;
+            while let Some(r) = rows.next().unwrap() {
+                let blob = r.get_ref(0).unwrap().as_blob().unwrap();
+                if let Some(s) = q.cosine_blob(blob) {
+                    best = best.max(s);
+                }
+            }
+            std::hint::black_box(best);
+        })
+    }
+
+    pub fn run(size: usize) -> Value {
+        let base: Vec<&str> = WORDS.split_whitespace().collect();
+        let dir = TempDir::new().unwrap();
+        let init = init_vault(dir.path(), &InitOptions::default()).unwrap();
+        let mut rng = Rng(SEED);
+        let store = Arc::new(
+            SqliteStore::open(StoreOptions::new(dir.path(), &VaultConfig::default()).unwrap())
+                .unwrap(),
+        );
+        let svc = MemoryService::new(
+            store.clone(),
+            Limits::default(),
+            VaultConfig::default().search_config().unwrap(),
+        );
+        let owner = svc.authenticate(&init.owner_token).unwrap();
+        let ws = svc.create_workspace(&owner, "scale").unwrap().id;
+        let started = Instant::now();
+        for i in 0..size {
+            let (title, content) = record(i, &mut rng, &base);
+            let new = NewMemory {
+                title,
+                content,
+                ..Default::default()
+            };
+            svc.create_memory(&owner, &ws, new, None).unwrap();
+        }
+        let build_seconds = started.elapsed().as_secs_f64();
+
+        let model = Arc::new(Synthetic::new());
+        svc.index_create_space(&owner, &ws, Embedder::space(&*model))
+            .unwrap();
+        let indexing = Instant::now();
+        IndexWorker::new(
+            store.clone(),
+            model.clone(),
+            "scale",
+            WorkerConfig::default(),
+        )
+        .run_until_idle()
+        .unwrap();
+        let index_seconds = indexing.elapsed().as_secs_f64();
+        svc.index_activate(&owner, &ws, &Embedder::space(&*model).id())
+            .unwrap();
+        drop(svc);
+        drop(store);
+
+        let query_embedder = SyntheticQuery(model.clone());
+        let queries = queries(size, &base);
+        let options = memory_core::DenseOptions {
+            fallback: memory_core::DenseFallback::None,
+            query_deadline: Duration::from_secs(60),
+        };
+        let dense_once = |svc: &MemoryService<SqliteStore>, p: &Principal, q: &str| -> f64 {
+            time_ms(|| {
+                let r = svc
+                    .search_dense(p, &ws, q, None, Some(20), None, &query_embedder, options)
+                    .unwrap();
+                assert_eq!(r.channel, memory_core::DenseChannel::Dense);
+                assert!(r.complete);
+            })
+        };
+        // cold: a newly opened store, first query (the operating system cache is NOT dropped)
+        let cold: Vec<f64> = (0..REPETITIONS)
+            .map(|i| {
+                let svc = open(dir.path(), "off");
+                let owner = svc.authenticate(&init.owner_token).unwrap();
+                dense_once(&svc, &owner, &queries[i * 4 + 2])
+            })
+            .collect();
+        let svc = open(dir.path(), "off");
+        let owner = svc.authenticate(&init.owner_token).unwrap();
+        for q in &queries {
+            dense_once(&svc, &owner, q);
+        }
+        let reps: Vec<[f64; 3]> = (0..REPETITIONS)
+            .map(|_| {
+                percentiles(
+                    queries
+                        .iter()
+                        .map(|q| dense_once(&svc, &owner, q))
+                        .collect(),
+                )
+            })
+            .collect();
+        let at = |i: usize| spread(&reps.iter().map(|r| r[i]).collect::<Vec<_>>());
+        let lexical: Vec<[f64; 3]> = (0..REPETITIONS)
+            .map(|_| {
+                percentiles(
+                    queries
+                        .iter()
+                        .map(|q| search_once(&svc, &owner, &ws, "", q))
+                        .collect(),
+                )
+            })
+            .collect();
+        let floor: Vec<f64> = (0..REPETITIONS)
+            .map(|i| scan_floor_ms(dir.path(), &Synthetic::vector(&queries[i])))
+            .collect();
+        let (disk_bytes, _) = sizes_on_disk(dir.path());
+        let vector_bytes: i64 = {
+            let c = rusqlite::Connection::open_with_flags(
+                dir.path().join("vault.db"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            c.query_row(
+                "SELECT COALESCE(SUM(LENGTH(vector)), 0) FROM memory_vectors",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        json!({
+            "records": size,
+            "dimension": DIM,
+            "build_seconds_canonical_records": build_seconds,
+            "index_seconds_synthetic_vectors": index_seconds,
+            "vault_bytes": disk_bytes,
+            "vector_bytes": vector_bytes,
+            "peak_process_memory_bytes": peak_memory(),
+            "dense_search": {
+                "cold_first_query_ms": spread(&cold),
+                "warm_p50_ms": at(0), "warm_p95_ms": at(1), "warm_p99_ms": at(2),
+            },
+            "lexical_search_same_run": {
+                "warm_p50_ms": spread(&lexical.iter().map(|r| r[0]).collect::<Vec<_>>()),
+                "warm_p95_ms": spread(&lexical.iter().map(|r| r[1]).collect::<Vec<_>>()),
+            },
+            "raw_scan_floor_ms": spread(&floor),
+            "query_embedding": "not included: synthetic query vectors are computed in microseconds",
+        })
+    }
+}
+
+#[test]
+fn synthetic_vectors_are_deterministic_unit_vectors() {
+    let a = dense::Synthetic::vector("alpha");
+    assert_eq!(a, dense::Synthetic::vector("alpha"));
+    assert_ne!(a, dense::Synthetic::vector("beta"));
+    assert_eq!(a.len(), dense::DIM as usize);
+    let norm: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    assert!((norm - 1.0).abs() < 1e-5);
+}
+
+#[test]
+#[ignore = "builds large vaults with synthetic vectors; see eval/README.md"]
+fn dense_scale_report() {
+    let sizes = std::env::var("KAIWEN_EVAL_SIZES").unwrap_or_else(|_| "1000".into());
+    for size in sizes.split(',').map(|s| s.trim().parse::<usize>().unwrap()) {
+        let report = json!({
+            "schema": "kaiwen-eval-scale-dense/1",
+            "environment": crate::environment(&format!(
+                "KAIWEN_EVAL_SIZES={size} cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture dense_scale_report"
+            )),
+            "seed": SEED,
+            "queries": QUERIES,
+            "repetitions": REPETITIONS,
+            "result": dense::run(size),
+        });
+        crate::write_report(&format!("m5d-scale-{size}.json"), &report);
+    }
+}

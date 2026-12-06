@@ -18,11 +18,16 @@ use crate::tokenizer::Tokenizer;
 use memory_core::index::{CHUNKING_VERSION, EmbedError, Embedder, SpaceSpec};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Sequences per backend call: bounds memory, independent of the worker's job batch.
 const MICRO_BATCH: usize = 8;
+/// Characters per backend call (about 2 full index chunks): the model lock is never held for a
+/// long batch, so an interactive query waits for one short group at most.
+const GROUP_CHARS: usize = 2400;
+/// Longest a background group yields to waiting queries before it continues anyway.
+const YIELD_LIMIT: Duration = Duration::from_secs(2);
 
 /// Version of the inference semantics that shape vectors and are not visible in any file:
 /// right padding with an attention mask, truncation that keeps the closing special token,
@@ -38,6 +43,8 @@ pub mod code {
     pub const FAILED: &str = "inference_failed";
     pub const PANIC: &str = "inference_panic";
     pub const BAD_OUTPUT: &str = "inference_bad_output";
+    /// A query could not get the model within its deadline (retryable).
+    pub const BUSY: &str = "inference_busy";
 }
 
 /// What a text is for. Asymmetric models (E5) embed searches and stored text differently; both
@@ -80,6 +87,8 @@ pub struct LocalEmbedder {
     unloads: AtomicU64,
     embedded: AtomicU64,
     truncated: AtomicU64,
+    /// search queries waiting for the model; background groups let them go first
+    queries_waiting: AtomicUsize,
 }
 
 fn err(code: &'static str, retryable: bool) -> EmbedError {
@@ -190,6 +199,7 @@ impl LocalEmbedder {
             unloads: AtomicU64::new(0),
             embedded: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
+            queries_waiting: AtomicUsize::new(0),
         };
         Ok(e)
     }
@@ -297,71 +307,181 @@ impl LocalEmbedder {
     }
 
     /// Embed with an explicit purpose. `Embedder::embed` is `Purpose::Document`.
+    ///
+    /// The model lock is held for ONE group of sequences at a time and released between groups,
+    /// and a waiting search query is served before the next group starts: a long background batch
+    /// delays an interactive query by at most one group (ADR-0044).
     pub fn embed_with(
         &self,
         purpose: Purpose,
         texts: &[String],
     ) -> Result<Vec<Vec<f32>>, EmbedError> {
-        let mut guard = self.lock();
-        let loaded = self.ensure_loaded(&mut guard)?;
-        let max_tokens = loaded.max_tokens;
-        let template = self.template(purpose).to_string();
         let mut out = Vec::with_capacity(texts.len());
-        for group in texts.chunks(MICRO_BATCH) {
-            let mut encoded = Vec::with_capacity(group.len());
-            for t in group {
-                let prompt = template.replacen("{text}", t, 1);
-                let e = loaded
-                    .tokenizer
-                    .encode(&prompt, max_tokens)
-                    .map_err(|_| err(code::FAILED, false))?;
-                if e.truncated {
-                    self.truncated.fetch_add(1, Ordering::Relaxed);
-                }
-                encoded.push(e);
+        let mut first = true;
+        for group in groups(texts) {
+            if !first {
+                self.yield_to_queries();
             }
-            let ids: Vec<Vec<u32>> = encoded.iter().map(|e| e.ids.clone()).collect();
-            let pad = loaded.tokenizer.pad_id();
-            let run = catch_unwind(AssertUnwindSafe(|| loaded.backend.forward(&ids, pad)));
-            let hidden = match run {
-                Ok(Ok(h)) => h,
-                Ok(Err(_)) => return Err(err(code::FAILED, true)),
-                Err(_) => {
-                    // a panicking backend is not trusted again: drop it, the next use reloads
-                    *guard = None;
-                    self.unloads.fetch_add(1, Ordering::Relaxed);
-                    return Err(err(code::PANIC, false));
-                }
-            };
-            if hidden.len() != encoded.len() {
-                return Err(err(code::BAD_OUTPUT, false));
-            }
-            let dim = self.spec.dimension as usize;
-            for (h, e) in hidden.iter().zip(&encoded) {
-                let seq = Sequence {
-                    hidden: h,
-                    dim,
-                    mask: &e.mask,
-                };
-                let mut v =
-                    pool(&self.spec.pooling, &seq).map_err(|_| err(code::BAD_OUTPUT, false))?;
-                normalize(&self.spec.normalization, &mut v)
-                    .map_err(|_| err(code::BAD_OUTPUT, false))?;
-                if v.len() != dim {
-                    return Err(err(code::BAD_OUTPUT, false));
-                }
-                out.push(v);
-            }
+            first = false;
+            let mut guard = self.lock();
+            out.extend(self.run_group(&mut guard, purpose, group)?);
         }
-        loaded.last_used = Instant::now();
         self.embedded.fetch_add(out.len() as u64, Ordering::Relaxed);
         Ok(out)
     }
 
+    /// Let queries that are waiting for the model go first, for a bounded time (a stream of
+    /// queries cannot starve indexing forever).
+    fn yield_to_queries(&self) {
+        let until = Instant::now() + YIELD_LIMIT;
+        while self.queries_waiting.load(Ordering::Acquire) > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// One micro-batch under the model lock: tokenize, run, pool, normalise.
+    fn run_group(
+        &self,
+        guard: &mut Option<Loaded>,
+        purpose: Purpose,
+        group: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbedError> {
+        let loaded = self.ensure_loaded(guard)?;
+        let max_tokens = loaded.max_tokens;
+        let template = self.template(purpose);
+        let mut encoded = Vec::with_capacity(group.len());
+        for t in group {
+            let prompt = template.replacen("{text}", t, 1);
+            let e = loaded
+                .tokenizer
+                .encode(&prompt, max_tokens)
+                .map_err(|_| err(code::FAILED, false))?;
+            if e.truncated {
+                self.truncated.fetch_add(1, Ordering::Relaxed);
+            }
+            encoded.push(e);
+        }
+        let ids: Vec<Vec<u32>> = encoded.iter().map(|e| e.ids.clone()).collect();
+        let pad = loaded.tokenizer.pad_id();
+        let run = catch_unwind(AssertUnwindSafe(|| loaded.backend.forward(&ids, pad)));
+        let hidden = match run {
+            Ok(Ok(h)) => h,
+            Ok(Err(_)) => return Err(err(code::FAILED, true)),
+            Err(_) => {
+                // a panicking backend is not trusted again: drop it, the next use reloads
+                *guard = None;
+                self.unloads.fetch_add(1, Ordering::Relaxed);
+                return Err(err(code::PANIC, false));
+            }
+        };
+        if hidden.len() != encoded.len() {
+            return Err(err(code::BAD_OUTPUT, false));
+        }
+        let dim = self.spec.dimension as usize;
+        let mut out = Vec::with_capacity(encoded.len());
+        for (h, e) in hidden.iter().zip(&encoded) {
+            let seq = Sequence {
+                hidden: h,
+                dim,
+                mask: &e.mask,
+            };
+            let mut v = pool(&self.spec.pooling, &seq).map_err(|_| err(code::BAD_OUTPUT, false))?;
+            normalize(&self.spec.normalization, &mut v)
+                .map_err(|_| err(code::BAD_OUTPUT, false))?;
+            if v.len() != dim {
+                return Err(err(code::BAD_OUTPUT, false));
+            }
+            out.push(v);
+        }
+        if let Some(l) = guard.as_mut() {
+            l.last_used = Instant::now();
+        }
+        Ok(out)
+    }
+
     pub fn embed_query(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
-        Ok(self
-            .embed_with(Purpose::Query, &[text.to_string()])?
-            .remove(0))
+        self.embed_query_within(text, Duration::from_secs(30))
+    }
+
+    /// Embed a search query with the query template.
+    ///
+    /// **`deadline` bounds only the wait for the model lock** (the time a background group or
+    /// another query holds it). If the lock is not obtained within it the call fails with the
+    /// retryable `inference_busy`. Once the lock is held, loading an unloaded model and the
+    /// synchronous forward pass run to completion: they are **not** interrupted and **not**
+    /// counted against `deadline`, so end-to-end latency is at most
+    /// `deadline + (load) + (one forward pass)`. There is no hard cancellation. End-to-end
+    /// deadline enforcement is a mandatory requirement before any adapter exposes this path
+    /// (ADR-0044).
+    pub fn embed_query_within(
+        &self,
+        text: &str,
+        deadline: Duration,
+    ) -> Result<Vec<f32>, EmbedError> {
+        let until = Instant::now() + deadline;
+        let _waiting = Waiting::enter(&self.queries_waiting);
+        let mut guard = loop {
+            match self.state.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= until {
+                        return Err(err(code::BUSY, true));
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        };
+        let mut v = self.run_group(&mut guard, Purpose::Query, &[text.to_string()])?;
+        self.embedded.fetch_add(1, Ordering::Relaxed);
+        v.pop().ok_or_else(|| err(code::BAD_OUTPUT, false))
+    }
+}
+
+/// Counts a query that is waiting for the model for as long as it lives.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl<'a> Waiting<'a> {
+    fn enter(n: &'a AtomicUsize) -> Self {
+        n.fetch_add(1, Ordering::AcqRel);
+        Self(n)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Consecutive texts per backend call: at most [`MICRO_BATCH`] and at most [`GROUP_CHARS`]
+/// characters (a text longer than that is a group of its own). Deterministic and independent
+/// of the tokenizer, so the longest time the model lock is held is bounded.
+fn groups(texts: &[String]) -> Vec<&[String]> {
+    let mut out = Vec::new();
+    let (mut start, mut chars) = (0, 0usize);
+    for (i, t) in texts.iter().enumerate() {
+        let n = t.chars().count();
+        if i > start && (i - start >= MICRO_BATCH || chars + n > GROUP_CHARS) {
+            out.push(&texts[start..i]);
+            start = i;
+            chars = 0;
+        }
+        chars += n;
+    }
+    if start < texts.len() {
+        out.push(&texts[start..]);
+    }
+    out
+}
+
+impl memory_core::dense::QueryEmbedder for LocalEmbedder {
+    fn space(&self) -> &SpaceSpec {
+        &self.spec
+    }
+
+    fn embed_query(&self, text: &str, deadline: Duration) -> Result<Vec<f32>, EmbedError> {
+        self.embed_query_within(text, deadline)
     }
 }
 
