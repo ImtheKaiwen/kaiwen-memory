@@ -1,6 +1,6 @@
 # ADR-0042: Vector index storage, durable jobs and the eligibility read primitive
 
-- Status: Proposed (M5-B implementation; maintainer review required). Architectural direction accepted by the maintainer on 2026-12-06 (same-vault derived vector storage, embedding spaces, transactional job enqueueing, asynchronous inference); merge of the implementation not yet approved. Refines [ADR-0034](0034-derived-index-and-embedding-spaces.md); does not change it.
+- Status: **Accepted** by the maintainer on 2026-12-06 (M5-B CLOSED / ACCEPTED for continued development; PR #5, merge commit `99fc53f`). Accepted: same-vault derived vector storage, transactional job enqueueing, batched job completions, foreground-priority writer scheduling, the bounded background queue, relaxed durability exclusively for rebuildable background index transactions, and the measured latency and throughput trade-offs. Canonical writes, redaction and purge keep FULL durability. **Power-loss validation of the relaxed index flush is mandatory before production** (not done). Refines [ADR-0034](0034-derived-index-and-embedding-spaces.md); does not change it.
 - Date: 2026-12-06
 - Related: [ADR-0036](0036-channel-fusion-and-eligibility.md), [ADR-0041](0041-eligibility-scoped-lexical-ranking.md), [M5-B report](../reports/M5-B-EMBEDDING-INDEX-AND-JOBS.md)
 
@@ -33,7 +33,8 @@ M5-B adds the storage and job layer under dense retrieval: no model, no dense ch
 - Ordering between workers is by retry time then identifier; no fairness across workspaces.
 - Reading all eligible vectors is linear. Nothing here is a retrieval default or a quality claim.
 - The duty cap is a fixed policy, not tuned beyond the harness; a loaded daemon with many writers may want other values. Indexing latency (time until a new record has a vector) is unbounded under sustained foreground writes by design.
-- Not done: dense channel, fusion, model runtime, adapters.
+- Not done: dense channel, fusion, adapters. (The model runtime follows in M5-C, [ADR-0043](0043-local-inference-runtime-and-model-packages.md).)
+- Amendment (M5-C): `eligible_vectors` reported `complete` from workspace-wide counts, so a record the caller cannot see could change the flag. It is now computed over the records the request may receive and nothing else (test `completeness_depends_only_on_records_the_caller_may_see`, which fails on the earlier code).
 
 ## Verification
 

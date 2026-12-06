@@ -603,8 +603,11 @@ pub(crate) fn eligible(
             }
         },
     };
-    let complete = status(c, ws, &space_id)?.complete;
+    // Completeness is judged over the records this request may see and nothing else: a record in
+    // another project, a stricter privacy class or an unshared state must not change it, or the
+    // flag would reveal that such a record exists and is not yet indexed.
     let rows = rank::eligible_rows(c, ws, e)?;
+    let mut covered: std::collections::HashSet<i64> = std::collections::HashSet::new();
     let mut st = c
         .prepare(
             "SELECT s.rid, v.memory_id, v.revision, v.chunk, v.vector FROM memory_vectors v
@@ -619,6 +622,7 @@ pub(crate) fn eligible(
         if !rows.contains_key(&rid) {
             continue;
         }
+        covered.insert(rid);
         let blob: Vec<u8> = r.get(4).map_err(db_err)?;
         out.push(StoredVector {
             memory_id: r.get(1).map_err(db_err)?,
@@ -630,7 +634,7 @@ pub(crate) fn eligible(
     }
     Ok(EligibleVectors {
         space_id,
-        complete,
+        complete: covered.len() == rows.len(),
         vectors: out,
     })
 }

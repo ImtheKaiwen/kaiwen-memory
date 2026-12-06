@@ -40,11 +40,12 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0032](0032-experimental-prefix-retrieval.md) | Experimental prefix retrieval for context compilation | Proposed |
 | [0033](0033-owner-redaction-of-immutable-history.md) | Owner redaction of immutable history | Accepted (architecture; not production) |
 | [0034](0034-derived-index-and-embedding-spaces.md) | Derived vector index and embedding spaces | Proposed |
-| [0035](0035-local-inference-runtime-and-model-packages.md) | Local inference runtime and model packages | Proposed |
+| [0035](0035-local-inference-runtime-and-model-packages.md) | Local inference runtime and model packages | Proposed (refined by 0043) |
 | [0036](0036-channel-fusion-and-eligibility.md) | Retrieval channels, fusion and one eligibility rule | Proposed |
 | [0037](0037-hardware-profiles-and-resource-manager.md) | Hardware profiles and resource manager | Proposed |
 | [0038](0038-dependency-review-status-in-retrieval.md) | Dependency review status in retrieval | Accepted (architecture; not production) |
 | [0039](0039-hook-generated-memory-candidates.md) | Hook-generated memory candidates with controlled automatic promotion | Accepted (architecture; not production) |
 | [0040](0040-one-policy-for-agent-writes.md) | One review and disclosure policy for agent writes | Accepted (architecture; not production) |
 | [0041](0041-eligibility-scoped-lexical-ranking.md) | Ranking sees only records the caller may receive | Accepted (architecture) |
-| [0042](0042-vector-index-storage-and-jobs.md) | Vector index storage, durable jobs and the eligibility read primitive | Proposed |
+| [0042](0042-vector-index-storage-and-jobs.md) | Vector index storage, durable jobs and the eligibility read primitive | Accepted (2026-12-06) |
+| [0043](0043-local-inference-runtime-and-model-packages.md) | Local inference runtime and model packages: Candle CPU, safetensors, pinned packages | Accepted (2026-12-06) |

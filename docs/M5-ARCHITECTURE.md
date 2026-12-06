@@ -1,6 +1,6 @@
 # M5: Local Multilingual Hybrid Retrieval Engine
 
-> **Status:** Architecture proposal. Implemented so far: M5-A (evaluation), M5-A1 (retrieval isolation), both closed/accepted for continued development; M5-B (index and jobs) awaiting review. Everything else here is not implemented · **Date:** 2026-12-04
+> **Status:** Architecture proposal. Implemented so far: M5-A (evaluation), M5-A1 (retrieval isolation), both closed/accepted for continued development; M5-B (index and jobs) closed/accepted; M5-C (local runtime and packages) on a draft PR. Everything else here is not implemented · **Date:** 2026-12-04
 > M4 is closed with conditions and merged (2026-12-06). M5-A is ready for review ([report](reports/M5-A-EVALUATION-BASELINE.md)); M5-B is not started and starts only when the maintainer says so.
 
 ## 1. Requirements
@@ -62,7 +62,7 @@ Candidates, as stated on their model cards on 2026-12-04. Nothing was downloaded
 |---|---|---|---|---|---|
 | [Granite Embedding 97M Multilingual R2](https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2) | Apache-2.0 | 384 | 32,768 | none listed | ONNX and OpenVINO INT8 published |
 | [Granite Embedding 311M Multilingual R2](https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2) | Apache-2.0 | 768 | 32,768 | 768/512/384/256/128 | ONNX and OpenVINO INT8 published |
-| [Multilingual E5 Small](https://huggingface.co/intfloat/multilingual-e5-small) | unverified | unverified | unverified | unverified | card could not be read; verify licence and prefixes first |
+| [Multilingual E5 Small](https://huggingface.co/intfloat/multilingual-e5-small) | MIT (card metadata, read 2026-12-06) | 384 | 512 | none | prefixes `query: ` and `passage: `; validated numerically in M5-C, quality unmeasured |
 | [BGE-M3](https://huggingface.co/BAAI/bge-m3) | MIT | 1024 | 8,192 | not stated | no query instruction needed |
 | [Qwen3 Embedding 0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) | Apache-2.0 | up to 1024 | 32K | 32 to 1024 | queries take an instruction; no ONNX/INT8 stated |
 

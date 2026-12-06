@@ -1,0 +1,35 @@
+[package]
+name = "memory-inference"
+version = "0.1.0"
+description = "Local inference runtime and model packages for the derived vector index (ADR-0035, ADR-0043)."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The pure-Rust CPU runtime (Candle, BERT family, safetensors). Off by default so that the rest of
+# the workspace builds without it; see ADR-0043 for the measured cost.
+candle = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers"]
+
+[[example]]
+name = "real_model_bench"
+required-features = ["candle"]
+
+[dependencies]
+memory-core = { path = "../memory-core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokenizers = { version = "0.23.2", optional = true, default-features = false, features = ["fancy-regex"] }
+candle-core = { version = "0.11.1", optional = true, default-features = false }
+candle-nn = { version = "0.11.1", optional = true, default-features = false }
+candle-transformers = { version = "0.11.1", optional = true, default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+memory-storage = { path = "../memory-storage" }
