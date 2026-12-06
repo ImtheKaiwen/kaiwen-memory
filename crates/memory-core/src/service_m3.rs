@@ -2596,7 +2596,9 @@ impl<S: Store> MemoryService<S> {
         let mut kind = PackKind::Full;
         let mut delta = None;
         let mut fallback = None;
-        let mut text = wrap(&render_items(&selection.items, &snap));
+        let allowance = review_allowance(budget, max_bytes);
+        let (lines, mut detailed) = render_items(&selection.items, &snap, allowance);
+        let mut text = wrap(&lines);
         if let Some(b) = &base {
             let incompatible = if b.state != DeliveryState::Confirmed {
                 Some("baseline_not_acknowledged")
@@ -2625,8 +2627,11 @@ impl<S: Store> MemoryService<S> {
                 Some(why) => fallback = Some(why.to_string()),
                 None => {
                     let d = Delta::between(&b.items, &selection.items, &snap);
-                    let t = wrap(&d.render(&selection.items, &b.items, &snap));
+                    let (lines, all) = d.render(&selection.items, &b.items, &snap, allowance);
+                    let t = wrap(&lines);
+                    // removal notices share the room of the records, not the allowance
                     if t.len() <= max_bytes && estimate_tokens(t.len()) <= budget {
+                        detailed = all;
                         text = t;
                         kind = PackKind::Delta;
                         delta = Some(d);
@@ -2662,7 +2667,7 @@ impl<S: Store> MemoryService<S> {
             bytes: text.len(),
             context_sha256: sha256_hex(text.as_bytes()),
             latency_us: started.elapsed().as_micros() as u64,
-            complete: selection.complete,
+            complete: selection.complete && detailed,
             items: selection.items,
             exclusions: selection.exclusions,
             delta,
@@ -2831,7 +2836,7 @@ impl<S: Store> MemoryService<S> {
         };
         let mut reasons = BTreeSet::new();
         let mut now_invalid = Vec::new();
-        let mut lines = Vec::new();
+        let mut entries = Vec::new();
         for i in &r.items {
             if r.delta.as_ref().is_some_and(|d| !d.changed(&i.memory_id)) {
                 continue;
@@ -2857,14 +2862,14 @@ impl<S: Store> MemoryService<S> {
             {
                 now_invalid.push(i.memory_id.clone());
             }
-            let mut line = render_line(
+            let line = render_line(
                 &i.memory_id,
                 i.rev,
                 &i.label,
                 &h.body.title,
                 &h.body.content,
             );
-            if let Some(w) = &i.review {
+            let review = i.review.as_ref().map(|w| {
                 let mut w = w.clone();
                 let n = w.dependents.len();
                 w.dependents.retain(|d| permitted(&d.memory_id));
@@ -2872,10 +2877,16 @@ impl<S: Store> MemoryService<S> {
                     w.complete = false;
                     reasons.insert("entries withheld by current sharing policy".to_string());
                 }
-                line.push_str(&render_review(&i.memory_id, i.rev, &w));
-            }
-            lines.push(line);
+                std::borrow::Cow::Owned(w)
+            });
+            entries.push(Entry {
+                line,
+                memory_id: &i.memory_id,
+                rev: i.rev,
+                review,
+            });
         }
+        let (mut lines, _) = place_reviews(entries, review_allowance(r.budget_tokens, r.max_bytes));
         if let Some(d) = &r.delta {
             match &base {
                 Some(b) => {

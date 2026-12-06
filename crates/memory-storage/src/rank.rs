@@ -280,6 +280,10 @@ impl<'a> Ranker<'a> {
         })
     }
 
+    pub fn contains(&self, rid: i64) -> bool {
+        self.rows.contains_key(&rid)
+    }
+
     /// The permitted, in-scope records that are NOT eligible: reported, never delivered.
     pub fn withheld(mut self, ws: &str, e: &Eligibility) -> Result<Self, StoreError> {
         let mut rows = eligible_rows(

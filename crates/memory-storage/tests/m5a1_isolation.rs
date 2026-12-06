@@ -13,6 +13,7 @@ use memory_core::{
 };
 use memory_storage::{InitOptions, SqliteStore, StoreOptions, VaultConfig, init_vault};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 /// More than every candidate and page limit (30, 60, 50).
@@ -34,6 +35,7 @@ enum Reason {
 }
 
 struct Vault {
+    store: Arc<SqliteStore>,
     _dir: TempDir,
     svc: MemoryService<SqliteStore>,
     owner: Principal,
@@ -56,7 +58,11 @@ impl Vault {
         let init = init_vault(dir.path(), &options).unwrap();
         let store =
             Arc::new(SqliteStore::open(StoreOptions::new(dir.path(), &cfg).unwrap()).unwrap());
-        let svc = MemoryService::new(store, Limits::default(), cfg.search_config().unwrap());
+        let svc = MemoryService::new(
+            store.clone(),
+            Limits::default(),
+            cfg.search_config().unwrap(),
+        );
         let owner = svc.authenticate(&init.owner_token).unwrap();
         let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
         let other_ws = svc.create_workspace(&owner, "synthetic-other").unwrap().id;
@@ -79,6 +85,7 @@ impl Vault {
             .unwrap();
         let agent = svc.authenticate(&made.token).unwrap();
         Vault {
+            store,
             _dir: dir,
             svc,
             owner,
@@ -482,28 +489,213 @@ fn a_label_change_takes_effect_with_the_next_request() {
     assert_eq!(v.search(&v.owner, None).len(), 1);
 }
 
-/// A delivered record warns about its dependants that await review (ADR-0022), and that warning
-/// uses token budget. Only dependants the recipient may be told about count. This is the one way a
-/// record that is not delivered still affects a package: with a tight budget the lowest-ranked
-/// item can drop out. Ranking is unaffected.
-#[test]
-fn a_review_notice_comes_only_from_dependants_the_recipient_may_know() {
-    let build = |share_dependant: bool| {
-        let v = Vault::new("off");
-        let base = v.add("base", "lantern plinth");
-        v.add("other", "lantern");
+/// Many delivered records whose dependants await review.
+fn bases(share_dependants: bool) -> Vault {
+    let v = Vault::new("off");
+    for i in 0..12 {
+        let base = v.add(&format!("base {i:02}"), "lantern plinth");
         let dependant = v.add_to(
             &v.ws,
-            record("dependant", "unrelated words"),
-            share_dependant,
+            record(&format!("dependant {i:02}"), "unrelated words"),
+            share_dependants,
         );
         v.relate(RelationKind::DependsOn, &dependant, &base);
         v.revise(&base, "lantern plinth revised");
-        v.compile(&v.agent, Profile::Task, None)
+    }
+    v
+}
+
+impl Vault {
+    fn package(&self, budget: usize) -> memory_core::Compiled {
+        let session = self
+            .svc
+            .create_session(&self.agent, &self.ws, None, "eval")
+            .unwrap()
+            .id;
+        let input = CompileInput {
+            session_id: session,
+            query: Some("lantern".into()),
+            project_id: None,
+            profile: Profile::Task,
+            budget_tokens: Some(budget),
+            max_bytes: None,
+            destination: None,
+            include_historical: false,
+            base_context_id: None,
+        };
+        self.svc
+            .compile_context(&self.agent, &self.ws, input)
+            .unwrap()
+    }
+}
+
+#[test]
+fn review_warnings_have_their_own_allowance_and_never_change_the_selection() {
+    // without the permission the dependants cause no warning at all; with it they do
+    let hidden = bases(false);
+    let warned = bases(true);
+    let mut shortened = 0;
+    for budget in [150, 250, 400, 600, 900, 2000, 8000] {
+        let (a, b) = (hidden.package(budget), warned.package(budget));
+        let titles = |v: &Vault, c: &memory_core::Compiled| -> Vec<String> {
+            c.receipt
+                .items
+                .iter()
+                .map(|i| v.title(&i.memory_id))
+                .collect()
+        };
+        assert_eq!(titles(&hidden, &a), titles(&warned, &b), "budget {budget}");
+        assert!(!a.text.contains("REVIEW"), "{}", a.text);
+        assert!(
+            b.text.len() <= budget * 4,
+            "budget {budget}: {}",
+            b.text.len()
+        );
+        assert!(b.receipt.estimated_tokens <= budget);
+        // every affected entry is marked: its own line, a name in the closing line, or counted
+        let own = b.text.matches("- REVIEW mem_").count();
+        let items = b.receipt.items.len();
+        assert!(b.receipt.items.iter().all(|i| i.review.is_some()));
+        if own < items {
+            shortened += 1;
+            assert!(
+                b.text.contains(&format!(
+                    "- REVIEW INCOMPLETE: warnings for {} entries",
+                    items - own
+                )),
+                "budget {budget}: {}",
+                b.text
+            );
+            assert!(!b.receipt.complete);
+        }
+        let replay = warned
+            .svc
+            .replay_context(&warned.agent, &warned.ws, &b.receipt.id)
+            .unwrap();
+        assert_eq!(
+            replay.fidelity, "exact",
+            "budget {budget}: {:?}",
+            replay.reasons
+        );
+        assert_eq!(replay.text, b.text);
+    }
+    assert!(shortened > 0, "the allowance was never exhausted");
+    // unauthorized dependants are named nowhere
+    let c = hidden.package(2000);
+    assert!(!c.text.contains("dependants") && !c.text.contains("REVIEW"));
+}
+
+/// Pinned records that cannot be delivered, newer and more than the pinned limit, take no place
+/// of a pinned record that can.
+#[test]
+fn eligibility_precedes_the_pinned_limit() {
+    let v = Vault::new("off");
+    let pinned = |title: &str| NewMemory {
+        pinned: Some(true),
+        ..record(title, "kept")
     };
-    let hidden = build(false);
-    let permitted = build(true);
-    assert_eq!(hidden.0, permitted.0, "same records, same order");
-    assert!(!hidden.2.contains("- REVIEW "), "{}", hidden.2);
-    assert!(permitted.2.contains("- REVIEW "), "{}", permitted.2);
+    v.add_to(&v.ws, pinned("pinned eligible"), true);
+    let superseder = v.add("helper superseder", "replacement text");
+    for i in 0..405 {
+        let id = v.add_to(&v.ws, pinned(&format!("pinned old {i}")), true);
+        v.relate(RelationKind::Supersedes, &superseder, &id);
+    }
+    for p in [&v.owner, &v.agent] {
+        let got = v.compile(p, Profile::Task, None);
+        assert_eq!(got.0, ["pinned eligible"]);
+        assert!(!got.1, "undeliverable pinned records make it incomplete");
+    }
+}
+
+/// The policy moves between reading it and reading the records, exactly and repeatably.
+#[test]
+fn a_policy_change_during_a_request_is_retried_and_then_refused() {
+    let v = Arc::new(Vault::new("off"));
+    v.add("shared", "lantern");
+    v.add_to(&v.ws, record("trusted only", "lantern"), false);
+    let id = v.search(&v.owner, None);
+    assert_eq!(id.len(), 2);
+    let trusted_only = v
+        .svc
+        .search(&v.owner, &v.ws, "trusted", None, None, None)
+        .unwrap()
+        .items[0]
+        .record
+        .id
+        .clone();
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &trusted_only, Privacy::TrustedAgents)
+        .unwrap();
+
+    // `flips` times the provider changes trust just before the records are read
+    let calls = Arc::new(AtomicUsize::new(0));
+    let arm = |flips: usize| {
+        calls.store(0, Ordering::SeqCst);
+        let (inner, calls) = (v.clone(), calls.clone());
+        v.store.read_hook().set(Some(Box::new(move || {
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            if n < flips {
+                let trust = if n % 2 == 0 { "trusted" } else { "external" };
+                inner
+                    .svc
+                    .set_provider(&inner.owner, &inner.ws, "external", trust)
+                    .unwrap();
+            }
+        })));
+    };
+    let reset = || {
+        v.store.read_hook().set(None);
+        v.svc
+            .set_provider(&v.owner, &v.ws, "external", "external")
+            .unwrap();
+    };
+
+    // recall: one change is retried and answered under the new policy
+    arm(1);
+    assert_eq!(v.search(&v.agent, None).len(), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    reset();
+    // a change before every read: refused after three attempts, nothing returned
+    arm(usize::MAX);
+    let refused = v
+        .svc
+        .search(&v.agent, &v.ws, QUERY, None, None, None)
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("POLICY_CHANGING"),
+        "{refused:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    reset();
+
+    // compilation: the same
+    arm(1);
+    let got = v.compile(&v.agent, Profile::Task, None);
+    assert_eq!(got.0.len(), 2, "{:?}", got.0);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    reset();
+    arm(usize::MAX);
+    let session = v
+        .svc
+        .create_session(&v.agent, &v.ws, None, "eval")
+        .unwrap()
+        .id;
+    let input = CompileInput {
+        session_id: session,
+        query: Some(QUERY.into()),
+        project_id: None,
+        profile: Profile::Task,
+        budget_tokens: Some(800),
+        max_bytes: None,
+        destination: None,
+        include_historical: false,
+        base_context_id: None,
+    };
+    let refused = v.svc.compile_context(&v.agent, &v.ws, input).unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("POLICY_CHANGING"),
+        "{refused:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    v.store.read_hook().set(None);
 }

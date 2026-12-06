@@ -155,7 +155,27 @@ pub struct SqliteStore {
     tx: Mutex<Option<SyncSender<Job>>>,
     handle: Mutex<Option<JoinHandle<()>>>,
     faults: Faults,
+    read_hook: ReadHook,
     schema_version: u32,
+}
+
+/// Test facility, like `Faults`: runs before a search or a context snapshot is read, so that a
+/// concurrent change can be placed exactly there.
+#[derive(Default)]
+pub struct ReadHook(std::sync::Mutex<Option<Box<dyn FnMut() + Send>>>);
+
+impl ReadHook {
+    pub fn set(&self, hook: Option<Box<dyn FnMut() + Send>>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+    pub(crate) fn run(&self) {
+        // taken out while it runs, so that its own reads do not call it again
+        let taken = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(mut hook) = taken {
+            hook();
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+        }
+    }
 }
 
 impl SqliteStore {
@@ -201,11 +221,16 @@ impl SqliteStore {
             tx: Mutex::new(Some(tx)),
             handle: Mutex::new(Some(handle)),
             faults,
+            read_hook: ReadHook::default(),
             schema_version,
         })
     }
 
     #[doc(hidden)]
+    pub fn read_hook(&self) -> &ReadHook {
+        &self.read_hook
+    }
+
     pub fn faults(&self) -> &Faults {
         &self.faults
     }
@@ -335,6 +360,7 @@ impl Store for SqliteStore {
         limit: usize,
         offset: usize,
     ) -> Result<(Vec<SearchHit>, u64), StoreError> {
+        self.read_hook.run();
         let lease = self.readers.get()?;
         // one read transaction: eligibility, statistics, records and policy revision agree
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;

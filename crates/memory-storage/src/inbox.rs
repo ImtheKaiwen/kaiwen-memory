@@ -23,6 +23,8 @@ const EVENT_COLS: &str = "workspace_id, id, principal_id, project_id, session_id
 const SESSION_COLS: &str = "workspace_id, id, principal_id, project_id, client_type, state, revision, epoch, unsaved_events, checkpoint_requested, created_at_us, last_activity_us";
 const CHECKPOINT_COLS: &str = "workspace_id, id, session_id, principal_id, project_id, number, session_revision, memory_commit_seq, trigger_kind, privacy, digest_sha256, body_json, created_at_us";
 const MAX_SNAPSHOT_RECORDS: usize = 400;
+/// Permitted records that cannot be delivered, listed per query only to be reported.
+const MAX_REPORTED: usize = 50;
 
 fn corrupt(what: &str) -> rusqlite::Error {
     rusqlite::Error::InvalidParameterName(format!("corrupt {what} value in the vault"))
@@ -859,24 +861,46 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
         ..Snapshot::default()
     };
     let w = || Value::from(ws.to_string());
-    let id_col = |r: &Row| r.get::<_, String>(0);
     // what the destination may be told about: permitted and in scope, whatever its state
     let (permitted, permitted_args) = rank::permitted_sql(ws, &q.eligibility);
-    let listed = |extra: &str, limit: usize, more: Vec<Value>| {
+    let ranker = rank::Ranker::new(c, ws, &q.eligibility)?;
+    // (eligible, not eligible), each under its own limit: eligibility is applied first, so that
+    // records that cannot be delivered take no place of records that can
+    let listed = |extra: &str, limit: usize, others: usize, more: Vec<Value>| {
         let mut args = permitted_args.clone();
         args.extend(more);
         let sql = format!(
-            "SELECT s.memory_id FROM current_state s WHERE {permitted} {extra} \
-             ORDER BY s.updated_at_us DESC, s.memory_id LIMIT {limit}"
+            "SELECT s.rid, s.memory_id FROM current_state s WHERE {permitted} {extra} \
+             ORDER BY s.updated_at_us DESC, s.memory_id"
         );
-        rows(c, &sql, args, id_col)
+        let found = rows(c, &sql, args, |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let (mut yes, mut no) = (Vec::new(), Vec::new());
+        for (rid, id) in found {
+            let (list, max) = if ranker.contains(rid) {
+                (&mut yes, limit)
+            } else {
+                (&mut no, others)
+            };
+            if list.len() < max {
+                list.push(id);
+            }
+        }
+        Ok::<_, StoreError>((yes, no))
     };
     // pinned records are mandatory context: they are loaded first and never silently cut off
-    let pinned = listed("AND s.pinned = 1", MAX_SNAPSHOT_RECORDS + 1, Vec::new())?;
+    let (pinned, pinned_withheld) = listed(
+        "AND s.pinned = 1",
+        MAX_SNAPSHOT_RECORDS + 1,
+        MAX_REPORTED,
+        Vec::new(),
+    )?;
+    // more undeliverable pinned records exist than are listed
+    let unlisted_pinned = pinned_withheld.len() == MAX_REPORTED;
     let mut ids: Vec<String> = pinned.clone();
     ids.extend(q.ids.iter().cloned());
     let searched = !q.fts.is_empty() || !q.expansions.is_empty();
-    let ranker = rank::Ranker::new(c, ws, &q.eligibility)?;
     if searched {
         // statistics, limits and fallback evidence come from the eligible records only
         for hit in ranker.rank(&q.fts, q.fts_limit)? {
@@ -901,20 +925,20 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
             snap.term_hits.push(hits);
         }
     }
+    let mut kinds_withheld = Vec::new();
     for k in &q.kinds {
-        // eligible ones have their own limit, so that others cannot crowd them out
-        for extra in [
-            "AND s.kind = ? AND s.validity = 'current'",
-            "AND s.kind = ? AND s.validity <> 'current'",
-        ] {
-            ids.extend(listed(
-                extra,
-                50,
-                vec![Value::from(k.as_str().to_string())],
-            )?);
-        }
+        let (yes, no) = listed(
+            "AND s.kind = ?",
+            50,
+            MAX_REPORTED,
+            vec![Value::from(k.as_str().to_string())],
+        )?;
+        ids.extend(yes);
+        kinds_withheld.extend(no);
     }
     // reported as exclusions only; loaded last
+    ids.extend(pinned_withheld.iter().cloned());
+    ids.extend(kinds_withheld);
     if searched {
         let mut clauses = q.fts.clone();
         clauses.extend(q.expansions.iter().map(|e| e.1.clone()));
@@ -964,6 +988,10 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
             });
         }
     }
+    snap.unreported_pinned = unlisted_pinned
+        || pinned_withheld
+            .iter()
+            .any(|id| !snap.records.contains_key(id));
     if pinned.iter().any(|id| !snap.records.contains_key(id)) {
         return Err(StoreError::Invalid(
             "too many pinned records to guarantee complete mandatory context: unpin some".into(),
@@ -1199,6 +1227,7 @@ impl InboxReads for SqliteStore {
         .transpose()
     }
     fn context_snapshot(&self, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
+        self.read_hook.run();
         let lease = self.readers.get()?;
         // one read transaction: every row comes from the same WAL snapshot
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
