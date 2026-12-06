@@ -187,7 +187,7 @@ fn state_of(c: &Connection, ws: &str, space: &str) -> Result<Option<SpaceState>,
 }
 
 fn clear_space(c: &Connection, ws: &str, space: &str) -> Result<(), StoreError> {
-    crate::segment::note_purge(c, ws);
+    crate::segment::note_purge(c, ws)?;
     for table in ["memory_vectors", "index_jobs"] {
         c.execute(
             &format!("DELETE FROM {table} WHERE workspace_id = ?1 AND space_id = ?2"),
@@ -256,7 +256,7 @@ pub(crate) fn purge_memories(
     ws: &str,
     memory_ids: &[String],
 ) -> Result<(), StoreError> {
-    crate::segment::note_purge(c, ws);
+    crate::segment::note_purge(c, ws)?;
     for id in memory_ids {
         for table in ["memory_vectors", "index_jobs"] {
             c.prepare_cached(&format!(

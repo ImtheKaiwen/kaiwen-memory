@@ -13,6 +13,7 @@
 //! purge is acknowledged, when the purge touched the workspace they belong to.
 
 use crate::segment_map::Mapped;
+use memory_core::StoreError;
 use memory_core::dense::{Candidate, QueryVector};
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
@@ -58,54 +59,36 @@ pub(crate) fn id_hash(id: &[u8]) -> u64 {
     h
 }
 
-// ---------------------------------------------------------------- purge notes
+// ---------------------------------------------------------------- purge obligations
 
-static NOTES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+// The purge-commit counter of a store (`SqliteStore::purges`) is advanced by its writer right
+// after a transaction that recorded an obligation, before any caller is told the outcome; it
+// only tells a sweep that it has something to look at (the obligations themselves are rows of
+// `derived_purge_seq`).
+thread_local! {
+    static PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Called by the code that deletes vectors because a record must not be retained (archive,
-/// redaction, space clearing), inside the writer's transaction. The store drains the notes after
-/// the commit and removes the workspace's segments before it reports the purge.
-pub(crate) fn note_purge(c: &Connection, ws: &str) {
-    if let Some(db) = c.path() {
-        NOTES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((db_key(db), ws.to_string()));
+/// redaction, space clearing), inside the very transaction that deletes them: the obligation to
+/// retire the workspace's segments commits or rolls back together with the deletion. An error
+/// here fails that transaction (a purge that cannot record its obligation does not happen).
+pub(crate) fn note_purge(c: &Connection, ws: &str) -> Result<(), StoreError> {
+    c.prepare_cached(
+        "INSERT INTO derived_purge_seq(workspace_id, seq) VALUES (?1, 1)          ON CONFLICT(workspace_id) DO UPDATE SET seq = seq + 1",
+    )
+    .and_then(|mut s| s.execute([ws]))
+    .map_err(|e| StoreError::Internal(format!("cannot record a purge obligation: {e}")))?;
+    PENDING.with(|p| p.set(true));
+    Ok(())
+}
+
+/// The writer calls this after a group of transactions finished (committed or rolled back) and
+/// before it replies: a rollback only causes a harmless extra look at the table.
+pub(crate) fn publish_committed(counter: &AtomicU64) {
+    if PENDING.with(|p| p.replace(false)) {
+        counter.fetch_add(1, AtOrd::AcqRel);
     }
-}
-
-/// The key under which purge notes of one database file are filed. SQLite reports the resolved
-/// file name of a connection (on macOS `/private/var/...` for a vault opened as `/var/...`), so
-/// both sides canonicalize: a mismatch would silently skip the purge sweep.
-pub(crate) fn db_key(path: &str) -> String {
-    std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string())
-}
-
-pub(crate) fn take_notes(db: &str) -> Vec<String> {
-    let mut all = NOTES.lock().unwrap_or_else(|e| e.into_inner());
-    let (mine, rest): (Vec<_>, Vec<_>) = all.drain(..).partition(|(d, _)| d == db);
-    *all = rest;
-    let mut ws: Vec<String> = mine.into_iter().map(|(_, w)| w).collect();
-    ws.sort();
-    ws.dedup();
-    ws
-}
-
-pub(crate) fn requeue_purge(db: &str, ws: &str) {
-    NOTES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((db.to_string(), ws.to_string()));
-}
-
-pub(crate) fn has_notes(db: &str) -> bool {
-    NOTES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|(d, _)| d == db)
 }
 
 // ---------------------------------------------------------------- the segment
@@ -519,8 +502,11 @@ type Key = (String, String);
 struct State {
     ready: HashMap<Key, Arc<Segment>>,
     building: HashSet<Key>,
-    /// segments no new reader may take; the file is deleted when the last lease is gone
-    retiring: Vec<(Weak<Segment>, PathBuf)>,
+    /// segments no new reader may take (with their workspace); the file is deleted when the last
+    /// lease is gone
+    retiring: Vec<(Weak<Segment>, PathBuf, String)>,
+    /// workspaces whose segments are being removed: nothing is built for them meanwhile
+    purging: HashSet<String>,
 }
 
 pub(crate) struct Segments {
@@ -537,6 +523,12 @@ pub(crate) struct Segments {
     /// one purge sweep at a time: a second caller waits for the first
     sweep: Mutex<()>,
     pub(crate) last_error: Mutex<Option<String>>,
+    /// per workspace, the highest purge obligation (`derived_purge_seq`) whose segments are gone
+    retired: Mutex<HashMap<String, u64>>,
+    /// number of sweeps that started (tests wait on it instead of sleeping)
+    pub(crate) sweeps_started: AtomicU64,
+    /// test fault: every file or directory removal fails while this is set
+    pub(crate) fail_removals: AtomicBool,
     /// test fault: damage the next published file before it is verified (1 flip a byte, 2 truncate)
     pub(crate) corrupt_next: std::sync::atomic::AtomicU8,
     /// test fault: microseconds to wait per streamed row while building (a slow disk)
@@ -547,9 +539,17 @@ impl Segments {
     /// `root` is `<vault>/derived/segments`. Every file found there is a leftover of a previous
     /// process (possibly a crash, possibly a restored vault): it is derived data and is deleted.
     pub(crate) fn new(root: PathBuf, db: PathBuf, busy: Duration, enabled: bool) -> Arc<Self> {
-        let _ = std::fs::remove_dir_all(&root);
-        // notes of an earlier process or of a restore: nothing is mapped here
-        let _ = take_notes(&db_key(&db.to_string_lossy()));
+        // nothing of an earlier process may survive (a crash, a restored or copied vault); if the
+        // directory cannot be removed, segments stay off for this process and every purge
+        // obligation stays open until the files can be removed
+        let mut enabled = enabled;
+        let mut first_error = None;
+        if let Err(e) = std::fs::remove_dir_all(&root)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            enabled = false;
+            first_error = Some(format!("cannot remove leftover segments: {e}"));
+        }
         Arc::new(Self {
             root,
             db,
@@ -561,7 +561,10 @@ impl Segments {
             cancel: AtomicBool::new(false),
             stats: SegmentStats::default(),
             sweep: Mutex::new(()),
-            last_error: Mutex::new(None),
+            last_error: Mutex::new(first_error),
+            retired: Mutex::new(HashMap::new()),
+            sweeps_started: AtomicU64::new(0),
+            fail_removals: AtomicBool::new(false),
             corrupt_next: std::sync::atomic::AtomicU8::new(0),
             build_delay_us: AtomicU64::new(0),
         })
@@ -569,6 +572,43 @@ impl Segments {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every removal of a derived file or directory goes through here (fault injection in tests).
+    fn rm_file(&self, path: &Path) -> std::io::Result<()> {
+        if self.fail_removals.load(AtOrd::Acquire) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected removal failure",
+            ));
+        }
+        std::fs::remove_file(path)
+    }
+
+    fn rm_dir(&self, path: &Path) -> std::io::Result<()> {
+        if self.fail_removals.load(AtOrd::Acquire) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected removal failure",
+            ));
+        }
+        std::fs::remove_dir_all(path)
+    }
+
+    /// The highest purge obligation of the workspace whose segments are known to be gone.
+    pub(crate) fn retired_seq(&self, ws: &str) -> u64 {
+        self.retired
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(ws)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn mark_retired(&self, ws: &str, seq: u64) {
+        let mut m = self.retired.lock().unwrap_or_else(|e| e.into_inner());
+        let e = m.entry(ws.to_string()).or_insert(0);
+        *e = (*e).max(seq);
     }
 
     /// A lease on the registered segment for exactly this generation and epoch, else None. Never
@@ -597,7 +637,8 @@ impl Segments {
         let key = (ws.to_string(), space.to_string());
         {
             let mut st = self.lock();
-            if !st.building.is_empty() || st.building.contains(&key) {
+            if !st.building.is_empty() || st.building.contains(&key) || st.purging.contains(&key.0)
+            {
                 return;
             }
             st.building.insert(key.clone());
@@ -658,20 +699,23 @@ impl Segments {
                         // a purge happened while this was being built: it may hold purged data
                         drop(st);
                         self.stats.builds_cancelled.fetch_add(1, AtOrd::Relaxed);
-                        let _ = std::fs::remove_file(&path);
+                        // if this fails the file stays; the workspace's purge sweep removes the
+                        // directory and does not report completion while anything is left
+                        let _ = self.rm_file(&path);
                         return;
                     }
                     let seg = Arc::new(seg);
                     if let Some(old) = st.ready.insert(key.clone(), seg) {
-                        st.retiring.push((Arc::downgrade(&old), old.path.clone()));
+                        st.retiring
+                            .push((Arc::downgrade(&old), old.path.clone(), key.0.clone()));
                     }
                     self.stats.builds_published.fetch_add(1, AtOrd::Relaxed);
                     drop(st);
-                    self.collect(Duration::ZERO);
+                    self.collect(None, Duration::ZERO);
                 }
                 Err(why) => {
                     *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
-                    let _ = std::fs::remove_file(&path);
+                    let _ = self.rm_file(&path);
                     self.stats.builds_failed.fetch_add(1, AtOrd::Relaxed);
                 }
             },
@@ -717,11 +761,11 @@ impl Segments {
 
     /// Delete the files of retired segments whose last lease is gone (without waiting).
     fn reap(&self, st: &mut State) {
-        st.retiring.retain(|(weak, path)| {
+        st.retiring.retain(|(weak, path, _)| {
             if weak.strong_count() > 0 {
                 return true;
             }
-            match std::fs::remove_file(path) {
+            match self.rm_file(path) {
                 Ok(()) => {
                     self.stats.segments_deleted.fetch_add(1, AtOrd::Relaxed);
                     false
@@ -731,31 +775,36 @@ impl Segments {
         });
     }
 
-    /// Delete the files of retired segments whose last lease is gone; wait up to `wait` for the
-    /// others. Returns how many retired segments still hold their file.
-    fn collect(&self, wait: Duration) -> usize {
+    /// Delete the files of retired segments (of `ws`, or of every workspace) whose last lease is
+    /// gone; wait up to `wait` for the others. Returns how many retired segments of that scope
+    /// still hold their file.
+    fn collect(&self, ws: Option<&str>, wait: Duration) -> usize {
         let until = Instant::now() + wait;
         loop {
             let mut st = self.lock();
-            st.retiring.retain(|(weak, path)| {
-                if weak.strong_count() == 0 {
-                    // the mapping is gone; Windows may need a moment to release the handle
-                    for _ in 0..50 {
-                        match std::fs::remove_file(path) {
-                            Ok(()) => {
-                                self.stats.segments_deleted.fetch_add(1, AtOrd::Relaxed);
-                                return false;
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
-                            Err(_) => std::thread::sleep(Duration::from_millis(2)),
-                        }
-                    }
-                    true
-                } else {
-                    true
+            st.retiring.retain(|(weak, path, w)| {
+                if ws.is_some_and(|x| x != w) || weak.strong_count() > 0 {
+                    return true;
                 }
+                // the mapping is gone; Windows may need a moment to release the handle
+                for _ in 0..50 {
+                    match self.rm_file(path) {
+                        Ok(()) => {
+                            self.stats.segments_deleted.fetch_add(1, AtOrd::Relaxed);
+                            return false;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+                        Err(_) if self.fail_removals.load(AtOrd::Acquire) => return true,
+                        Err(_) => std::thread::sleep(Duration::from_millis(2)),
+                    }
+                }
+                true
             });
-            let left = st.retiring.len();
+            let left = st
+                .retiring
+                .iter()
+                .filter(|(_, _, w)| ws.is_none_or(|x| x == w))
+                .count();
             drop(st);
             if left == 0 || Instant::now() >= until {
                 return left;
@@ -764,22 +813,32 @@ impl Segments {
         }
     }
 
-    /// Remove every segment of the workspace: no new reader can take one; wait (bounded) for the
-    /// leases to end and for a build in flight to give up; delete the files. `Err` means a
-    /// segment still retains vector data when the time ran out: the caller must NOT report the
-    /// purge as complete.
+    /// Remove every segment file of the workspace: no new reader can take one and nothing is
+    /// built meanwhile; wait (bounded) for the leases to end and for a build in flight to give
+    /// up; then remove the workspace's whole segment directory (so a published file that nobody
+    /// tracks, or a temporary file of a cancelled build, goes too) and check that nothing is
+    /// left. `Err` means data of the workspace may still sit in a file or a mapping when this
+    /// returned: the caller must NOT report the purge as complete.
     pub(crate) fn retire_workspace(&self, ws: &str, wait: Duration) -> Result<(), ()> {
         let until = Instant::now() + wait;
         self.purge_seq.fetch_add(1, AtOrd::AcqRel);
         {
             let mut st = self.lock();
+            st.purging.insert(ws.to_string());
             let keys: Vec<Key> = st.ready.keys().filter(|k| k.0 == ws).cloned().collect();
             for k in keys {
                 if let Some(s) = st.ready.remove(&k) {
-                    st.retiring.push((Arc::downgrade(&s), s.path.clone()));
+                    st.retiring
+                        .push((Arc::downgrade(&s), s.path.clone(), ws.to_string()));
                 }
             }
         }
+        let done = self.retire_inner(ws, until);
+        self.lock().purging.remove(ws);
+        done
+    }
+
+    fn retire_inner(&self, ws: &str, until: Instant) -> Result<(), ()> {
         // a build in flight for this workspace: ask it to stop, wait until it is gone
         self.cancel.store(true, AtOrd::Release);
         let mut st = self.lock();
@@ -797,15 +856,19 @@ impl Segments {
         }
         drop(st);
         self.cancel.store(false, AtOrd::Release);
-        let left = self.collect(until.saturating_duration_since(Instant::now()));
-        // temp files of a cancelled build are removed by the build itself; make sure none is left
-        let dir = self.root.join(safe_name(ws));
-        let parts_left = dir_has_parts(&dir);
-        if left == 0 && !parts_left {
-            Ok(())
-        } else {
-            Err(())
+        if self.collect(Some(ws), until.saturating_duration_since(Instant::now())) != 0 {
+            return Err(());
         }
+        let dir = self.root.join(safe_name(ws));
+        if let Err(e) = self.rm_dir(&dir)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                "cannot remove the segments of a purged workspace: {e}"
+            ));
+            return Err(());
+        }
+        if dir.exists() { Err(()) } else { Ok(()) }
     }
 
     pub(crate) fn sweep_lock(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -847,23 +910,6 @@ impl Segments {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
-}
-
-fn dir_has_parts(dir: &Path) -> bool {
-    fn walk(p: &Path) -> bool {
-        let Ok(rd) = std::fs::read_dir(p) else {
-            return false;
-        };
-        rd.flatten().any(|e| {
-            let path = e.path();
-            if path.is_dir() {
-                walk(&path)
-            } else {
-                path.extension().is_some_and(|x| x == "part")
-            }
-        })
-    }
-    walk(dir)
 }
 
 /// Identifiers are ASCII in this codebase; anything else is replaced, never used as a path part.

@@ -41,6 +41,16 @@ CREATE TRIGGER trg_vectors_gen_update AFTER UPDATE ON memory_vectors BEGIN
         ON CONFLICT(workspace_id, space_id) DO UPDATE SET generation = generation + 1;
 END;
 
+-- Purge obligations: every transaction that deletes vectors because a record must not be retained
+-- (archive, redaction, clearing a space) advances the workspace's counter IN THAT TRANSACTION. A
+-- purge may be acknowledged only after the derived segments of the workspace have been retired up
+-- to the committed counter (the store tracks that per process and re-derives it at every open,
+-- where all segment files are deleted).
+CREATE TABLE derived_purge_seq (
+    workspace_id TEXT NOT NULL PRIMARY KEY,
+    seq          INTEGER NOT NULL
+) WITHOUT ROWID;
+
 -- compact eligibility, revision and identifier metadata: a covering index over exactly the columns
 -- the eligibility predicate and the segment check read, so that a request touches index pages
 -- (about 100 bytes per record) and not the wide current_state rows
