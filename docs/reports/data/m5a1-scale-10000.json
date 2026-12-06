@@ -1,0 +1,175 @@
+{
+  "environment": {
+    "arch": "x86_64",
+    "build": "release",
+    "command": "KAIWEN_EVAL_SIZES=10000 cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture scale_report",
+    "commit": "83c4ec1b4e227ec2a0f3be7a81b7e1b926519c4b",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpus": 12,
+    "manifest": {
+      "eval/GATES.md": "ba86b11b3c64e1c223042cab7be7110315334d284be1017cb817aadb883263e0",
+      "eval/data/dev-v1.json": "cd72f95e2a9ba99c1a42f4125fe02b879aca6df5f2d14df580ef9dd1e95ac599",
+      "eval/data/heldout-v1.json": "97ff8eca14d53a3c75a648958b7bdf2edd31bc81ff2a7e4ca5984fb5159b886f"
+    },
+    "os": "windows",
+    "uncommitted_changes": false
+  },
+  "queries": 100,
+  "repetitions": 5,
+  "result": {
+    "build_seconds": 91.8415067,
+    "commit_ms": {
+      "p50": 7.3841,
+      "p95": 19.0787,
+      "p99": 49.4521
+    },
+    "fts_index_bytes": 3082834,
+    "latency": [
+      {
+        "cold_first_query_ms": {
+          "max": 20.997,
+          "mean": 17.797,
+          "min": 12.838,
+          "sd": 3.493
+        },
+        "strategy": "exact",
+        "surface": "search",
+        "warm_p50_ms": {
+          "max": 11.571,
+          "mean": 11.093,
+          "min": 10.798,
+          "sd": 0.31
+        },
+        "warm_p95_ms": {
+          "max": 44.274,
+          "mean": 41.163,
+          "min": 37.505,
+          "sd": 2.543
+        },
+        "warm_p99_ms": {
+          "max": 51.33,
+          "mean": 46.254,
+          "min": 42.861,
+          "sd": 3.209
+        }
+      },
+      {
+        "cold_first_query_ms": {
+          "max": 47.573,
+          "mean": 42.181,
+          "min": 35.841,
+          "sd": 5.179
+        },
+        "strategy": "exact",
+        "surface": "compile",
+        "warm_p50_ms": {
+          "max": 38.512,
+          "mean": 36.774,
+          "min": 34.217,
+          "sd": 1.565
+        },
+        "warm_p95_ms": {
+          "max": 71.752,
+          "mean": 70.748,
+          "min": 70.337,
+          "sd": 0.571
+        },
+        "warm_p99_ms": {
+          "max": 80.894,
+          "mean": 77.323,
+          "min": 72.692,
+          "sd": 3.212
+        }
+      },
+      {
+        "cold_first_query_ms": {
+          "max": 71.852,
+          "mean": 57.512,
+          "min": 46.612,
+          "sd": 11.604
+        },
+        "strategy": "prefix5",
+        "surface": "compile",
+        "warm_p50_ms": {
+          "max": 52.498,
+          "mean": 50.205,
+          "min": 47.116,
+          "sd": 2.31
+        },
+        "warm_p95_ms": {
+          "max": 130.546,
+          "mean": 125.232,
+          "min": 116.244,
+          "sd": 5.694
+        },
+        "warm_p99_ms": {
+          "max": 147.745,
+          "mean": 142.485,
+          "min": 138.227,
+          "sd": 4.559
+        }
+      },
+      {
+        "cold_first_query_ms": {
+          "max": 95.659,
+          "mean": 68.341,
+          "min": 34.218,
+          "sd": 26.541
+        },
+        "strategy": "hybrid",
+        "surface": "compile",
+        "warm_p50_ms": {
+          "max": 57.395,
+          "mean": 53.711,
+          "min": 49.602,
+          "sd": 2.952
+        },
+        "warm_p95_ms": {
+          "max": 232.091,
+          "mean": 225.666,
+          "min": 219.598,
+          "sd": 5.376
+        },
+        "warm_p99_ms": {
+          "max": 253.574,
+          "mean": 243.946,
+          "min": 235.396,
+          "sd": 7.963
+        }
+      },
+      {
+        "cold_first_query_ms": {
+          "max": 93.617,
+          "mean": 66.995,
+          "min": 24.984,
+          "sd": 26.577
+        },
+        "strategy": "fallback",
+        "surface": "compile",
+        "warm_p50_ms": {
+          "max": 57.922,
+          "mean": 50.98,
+          "min": 45.185,
+          "sd": 4.821
+        },
+        "warm_p95_ms": {
+          "max": 239.677,
+          "mean": 216.597,
+          "min": 199.069,
+          "sd": 16.758
+        },
+        "warm_p99_ms": {
+          "max": 250.731,
+          "mean": 233.037,
+          "min": 220.821,
+          "sd": 13.144
+        }
+      }
+    ],
+    "peak_process_memory_bytes": 18280448,
+    "records": 10000,
+    "vault_bytes": 44866690
+  },
+  "schema": "kaiwen-eval-scale/1",
+  "seed": 5422696065504509957
+}

@@ -46,4 +46,4 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0038](0038-dependency-review-status-in-retrieval.md) | Dependency review status in retrieval | Accepted (architecture; not production) |
 | [0039](0039-hook-generated-memory-candidates.md) | Hook-generated memory candidates with controlled automatic promotion | Accepted (architecture; not production) |
 | [0040](0040-one-policy-for-agent-writes.md) | One review and disclosure policy for agent writes | Accepted (architecture; not production) |
-| [0041](0041-eligibility-scoped-lexical-ranking.md) | Ranking sees only records the caller may receive | Proposed |
+| [0041](0041-eligibility-scoped-lexical-ranking.md) | Ranking sees only records the caller may receive | Accepted (architecture) |

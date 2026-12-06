@@ -6,6 +6,7 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-06
 
+- M5-A1 ([ADR-0041](docs/adr/0041-eligibility-scoped-lexical-ranking.md), [report](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md)). **Behaviour change:** search and context compilation rank only records the caller may receive, so scores change once and records of other workspaces, projects, states or privacy labels no longer affect them or take candidate slots; equal scores list the newer revision first; redacted records are not found by the marker text. **Migration 9** (no in-place downgrade), compiler `dacc-4`. Fixed a test-helper race (BrokenPipe on Linux).
 - M5-A: frozen synthetic Turkish/English evaluation sets, reproducible harness, baseline and scale reports ([report](docs/reports/M5-A-EVALUATION-BASELINE.md)). Tests and documents only; no behaviour change. Found: undeliverable and other-workspace records change recall scores (open, not fixed).
 - M4 merged into `main` (`b26540c`); no release. Deferred reliability issues recorded; [M5-A plan](docs/M5-A-PLAN.md) prepared, not implemented.
 

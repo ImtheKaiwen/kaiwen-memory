@@ -481,3 +481,29 @@ fn a_label_change_takes_effect_with_the_next_request() {
     assert!(v.compile(&v.agent, Profile::Task, None).0.is_empty());
     assert_eq!(v.search(&v.owner, None).len(), 1);
 }
+
+/// A delivered record warns about its dependants that await review (ADR-0022), and that warning
+/// uses token budget. Only dependants the recipient may be told about count. This is the one way a
+/// record that is not delivered still affects a package: with a tight budget the lowest-ranked
+/// item can drop out. Ranking is unaffected.
+#[test]
+fn a_review_notice_comes_only_from_dependants_the_recipient_may_know() {
+    let build = |share_dependant: bool| {
+        let v = Vault::new("off");
+        let base = v.add("base", "lantern plinth");
+        v.add("other", "lantern");
+        let dependant = v.add_to(
+            &v.ws,
+            record("dependant", "unrelated words"),
+            share_dependant,
+        );
+        v.relate(RelationKind::DependsOn, &dependant, &base);
+        v.revise(&base, "lantern plinth revised");
+        v.compile(&v.agent, Profile::Task, None)
+    };
+    let hidden = build(false);
+    let permitted = build(true);
+    assert_eq!(hidden.0, permitted.0, "same records, same order");
+    assert!(!hidden.2.contains("- REVIEW "), "{}", hidden.2);
+    assert!(permitted.2.contains("- REVIEW "), "{}", permitted.2);
+}

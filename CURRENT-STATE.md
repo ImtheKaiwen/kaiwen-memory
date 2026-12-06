@@ -2,7 +2,7 @@
 
 > **Status:** M4 CLOSED / ACCEPTED WITH CONDITIONS (continued development, not production); M5-A ready for review · **Date:** 2026-12-06
 
-**Stage:** M0 closed; M1 accepted; M2 and M3 conditionally accepted; **M4 closed, accepted with conditions** on 2026-12-06 ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). **Release:** none; not production-ready. The repository is public under Apache-2.0; M4 was merged into `main` on 2026-12-06 (PR #1, merge commit `b26540c`, head `6888c31`); no release. **M5:** [M5-A evaluation foundation](docs/reports/M5-A-EVALUATION-BASELINE.md) is `READY_FOR_REVIEW` on a draft PR, not merged; no retrieval change; M5-B not started. **Open, security-relevant:** records of other workspaces and undeliverable records change recall scores ([F1](docs/reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant)).
+**Stage:** M0 closed; M1 accepted; M2 and M3 conditionally accepted; **M4 closed, accepted with conditions** on 2026-12-06 ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). **Release:** none; not production-ready. The repository is public under Apache-2.0; M4 was merged into `main` on 2026-12-06 (PR #1, merge commit `b26540c`, head `6888c31`); no release. **M5:** [M5-A](docs/reports/M5-A-EVALUATION-BASELINE.md) `READY_FOR_REVIEW`, not merged (Ubuntu CI failed on a pre-existing test race); [M5-A1 retrieval isolation](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md) implemented on a draft PR, not merged: ranking and candidate limits now see only records the caller may receive (**migration 9**). M5-B not started. Open: timing side channel; review notices use package budget.
 
 ## M4 status
 

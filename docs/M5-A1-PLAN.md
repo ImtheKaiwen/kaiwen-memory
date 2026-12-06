@@ -1,6 +1,6 @@
 # M5-A1: retrieval isolation (bounded implementation plan)
 
-> **Status:** Proposed; nothing here starts before [ADR-0041](adr/0041-eligibility-scoped-lexical-ranking.md) is accepted · **Date:** 2026-12-06
+> **Status:** steps 1 to 4 implemented and measured, awaiting review ([report](reports/M5-A1-RETRIEVAL-ISOLATION.md)) · **Date:** 2026-12-06
 
 Goal: no ineligible record changes any score, order, candidate set, fallback decision or compiled selection. Requirements: R-02, R-09, R-10, M5 architecture §6.
 
@@ -19,7 +19,7 @@ Goal: no ineligible record changes any score, order, candidate set, fallback dec
 |---|---|
 | Isolation | zero measurable score and ranking interference ([v2 definition](../eval/v2/CRITERIA.md#interference-q0)) |
 | Quality | on v1, no aggregate figure changes by more than ties and the removal of ineligible statistics explain; every changed query listed |
-| Latency | warm p95 at 10 000 records at most 2× today's default for recall and compilation; at 100 000 reported, and a maintainer decision if above 2× |
+| Latency (transitional, not production targets) | warm p95 at most 2× the M5-A default at 10 000 records; at 100 000, 2× is the review ceiling: above it, investigate bounded optimisations and evaluate option C before asking for acceptance. Final M5 targets are unchanged: search p95 below 50 ms, compile p95 at most 150 ms |
 | Purge | redaction inventory test extended to the new columns; no ledger or marker regression |
 | Platforms | CI on Windows, Linux, macOS |
 
@@ -31,9 +31,6 @@ Embeddings, vectors, M5-B; changing the retrieval strategy default; stop words o
 
 Before merge: drop the branch. After a release containing migration 9: restore the pre-migration backup with the previous binary.
 
-## Open decisions (maintainer)
+## Maintainer decisions (2026-12-06)
 
-1. Accept option B, with C as fallback.
-2. The new tie order.
-3. The latency budget at 100 000 records.
-4. Whether M5-A1 is mandatory before M5-B (recommended: yes) and before production (recommended: yes).
+Option B with C as fallback; tie order by revision commit sequence, then identifier; the latency gates above; M5-A1 mandatory before M5-B. No million-record run.

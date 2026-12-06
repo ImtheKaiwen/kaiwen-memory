@@ -1,6 +1,6 @@
 # ADR-0041: Ranking sees only records the caller may receive
 
-- Status: Proposed
+- Status: Accepted as architecture (maintainer, 2026-12-06): option B, option C as fallback if correctness or performance gates fail, the tie order below, M5-A1 mandatory before M5-B, eligibility before every ranking operation and candidate limit. Implementation not yet approved for merge ([report](../reports/M5-A1-RETRIEVAL-ISOLATION.md)).
 - Date: 2026-12-06
 - Builds on: ADR-0036 (one eligibility rule), ADR-0033. Evidence: [M5-A finding F1](../reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant), prototype `crates/memory-storage/tests/m5a1_isolation_prototype.rs`.
 
@@ -61,27 +61,34 @@ Reading: isolation costs query time, about 2× at p50 and 4× to 5× at p95 at 1
 | Purge (ADR-0033) | as today: drop and rebuild | row deletion; secure-delete must be verified | also counters, which are derived content |
 | Complexity | medium | high | highest |
 
-## Recommendation
+## Decision
 
-**B.** It reaches exact isolation without a second copy of the text, without changing the tokenizer, the write path or the purge procedure, and it can be removed again. Revisit C if the latency gate below fails or purge time becomes a requirement.
+**B.** Exact isolation without a second copy of the text, without changing the tokenizer or the purge procedure. C is the fallback if correctness or performance gates fail.
 
-Not shown by the prototype, and therefore the first things to prove: phrase and prefix frequencies equal to FTS5 (identifiers are searched as phrases); query tokenisation identical to the index tokenizer, including diacritics and `turkic_ascii` (proposed: tokenize through a temporary FTS5 table); the cost of the real eligibility predicate, whose privacy label lives in an append-only ledger and whose dependency closure is recursive.
+The points the prototype did not show were proved before production retrieval changed: with everything eligible the scorer equals FTS5 `bm25` within 1e-9 for all three normalisations, exact and prefix clauses and phrases, including field weights and length normalisation; with a subset eligible it equals an index built from that subset alone (`crates/memory-storage/tests/rank_parity.rs`). Query text is tokenised by a private in-memory FTS5 table with the index's tokenizer.
 
 ## Ties
 
-Equal scores are ordered today by random identifier. Proposed: within a tie, newer current-revision commit sequence first, then identifier. Relative commit order of eligible records does not change when ineligible records are added. This changes default ordering and is part of this decision.
+Equal scores: newer current-revision commit sequence first, then identifier. The relative commit order of eligible records does not change when ineligible records are added. Records written by one batch commit share a sequence and are then ordered by their random identifier: stable in one vault, not reproducible across rebuilds.
 
 ## Migration
 
-1. Migration 9 adds derived columns for token count and effective privacy label, filled from existing data inside the migration transaction after the usual verified backup. Label changes update the column in the same transaction as the ledger row. The ledger stays authoritative and a doctor check compares them.
-2. The `fts5vocab` table is created per connection as a temporary table; no persistent index change, no reindex.
-3. No in-place downgrade (as for every migration). Rollback is the backup, or a code revert that ignores the new columns, which needs the old binary to accept the schema and so is not available.
-4. Ranking changes: compiled packages made before are not replayable (compiler version bump).
+1. Migration 9 adds `current_state.privacy` (derived from the append-only `sharing_policy` ledger, which stays authoritative) and `current_state.fts_tokens` (from FTS5's `%_docsize`; empty for rows that are never ranked), with a covering index. Existing rows are filled inside the migration transaction after the usual verified backup. Triggers keep the label in the same transaction as the ledger row. `doctor` compares both; `reindex` repairs them.
+2. `memory_terms`, an `fts5vocab` instance view of `memory_fts`, is a **persistent** virtual table created by the writer (readers are query-only and cannot create temporary tables). It stores nothing.
+3. No in-place downgrade, as for every migration. Rollback is the pre-migration backup with the previous binary.
+4. Ranking changes: the compiler version is now `dacc-4`.
+
+## Behaviour
+
+- Recall and compilation read eligibility, statistics, records and policy revision from one read snapshot; if the policy moved the destination, candidates are chosen again.
+- Redacted records (indexed as the marker) are no longer found by searching for the marker.
+- Permitted, in-scope records that are not current may still be reported as exclusions of a package. They are ranked in a separate bounded list and take no part in the ranking or limits of eligible records.
 
 ## Consequences and limits
 
-- Scores change for everyone once; M5-A figures are re-measured on the same frozen sets before and after.
-- Response time still depends on postings of ineligible records. This is a timing side channel, weaker than the present one; only physical partitioning removes it. Accepted as a limit unless the security review says otherwise.
+- Scores changed once for everyone; M5-A figures were re-measured on the same frozen sets ([report](../reports/M5-A1-RETRIEVAL-ISOLATION.md)).
+- **Open: timing side channel.** Response time still depends on the postings and rows of ineligible records. Side channels are not claimed to be eliminated; only physical partitioning would address this one.
+- **Open: review notices use budget.** A delivered record warns about its permitted, in-scope dependants that await review (ADR-0022). The warning counts against the token budget, so with a tight budget the lowest-ranked item can drop out. Order and scores are unaffected, and records the recipient may not know about cause no notice. Whether notices get their own allowance is a maintainer decision.
 - Later channels (dense, graph) must meet the same rule; filtering after an approximate top-k would reintroduce displacement.
 
 ## Verification
