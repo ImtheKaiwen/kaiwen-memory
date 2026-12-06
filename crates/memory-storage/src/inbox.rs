@@ -4,6 +4,7 @@
 
 use crate::SqliteStore;
 use crate::migrate::db_err;
+use crate::rank;
 use crate::read;
 use crate::write::{Faults, exec_commit, map_write};
 use memory_core::StoreError;
@@ -22,6 +23,8 @@ const EVENT_COLS: &str = "workspace_id, id, principal_id, project_id, session_id
 const SESSION_COLS: &str = "workspace_id, id, principal_id, project_id, client_type, state, revision, epoch, unsaved_events, checkpoint_requested, created_at_us, last_activity_us";
 const CHECKPOINT_COLS: &str = "workspace_id, id, session_id, principal_id, project_id, number, session_revision, memory_commit_seq, trigger_kind, privacy, digest_sha256, body_json, created_at_us";
 const MAX_SNAPSHOT_RECORDS: usize = 400;
+/// Permitted records that cannot be delivered, listed per query only to be reported.
+const MAX_REPORTED: usize = 50;
 
 fn corrupt(what: &str) -> rusqlite::Error {
     rusqlite::Error::InvalidParameterName(format!("corrupt {what} value in the vault"))
@@ -798,6 +801,16 @@ fn rows<T>(
         .map_err(db_err)
 }
 
+pub(crate) fn policy_revision(c: &Connection, ws: &str) -> Result<u64, StoreError> {
+    c.query_row(
+        "SELECT COALESCE(MAX(rev), 0) FROM sharing_policy WHERE workspace_id = ?1",
+        [ws],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| v as u64)
+    .map_err(db_err)
+}
+
 fn policy(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
     let mut p = SharingPolicy::default();
     let entries = rows(
@@ -848,58 +861,94 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
         ..Snapshot::default()
     };
     let w = || Value::from(ws.to_string());
-    let id_col = |r: &Row| r.get::<_, String>(0);
+    // what the destination may be told about: permitted and in scope, whatever its state
+    let (permitted, permitted_args) = rank::permitted_sql(ws, &q.eligibility);
+    let ranker = rank::Ranker::new(c, ws, &q.eligibility)?;
+    // (eligible, not eligible), each under its own limit: eligibility is applied first, so that
+    // records that cannot be delivered take no place of records that can
+    let listed = |extra: &str, limit: usize, others: usize, more: Vec<Value>| {
+        let mut args = permitted_args.clone();
+        args.extend(more);
+        let sql = format!(
+            "SELECT s.rid, s.memory_id FROM current_state s WHERE {permitted} {extra} \
+             ORDER BY s.updated_at_us DESC, s.memory_id"
+        );
+        let found = rows(c, &sql, args, |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let (mut yes, mut no) = (Vec::new(), Vec::new());
+        for (rid, id) in found {
+            let (list, max) = if ranker.contains(rid) {
+                (&mut yes, limit)
+            } else {
+                (&mut no, others)
+            };
+            if list.len() < max {
+                list.push(id);
+            }
+        }
+        Ok::<_, StoreError>((yes, no))
+    };
     // pinned records are mandatory context: they are loaded first and never silently cut off
-    let pinned = rows(
-        c,
-        "SELECT memory_id FROM current_state WHERE workspace_id = ?1 AND pinned = 1 AND status = 'active' ORDER BY updated_at_us DESC, memory_id LIMIT ?2",
-        vec![w(), (MAX_SNAPSHOT_RECORDS as i64 + 1).into()],
-        id_col,
+    let (pinned, pinned_withheld) = listed(
+        "AND s.pinned = 1",
+        MAX_SNAPSHOT_RECORDS + 1,
+        MAX_REPORTED,
+        Vec::new(),
     )?;
+    // more undeliverable pinned records exist than are listed
+    let unlisted_pinned = pinned_withheld.len() == MAX_REPORTED;
     let mut ids: Vec<String> = pinned.clone();
     ids.extend(q.ids.iter().cloned());
-    if let Some(fts) = &q.fts {
-        let hits = rows(
-            c,
-            "SELECT s.memory_id, bm25(memory_fts, 0.0, 4.0, 1.0) AS score
-             FROM memory_fts JOIN current_state s ON s.rid = memory_fts.rowid
-             WHERE memory_fts MATCH ?1 AND s.workspace_id = ?2 AND s.status = 'active'
-             ORDER BY score, s.memory_id LIMIT ?3",
-            vec![fts.clone().into(), w(), (q.fts_limit as i64).into()],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
-        )?;
-        for (id, score) in hits {
-            ids.push(id.clone());
-            snap.scores.insert(id, -score);
+    let searched = !q.fts.is_empty() || !q.expansions.is_empty();
+    if searched {
+        // statistics, limits and fallback evidence come from the eligible records only
+        for hit in ranker.rank(&q.fts, q.fts_limit)? {
+            ids.push(hit.memory_id.clone());
+            snap.scores.insert(hit.memory_id, hit.score);
+        }
+        for (exact, prefix) in &q.expansions {
+            let hits = TermHits {
+                exact: ranker
+                    .rank(std::slice::from_ref(exact), q.fts_limit)?
+                    .into_iter()
+                    .map(|h| h.memory_id)
+                    .collect(),
+                prefix: ranker
+                    .rank(std::slice::from_ref(prefix), q.fts_limit)?
+                    .into_iter()
+                    .map(|h| (h.memory_id, h.score))
+                    .collect(),
+            };
+            ids.extend(hits.exact.iter().cloned());
+            ids.extend(hits.prefix.iter().map(|h| h.0.clone()));
+            snap.term_hits.push(hits);
         }
     }
-    for (exact, prefix) in &q.expansions {
-        let run = |fts: &str| {
-            rows(
-                c,
-                "SELECT s.memory_id, bm25(memory_fts, 0.0, 4.0, 1.0) AS score
-                 FROM memory_fts JOIN current_state s ON s.rid = memory_fts.rowid
-                 WHERE memory_fts MATCH ?1 AND s.workspace_id = ?2 AND s.status = 'active'
-                 ORDER BY score, s.memory_id LIMIT ?3",
-                vec![fts.to_string().into(), w(), (q.fts_limit as i64).into()],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
-            )
-        };
-        let hits = TermHits {
-            exact: run(exact)?.into_iter().map(|h| h.0).collect(),
-            prefix: run(prefix)?.into_iter().map(|h| (h.0, -h.1)).collect(),
-        };
-        ids.extend(hits.exact.iter().cloned());
-        ids.extend(hits.prefix.iter().map(|h| h.0.clone()));
-        snap.term_hits.push(hits);
-    }
+    let mut kinds_withheld = Vec::new();
     for k in &q.kinds {
-        ids.extend(rows(
-            c,
-            "SELECT memory_id FROM current_state WHERE workspace_id = ?1 AND kind = ?2 AND status = 'active' ORDER BY updated_at_us DESC, memory_id LIMIT 50",
-            vec![w(), k.as_str().to_string().into()],
-            id_col,
-        )?);
+        let (yes, no) = listed(
+            "AND s.kind = ?",
+            50,
+            MAX_REPORTED,
+            vec![Value::from(k.as_str().to_string())],
+        )?;
+        ids.extend(yes);
+        kinds_withheld.extend(no);
+    }
+    // reported as exclusions only; loaded last
+    ids.extend(pinned_withheld.iter().cloned());
+    ids.extend(kinds_withheld);
+    if searched {
+        let mut clauses = q.fts.clone();
+        clauses.extend(q.expansions.iter().map(|e| e.1.clone()));
+        for hit in ranker
+            .withheld(ws, &q.eligibility)?
+            .rank(&clauses, q.fts_limit)?
+        {
+            ids.push(hit.memory_id.clone());
+            snap.withheld_matches.insert(hit.memory_id);
+        }
     }
     // load candidates, then their explicit supports (bounded)
     let mut queue = ids;
@@ -914,6 +963,14 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
         let Some(record) = read::get_memory(c, ws, &id)? else {
             continue;
         };
+        let seq: i64 = c
+            .query_row(
+                "SELECT commit_seq FROM current_state WHERE workspace_id = ?1 AND memory_id = ?2",
+                params![ws, id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        snap.order.insert(id.clone(), seq);
         snap.records.insert(id.clone(), record);
         let deps = rows(
             c,
@@ -931,6 +988,10 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
             });
         }
     }
+    snap.unreported_pinned = unlisted_pinned
+        || pinned_withheld
+            .iter()
+            .any(|id| !snap.records.contains_key(id));
     if pinned.iter().any(|id| !snap.records.contains_key(id)) {
         return Err(StoreError::Invalid(
             "too many pinned records to guarantee complete mandatory context: unpin some".into(),
@@ -1166,6 +1227,7 @@ impl InboxReads for SqliteStore {
         .transpose()
     }
     fn context_snapshot(&self, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
+        self.read_hook.run();
         let lease = self.readers.get()?;
         // one read transaction: every row comes from the same WAL snapshot
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;

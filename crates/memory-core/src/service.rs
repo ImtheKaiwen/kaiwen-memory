@@ -8,7 +8,7 @@ use crate::event::Privacy;
 use crate::ids::{is_valid_id, new_id, new_token, sha256_hex, token_hash};
 use crate::model::*;
 use crate::review::{self, DependencyReview};
-use crate::search::{SearchConfig, build_fts_query};
+use crate::search::{Eligibility, ProjectScope, SearchConfig, query_clauses};
 use crate::store::*;
 use crate::time::{is_rfc3339_utc, now_us};
 use crate::validity::*;
@@ -1368,42 +1368,42 @@ impl<S: Store> MemoryService<S> {
         {
             return Err(E::invalid("project", "unknown project in this workspace"));
         }
-        let Some(fts) = build_fts_query(query, self.search, ws) else {
+        let clauses = query_clauses(query, self.search);
+        if clauses.is_empty() {
             return Ok(Page {
                 items: vec![],
                 next_cursor: None,
             });
-        };
-        // the cursor counts DISCLOSED hits only
-        let mut hits: Vec<SearchHit> = Vec::new();
-        if vis.unrestricted() {
-            hits = self
+        }
+        // the eligibility and the records must come from the same sharing policy
+        let mut vis = vis;
+        let mut attempt = 0;
+        let mut hits = loop {
+            attempt += 1;
+            let eligibility = Eligibility {
+                project: project_id.map_or(ProjectScope::All, |p| ProjectScope::Only(p.into())),
+                min_privacy: vis.min_rank(),
+                validity: validity.as_sql(),
+                deliverable_supports: false,
+            };
+            let (hits, revision) = self
                 .store
-                .search(ws, &fts, project_id, validity, limit + 1, offset)
+                .search(ws, &clauses, &eligibility, limit + 1, offset)
                 .map_err(map)?;
-        } else {
-            let (mut raw, mut skip) = (0usize, offset);
-            let step = self.limits.max_page + 1;
-            while hits.len() <= limit {
-                let batch = self
-                    .store
-                    .search(ws, &fts, project_id, validity, step, raw)
-                    .map_err(map)?;
-                let exhausted = batch.len() < step;
-                raw += batch.len();
-                for mut h in batch.into_iter().filter(|h| vis.sees(&h.record.id)) {
-                    if skip > 0 {
-                        skip -= 1;
-                    } else {
-                        h.record = vis.record(h.record);
-                        hits.push(h);
-                    }
-                }
-                if exhausted {
-                    break;
-                }
+            if vis.revision().is_none_or(|r| r == revision) {
+                break hits;
             }
-            hits.truncate(limit + 1);
+            if attempt == 3 {
+                return Err(E::Blocked {
+                    code: "POLICY_CHANGING",
+                    message: "the sharing policy is changing: try again".into(),
+                    items: vec![],
+                });
+            }
+            vis = self.visibility(p, ws)?;
+        };
+        for h in &mut hits {
+            h.record = vis.record(h.record.clone());
         }
         let next_cursor = if hits.len() > limit {
             hits.truncate(limit);

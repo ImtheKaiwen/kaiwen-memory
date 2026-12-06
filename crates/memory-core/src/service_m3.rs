@@ -17,7 +17,9 @@ use crate::inbox::*;
 use crate::inbox::{RedactionReport, RedactionRequest};
 use crate::redact::{redact, redact_json};
 use crate::review::{self, DependencyReview};
-use crate::search::{Expansion, build_prefix_query, expansion_terms};
+use crate::search::{
+    Eligibility, Expansion, ProjectScope, expansion_terms, prefix_clauses, query_clauses,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -2494,14 +2496,22 @@ impl<S: Store> MemoryService<S> {
         };
         let searching = matches!(input.profile, Profile::Task | Profile::Detailed);
         let searched = query.as_deref().filter(|_| searching);
-        let snap_query = SnapshotQuery {
-            fts: searched.and_then(|q| match self.search.expansion {
-                Expansion::Prefix5 => build_prefix_query(q, self.search, ws),
-                _ => build_fts_query(q, self.search, ws),
+        let historical = input.include_historical && input.profile == Profile::Detailed;
+        let eligibility = |dest: &Destination| Eligibility {
+            project: ProjectScope::Shared(project.clone()),
+            min_privacy: dest.min_rank(),
+            validity: (!historical).then_some("current"),
+            deliverable_supports: true,
+        };
+        let mut snap_query = SnapshotQuery {
+            eligibility: eligibility(&dest),
+            fts: searched.map_or_else(Vec::new, |q| match self.search.expansion {
+                Expansion::Prefix5 => prefix_clauses(q, self.search),
+                _ => query_clauses(q, self.search),
             }),
             expansions: match (searched, self.search.expansion) {
                 (Some(q), Expansion::Hybrid | Expansion::Fallback) => {
-                    expansion_terms(q, self.search, ws)
+                    expansion_terms(q, self.search)
                 }
                 _ => Vec::new(),
             },
@@ -2527,11 +2537,25 @@ impl<S: Store> MemoryService<S> {
             attempt += 1;
             let mut snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
             // a policy change between the two reads must not widen what is sent
-            let dest = if snap.policy.revision == policy.revision {
+            let current = if snap.policy.revision == policy.revision {
                 dest.clone()
             } else {
                 destination(p, &snap.policy, input.destination.as_deref())?
             };
+            // the candidates were chosen for the destination read before: if the policy moved
+            // it, choose them again, so one snapshot and one eligibility describe the package
+            if snap_query.eligibility != eligibility(&current) {
+                if attempt == 3 {
+                    return Err(E::Blocked {
+                        code: "POLICY_CHANGING",
+                        message: "the sharing policy is changing: try again".into(),
+                        items: vec![],
+                    });
+                }
+                snap_query.eligibility = eligibility(&current);
+                continue;
+            }
+            let dest = current;
             if self.dependency_warnings(ws, &mut snap, &dest, project.as_deref())? {
                 break (snap, dest);
             }
@@ -2572,7 +2596,9 @@ impl<S: Store> MemoryService<S> {
         let mut kind = PackKind::Full;
         let mut delta = None;
         let mut fallback = None;
-        let mut text = wrap(&render_items(&selection.items, &snap));
+        let allowance = review_allowance(budget, max_bytes);
+        let (lines, mut detailed) = render_items(&selection.items, &snap, allowance);
+        let mut text = wrap(&lines);
         if let Some(b) = &base {
             let incompatible = if b.state != DeliveryState::Confirmed {
                 Some("baseline_not_acknowledged")
@@ -2601,8 +2627,11 @@ impl<S: Store> MemoryService<S> {
                 Some(why) => fallback = Some(why.to_string()),
                 None => {
                     let d = Delta::between(&b.items, &selection.items, &snap);
-                    let t = wrap(&d.render(&selection.items, &b.items, &snap));
+                    let (lines, all) = d.render(&selection.items, &b.items, &snap, allowance);
+                    let t = wrap(&lines);
+                    // removal notices share the room of the records, not the allowance
                     if t.len() <= max_bytes && estimate_tokens(t.len()) <= budget {
+                        detailed = all;
                         text = t;
                         kind = PackKind::Delta;
                         delta = Some(d);
@@ -2638,7 +2667,7 @@ impl<S: Store> MemoryService<S> {
             bytes: text.len(),
             context_sha256: sha256_hex(text.as_bytes()),
             latency_us: started.elapsed().as_micros() as u64,
-            complete: selection.complete,
+            complete: selection.complete && detailed,
             items: selection.items,
             exclusions: selection.exclusions,
             delta,
@@ -2807,7 +2836,7 @@ impl<S: Store> MemoryService<S> {
         };
         let mut reasons = BTreeSet::new();
         let mut now_invalid = Vec::new();
-        let mut lines = Vec::new();
+        let mut entries = Vec::new();
         for i in &r.items {
             if r.delta.as_ref().is_some_and(|d| !d.changed(&i.memory_id)) {
                 continue;
@@ -2833,14 +2862,14 @@ impl<S: Store> MemoryService<S> {
             {
                 now_invalid.push(i.memory_id.clone());
             }
-            let mut line = render_line(
+            let line = render_line(
                 &i.memory_id,
                 i.rev,
                 &i.label,
                 &h.body.title,
                 &h.body.content,
             );
-            if let Some(w) = &i.review {
+            let review = i.review.as_ref().map(|w| {
                 let mut w = w.clone();
                 let n = w.dependents.len();
                 w.dependents.retain(|d| permitted(&d.memory_id));
@@ -2848,10 +2877,16 @@ impl<S: Store> MemoryService<S> {
                     w.complete = false;
                     reasons.insert("entries withheld by current sharing policy".to_string());
                 }
-                line.push_str(&render_review(&i.memory_id, i.rev, &w));
-            }
-            lines.push(line);
+                std::borrow::Cow::Owned(w)
+            });
+            entries.push(Entry {
+                line,
+                memory_id: &i.memory_id,
+                rev: i.rev,
+                review,
+            });
         }
+        let (mut lines, _) = place_reviews(entries, review_allowance(r.budget_tokens, r.max_bytes));
         if let Some(d) = &r.delta {
             match &base {
                 Some(b) => {

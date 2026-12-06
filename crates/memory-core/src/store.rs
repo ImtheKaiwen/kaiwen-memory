@@ -286,16 +286,16 @@ pub trait Store: crate::inbox::InboxReads + Send + Sync + 'static {
         workspace_id: &str,
         memory_id: &str,
     ) -> Result<Vec<RevisionEntry>, StoreError>;
-    /// `fts_query` comes from `search::build_fts_query` (already scoped to the workspace).
+    /// BM25 over the eligible records only (ADR-0041), best first; equal scores newest commit
+    /// first, then identifier. Also returns the sharing-policy revision of the read snapshot.
     fn search(
         &self,
         workspace_id: &str,
-        fts_query: &str,
-        project_id: Option<&str>,
-        validity: ValidityFilter,
+        clauses: &[crate::search::Clause],
+        eligibility: &crate::search::Eligibility,
         limit: usize,
         offset: usize,
-    ) -> Result<Vec<SearchHit>, StoreError>;
+    ) -> Result<(Vec<SearchHit>, u64), StoreError>;
     /// Commit log, newest first; `memory_id` restricts to commits that touched that memory.
     fn list_commits(
         &self,

@@ -2,11 +2,13 @@
 //! memory query is qualified by `workspace_id`.
 
 use crate::migrate::db_err;
+use crate::rank;
 use crate::versioning::enrich;
 use memory_core::StoreError;
 use memory_core::model::*;
+use memory_core::search::{Clause, Eligibility};
 use memory_core::store::ListQuery;
-use memory_core::validity::{EvidenceSummary, Validity, ValidityFilter};
+use memory_core::validity::{EvidenceSummary, Validity};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
 const STATE_COLS: &str = "s.workspace_id, s.memory_id, s.project_id, s.rev, s.kind, s.title, s.content, s.status, s.importance, s.pinned, s.verification, s.source_kind, s.evidence_json, s.valid_from, s.valid_to, s.author_principal, s.created_at_us, s.updated_at_us, s.content_sha256, c.commit_id, (SELECT pa.kind FROM principals pa WHERE pa.id = s.author_principal)";
@@ -283,51 +285,25 @@ pub fn history(c: &Connection, ws: &str, id: &str) -> Result<Vec<RevisionEntry>,
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
-/// BM25-ranked full-text search over ACTIVE memories of one workspace. Ties break by memory id.
+/// BM25-ranked full-text search over the eligible records of one workspace (ADR-0041).
 pub fn search(
     c: &Connection,
     ws: &str,
-    fts_query: &str,
-    project_id: Option<&str>,
-    validity: ValidityFilter,
+    clauses: &[Clause],
+    eligibility: &Eligibility,
     limit: usize,
     offset: usize,
 ) -> Result<Vec<SearchHit>, StoreError> {
-    let mut sql = format!(
-        "SELECT {STATE_COLS}, bm25(memory_fts, 0.0, 4.0, 1.0) AS score
-         FROM memory_fts JOIN current_state s ON s.rid = memory_fts.rowid
-         JOIN commits c ON c.workspace_id = s.workspace_id AND c.seq = s.commit_seq
-         WHERE memory_fts MATCH ?1 AND s.workspace_id = ?2 AND s.status = 'active'"
-    );
-    let mut args: Vec<rusqlite::types::Value> =
-        vec![fts_query.to_string().into(), ws.to_string().into()];
-    if let Some(v) = validity.as_sql() {
-        args.push(v.to_string().into());
-        sql.push_str(&format!(" AND s.validity = ?{}", args.len()));
-    }
-    if let Some(p) = project_id {
-        args.push(p.to_string().into());
-        sql.push_str(&format!(" AND s.project_id = ?{}", args.len()));
-    }
-    args.push((limit as i64).into());
-    args.push((offset as i64).into());
-    sql.push_str(&format!(
-        " ORDER BY score, s.memory_id LIMIT ?{} OFFSET ?{}",
-        args.len() - 1,
-        args.len()
-    ));
-    let mut st = c.prepare_cached(&sql).map_err(db_err)?;
-    let rows = st
-        .query_map(params_from_iter(args.iter()), |r| {
-            Ok(SearchHit {
-                record: record_from(r)?,
-                score: -r.get::<_, f64>(21)?,
-            })
-        })
-        .map_err(db_err)?;
-    let mut hits: Vec<SearchHit> = rows.collect::<Result<_, _>>().map_err(db_err)?;
-    for h in &mut hits {
-        enrich(c, std::slice::from_mut(&mut h.record))?;
+    let ranker = rank::Ranker::new(c, ws, eligibility)?;
+    let top = ranker.rank(clauses, offset.saturating_add(limit))?;
+    let mut hits = Vec::new();
+    for ranked in top.into_iter().skip(offset) {
+        let record = get_memory(c, ws, &ranked.memory_id)?
+            .ok_or_else(|| StoreError::Internal("ranked record is missing".into()))?;
+        hits.push(SearchHit {
+            record,
+            score: ranked.score,
+        });
     }
     Ok(hits)
 }

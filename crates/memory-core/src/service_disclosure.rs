@@ -27,6 +27,21 @@ impl Visibility {
         matches!(self, Visibility::All)
     }
 
+    pub(crate) fn min_rank(&self) -> u8 {
+        match self {
+            Visibility::All => 0,
+            Visibility::Limited { destination, .. } => destination.min_rank(),
+        }
+    }
+
+    /// Policy revision the decision was taken from; `None` if no policy is involved.
+    pub(crate) fn revision(&self) -> Option<u64> {
+        match self {
+            Visibility::All => None,
+            Visibility::Limited { policy, .. } => Some(policy.revision),
+        }
+    }
+
     pub(crate) fn sees(&self, memory_id: &str) -> bool {
         match self {
             Visibility::All => true,

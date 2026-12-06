@@ -228,11 +228,13 @@ pub enum M3Outcome {
 
 #[derive(Clone, Debug, Default)]
 pub struct SnapshotQuery {
-    /// Safe FTS5 expression from `search::build_fts_query`.
-    pub fts: Option<String>,
+    /// What may be ranked and delivered; applied before every limit.
+    pub eligibility: crate::search::Eligibility,
+    /// Query phrases; empty = no full-text search.
+    pub fts: Vec<crate::search::Clause>,
     pub fts_limit: usize,
-    /// `(exact, prefix)` expressions from `search::expansion_terms`.
-    pub expansions: Vec<(String, String)>,
+    /// `(exact, prefix)` clauses from `search::expansion_terms`.
+    pub expansions: Vec<(crate::search::Clause, crate::search::Clause)>,
     /// Also include records of these kinds (bounded, newest first).
     pub kinds: Vec<crate::model::MemoryKind>,
     /// Always include these (a previous baseline or a checkpoint's references).

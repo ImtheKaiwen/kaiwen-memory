@@ -165,7 +165,7 @@ pub(crate) fn ensure_fts(c: &Connection, cfg: SearchConfig) -> Result<(), StoreE
         )
         .map_err(db_err)?;
     match (exists, meta_get(c, "fts_normalization")?) {
-        (true, Some(n)) if n == cfg.normalization.as_str() => Ok(()),
+        (true, Some(n)) if n == cfg.normalization.as_str() => create_terms(c),
         (true, got) => Err(StoreError::Invalid(format!(
             "the vault index was built with search normalization {:?} but the configuration says {:?}: run `kaiwen-memory reindex` (the daemon must be stopped)",
             got.unwrap_or_default(),
@@ -184,8 +184,38 @@ fn create_fts(c: &Connection, n: Normalization) -> Result<(), StoreError> {
         n.fts_tokenizer()
     ))
     .map_err(db_err)?;
+    create_terms(c)?;
     c.execute("INSERT INTO meta(key, value) VALUES ('fts_normalization', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", [n.as_str()]).map_err(db_err)?;
     Ok(())
+}
+
+/// The sharing label of a `current_state` row according to the ledger.
+const LEDGER_PRIVACY: &str = "COALESCE((
+    SELECT CASE p.value WHEN 'shareable' THEN 2 WHEN 'trusted_agents' THEN 1 ELSE 0 END
+    FROM sharing_policy p
+    WHERE p.workspace_id = current_state.workspace_id AND p.subject_kind = 'label'
+      AND p.subject = current_state.memory_id
+    ORDER BY p.rev DESC LIMIT 1), 0)";
+
+/// Active records whose ranking metadata disagrees with the ledger or the index.
+fn ranking_metadata_mismatches(c: &Connection) -> Result<i64, StoreError> {
+    let sql = format!(
+        "SELECT COUNT(*) FROM current_state
+         WHERE privacy <> {LEDGER_PRIVACY}
+            OR (status = 'active' AND fts_tokens IS NULL
+                AND NOT EXISTS (SELECT 1 FROM memory_fts f WHERE f.rowid = current_state.rid
+                                AND f.title = ?1 AND f.body = ?1))"
+    );
+    c.query_row(&sql, [crate::redact::MARKER], |r| r.get(0))
+        .map_err(db_err)
+}
+
+/// Read-only view of the index's term positions, used by ranking (ADR-0041). Stores nothing.
+fn create_terms(c: &Connection) -> Result<(), StoreError> {
+    c.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS memory_terms USING fts5vocab('memory_fts', 'instance')",
+    )
+    .map_err(db_err)
 }
 
 #[derive(Debug)]
@@ -911,7 +941,14 @@ fn index_all(c: &Connection, cfg: SearchConfig) -> Result<u64, StoreError> {
             ],
         )
         .map_err(db_err)?;
+        crate::rank::record_length(c, *rid)?;
     }
+    // repair labels from the ledger, which is authoritative
+    c.execute(
+        &format!("UPDATE current_state SET privacy = {LEDGER_PRIVACY}"),
+        [],
+    )
+    .map_err(db_err)?;
     Ok(rows.len() as u64)
 }
 
@@ -1072,6 +1109,17 @@ pub fn diagnose(dir: &Path) -> Vec<Check> {
         ),
         Err(e) => check("search index", Fail, e.to_string()),
     });
+    if migrate::current_version(&conn).is_ok_and(|v| v >= 9) {
+        out.push(match ranking_metadata_mismatches(&conn) {
+            Ok(0) => check("ranking metadata", Pass, "labels and lengths agree"),
+            Ok(n) => check(
+                "ranking metadata",
+                Fail,
+                format!("{n} records disagree: run `kaiwen-memory reindex`"),
+            ),
+            Err(e) => check("ranking metadata", Fail, e.to_string()),
+        });
+    }
     if let (Some(cfg), Ok(Some(norm))) = (&cfg, meta_get(&conn, "fts_normalization")) {
         out.push(if cfg.search.normalization == norm { check("search normalization", Pass, norm) } else { check("search normalization", Fail, format!("index built with {norm:?}, configuration says {:?}: run `kaiwen-memory reindex`", cfg.search.normalization)) });
     }

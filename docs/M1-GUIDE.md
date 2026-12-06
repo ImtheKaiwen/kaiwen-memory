@@ -106,7 +106,7 @@ Schema `0001_initial.sql` (checksummed, applied in a transaction; a vault from a
 
 Every mutation is one transaction: idempotent-replay check, expected-revision check, commit row, revision, change row, projection, index, operation record. One dedicated writer thread owns the only write connection behind a bounded queue (group commit, a SAVEPOINT per command, `synchronous=FULL`); a full queue returns `QUEUE_FULL` instead of buffering. Reads use a pool of read-only connections.
 
-Search: FTS5 with `bm25(title weight 4, content weight 1)`, scoped to the workspace, deterministic tie-break by id, parameterised and tokenised (user text is never interpreted as FTS syntax). Experimental Turkish normalisation (`search.normalization`, `search.prefix_len` in `config.json`) is off by default and requires `reindex` to change.
+Search: FTS5 with `bm25(title weight 4, content weight 1)`, over the records the caller may receive (ADR-0041), equal scores newest revision first and then by id, parameterised and tokenised (user text is never interpreted as FTS syntax). Experimental Turkish normalisation (`search.normalization`, `search.prefix_len` in `config.json`) is off by default and requires `reindex` to change.
 
 Backup uses the SQLite Online Backup API (consistent under concurrent writes) plus a checksummed manifest; credentials are not part of a backup. Restore creates a new vault directory with a fresh owner token and invalidates all old tokens.
 

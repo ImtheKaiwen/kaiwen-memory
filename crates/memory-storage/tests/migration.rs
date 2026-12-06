@@ -2,13 +2,15 @@
 //! migration, a failed migration is rolled back and recoverable, applied migrations are immutable,
 //! and backup/restore carry the M2 state. Small synthetic vaults only.
 
+use memory_core::event::Privacy;
+use memory_core::inbox::RedactionRequest;
 use memory_core::model::*;
 use memory_core::validity::*;
 use memory_core::{Limits, MemoryPatch, MemoryService, NewMemory, RelationInput, Track};
 use memory_storage::migrate::{self, MIGRATIONS};
 use memory_storage::{
-    InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, init_vault, restore_vault,
-    upgrade_schema, verify_backup,
+    CheckStatus, Fault, InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, diagnose,
+    init_vault, rebuild_index, restore_vault, upgrade_schema, verify_backup,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -728,10 +730,225 @@ fn a_schema_7_vault_gains_the_candidate_table_and_keeps_its_records() {
         MIGRATIONS,
     )
     .unwrap();
-    assert_eq!(version(d.path()), 8);
+    assert_eq!(version(d.path()), 9);
     assert_eq!(count("SELECT COUNT(*) FROM memory_candidates"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM memories"), memories);
     assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
     let (_, svc) = open(d.path()).unwrap();
     svc.authenticate(&token).unwrap();
+}
+
+// ------------------------------------------------------------------ migration 9 (ADR-0041)
+
+/// A schema 8 vault with one labelled record. The label row is written as schema 8 stored it.
+fn schema8_vault() -> (TempDir, String) {
+    let (d, token, _) = m1_vault();
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    upgrade_schema(&VaultPaths::new(d.path()), &mut conn, &MIGRATIONS[..8]).unwrap();
+    for (rev, value) in [(1, "shareable"), (2, "trusted_agents")] {
+        conn.execute(
+            "INSERT INTO sharing_policy
+             SELECT s.workspace_id, ?1, 'label', s.memory_id, ?2,
+                    (SELECT id FROM principals LIMIT 1), 0
+             FROM current_state s ORDER BY s.rid LIMIT 1",
+            rusqlite::params![rev, value],
+        )
+        .unwrap();
+    }
+    (d, token)
+}
+
+fn number(dir: &std::path::Path, sql: &str) -> i64 {
+    Connection::open(dir.join("vault.db"))
+        .unwrap()
+        .query_row(sql, [], |r| r.get(0))
+        .unwrap()
+}
+
+const RANK_COLUMNS: &str = "SELECT COUNT(*) FROM pragma_table_info('current_state')
+     WHERE name IN ('privacy', 'fts_tokens')";
+
+#[test]
+fn migration_9_fills_labels_and_lengths_of_existing_records() {
+    let (d, token) = schema8_vault();
+    let (store, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+    drop(svc);
+    store.close();
+    assert_eq!(version(d.path()), 9);
+    let active = "SELECT COUNT(*) FROM current_state WHERE status = 'active'";
+    assert!(number(d.path(), active) > 0);
+    // scope, title and body all have tokens
+    assert_eq!(
+        number(d.path(), &format!("{active} AND fts_tokens >= 3")),
+        number(d.path(), active)
+    );
+    // the latest label wins; everything unlabelled stays local only
+    assert_eq!(
+        number(
+            d.path(),
+            "SELECT COUNT(*) FROM current_state WHERE privacy = 1"
+        ),
+        1
+    );
+    assert_eq!(
+        number(
+            d.path(),
+            "SELECT COUNT(*) FROM current_state WHERE privacy = 2"
+        ),
+        0
+    );
+    let report = diagnose(d.path());
+    let check = report
+        .iter()
+        .find(|c| c.name == "ranking metadata")
+        .unwrap();
+    assert!(
+        matches!(check.status, CheckStatus::Pass),
+        "{}",
+        check.detail
+    );
+}
+
+#[test]
+fn an_interrupted_migration_9_leaves_schema_8_and_can_be_repeated() {
+    let (d, token) = schema8_vault();
+    let paths = VaultPaths::new(d.path());
+    let mut conn = Connection::open(paths.db()).unwrap();
+    // fails after migration 9's statements and backfill, inside the same transaction
+    let mut broken = MIGRATIONS[..9].to_vec();
+    broken.push((
+        10,
+        "broken",
+        "INSERT INTO table_that_does_not_exist VALUES (1);",
+    ));
+    upgrade_schema(&paths, &mut conn, &broken).unwrap_err();
+    drop(conn);
+    assert_eq!(version(d.path()), 8);
+    assert_eq!(number(d.path(), RANK_COLUMNS), 0);
+    let (store, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+    drop(svc);
+    store.close();
+    assert_eq!(version(d.path()), 9);
+    assert_eq!(number(d.path(), RANK_COLUMNS), 2);
+}
+
+#[test]
+fn ranking_metadata_changes_with_the_commit_or_not_at_all() {
+    let d = TempDir::new().unwrap();
+    let cfg = VaultConfig::default();
+    let init = init_vault(d.path(), &InitOptions::default()).unwrap();
+    let (store, svc) = open(d.path()).unwrap();
+    let owner = svc.authenticate(&init.owner_token).unwrap();
+    let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
+    let new = NewMemory {
+        title: "one".into(),
+        content: "two three".into(),
+        ..Default::default()
+    };
+    let id = svc.create_memory(&owner, &ws, new, None).unwrap().value.id;
+    let lengths = "SELECT COALESCE(SUM(fts_tokens), -1) FROM current_state";
+    let before = number(d.path(), lengths);
+    assert_eq!(before, 4); // scope, "one", "two", "three"
+
+    let longer = |rev| MemoryPatch {
+        expected_revision: rev,
+        content: Some("two three four five".into()),
+        ..Default::default()
+    };
+    store.faults().set(Some(Fault::AfterIndex));
+    svc.update_memory(&owner, &ws, &id, longer(1), None)
+        .unwrap_err();
+    store.faults().set(None);
+    assert_eq!(number(d.path(), lengths), before);
+    svc.update_memory(&owner, &ws, &id, longer(1), None)
+        .unwrap();
+    assert_eq!(number(d.path(), lengths), before + 2);
+
+    // a label row and the column it drives belong to one transaction
+    let label = "SELECT SUM(privacy) FROM current_state";
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    let tx = conn.transaction().unwrap();
+    tx.execute(
+        "INSERT INTO sharing_policy
+         SELECT workspace_id, 1000, 'label', memory_id, 'shareable',
+                (SELECT id FROM principals LIMIT 1), 0 FROM current_state",
+        [],
+    )
+    .unwrap();
+    let inside: i64 = tx.query_row(label, [], |r| r.get(0)).unwrap();
+    assert_eq!(inside, 2);
+    tx.rollback().unwrap();
+    assert_eq!(number(d.path(), label), 0);
+    svc.set_sharing(&owner, &ws, &id, Privacy::Shareable)
+        .unwrap();
+    assert_eq!(number(d.path(), label), 2);
+
+    // doctor sees a disagreement, reindex repairs it from the ledger
+    conn.execute(
+        "UPDATE current_state SET privacy = 0, fts_tokens = NULL",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let status = |d: &Path| {
+        let report = diagnose(d);
+        report
+            .into_iter()
+            .find(|c| c.name == "ranking metadata")
+            .unwrap()
+            .status
+    };
+    assert!(matches!(status(d.path()), CheckStatus::Fail));
+    drop(svc);
+    store.close();
+    drop(store);
+    rebuild_index(&VaultPaths::new(d.path()), cfg.search_config().unwrap()).unwrap();
+    assert!(matches!(status(d.path()), CheckStatus::Pass));
+    assert_eq!(number(d.path(), label), 2);
+}
+
+#[test]
+fn redaction_and_rebuild_leave_redacted_records_out_of_ranking() {
+    let d = TempDir::new().unwrap();
+    let cfg = VaultConfig::default();
+    let init = init_vault(d.path(), &InitOptions::default()).unwrap();
+    let (store, svc) = open(d.path()).unwrap();
+    let owner = svc.authenticate(&init.owner_token).unwrap();
+    let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
+    let add = |title: &str| {
+        let new = NewMemory {
+            title: title.into(),
+            content: "synthetic words".into(),
+            ..Default::default()
+        };
+        svc.create_memory(&owner, &ws, new, None).unwrap().value.id
+    };
+    let (gone, kept) = (add("removed"), add("kept"));
+    let request = RedactionRequest {
+        memory_ids: vec![gone.clone()],
+        ..Default::default()
+    };
+    let (plan, _) = svc.redact(&owner, &ws, request.clone(), None).unwrap();
+    svc.redact(&owner, &ws, request, Some(&plan.token)).unwrap();
+    let ranked = "SELECT COUNT(*) FROM current_state WHERE fts_tokens IS NOT NULL";
+    assert_eq!(number(d.path(), ranked), 1);
+    let found = |svc: &MemoryService<SqliteStore>| {
+        let search = |q: &str| svc.search(&owner, &ws, q, None, None, None).unwrap().items;
+        // the redaction marker itself finds nothing
+        assert!(search("redacted").is_empty());
+        let ids: Vec<String> = search("synthetic")
+            .into_iter()
+            .map(|h| h.record.id)
+            .collect();
+        assert_eq!(ids, std::slice::from_ref(&kept));
+    };
+    found(&svc);
+    drop(svc);
+    store.close();
+    drop(store);
+    rebuild_index(&VaultPaths::new(d.path()), cfg.search_config().unwrap()).unwrap();
+    assert_eq!(number(d.path(), ranked), 1);
+    found(&open(d.path()).unwrap().1);
 }
