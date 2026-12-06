@@ -12,7 +12,7 @@ use memory_core::dense::{Candidate, DenseHits, DenseRead, QueryVector, TopK, Una
 use memory_core::model::SearchHit;
 use memory_core::search::Eligibility;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// `expected_space` is the space the query vector belongs to (its embedder's space id). It is
 /// compared with the workspace's ACTIVE space; vectors of any other space are never read.
@@ -50,38 +50,60 @@ pub(crate) fn search(
         return Ok(DenseRead::Unavailable(Unavailable::SpaceMismatch));
     }
 
-    // eligibility FIRST: the set of records that may be scored, before any vector is read
+    // eligibility FIRST: the set of records that may be scored, before any vector is read. Only
+    // these records' identifiers, current revisions and commits are kept (not their vectors).
     let rows = rank::eligible_rows(c, ws, e)?;
+    let mut current_of: HashMap<String, (i64, i64, u64)> = HashMap::with_capacity(rows.len());
+    {
+        let mut st = c
+            .prepare_cached(
+                "SELECT rid, memory_id, rev, commit_seq FROM current_state WHERE workspace_id = ?1",
+            )
+            .map_err(db_err)?;
+        let mut q = st.query([ws]).map_err(db_err)?;
+        while let Some(r) = q.next().map_err(db_err)? {
+            let rid: i64 = r.get(0).map_err(db_err)?;
+            if rows.contains_key(&rid) {
+                current_of.insert(
+                    r.get(1).map_err(db_err)?,
+                    (
+                        rid,
+                        r.get(2).map_err(db_err)?,
+                        r.get::<_, i64>(3).map_err(db_err)? as u64,
+                    ),
+                );
+            }
+        }
+    }
+
+    // One pass over the vectors of the workspace in primary-key order (memory identifier first, so
+    // the chunks of a memory are adjacent). A vector is read only when its memory is eligible and
+    // it belongs to the memory's CURRENT revision; it is scored in place and dropped.
     let mut top = TopK::new(offset.saturating_add(limit));
     let mut covered: HashSet<i64> = HashSet::new();
     let mut unusable = 0u64;
-
     let mut st = c
         .prepare_cached(
-            "SELECT s.rid, v.memory_id, s.commit_seq, v.vector FROM memory_vectors v
-             JOIN current_state s ON s.workspace_id = v.workspace_id AND s.memory_id = v.memory_id AND s.rev = v.revision
-             WHERE v.workspace_id = ?1 AND v.space_id = ?2 ORDER BY v.memory_id, v.chunk",
+            "SELECT memory_id, revision, vector FROM memory_vectors
+             WHERE workspace_id = ?1 AND space_id = ?2 ORDER BY memory_id",
         )
         .map_err(db_err)?;
     let mut q = st.query(params![ws, space]).map_err(db_err)?;
-    // chunks of one memory are adjacent (ORDER BY memory_id): keep the best of the current one
     let mut current: Option<Candidate> = None;
     while let Some(r) = q.next().map_err(db_err)? {
-        let rid: i64 = r.get(0).map_err(db_err)?;
-        if !rows.contains_key(&rid) {
+        let memory_id = r.get_ref(0).map_err(db_err)?.as_str().map_err(corrupt)?;
+        let Some(&(rid, rev, commit_seq)) = current_of.get(memory_id) else {
             continue; // not eligible: not read, not scored, not counted
+        };
+        if r.get::<_, i64>(1).map_err(db_err)? != rev {
+            continue; // a vector of an older revision never stands in for the current one
         }
-        let blob = r
-            .get_ref(3)
-            .map_err(db_err)?
-            .as_blob()
-            .map_err(|_| StoreError::Internal("corrupt vector".into()))?;
+        let blob = r.get_ref(2).map_err(db_err)?.as_blob().map_err(corrupt)?;
         let Some(score) = query.cosine_blob(blob) else {
             unusable += 1;
             continue;
         };
         covered.insert(rid);
-        let memory_id: String = r.get(1).map_err(db_err)?;
         match &mut current {
             Some(best) if best.memory_id == memory_id => {
                 if score > best.score {
@@ -93,8 +115,8 @@ pub(crate) fn search(
                     top.offer(done);
                 }
                 current = Some(Candidate {
-                    memory_id,
-                    commit_seq: r.get::<_, i64>(2).map_err(db_err)? as u64,
+                    memory_id: memory_id.to_string(),
+                    commit_seq,
                     score,
                 });
             }
@@ -118,4 +140,8 @@ pub(crate) fn search(
         unusable,
         hits,
     }))
+}
+
+fn corrupt(_: rusqlite::types::FromSqlError) -> StoreError {
+    StoreError::Internal("corrupt vector row".into())
 }

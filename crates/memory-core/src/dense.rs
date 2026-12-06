@@ -48,17 +48,29 @@ impl QueryVector {
         if blob.len() != self.values.len() * 4 {
             return None;
         }
-        let (mut dot, mut sq) = (0f64, 0f64);
+        // Eight independent accumulators in a fixed order and a fixed reduction: the same result
+        // on every machine (IEEE operations, no reassociation), and fast enough to vectorize. The
+        // products of `f32` values are accumulated in `f64`.
         let (words, _) = blob.as_chunks::<4>();
-        for (q, b) in self.values.iter().zip(words) {
-            let v = f32::from_le_bytes(*b);
-            if !v.is_finite() {
-                return None;
+        let mut dots = [0f64; 8];
+        let mut sqs = [0f64; 8];
+        let (qs, q_rest) = self.values.as_chunks::<8>();
+        let (bs, b_rest) = words.as_chunks::<8>();
+        for (qc, bc) in qs.iter().zip(bs) {
+            for lane in 0..8 {
+                let v = f64::from(f32::from_le_bytes(bc[lane]));
+                dots[lane] += f64::from(qc[lane]) * v;
+                sqs[lane] += v * v;
             }
-            let v = f64::from(v);
-            dot += f64::from(*q) * v;
-            sq += v * v;
         }
+        for (lane, (q, b)) in q_rest.iter().zip(b_rest).enumerate() {
+            let v = f64::from(f32::from_le_bytes(*b));
+            dots[lane] += f64::from(*q) * v;
+            sqs[lane] += v * v;
+        }
+        let fold = |x: [f64; 8]| ((x[0] + x[1]) + (x[2] + x[3])) + ((x[4] + x[5]) + (x[6] + x[7]));
+        // a NaN or infinite component makes the norm non-finite: refused below
+        let (dot, sq) = (fold(dots), fold(sqs));
         let norm = sq.sqrt();
         if !(norm.is_finite() && norm > 0.0) {
             return None;
