@@ -1,6 +1,6 @@
 # M5-A: evaluation foundation and baseline
 
-> **Status:** `READY_FOR_REVIEW`; retrieval defaults unchanged; not production evidence · **Date:** 2026-12-06
+> **Status:** **CLOSED / ACCEPTED for continued development** (maintainer, 2026-12-06; merged as PR #3, `ea90030`); frozen v1 data, criteria, manifests and baselines preserved; retrieval defaults unchanged; not production evidence · **Date:** 2026-12-06
 
 ## Summary
 

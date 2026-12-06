@@ -1,6 +1,6 @@
 # M5-A1: retrieval isolation
 
-> **Status:** implemented, awaiting maintainer review; not merged, not released · **Date:** 2026-12-06
+> **Status:** **CLOSED / ACCEPTED for continued development** (maintainer, 2026-12-06); merged (PR #4, `2901bf6`); not released. Accepted: eligibility-scoped lexical ranking, candidate/pinned/kind-limit isolation, migration 9, the reserved warning allowance (provisional, may be revisited in M5-F), policy-change retry and fail-closed behaviour, the documented quality trade-offs and the transitional performance results. Limitations below remain in force · **Date:** 2026-12-06
 > **Measured commits:** `83c4ec1` (latency incl. 100 000), `b71f6fe` (final quality and 10 000 check) · **Design:** [ADR-0041](../adr/0041-eligibility-scoped-lexical-ranking.md) · **Plan:** [M5-A1](../M5-A1-PLAN.md)
 
 ## Change
