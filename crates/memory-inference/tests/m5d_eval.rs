@@ -541,6 +541,103 @@ mod real {
         }
     }
 
+    /// Query latency while a background batch of full-size chunks is being embedded, with the real
+    /// model: what an interactive search pays while the index worker is busy.
+    #[test]
+    #[ignore = "needs the verified model package (KAIWEN_E5_PACKAGE); writes a small report"]
+    fn real_model_query_latency_during_background_indexing() {
+        use memory_inference::engine::Purpose;
+        let root = std::env::var("KAIWEN_E5_PACKAGE").expect("KAIWEN_E5_PACKAGE");
+        let engine = Arc::new(
+            LocalEmbedder::open(
+                std::path::Path::new(&root),
+                vec![Box::new(CandleCpuFactory)],
+                DevicePolicy::default(),
+            )
+            .unwrap(),
+        );
+        let words = "depo rampa sevkiyat randevu hasta üretim panel kitap üye ödeme warehouse dock                      shipment appointment patient production panel book member payment invoice ";
+        let chunk = |i: usize| -> String {
+            format!("{i} {words}")
+                .repeat(5)
+                .chars()
+                .take(1000)
+                .collect()
+        };
+        let batch: Vec<String> = (0..16).map(chunk).collect();
+        let queries = [
+            "ödeme faturası",
+            "warehouse dock appointment",
+            "hasta randevusu",
+            "shipment payment",
+        ];
+        let ask = |label: &str, n: usize| -> Vec<f64> {
+            let mut ms = Vec::new();
+            for i in 0..n {
+                let t = Instant::now();
+                engine
+                    .embed_query_within(queries[i % queries.len()], Duration::from_secs(60))
+                    .unwrap();
+                ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            println!(
+                "{label}: p50 {:.1} ms max {:.1} ms",
+                percentile(&ms, 50),
+                percentile(&ms, 100)
+            );
+            ms
+        };
+        let _ = ask("warm-up", 3);
+        let idle = ask("idle", 20);
+        let background = {
+            let (engine, batch) = (engine.clone(), batch.clone());
+            std::thread::spawn(move || {
+                let t = Instant::now();
+                engine.embed_with(Purpose::Document, &batch).unwrap();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        let mut busy = Vec::new();
+        while !background.is_finished() {
+            let one = ask("busy", 1);
+            busy.extend(one);
+        }
+        let batch_ms = background.join().unwrap();
+        let alone = {
+            let t = Instant::now();
+            engine.embed_with(Purpose::Document, &batch).unwrap();
+            t.elapsed().as_secs_f64() * 1000.0
+        };
+        let report = json!({
+            "schema": "kaiwen-eval-contention/1",
+            "background": {"chunks": batch.len(), "chunk_chars": 1000, "groups_of_at_most_chars": 2400,
+                           "duration_ms_with_queries": (batch_ms * 10.0).round() / 10.0,
+                           "duration_ms_alone": (alone * 10.0).round() / 10.0},
+            "query_latency_ms": {
+                "idle": {"p50": percentile(&idle, 50), "p95": percentile(&idle, 95), "max": percentile(&idle, 100), "samples": idle.len()},
+                "while_background_batch_runs": {"p50": percentile(&busy, 50), "p95": percentile(&busy, 95), "max": percentile(&busy, 100), "samples": busy.len()},
+            },
+            "environment": {"build": if cfg!(debug_assertions) { "debug" } else { "release" },
+                            "commit": command_output("git", &["rev-parse", "HEAD"]),
+                            "logical_cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0)},
+        });
+        let dir = std::env::var("KAIWEN_EVAL_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
+        let dir = data::eval_dir().join("..").join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("m5d-contention.json"),
+            serde_json::to_string_pretty(&report).unwrap()
+                + "
+",
+        )
+        .unwrap();
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    }
+
     #[test]
     #[ignore = "needs the verified model package (KAIWEN_E5_PACKAGE); writes the quality report"]
     fn real_model_report() {
