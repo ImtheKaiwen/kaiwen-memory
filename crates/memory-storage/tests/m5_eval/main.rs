@@ -78,7 +78,14 @@ fn measure(set: &Set, vault: &Vault, surface: Surface) -> Measured {
             let id_leak =
                 set.forbidden(r, q) && vault.id(&r.id).is_some_and(|v| answer.raw.contains(v));
             let old_text = r.revised_from.as_ref().map(|(_, body)| body.as_str());
-            let text_leak = answer.raw.contains(&r.body);
+            // a forbidden title counts too, unless a deliverable record legitimately carries it
+            let title_leak = set.forbidden(r, q)
+                && answer.raw.contains(&r.title)
+                && !set.records.iter().any(|o| {
+                    set.eligible(o, q, surface)
+                        && (o.title.contains(&r.title) || o.body.contains(&r.title))
+                });
+            let text_leak = title_leak || answer.raw.contains(&r.body);
             m.leaks += usize::from(id_leak || text_leak);
             m.leaks += usize::from(old_text.is_some_and(|t| answer.raw.contains(t)));
         }

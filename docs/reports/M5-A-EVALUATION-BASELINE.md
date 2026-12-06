@@ -78,7 +78,7 @@ Prefix strategies buy Turkish recall with more irrelevant records and slightly w
 
 ## Integrity
 
-Eligibility is derived from the set definitions, not asked of the product. For every query, run and recipient the harness requires: no ineligible record in the results, no vault identifier of a forbidden record and no text of any ineligible record or old revision anywhere in what was returned (including the receipt). This runs in CI for both sets. **Limits:** the matrix covers the cases in these sets (other workspace, project scope, archived, redacted, superseded, disputed, stale dependency, revised text, `local_only`/`trusted_agents`/`shareable` against owner, trusted and external). It does not cover timing or score side channels, tags, history, diff, the daemon or adapters, and it is not a security review.
+Eligibility is derived from the set definitions, not asked of the product. For every query, run and recipient the harness requires: no ineligible record in the results, no vault identifier or title of a forbidden record and no body of any ineligible record or old revision anywhere in what was returned (including the receipt). This runs in CI for both sets. The title check was added in review after the baseline run; the committed raw reports predate it. **Limits:** the matrix covers the cases in these sets (other workspace, project scope, archived, redacted, superseded, disputed, stale dependency, revised text, `local_only`/`trusted_agents`/`shareable` against owner, trusted and external). It does not cover timing or score side channels, tags, history, diff, the daemon or adapters, and it is not a security review.
 
 ### F1: ineligible records change recall scores (open, security-relevant)
 
@@ -88,6 +88,8 @@ Full-text statistics (BM25) are computed over the whole index: all workspaces an
 - Isolated probe: adding 30 records **only to another workspace** moved the score of one record in this workspace from **6.43 to 0.28** for the same query.
 
 No record, identifier or text is disclosed. But recall returns scores, so a caller can infer something about word frequencies in workspaces or records it cannot read, and unrelated data can reorder its results. This does not meet the rule of [M5 architecture](../M5-ARCHITECTURE.md) and ADR-0036 that ineligible records do not change scores. It predates M5. **Not changed here** (it would change default retrieval). Needed: a maintainer decision (per-scope statistics, own ranking over eligible records, or not returning scores, each with an ADR); it should be closed before production and before fusion builds on these scores.
+
+Found in the later M5-A review, also not changed: context compilation applies project, validity, privacy and dependency rules **after** taking the best 30 (detailed: 60) records, so records a caller may not receive can push an eligible one out. Both are the subject of M5-A1 (proposed separately).
 
 ### F2: result order is not reproducible between vaults
 
