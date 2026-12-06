@@ -9,6 +9,7 @@
 
 pub mod acl;
 pub mod config;
+mod dense;
 mod inbox;
 mod index;
 pub mod migrate;
@@ -550,6 +551,32 @@ impl memory_core::index::IndexStore for SqliteStore {
         // one snapshot: eligibility, current revisions and vectors agree
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
         index::eligible(&tx, workspace_id, space_id, eligibility)
+    }
+    fn dense_search(
+        &self,
+        workspace_id: &str,
+        expected_space: &str,
+        query: &memory_core::dense::QueryVector,
+        eligibility: &memory_core::search::Eligibility,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(memory_core::dense::DenseRead, u64), StoreError> {
+        self.read_hook.run();
+        let lease = self.readers.get()?;
+        // one snapshot: eligibility, vectors, records and the policy revision agree
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        let read = dense::search(
+            &tx,
+            workspace_id,
+            expected_space,
+            query,
+            eligibility,
+            limit,
+            offset,
+        )?;
+        let revision = inbox::policy_revision(&tx, workspace_id)?;
+        drop(tx);
+        Ok((read, revision))
     }
 }
 

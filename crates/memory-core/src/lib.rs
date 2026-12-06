@@ -4,6 +4,7 @@
 pub mod capture;
 pub mod consolidate;
 pub mod context;
+pub mod dense;
 pub mod deps;
 pub mod diff;
 pub mod error;
@@ -33,6 +34,7 @@ pub use service::{
     MemoryPatch, MemoryService, Need, NewMemory, PrincipalCreated, Proposal, RelationInput,
     RevisionDiff, RotatedToken, Track, UnaffectedSupport, Written,
 };
+pub use service::{DenseChannel, DenseFallback, DenseOptions, DenseSearchResult};
 pub use store::{
     BackupInfo, CommitOp, CommitOutcome, CommitRequest, ImpactResult, ListQuery, MemoryChange,
     NewEvidence, NewRelation, Store, StoreError, WriteCommand, WriteOutcome,
