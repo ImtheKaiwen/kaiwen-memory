@@ -6,6 +6,8 @@ The changelog records actual repository changes, not features promised by a road
 
 ## [Unreleased] — 2026-12-06
 
+- M5-A: frozen synthetic Turkish/English evaluation sets, reproducible harness, baseline and scale reports ([report](docs/reports/M5-A-EVALUATION-BASELINE.md)). Tests and documents only; no behaviour change. Found: undeliverable and other-workspace records change recall scores (open, not fixed).
+- M4 merged into `main` (`b26540c`); no release. Deferred reliability issues recorded; [M5-A plan](docs/M5-A-PLAN.md) prepared, not implemented.
 - Fixed (pre-merge review; offline only): captured events could be stored without a session and escape session purge (**behaviour change:** at a session quota the text is now dropped and reported); transcript authorization compared whole seconds; a summary was lost behind ten recovery checkpoints (new `resumable=true` query on checkpoints). [Details](docs/reports/M4-FINAL-ASSESSMENT.md#pre-merge-review-findings-and-fixes-2026-12-06).
 - **M4 closed, accepted with conditions** for continued development, not production ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). ADR-0028, 0029, 0030 (as amended by 0031) and 0031 accepted as architecture; 0032 stays Proposed. Deferred requirements recorded in the [roadmap](ROADMAP.md#deferred-requirements-from-m4). Documentation only; no code change.
 - M4 [final assessment](docs/reports/M4-FINAL-ASSESSMENT.md): live K4e and Codex K6 pass; closure recommended with conditions, not yet decided. ADR-0040 accepted as architecture; ADR-0028 to 0032 reviewed, still Proposed.

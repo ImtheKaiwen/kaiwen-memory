@@ -1,0 +1,10 @@
+{
+ "schema": "kaiwen-eval-manifest/1",
+ "frozen": "2026-12-06",
+ "files": {
+  "eval/data/dev-v1.json": "cd72f95e2a9ba99c1a42f4125fe02b879aca6df5f2d14df580ef9dd1e95ac599",
+  "eval/data/heldout-v1.json": "97ff8eca14d53a3c75a648958b7bdf2edd31bc81ff2a7e4ca5984fb5159b886f",
+  "eval/GATES.md": "ba86b11b3c64e1c223042cab7be7110315334d284be1017cb817aadb883263e0"
+ },
+ "note": "Corrected once before any measurement: records had projects although compile without a project excludes project records."
+}

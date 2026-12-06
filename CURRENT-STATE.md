@@ -1,14 +1,14 @@
 # Current state
 
-> **Status:** M4 CLOSED / ACCEPTED WITH CONDITIONS (continued development, not production); M5 not started · **Date:** 2026-12-06
+> **Status:** M4 CLOSED / ACCEPTED WITH CONDITIONS (continued development, not production); M5-A ready for review · **Date:** 2026-12-06
 
-**Stage:** M0 closed; M1 accepted; M2 and M3 conditionally accepted; **M4 closed, accepted with conditions** on 2026-12-06 ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). **Release:** none; not production-ready. The repository is public under Apache-2.0; M4 is on `feat/m4-agent-integrations` (PR #1), **not merged**. **M5:** not started.
+**Stage:** M0 closed; M1 accepted; M2 and M3 conditionally accepted; **M4 closed, accepted with conditions** on 2026-12-06 ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). **Release:** none; not production-ready. The repository is public under Apache-2.0; M4 was merged into `main` on 2026-12-06 (PR #1, merge commit `b26540c`, head `6888c31`); no release. **M5:** [M5-A evaluation foundation](docs/reports/M5-A-EVALUATION-BASELINE.md) is `READY_FOR_REVIEW` on a draft PR, not merged; no retrieval change; M5-B not started. **Open, security-relevant:** records of other workspaces and undeliverable records change recall scores ([F1](docs/reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant)).
 
 ## M4 status
 
 **Closure (2026-12-06):** K2e and K4e are the architecture acceptance basis. Codex K2 FAIL, K4 NOT MET, Codex historical K2e NOT MET and K8 NOT MET as written stay on record. The corrected Codex batch path is verified offline only. ADR-0028, 0029, 0030 (as amended by 0031) and 0031 are accepted as architecture; ADR-0032 stays Proposed. Security boundary improvements and an independent security review are mandatory before production ([deferred requirements](ROADMAP.md#deferred-requirements-from-m4)). Test daemons are stopped; test vaults, evidence and sign-ins are kept.
 
-**Pre-merge fixes (2026-12-06):** three review findings fixed and verified offline ([details](docs/reports/M4-FINAL-ASSESSMENT.md#pre-merge-review-findings-and-fixes-2026-12-06)); the merge awaits approval of the corrected head.
+**Pre-merge fixes (2026-12-06):** three review findings fixed and verified offline ([details](docs/reports/M4-FINAL-ASSESSMENT.md#pre-merge-review-findings-and-fixes-2026-12-06)); the corrected head was approved and merged. Two intermittent test failures are [deferred](ROADMAP.md#deferred-reliability-issues).
 
 The dated entries below are history; their statuses ("NO_GO", "pending", "nothing pushed") describe those dates.
 
@@ -79,7 +79,7 @@ M0-A storage spike (closure round): 27 automated tests pass, 0 ignored; workspac
 
 ## Next authorized work
 
-Maintainer merge review of PR #1. Merge, release, M5 implementation, further live turns and deleting test environments each need separate approval.
+The maintainer's instruction to start [M5-A](docs/M5-A-PLAN.md) and its open decisions. Release, M5 implementation, further live turns and deleting test environments each need separate approval.
 
 ## Reporting template
 

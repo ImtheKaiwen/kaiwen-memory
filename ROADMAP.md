@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status:** M0 to M3 closed; M4 closed, accepted with conditions (not production); M5 not started · **Date:** 2026-12-06
+> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A ready for review · **Date:** 2026-12-06
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 
@@ -70,5 +70,25 @@ Tracked, not implemented. Scheduling is a maintainer decision except where a gat
 | Improved automatic extraction quality | conservative Turkish and English rules; real-world recall unknown | not scheduled |
 | Review and disclosure coverage for tags and reverts | not screened by ADR-0040 | not scheduled |
 | Improved skill and MCP guidance to avoid redundant writes | both live clients made a redundant write | not scheduled |
+| Sessions required on captured events | the adapter always sends one; the service does not require it and cannot relate a sessionless event to a conversation, so any agent token holder can submit one | **mandatory before production release** |
 | Cross-platform live integration validation | Windows only; Linux and macOS CI tests only | before claiming support for those platforms |
 | Remaining production hardening (private vulnerability reporting, binary licence bundle, unexplained earlier reliability failures, removed cache file in public history, M7 certification) | open | before production release |
+
+## Deferred reliability issues
+
+Unexplained; neither was reproduced. A retry that passed is not an explanation.
+
+| Test (`m4_consolidation`) | Observed | Not reproduced in |
+|---|---|---|
+| `ordinary_language_is_enough_and_extraction_is_off_by_default` | Windows CI, run 47574167315 attempt 1, head `6888c31`: a prompt injected no context; the retried job passed. A hook time limit is a guess | 30 local runs |
+| `the_model_and_the_engine_never_both_record_one_statement` | one local full run: round 5 recorded nothing | 25 single runs, 15 suite runs, next full run |
+
+## M5 status
+
+M4 is merged into `main` (`b26540c`). [M5-A](docs/reports/M5-A-EVALUATION-BASELINE.md) was implemented on 2026-12-06 and is `READY_FOR_REVIEW`; M5-B is not started. Added by M5-A:
+
+| Requirement | Gate |
+|---|---|
+| Ineligible and other-workspace records must not change recall scores ([F1](docs/reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant)) | **proposed:** before production and before fusion (M5-F) |
+| Reproducible ordering of equal scores (F2) | proposed: before M5-D comparisons |
+| Evaluation set v2 by an independent author, with the criteria defects fixed | before any retrieval default changes |
