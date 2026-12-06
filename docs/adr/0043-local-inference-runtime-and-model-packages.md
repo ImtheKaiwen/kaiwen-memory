@@ -1,6 +1,6 @@
 # ADR-0043: Local inference runtime and model packages (M5-C)
 
-- Status: Proposed (M5-C implementation on a draft PR; maintainer review required). The maintainer approved Candle as the **initial** backend, not as the exclusive or permanent runtime (2026-12-06); ONNX Runtime and other backends remain future options. `intfloat/multilingual-e5-small` is approved for validation, not as the production default. Refines [ADR-0035](0035-local-inference-runtime-and-model-packages.md); does not change it.
+- Status: **Accepted** by the maintainer on 2026-12-06 (M5-C CLOSED / ACCEPTED for continued development; PR #6, reviewed HEAD `70d5720f`). Accepted: Candle as the initial CPU backend (not the exclusive or permanent runtime), verified offline model packages, the real E5 numerical validation, separate query and document templates, embedding-space identity and compatibility checks, single-read verified loading, lifecycle and failure handling, and eligibility-scoped index completeness. All documented limitations are preserved. The upstream licence must be confirmed before redistributing model weights. ONNX Runtime and other backends remain future options. `intfloat/multilingual-e5-small` is approved for validation, not as the production default. Refines [ADR-0035](0035-local-inference-runtime-and-model-packages.md); does not change it.
 - Date: 2026-12-06
 - Related: [ADR-0042](0042-vector-index-storage-and-jobs.md), [M5 architecture](../M5-ARCHITECTURE.md) section 5, [M5-C report](../reports/M5-C-LOCAL-INFERENCE-RUNTIME.md)
 

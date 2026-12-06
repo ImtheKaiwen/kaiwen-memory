@@ -1,7 +1,7 @@
 # M5-C: Local inference runtime and model packages
 
-> **Status:** implemented and validated against a real model (`intfloat/multilingual-e5-small`, approved for validation, **not** the production default); draft PR, awaiting maintainer decision; not merged, not released · **Date:** 2026-12-06
-> Decision record: [ADR-0043](../adr/0043-local-inference-runtime-and-model-packages.md) (Proposed). Requirements: [M5 architecture](../M5-ARCHITECTURE.md) sections 5 and 6, [ADR-0034](../adr/0034-derived-index-and-embedding-spaces.md), [ADR-0035](../adr/0035-local-inference-runtime-and-model-packages.md), [ADR-0042](../adr/0042-vector-index-storage-and-jobs.md).
+> **Status:** **CLOSED / ACCEPTED for continued development** (maintainer, 2026-12-06; PR #6, reviewed HEAD `70d5720f`); validated against a real model (`intfloat/multilingual-e5-small`, an evaluation model, **not** the production default); not released · **Date:** 2026-12-06
+> Decision record: [ADR-0043](../adr/0043-local-inference-runtime-and-model-packages.md) (Accepted). Requirements: [M5 architecture](../M5-ARCHITECTURE.md) sections 5 and 6, [ADR-0034](../adr/0034-derived-index-and-embedding-spaces.md), [ADR-0035](../adr/0035-local-inference-runtime-and-model-packages.md), [ADR-0042](../adr/0042-vector-index-storage-and-jobs.md).
 
 **One real model was downloaded (maintainer-approved, exact revision and files) and validated; no other model, no paid API, no live client, no large benchmark, no dense retrieval (M5-D), no model-quality evaluation (M5-E).** Every test and measurement uses synthetic text. Model weights are outside the repository and never committed.
 

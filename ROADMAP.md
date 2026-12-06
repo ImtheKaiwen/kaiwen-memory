@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A and M5-A1 closed/accepted for continued development; M5-B closed/accepted for continued development (PR #5); M5-C in progress on a draft PR · **Date:** 2026-12-06
+> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A and M5-A1 closed/accepted for continued development; M5-B closed/accepted for continued development (PR #5); M5-C closed/accepted for continued development (PR #6) · **Date:** 2026-12-06
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 
