@@ -57,6 +57,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "embedding_index",
         include_str!("../migrations/0010_embedding_index.sql"),
     ),
+    (
+        11,
+        "vector_segments",
+        include_str!("../migrations/0011_vector_segments.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -179,6 +184,74 @@ mod tests {
     }
 
     #[test]
+    fn the_segment_migration_backfills_coverage_and_moves_generations() {
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_with(&mut c, &MIGRATIONS[..10]).unwrap();
+        // version 10 rows: no chunk_count, no generations
+        for (mem, chunk) in [("m1", 0), ("m1", 1), ("m1", 2), ("m2", 0)] {
+            c.execute(
+                "INSERT INTO memory_vectors(workspace_id, memory_id, revision, space_id, chunk, vector) VALUES ('w', ?1, 1, 's', ?2, x'00')",
+                params![mem, chunk],
+            )
+            .unwrap();
+        }
+        assert_eq!(apply(&mut c).unwrap(), latest());
+        let count = |mem: &str| -> i64 {
+            c.query_row(
+                "SELECT MIN(chunk_count) FROM memory_vectors WHERE memory_id = ?1",
+                [mem],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            (count("m1"), count("m2")),
+            (3, 1),
+            "backfilled with the observed count"
+        );
+        let (generation, epoch): (i64, String) = c
+            .query_row(
+                "SELECT generation, epoch FROM vector_generations WHERE workspace_id = 'w' AND space_id = 's'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((generation, epoch.len()), (1, 32));
+        // every vector change moves the generation inside its own transaction, epoch unchanged
+        c.execute("DELETE FROM memory_vectors WHERE memory_id = 'm2'", [])
+            .unwrap();
+        c.execute(
+            "UPDATE memory_vectors SET vector = x'01' WHERE memory_id = 'm1' AND chunk = 0",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO memory_vectors(workspace_id, memory_id, revision, space_id, chunk, vector, chunk_count) VALUES ('w', 'm3', 1, 's', 0, x'00', 1)",
+            [],
+        )
+        .unwrap();
+        let (g2, e2): (i64, String) = c
+            .query_row(
+                "SELECT generation, epoch FROM vector_generations WHERE workspace_id = 'w' AND space_id = 's'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((g2, e2), (4, epoch));
+        // a rolled-back change leaves no trace
+        {
+            let tx = c.transaction().unwrap();
+            tx.execute("DELETE FROM memory_vectors", []).unwrap();
+        }
+        let g3: i64 = c
+            .query_row("SELECT generation FROM vector_generations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(g3, 4);
+    }
+
+    #[test]
     fn the_purge_migration_upgrades_and_keeps_checkpoints_immutable() {
         let mut c = Connection::open_in_memory().unwrap();
         apply_with(&mut c, &MIGRATIONS[..5]).unwrap();
@@ -257,6 +330,7 @@ mod tests {
             "47f757b47ed978b496f45ff6821a53c4411e6dc80ec97389fb4e181661155f75",
             "e6de9592bf280c14bd3b433d04ccba739f5805460d4d53e5fa0c03b5f240ffb1",
             "7f0ca4bf7a33a52d892362d681791b2d5816d716c2a4feb8e28b20e4d82ea7fc",
+            "99aa4058e7fdfe87a66c9781f58a8b24a55b2e1e938d46cab61ed2e15dc70bbe",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

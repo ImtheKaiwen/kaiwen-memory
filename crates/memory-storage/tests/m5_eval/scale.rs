@@ -411,14 +411,20 @@ mod dense {
         })
     }
 
-    pub fn run(size: usize) -> Value {
+    pub struct Built {
+        pub owner_token: String,
+        pub ws: String,
+        pub build_seconds: f64,
+        pub index_seconds: f64,
+    }
+
+    /// A vault of `size` synthetic records, each with synthetic vectors, indexed and activated.
+    pub fn build(dir: &Path, size: usize) -> Built {
         let base: Vec<&str> = WORDS.split_whitespace().collect();
-        let dir = TempDir::new().unwrap();
-        let init = init_vault(dir.path(), &InitOptions::default()).unwrap();
+        let init = init_vault(dir, &InitOptions::default()).unwrap();
         let mut rng = Rng(SEED);
         let store = Arc::new(
-            SqliteStore::open(StoreOptions::new(dir.path(), &VaultConfig::default()).unwrap())
-                .unwrap(),
+            SqliteStore::open(StoreOptions::new(dir, &VaultConfig::default()).unwrap()).unwrap(),
         );
         let svc = MemoryService::new(
             store.clone(),
@@ -438,7 +444,6 @@ mod dense {
             svc.create_memory(&owner, &ws, new, None).unwrap();
         }
         let build_seconds = started.elapsed().as_secs_f64();
-
         let model = Arc::new(Synthetic::new());
         svc.index_create_space(&owner, &ws, Embedder::space(&*model))
             .unwrap();
@@ -456,7 +461,21 @@ mod dense {
             .unwrap();
         drop(svc);
         drop(store);
+        Built {
+            owner_token: init.owner_token,
+            ws,
+            build_seconds,
+            index_seconds,
+        }
+    }
 
+    pub fn run(size: usize) -> Value {
+        let base: Vec<&str> = WORDS.split_whitespace().collect();
+        let dir = TempDir::new().unwrap();
+        let built = build(dir.path(), size);
+        let (ws, build_seconds, index_seconds) =
+            (built.ws.clone(), built.build_seconds, built.index_seconds);
+        let model = Arc::new(Synthetic::new());
         let query_embedder = SyntheticQuery(model.clone());
         let queries = queries(size, &base);
         let options = memory_core::DenseOptions {
@@ -476,12 +495,12 @@ mod dense {
         let cold: Vec<f64> = (0..REPETITIONS)
             .map(|i| {
                 let svc = open(dir.path(), "off");
-                let owner = svc.authenticate(&init.owner_token).unwrap();
+                let owner = svc.authenticate(&built.owner_token).unwrap();
                 dense_once(&svc, &owner, &queries[i * 4 + 2])
             })
             .collect();
         let svc = open(dir.path(), "off");
-        let owner = svc.authenticate(&init.owner_token).unwrap();
+        let owner = svc.authenticate(&built.owner_token).unwrap();
         for q in &queries {
             dense_once(&svc, &owner, q);
         }
@@ -571,5 +590,241 @@ fn dense_scale_report() {
             "result": dense::run(size),
         });
         crate::write_report(&format!("m5d-scale-{size}.json"), &report);
+    }
+}
+
+/// M5-E (ADR-0045): exact engines compared on one vault of deterministic synthetic vectors. The
+/// SQLite scan of M5-D is the oracle: every other engine must return the same records with the
+/// same scores in the same order. Synthetic vectors say nothing about retrieval quality.
+mod engines {
+    use super::dense::{Synthetic, SyntheticQuery, build};
+    use super::*;
+    use memory_storage::{DenseEngine, DenseTuning};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    fn open_store(dir: &Path) -> (Arc<SqliteStore>, MemoryService<SqliteStore>) {
+        let store = Arc::new(
+            SqliteStore::open(StoreOptions::new(dir, &VaultConfig::default()).unwrap()).unwrap(),
+        );
+        let svc = MemoryService::new(
+            store.clone(),
+            Limits::default(),
+            VaultConfig::default().search_config().unwrap(),
+        );
+        (store, svc)
+    }
+
+    fn median(mut v: Vec<u128>) -> f64 {
+        v.sort();
+        v.get(v.len() / 2).copied().unwrap_or(0) as f64 / 1000.0
+    }
+
+    pub fn run(size: usize) -> Value {
+        let base: Vec<&str> = WORDS.split_whitespace().collect();
+        let keep: Option<PathBuf> = std::env::var("KAIWEN_EVAL_VAULT")
+            .ok()
+            .map(|p| PathBuf::from(p).join(format!("v{size}")));
+        let tmp = TempDir::new().unwrap();
+        let dir = keep.clone().unwrap_or_else(|| tmp.path().to_path_buf());
+        let marker = dir.join("eval-built.json");
+        let (token, ws, build_s, index_s) = if marker.exists() {
+            let m: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+            (
+                m["token"].as_str().unwrap().to_string(),
+                m["ws"].as_str().unwrap().to_string(),
+                m["build_seconds"].as_f64().unwrap(),
+                m["index_seconds"].as_f64().unwrap(),
+            )
+        } else {
+            std::fs::create_dir_all(&dir).unwrap();
+            let b = build(&dir, size);
+            std::fs::write(
+                &marker,
+                json!({"token": b.owner_token, "ws": b.ws, "build_seconds": b.build_seconds, "index_seconds": b.index_seconds}).to_string(),
+            )
+            .unwrap();
+            (b.owner_token, b.ws, b.build_seconds, b.index_seconds)
+        };
+        let (store, svc) = open_store(&dir);
+        let owner = svc.authenticate(&token).unwrap();
+        let model = Arc::new(Synthetic::new());
+        let q = SyntheticQuery(model);
+        let queries = queries(size, &base);
+        let options = memory_core::DenseOptions {
+            fallback: memory_core::DenseFallback::None,
+            query_deadline: Duration::from_secs(60),
+        };
+        let ask = |text: &str| {
+            svc.search_dense(&owner, &ws, text, None, Some(20), None, &q, options)
+                .unwrap()
+        };
+        let ids = |r: &memory_core::DenseSearchResult| -> Vec<(String, u64)> {
+            r.page
+                .items
+                .iter()
+                .map(|h| (h.record.id.clone(), h.score.to_bits()))
+                .collect()
+        };
+        // oracle answers for the equality check (and the M5-D reference timing, few queries)
+        store.set_dense_tuning(DenseTuning {
+            engine: DenseEngine::Sqlite,
+            threads: 1,
+        });
+        let check: Vec<&String> = queries.iter().take(25).collect();
+        let _ = ask(check[0]); // warm the file cache
+        let mut oracle = Vec::new();
+        let mut sqlite_ms = Vec::new();
+        for text in &check {
+            let t = Instant::now();
+            let r = ask(text);
+            sqlite_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            assert!(r.complete);
+            oracle.push(ids(&r));
+        }
+        // build the segment (a priming request starts it)
+        store.set_dense_tuning(DenseTuning {
+            engine: DenseEngine::SegmentF32,
+            threads: 1,
+        });
+        let before_mem = peak_memory();
+        let started = Instant::now();
+        let _ = ask(&queries[0]);
+        assert!(
+            store.wait_segments_idle(Duration::from_secs(3600)),
+            "build did not finish"
+        );
+        let build_segment_s = started.elapsed().as_secs_f64();
+        let counters = store.segment_counters();
+        assert_eq!(
+            counters.segments_ready,
+            1,
+            "{:?}",
+            store.last_segment_error()
+        );
+        let seg_bytes = {
+            let mut total = 0u64;
+            let mut stack = vec![store.derived_dir()];
+            while let Some(p) = stack.pop() {
+                if let Ok(rd) = std::fs::read_dir(&p) {
+                    for e in rd.flatten() {
+                        let path = e.path();
+                        if path.is_dir() {
+                            stack.push(path)
+                        } else {
+                            total += e.metadata().map_or(0, |m| m.len())
+                        }
+                    }
+                }
+            }
+            total
+        };
+        let mut configs = Vec::new();
+        for (engine, threads) in [
+            (DenseEngine::SegmentScalar, 1usize),
+            (DenseEngine::SegmentScalar, 4),
+            (DenseEngine::SegmentF32, 1),
+            (DenseEngine::SegmentF32, 2),
+            (DenseEngine::SegmentF32, 4),
+            (DenseEngine::SegmentF32, 8),
+        ] {
+            store.set_dense_tuning(DenseTuning { engine, threads });
+            // equality with the oracle: ids and the bit patterns of the scores
+            let mut identical = true;
+            for (text, want) in check.iter().zip(&oracle) {
+                identical &= ids(&ask(text)) == *want;
+            }
+            let scans_before = store.segment_counters().segment_scans;
+            for text in &queries {
+                ask(text); // warm
+            }
+            let mut reps = Vec::new();
+            let mut phases: Vec<segment_times::T> = Vec::new();
+            for _ in 0..REPETITIONS {
+                let mut ms = Vec::new();
+                for text in &queries {
+                    let t = Instant::now();
+                    ask(text);
+                    ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                    phases.push(segment_times::T::from(store.last_scan_times()));
+                }
+                reps.push(percentiles(ms));
+            }
+            let used = store.segment_counters().segment_scans - scans_before;
+            let at = |i: usize| spread(&reps.iter().map(|r| r[i]).collect::<Vec<_>>());
+            configs.push(json!({
+                "engine": format!("{engine:?}"),
+                "threads": threads,
+                "identical_to_sqlite_oracle_on_25_queries": identical,
+                "requests_answered_by_segment": used,
+                "warm_p50_ms": at(0), "warm_p95_ms": at(1), "warm_p99_ms": at(2),
+                "median_phase_ms": segment_times::medians(&phases),
+            }));
+        }
+        let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+        let (disk, _) = sizes_on_disk(&dir);
+        json!({
+            "records": size,
+            "dimension": super::dense::DIM,
+            "logical_cpus": cores,
+            "build_seconds_canonical_records": build_s,
+            "index_seconds_synthetic_vectors": index_s,
+            "segment": {"build_seconds": build_segment_s, "bytes": seg_bytes, "peak_process_memory_before_bytes": before_mem, "peak_process_memory_after_bytes": peak_memory()},
+            "vault_bytes_without_segment": disk.saturating_sub(seg_bytes),
+            "sqlite_oracle_ms_warm_25_queries": {"p50": percentiles(sqlite_ms.clone())[0], "p95": percentiles(sqlite_ms)[1]},
+            "engines": configs,
+            "note": "synthetic vectors: speed and exactness only, nothing about retrieval quality",
+        })
+    }
+
+    mod segment_times {
+        use memory_storage::ScanTimes;
+        use serde_json::{Value, json};
+        pub type T = Tt;
+        #[derive(Default, Clone)]
+        pub struct Tt(pub ScanTimes);
+        impl From<Option<ScanTimes>> for Tt {
+            fn from(o: Option<ScanTimes>) -> Self {
+                Tt(o.unwrap_or_default())
+            }
+        }
+        pub fn medians(v: &[Tt]) -> Value {
+            let m = |f: fn(&ScanTimes) -> u128| {
+                let mut x: Vec<u128> = v.iter().map(|t| f(&t.0)).collect();
+                x.sort();
+                x.get(x.len() / 2).copied().unwrap_or(0) as f64 / 1000.0
+            };
+            json!({
+                "eligibility": m(|t| t.eligible_us),
+                "compact_metadata": m(|t| t.mask_us),
+                "scan": m(|t| t.scan_us),
+                "select": m(|t| t.select_us),
+                "exact_rescoring": m(|t| t.rescore_us),
+                "result_loading": m(|t| t.load_us),
+            })
+        }
+    }
+    #[allow(dead_code)]
+    fn unused() -> f64 {
+        median(vec![])
+    }
+}
+
+#[test]
+#[ignore = "builds a large vault with synthetic vectors; see eval/README.md"]
+fn dense_engine_report() {
+    let sizes = std::env::var("KAIWEN_EVAL_SIZES").unwrap_or_else(|_| "1000".into());
+    for size in sizes.split(',').map(|s| s.trim().parse::<usize>().unwrap()) {
+        let report = json!({
+            "schema": "kaiwen-eval-engines/1",
+            "environment": crate::environment(&format!(
+                "KAIWEN_EVAL_SIZES={size} cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture dense_engine_report"
+            )),
+            "seed": SEED,
+            "queries": QUERIES,
+            "repetitions": REPETITIONS,
+            "result": engines::run(size),
+        });
+        crate::write_report(&format!("m5e-engines-{size}.json"), &report);
     }
 }

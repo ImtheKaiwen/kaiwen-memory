@@ -730,7 +730,7 @@ fn a_schema_7_vault_gains_the_candidate_table_and_keeps_its_records() {
         MIGRATIONS,
     )
     .unwrap();
-    assert_eq!(version(d.path()), 10);
+    assert_eq!(version(d.path()), migrate::latest());
     assert_eq!(count("SELECT COUNT(*) FROM memory_candidates"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM memories"), memories);
     assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
@@ -775,7 +775,7 @@ fn migration_9_fills_labels_and_lengths_of_existing_records() {
     svc.authenticate(&token).unwrap();
     drop(svc);
     store.close();
-    assert_eq!(version(d.path()), 10);
+    assert_eq!(version(d.path()), migrate::latest());
     let active = "SELECT COUNT(*) FROM current_state WHERE status = 'active'";
     assert!(number(d.path(), active) > 0);
     // scope, title and body all have tokens
@@ -830,7 +830,7 @@ fn an_interrupted_migration_9_leaves_schema_8_and_can_be_repeated() {
     svc.authenticate(&token).unwrap();
     drop(svc);
     store.close();
-    assert_eq!(version(d.path()), 10);
+    assert_eq!(version(d.path()), migrate::latest());
     assert_eq!(number(d.path(), RANK_COLUMNS), 2);
 }
 
@@ -971,7 +971,7 @@ fn a_schema_9_vault_gains_empty_index_tables_and_keeps_its_records() {
     svc.authenticate(&token).unwrap();
     drop(svc);
     store.close();
-    assert_eq!(version(d.path()), 10);
+    assert_eq!(version(d.path()), migrate::latest());
     assert_eq!(number(d.path(), INDEX_TABLES), 4);
     assert_eq!(number(d.path(), "SELECT COUNT(*) FROM memory_vectors"), 0);
     assert_eq!(number(d.path(), "SELECT COUNT(*) FROM index_jobs"), 0);
@@ -1011,6 +1011,6 @@ fn an_interrupted_migration_10_leaves_schema_9_and_can_be_repeated() {
     svc.authenticate(&token).unwrap();
     drop(svc);
     store.close();
-    assert_eq!(version(d.path()), 10);
+    assert_eq!(version(d.path()), migrate::latest());
     assert_eq!(number(d.path(), INDEX_TABLES), 4);
 }

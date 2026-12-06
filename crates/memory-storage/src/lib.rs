@@ -16,12 +16,16 @@ pub mod migrate;
 pub mod rank;
 mod read;
 mod redact;
+mod segment;
+mod segment_map;
 pub mod vault;
 mod versioning;
 mod write;
 
 pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
+pub use dense::{DenseEngine, DenseTuning};
 pub use redact::MARKER as REDACTION_MARKER;
+pub use segment::{ScanTimes, SegmentCounters};
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, ManagedBackup, Restored, VaultPaths,
     acquire_daemon_lock, backup_database, check_location, compact, default_data_dir,
@@ -58,6 +62,11 @@ pub struct StoreOptions {
     pub ack_timeout: Duration,
     /// Test hook: pause before every writer transaction (simulates a slow disk).
     pub writer_delay: Duration,
+    /// Build and use derived vector segments for dense search (ADR-0045). Off: SQLite scan only.
+    pub segments: bool,
+    /// How long a purge waits for reader leases and a build in flight before it fails the
+    /// acknowledgement (the data is already gone from SQLite and the segments are unusable).
+    pub purge_wait: Duration,
 }
 
 impl StoreOptions {
@@ -72,6 +81,8 @@ impl StoreOptions {
             enqueue_wait: Duration::from_millis(250),
             ack_timeout: Duration::from_millis(cfg.daemon.request_timeout_ms),
             writer_delay: Duration::ZERO,
+            segments: true,
+            purge_wait: Duration::from_secs(20),
         })
     }
 }
@@ -194,6 +205,15 @@ impl ReadPool {
     }
 }
 
+/// A held reader lease on a segment (tests): while it lives the file cannot be deleted.
+pub struct SegmentLease(std::sync::Arc<segment::Segment>);
+
+impl SegmentLease {
+    pub fn path(&self) -> &std::path::Path {
+        &self.0.path
+    }
+}
+
 pub struct SqliteStore {
     paths: VaultPaths,
     opts: StoreOptions,
@@ -204,6 +224,11 @@ pub struct SqliteStore {
     faults: Faults,
     read_hook: ReadHook,
     schema_version: u32,
+    segments: std::sync::Arc<segment::Segments>,
+    db_key: String,
+    tuning: Mutex<dense::DenseTuning>,
+    pools: Mutex<std::collections::HashMap<usize, std::sync::Arc<rayon::ThreadPool>>>,
+    last_scan: Mutex<Option<segment::ScanTimes>>,
 }
 
 /// Test facility, like `Faults`: runs before a search or a context snapshot is read, so that a
@@ -263,6 +288,13 @@ impl SqliteStore {
             state: Mutex::new((Vec::new(), 0)),
             cv: Condvar::new(),
         };
+        let segments = segment::Segments::new(
+            paths.root_derived(),
+            paths.db(),
+            opts.busy_timeout,
+            opts.segments,
+        );
+        let db_key = paths.db().to_string_lossy().into_owned();
         Ok(Self {
             paths,
             opts,
@@ -273,6 +305,11 @@ impl SqliteStore {
             faults,
             read_hook: ReadHook::default(),
             schema_version,
+            segments,
+            db_key,
+            tuning: Mutex::new(dense::DenseTuning::default()),
+            pools: Mutex::new(std::collections::HashMap::new()),
+            last_scan: Mutex::new(None),
         })
     }
 
@@ -565,6 +602,13 @@ impl memory_core::index::IndexStore for SqliteStore {
         let lease = self.readers.get()?;
         // one snapshot: eligibility, vectors, records and the policy revision agree
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        let tuning = *self.tuning.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = dense::Runtime {
+            segments: &self.segments,
+            tuning,
+            pool: self.pool_for(tuning.threads),
+            times: &self.last_scan,
+        };
         let read = dense::search(
             &tx,
             workspace_id,
@@ -573,6 +617,7 @@ impl memory_core::index::IndexStore for SqliteStore {
             eligibility,
             limit,
             offset,
+            Some(&rt),
         )?;
         let revision = inbox::policy_revision(&tx, workspace_id)?;
         drop(tx);
@@ -583,6 +628,124 @@ impl memory_core::index::IndexStore for SqliteStore {
 impl SqliteStore {
     /// `background`: derived-data work that must not delay canonical writes (ADR-0042).
     fn submit_lane(&self, cmd: WriteCommand, background: bool) -> Result<WriteOutcome, StoreError> {
+        let out = self.submit_lane_inner(cmd, background);
+        // after the commit and before the caller hears about it: segments that hold vectors of
+        // purged records are removed (or the acknowledgement is refused)
+        let swept = self.sweep_derived();
+        match (out, swept) {
+            (Ok(o), Ok(())) => Ok(o),
+            (Ok(_), Err(e)) => Err(e),
+            (Err(e), _) => Err(e),
+        }
+    }
+
+    /// Remove the derived segments of every workspace that had vectors purged since the last
+    /// sweep. Idempotent; a failure means a segment still retains purged data (a reader lease or
+    /// a build in flight did not end within `purge_wait`) and is retried by the next call.
+    pub fn sweep_derived(&self) -> Result<(), StoreError> {
+        if !segment::has_notes(&self.db_key) {
+            return Ok(());
+        }
+        // a second caller waits here until the first has finished its sweep
+        let _g = self.segments.sweep_lock();
+        for ws in segment::take_notes(&self.db_key) {
+            if self
+                .segments
+                .retire_workspace(&ws, self.opts.purge_wait)
+                .is_err()
+            {
+                segment::requeue_purge(&self.db_key, &ws);
+                return Err(StoreError::Internal(
+                    "committed, but derived vector segments still retain purged data (a reader or a build is still running): the purge is not complete, retry".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Dense-search engine settings (evaluation and tests; the default is the segment engine).
+    pub fn set_dense_tuning(&self, t: dense::DenseTuning) {
+        *self.tuning.lock().unwrap_or_else(|e| e.into_inner()) = t;
+    }
+
+    pub fn set_dense_tuning_get(&self) -> dense::DenseTuning {
+        *self.tuning.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn segment_counters(&self) -> segment::SegmentCounters {
+        self.segments.counters()
+    }
+
+    /// Wait until no segment build is running.
+    pub fn wait_segments_idle(&self, wait: Duration) -> bool {
+        self.segments.wait_idle(wait)
+    }
+
+    /// Timings of the last segment scan (scan, selection, rescoring), for the evaluation.
+    pub fn last_scan_times(&self) -> Option<segment::ScanTimes> {
+        self.last_scan
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    #[doc(hidden)]
+    pub fn fault_damage_next_segment(&self, mode: u8) {
+        self.segments
+            .corrupt_next
+            .store(mode, std::sync::atomic::Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn fault_slow_segment_builds(&self, micros_per_row: u64) {
+        self.segments
+            .build_delay_us
+            .store(micros_per_row, std::sync::atomic::Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn last_segment_error(&self) -> Option<String> {
+        self.segments
+            .last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Hold a reader lease on the workspace's segment, as a running search would (tests).
+    #[doc(hidden)]
+    pub fn hold_segment_lease(&self, ws: &str) -> Option<SegmentLease> {
+        self.segments.any_lease(ws).map(SegmentLease)
+    }
+
+    /// Directory of the derived segments (they are sensitive; tests assert where they are not).
+    pub fn derived_dir(&self) -> std::path::PathBuf {
+        self.segments.root().to_path_buf()
+    }
+
+    fn pool_for(&self, threads: usize) -> Option<std::sync::Arc<rayon::ThreadPool>> {
+        if threads <= 1 {
+            return None;
+        }
+        let mut pools = self.pools.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = pools.get(&threads) {
+            return Some(p.clone());
+        }
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("kaiwen-scan-{i}"))
+            .build()
+            .ok()?;
+        let pool = std::sync::Arc::new(pool);
+        pools.insert(threads, pool.clone());
+        Some(pool)
+    }
+
+    fn submit_lane_inner(
+        &self,
+        cmd: WriteCommand,
+        background: bool,
+    ) -> Result<WriteOutcome, StoreError> {
         let (reply, rx) = sync_channel(1);
         let sender = self
             .tx
