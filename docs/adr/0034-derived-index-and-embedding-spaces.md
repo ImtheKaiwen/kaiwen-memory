@@ -1,6 +1,6 @@
 # ADR-0034: Derived vector index and embedding spaces
 
-- Status: Proposed. Not implemented.
+- Status: Proposed. Storage and job layer implemented in M5-B ([ADR-0042](0042-vector-index-storage-and-jobs.md)); no real model, dense channel or fusion.
 - Date: 2026-12-04
 - Context document: [M5 architecture](../M5-ARCHITECTURE.md)
 

@@ -10,6 +10,7 @@
 pub mod acl;
 pub mod config;
 mod inbox;
+mod index;
 pub mod migrate;
 pub mod rank;
 mod read;
@@ -277,6 +278,147 @@ fn writer_loop(
         let results = write::exec_group(&mut conn, &cmds, cfg, faults);
         for (job, res) in jobs.into_iter().zip(results) {
             let _ = job.reply.send(res); // the caller may have timed out; the outcome is durable anyway
+        }
+    }
+}
+
+impl memory_core::index::IndexStore for SqliteStore {
+    fn create_space(
+        &self,
+        workspace_id: &str,
+        spec: &memory_core::index::SpaceSpec,
+        now_us: i64,
+    ) -> Result<memory_core::index::SpaceStatus, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::CreateSpace {
+            workspace_id: workspace_id.into(),
+            spec: spec.clone(),
+            now_us,
+        })? {
+            memory_core::index::IndexOutcome::Status(s) => Ok(s),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn space_statuses(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<memory_core::index::SpaceStatus>, StoreError> {
+        let lease = self.readers.get()?;
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        index::statuses(&tx, workspace_id)
+    }
+    fn activate_space(
+        &self,
+        workspace_id: &str,
+        space_id: &str,
+        now_us: i64,
+    ) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Activate {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+            now_us,
+        })
+        .map(drop)
+    }
+    fn discard_space(&self, workspace_id: &str, space_id: &str) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Discard {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+        })
+        .map(drop)
+    }
+    fn rebuild_space(&self, workspace_id: &str, space_id: &str) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Rebuild {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+        })
+        .map(drop)
+    }
+    fn retry_dead_jobs(&self, workspace_id: &str, space_id: &str) -> Result<u64, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::RetryDead {
+            workspace_id: workspace_id.into(),
+            space_id: space_id.into(),
+        })? {
+            memory_core::index::IndexOutcome::Count(n) => Ok(n),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn reconcile(
+        &self,
+        workspace_id: &str,
+    ) -> Result<memory_core::index::ReconcileReport, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::Reconcile {
+            workspace_id: workspace_id.into(),
+        })? {
+            memory_core::index::IndexOutcome::Report(r) => Ok(r),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn claim_jobs(
+        &self,
+        space_id: &str,
+        worker: &str,
+        now_us: i64,
+        lease_us: i64,
+        max: usize,
+    ) -> Result<Vec<memory_core::index::IndexJob>, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::Claim {
+            space_id: space_id.into(),
+            worker: worker.into(),
+            now_us,
+            lease_us,
+            max,
+        })? {
+            memory_core::index::IndexOutcome::Jobs(j) => Ok(j),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn complete_job(
+        &self,
+        job: &memory_core::index::IndexJob,
+        vectors: &[Vec<f32>],
+    ) -> Result<memory_core::index::Completion, StoreError> {
+        match self.index_cmd(memory_core::index::IndexCommand::Complete {
+            job: job.clone(),
+            vectors: vectors.to_vec(),
+        })? {
+            memory_core::index::IndexOutcome::Completion(c) => Ok(c),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
+        }
+    }
+    fn fail_job(
+        &self,
+        job: &memory_core::index::IndexJob,
+        error_code: &str,
+        now_us: i64,
+    ) -> Result<(), StoreError> {
+        self.index_cmd(memory_core::index::IndexCommand::Fail {
+            job: job.clone(),
+            error_code: error_code.into(),
+            now_us,
+        })
+        .map(drop)
+    }
+    fn eligible_vectors(
+        &self,
+        workspace_id: &str,
+        space_id: Option<&str>,
+        eligibility: &memory_core::search::Eligibility,
+    ) -> Result<memory_core::index::EligibleVectors, StoreError> {
+        let lease = self.readers.get()?;
+        // one snapshot: eligibility, current revisions and vectors agree
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        index::eligible(&tx, workspace_id, space_id, eligibility)
+    }
+}
+
+impl SqliteStore {
+    fn index_cmd(
+        &self,
+        cmd: memory_core::index::IndexCommand,
+    ) -> Result<memory_core::index::IndexOutcome, StoreError> {
+        match self.submit(WriteCommand::Index(Box::new(cmd)))? {
+            WriteOutcome::Index(o) => Ok(o),
+            _ => Err(StoreError::Internal("unexpected outcome".into())),
         }
     }
 }

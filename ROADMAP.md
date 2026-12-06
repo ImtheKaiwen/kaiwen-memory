@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A ready for review · **Date:** 2026-12-06
+> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A and M5-A1 closed/accepted for continued development; M5-B awaiting review · **Date:** 2026-12-06
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 
@@ -85,11 +85,11 @@ Unexplained; neither was reproduced. A retry that passed is not an explanation.
 
 ## M5 status
 
-M4 is merged into `main` (`b26540c`). [M5-A](docs/reports/M5-A-EVALUATION-BASELINE.md) was implemented on 2026-12-06 and is `READY_FOR_REVIEW`; M5-B is not started. Added by M5-A:
+M4 is merged into `main` (`b26540c`). [M5-A](docs/reports/M5-A-EVALUATION-BASELINE.md) was implemented and merged (PR #3) and, with M5-A1 (PR #4), is **CLOSED / ACCEPTED for continued development** (maintainer, 2026-12-06). [M5-B](docs/reports/M5-B-EMBEDDING-INDEX-AND-JOBS.md) (index and jobs, no model) is implemented on a draft PR awaiting review; M5-C is not started. Added by M5-A:
 
 | Requirement | Gate |
 |---|---|
 | Ineligible and other-workspace records must not change recall scores ([F1](docs/reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant)) | **proposed:** before production and before fusion (M5-F) |
-| M5-A1 retrieval isolation, including compilation candidate displacement ([ADR-0041](docs/adr/0041-eligibility-scoped-lexical-ranking.md), [report](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md)) | mandatory before M5-B (maintainer, 2026-12-06); implemented, awaiting review, not merged. Open: timing side channel, same-batch identifier ties, final latency targets (search p95 below 50 ms, compile at most 150 ms). M5-B must consider the commit p95 cost regression (about 30 % at 100 000) |
+| M5-A1 retrieval isolation, including compilation candidate displacement ([ADR-0041](docs/adr/0041-eligibility-scoped-lexical-ranking.md), [report](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md)) | mandatory before M5-B (maintainer, 2026-12-06); merged and closed/accepted (2026-12-06); warning allowance provisional, revisit in M5-F. Open: timing side channel, same-batch identifier ties, final latency targets (search p95 below 50 ms, compile at most 150 ms). M5-B measured the commit cost: enqueueing adds no measurable p50, a running worker raises commit p50 about 40 to 55 % (open for M5-C) |
 | Reproducible ordering of equal scores (F2) | proposed: before M5-D comparisons |
 | Evaluation set v2 by an independent author, with the criteria defects fixed | before any retrieval default changes |

@@ -52,6 +52,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "ranking_metadata",
         include_str!("../migrations/0009_ranking_metadata.sql"),
     ),
+    (
+        10,
+        "embedding_index",
+        include_str!("../migrations/0010_embedding_index.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -251,6 +256,7 @@ mod tests {
             "5094155fa71029505177532cdc6312f37806567f8c59a3d6cf8049c3d861c519",
             "47f757b47ed978b496f45ff6821a53c4411e6dc80ec97389fb4e181661155f75",
             "e6de9592bf280c14bd3b433d04ccba739f5805460d4d53e5fa0c03b5f240ffb1",
+            "7f0ca4bf7a33a52d892362d681791b2d5816d716c2a4feb8e28b20e4d82ea7fc",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

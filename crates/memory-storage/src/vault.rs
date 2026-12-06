@@ -1120,6 +1120,17 @@ pub fn diagnose(dir: &Path) -> Vec<Check> {
             Err(e) => check("ranking metadata", Fail, e.to_string()),
         });
     }
+    if migrate::current_version(&conn).is_ok_and(|v| v >= 10) {
+        out.push(match crate::index::health(&conn) {
+            Ok((0, 0)) => check("embedding index", Pass, "no stale vectors, no dead jobs"),
+            Ok((stale, dead)) => check(
+                "embedding index",
+                Warn,
+                format!("{stale} stale vectors, {dead} dead jobs: derived data, `index reconcile` repairs it"),
+            ),
+            Err(e) => check("embedding index", Fail, e.to_string()),
+        });
+    }
     if let (Some(cfg), Ok(Some(norm))) = (&cfg, meta_get(&conn, "fts_normalization")) {
         out.push(if cfg.search.normalization == norm { check("search normalization", Pass, norm) } else { check("search normalization", Fail, format!("index built with {norm:?}, configuration says {:?}: run `kaiwen-memory reindex`", cfg.search.normalization)) });
     }

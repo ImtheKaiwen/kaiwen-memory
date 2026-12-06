@@ -216,7 +216,7 @@ fn unsupported(c: &Connection, ws: &str, e: &Eligibility) -> Result<HashSet<Stri
 }
 
 /// Rows that may be ranked, with their token counts.
-fn eligible_rows(
+pub(crate) fn eligible_rows(
     c: &Connection,
     ws: &str,
     e: &Eligibility,

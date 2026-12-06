@@ -1,6 +1,6 @@
 # Current state
 
-> **Status:** M4 CLOSED / ACCEPTED WITH CONDITIONS (continued development, not production); M5-A ready for review · **Date:** 2026-12-06
+> **Status:** M4 CLOSED / ACCEPTED WITH CONDITIONS (continued development, not production); M5-A and M5-A1 CLOSED / ACCEPTED for continued development; M5-B awaiting review (draft PR) · **Date:** 2026-12-06
 
 **Stage:** M0 closed; M1 accepted; M2 and M3 conditionally accepted; **M4 closed, accepted with conditions** on 2026-12-06 ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). **Release:** none; not production-ready. The repository is public under Apache-2.0; M4 was merged into `main` on 2026-12-06 (PR #1, merge commit `b26540c`, head `6888c31`); no release. **M5:** [M5-A](docs/reports/M5-A-EVALUATION-BASELINE.md) `READY_FOR_REVIEW`, not merged (Ubuntu CI failed on a pre-existing test race); [M5-A1 retrieval isolation](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md) implemented on a draft PR, not merged: ranking and candidate limits now see only records the caller may receive (**migration 9**). M5-B not started. Review warnings have a reserved budget allowance. Open: timing side channel; same-batch identifier ties; commit p95 about 30 % higher at 100 000.
 

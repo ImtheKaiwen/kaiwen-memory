@@ -1,0 +1,55 @@
+{
+  "base_records": 2000,
+  "bytes_per_indexed_record": 1809.0666666666666,
+  "commits_per_phase": 400,
+  "dimension": 64,
+  "indexed_records": 3600,
+  "note": "records written after the first phase also grow the vault; the per-record figure includes them",
+  "phases": [
+    {
+      "commits": 400,
+      "p50_ms": 4.712,
+      "p95_ms": 7.2482,
+      "p99_ms": 20.7696,
+      "phase": "no space"
+    },
+    {
+      "commits": 400,
+      "p50_ms": 4.5168,
+      "p95_ms": 7.5187,
+      "p99_ms": 25.501099999999997,
+      "phase": "space, jobs queue, no worker"
+    },
+    {
+      "commits": 400,
+      "p50_ms": 6.7453,
+      "p95_ms": 13.5128,
+      "p99_ms": 33.403,
+      "phase": "space, worker running (5 ms between batches)"
+    },
+    {
+      "commits": 400,
+      "p50_ms": 5.5969,
+      "p95_ms": 12.2963,
+      "p99_ms": 23.7139,
+      "phase": "space, worker running (100 ms between batches)"
+    }
+  ],
+  "vault_bytes_after": 13750272,
+  "vault_bytes_before_space": 7237632,
+  "worker_alone": {
+    "per_second": 333.3209755890486,
+    "seconds": 9.1683399,
+    "stored": 3056
+  },
+  "worker_concurrent": {
+    "per_second": 105.48871243544801,
+    "seconds": 3.4885249,
+    "stored": 368
+  },
+  "worker_throttled": {
+    "per_second": 67.89522301169707,
+    "seconds": 2.5922295,
+    "stored": 176
+  }
+}
