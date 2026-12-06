@@ -33,9 +33,25 @@ const ALIGN: usize = 64;
 const TRAILER: usize = 32;
 /// Largest record identifier handle table we are willing to index densely (see `Cur`).
 const MAX_RID: i64 = 32 << 20;
-/// Margin of the f32 pre-score: its error is below `dimension * 2^-23` (under 5e-4 for 4096
-/// dimensions); every memory within the margin of the K-th is rescored with the f64 reference.
-const MARGIN: f32 = 1e-3;
+/// The f32 pre-score is only used where its error can be bounded (see `margin`): the query and
+/// every stored vector must have a Euclidean norm in `[2^-48, 2^48]`. Then every product is below
+/// 2^96 (no overflow), the unnormalized dot is not lost to underflow relative to the norms
+/// (absolute underflow error at most `dim * 2^-150` against norms whose product is at least
+/// 2^-96), and the inverse norms are normal f32 numbers. A query outside the range is answered by
+/// the scalar f64 kernel; a stored row outside it is scored with the f64 reference inside the
+/// fast scan.
+const FAST_NORM_LO: f64 = 1.0 / (1u64 << 48) as f64;
+const FAST_NORM_HI: f64 = (1u64 << 48) as f64;
+
+/// Margin of the f32 pre-score selection. The pre-score error of one row is below
+/// `(dimension + 4) * 2^-24` for vectors in the range above (rounding of the 8-lane f32 dot, at
+/// most `dimension / 8 + 8` additions deep, plus three roundings of the normalization); half of
+/// `margin` must cover it twice (a record of the true top-K can look worse by that error and the
+/// K-th approximate score better by it), so `margin = 2 * (dimension + 16) * 2^-23`, never below
+/// 1e-3. Every memory within the margin of the K-th pre-score is rescored with the f64 reference.
+fn margin(dim: usize) -> f32 {
+    (((dim as f32) + 16.0) * 2.0 * 2f32.powi(-23)).max(1e-3)
+}
 
 fn align(n: usize) -> usize {
     n.div_ceil(ALIGN) * ALIGN
@@ -1002,6 +1018,11 @@ pub struct ScanTimes {
     /// loading the records of the returned page
     pub load_us: u128,
     pub rescored: usize,
+    /// stored rows outside the f32 range that were scored with the f64 reference in the fast scan
+    pub exact_rows: usize,
+    /// the f32 kernel was asked for but the query is outside the range its error bound covers,
+    /// so the scalar f64 kernel answered
+    pub scalar_fallback: bool,
 }
 
 #[derive(Default)]
@@ -1069,6 +1090,7 @@ struct Part {
     covered: usize,
     damaged: usize,
     unusable: u64,
+    exact_rows: usize,
     /// (memory index, approximate best score) for F32Rescore
     approx: Vec<(u32, f32)>,
 }
@@ -1108,7 +1130,7 @@ fn scan_range<'a>(
 ) -> (Part, Heap<'a>) {
     let mut part = Part::default();
     let mut heap = Heap::new(k);
-    let inv_q = (1.0 / f64::from(q.values().iter().map(|x| x * x).sum::<f32>().sqrt())) as f32;
+    let inv_q = (1.0 / q.norm()) as f32;
     for m in lo..hi {
         let e = seg.entry(m);
         let Some(cur) = mask.eligible(e.rid) else {
@@ -1143,7 +1165,22 @@ fn scan_range<'a>(
                         continue;
                     }
                     usable += 1;
-                    let s = dot_f32(q.values(), seg.vector(row)) * inv * inv_q;
+                    let norm = 1.0 / f64::from(inv);
+                    let s = if (FAST_NORM_LO..=FAST_NORM_HI).contains(&norm) {
+                        dot_f32(q.values(), seg.vector(row)) * inv * inv_q
+                    } else {
+                        // outside the range the f32 error bound covers: the reference decides
+                        part.exact_rows += 1;
+                        match q.cosine_blob(seg.vector(row)) {
+                            Some(s) => s as f32,
+                            None => {
+                                usable -= 1;
+                                part.unusable += 1;
+                                bad = true;
+                                continue;
+                            }
+                        }
+                    };
                     if s > best_approx {
                         best_approx = s;
                     }
@@ -1181,6 +1218,12 @@ pub(crate) fn scan(
     pool: Option<&rayon::ThreadPool>,
 ) -> ScanOut {
     let t0 = Instant::now();
+    let mut kernel = kernel;
+    let mut scalar_fallback = false;
+    if kernel == Kernel::F32Rescore && !(FAST_NORM_LO..=FAST_NORM_HI).contains(&q.norm()) {
+        kernel = Kernel::ScalarF64;
+        scalar_fallback = true;
+    }
     let n = seg.memories;
     // contiguous ranges of about equal row counts
     let parts_wanted = pool.map_or(1, |p| p.current_num_threads()).max(1) * 4;
@@ -1198,6 +1241,7 @@ pub(crate) fn scan(
         _ => ranges.iter().map(run).collect(),
     };
     let mut out = ScanOut::default();
+    out.times.scalar_fallback = scalar_fallback;
     out.times.scan_us = t0.elapsed().as_micros();
     let t1 = Instant::now();
     let mut approx: Vec<(u32, f32)> = Vec::new();
@@ -1206,6 +1250,7 @@ pub(crate) fn scan(
         out.covered += part.covered;
         out.damaged += part.damaged;
         out.unusable += part.unusable;
+        out.times.exact_rows += part.exact_rows;
         approx.extend(part.approx);
         for c in heap.heap {
             merged.offer(c.0);
@@ -1221,7 +1266,7 @@ pub(crate) fn scan(
             let mut scores: Vec<f32> = approx.iter().map(|a| a.1).collect();
             let threshold = if k > 0 && scores.len() > k {
                 let at = scores.len() - k;
-                *scores.select_nth_unstable_by(at, |a, b| a.total_cmp(b)).1 - MARGIN
+                *scores.select_nth_unstable_by(at, |a, b| a.total_cmp(b)).1 - margin(seg.dim)
             } else {
                 f32::NEG_INFINITY
             };

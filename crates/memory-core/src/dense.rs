@@ -41,6 +41,11 @@ impl QueryVector {
         &self.values
     }
 
+    /// The Euclidean norm (finite and positive by construction).
+    pub fn norm(&self) -> f64 {
+        self.norm
+    }
+
     /// Cosine similarity with one stored vector (`blob`: float32 little endian). `None` when the
     /// stored vector cannot be compared: wrong byte length for this dimension, a non-finite
     /// component or a zero vector. Such a vector never takes part in ranking.

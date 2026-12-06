@@ -43,6 +43,10 @@ impl Vault {
     }
 
     pub fn with_options(tweak: impl FnOnce(&mut StoreOptions)) -> Vault {
+        Vault::with_dimension(DIM, tweak)
+    }
+
+    pub fn with_dimension(dimension: u32, tweak: impl FnOnce(&mut StoreOptions)) -> Vault {
         let cfg = VaultConfig::default();
         let dir = TempDir::new().unwrap();
         let options = InitOptions {
@@ -79,7 +83,7 @@ impl Vault {
         svc.set_binding(&owner, &ws, &made.principal.id, "external")
             .unwrap();
         let agent = svc.authenticate(&made.token).unwrap();
-        let embedder = Arc::new(FakeEmbedder::new(DIM));
+        let embedder = Arc::new(FakeEmbedder::new(dimension));
         Vault {
             store,
             dir,
