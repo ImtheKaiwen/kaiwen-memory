@@ -17,7 +17,7 @@ use crate::inbox::*;
 use crate::inbox::{RedactionReport, RedactionRequest};
 use crate::redact::{redact, redact_json};
 use crate::review::{self, DependencyReview};
-use crate::search::{Expansion, build_prefix_query, expansion_terms};
+use crate::search::{Expansion, expansion_terms, fts_expression, prefix_clauses};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -2496,12 +2496,17 @@ impl<S: Store> MemoryService<S> {
         let searched = query.as_deref().filter(|_| searching);
         let snap_query = SnapshotQuery {
             fts: searched.and_then(|q| match self.search.expansion {
-                Expansion::Prefix5 => build_prefix_query(q, self.search, ws),
+                Expansion::Prefix5 => fts_expression(&prefix_clauses(q, self.search), ws),
                 _ => build_fts_query(q, self.search, ws),
             }),
             expansions: match (searched, self.search.expansion) {
                 (Some(q), Expansion::Hybrid | Expansion::Fallback) => {
-                    expansion_terms(q, self.search, ws)
+                    expansion_terms(q, self.search)
+                        .into_iter()
+                        .filter_map(|(e, p)| {
+                            Some((fts_expression(&[e], ws)?, fts_expression(&[p], ws)?))
+                        })
+                        .collect()
                 }
                 _ => Vec::new(),
             },

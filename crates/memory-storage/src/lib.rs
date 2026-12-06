@@ -11,6 +11,7 @@ pub mod acl;
 pub mod config;
 mod inbox;
 pub mod migrate;
+pub mod rank;
 mod read;
 mod redact;
 pub mod vault;

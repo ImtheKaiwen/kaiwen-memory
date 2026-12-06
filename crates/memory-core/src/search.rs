@@ -80,13 +80,11 @@ impl Expansion {
 const PREFIX_CHARS: usize = 5;
 const MAX_EXPANDED_TERMS: usize = 24;
 
-/// `(exact, prefix)` expressions per expandable term. Not expanded: quoted phrases, identifiers
+/// `(exact, prefix)` clauses per expandable term. Not expanded: quoted phrases, identifiers
 /// (anything with a digit or inner punctuation) and words under four characters. A suffix after an
 /// apostrophe is dropped (`Lantern'da` is searched as `lantern*`).
-pub fn expansion_terms(text: &str, cfg: SearchConfig, workspace_id: &str) -> Vec<(String, String)> {
-    let scope = quote(&scope_token(workspace_id));
-    let wrap = |clause: String| format!("scope:{scope} AND ({clause})");
-    let mut out: Vec<(String, String)> = Vec::new();
+pub fn expansion_terms(text: &str, cfg: SearchConfig) -> Vec<(Clause, Clause)> {
+    let mut out: Vec<(Clause, Clause)> = Vec::new();
     for (i, seg) in text.split('"').enumerate() {
         if i % 2 == 1 {
             continue;
@@ -99,31 +97,13 @@ pub fn expansion_terms(text: &str, cfg: SearchConfig, workspace_id: &str) -> Vec
                 continue;
             }
             let stem: String = t.chars().take(PREFIX_CHARS).collect();
-            let pair = (wrap(quote(t)), wrap(format!("{}*", quote(&stem))));
+            let pair = (Clause::exact(t), Clause::prefix(&stem));
             if out.len() < MAX_EXPANDED_TERMS && !out.contains(&pair) {
                 out.push(pair);
             }
         }
     }
     out
-}
-
-/// The `prefix5` strategy: the exact expression with every expandable term also as a prefix.
-pub fn build_prefix_query(text: &str, cfg: SearchConfig, workspace_id: &str) -> Option<String> {
-    let exact = build_fts_query(text, cfg, workspace_id);
-    let scope = format!("scope:{} AND (", quote(&scope_token(workspace_id)));
-    let prefixes: Vec<String> = expansion_terms(text, cfg, workspace_id)
-        .iter()
-        .filter_map(|(_, p)| Some(p.strip_prefix(&scope)?.strip_suffix(')')?.to_string()))
-        .collect();
-    match exact {
-        Some(e) if !prefixes.is_empty() => Some(format!(
-            "{} OR {})",
-            e.strip_suffix(')')?,
-            prefixes.join(" OR ")
-        )),
-        other => other,
-    }
 }
 
 impl Default for SearchConfig {
@@ -180,10 +160,13 @@ fn subtokens(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn quote(s: &str) -> String {
+fn clean(s: &str) -> String {
     // quotes end the FTS5 string; control characters (NUL) truncate it in the C layer
-    let clean: String = s.chars().filter(|c| *c != '"' && !c.is_control()).collect();
-    format!("\"{clean}\"")
+    s.chars().filter(|c| *c != '"' && !c.is_control()).collect()
+}
+
+fn quote(s: &str) -> String {
+    format!("\"{}\"", clean(s))
 }
 
 /// The scope token stored in the FTS `scope` column for a workspace id.
@@ -194,18 +177,45 @@ pub fn scope_token(workspace_id: &str) -> String {
         .collect()
 }
 
-/// Build a safe FTS5 MATCH expression: `scope:"<ws>" AND (term OR term ...)`.
-/// Every user token is double-quoted and stripped of quotes and control characters, so FTS5
-/// operators in user text are literal. Quoted segments are phrases; hyphenated identifiers become
-/// phrases of their sub-tokens. Returns `None` when nothing searchable remains.
-pub fn build_fts_query(text: &str, cfg: SearchConfig, workspace_id: &str) -> Option<String> {
-    let mut clauses: Vec<String> = Vec::new();
+/// One searched phrase: the text FTS5 tokenizes, and whether its last token matches as a prefix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clause {
+    pub text: String,
+    pub prefix: bool,
+}
+
+impl Clause {
+    fn exact(text: &str) -> Self {
+        Self {
+            text: clean(text),
+            prefix: false,
+        }
+    }
+    fn prefix(text: &str) -> Self {
+        Self {
+            text: clean(text),
+            prefix: true,
+        }
+    }
+    fn fts(&self) -> String {
+        format!(
+            "{}{}",
+            quote(&self.text),
+            if self.prefix { "*" } else { "" }
+        )
+    }
+}
+
+/// The phrases of a query. Quoted segments are phrases; hyphenated identifiers become phrases of
+/// their sub-tokens.
+pub fn query_clauses(text: &str, cfg: SearchConfig) -> Vec<Clause> {
+    let mut clauses = Vec::new();
     for (i, seg) in text.split('"').enumerate() {
         let seg = normalize(seg, cfg.normalization);
         if i % 2 == 1 {
             let toks = subtokens(&seg);
             if !toks.is_empty() {
-                clauses.push(quote(&toks.join(" ")));
+                clauses.push(Clause::exact(&toks.join(" ")));
             }
             continue;
         }
@@ -217,22 +227,46 @@ pub fn build_fts_query(text: &str, cfg: SearchConfig, workspace_id: &str) -> Opt
                     let t = &toks[0];
                     if cfg.prefix_len >= 4 && t.chars().count() >= 4 {
                         let stem: String = t.chars().take(cfg.prefix_len as usize).collect();
-                        clauses.push(format!("{}*", quote(&stem)));
+                        clauses.push(Clause::prefix(&stem));
                     } else {
-                        clauses.push(quote(t));
+                        clauses.push(Clause::exact(t));
                     }
                 }
-                _ => clauses.push(quote(&toks.join(" "))),
+                _ => clauses.push(Clause::exact(&toks.join(" "))),
             }
         }
     }
+    clauses
+}
+
+/// The clauses of the `prefix5` strategy: the exact ones, then every expandable term as a prefix.
+pub fn prefix_clauses(text: &str, cfg: SearchConfig) -> Vec<Clause> {
+    let mut clauses = query_clauses(text, cfg);
+    if !clauses.is_empty() {
+        clauses.extend(expansion_terms(text, cfg).into_iter().map(|(_, p)| p));
+    }
+    clauses
+}
+
+/// A query as a safe FTS5 MATCH expression: `scope:"<ws>" AND (term OR term ...)`. Every user
+/// token is double-quoted and stripped of quotes and control characters, so FTS5 operators in user
+/// text are literal. The reference for scorer parity; `None` when nothing is searchable.
+pub fn build_fts_query(text: &str, cfg: SearchConfig, workspace_id: &str) -> Option<String> {
+    fts_expression(&query_clauses(text, cfg), workspace_id)
+}
+
+pub fn fts_expression(clauses: &[Clause], workspace_id: &str) -> Option<String> {
     if clauses.is_empty() {
         return None;
     }
     Some(format!(
         "scope:{} AND ({})",
         quote(&scope_token(workspace_id)),
-        clauses.join(" OR ")
+        clauses
+            .iter()
+            .map(Clause::fts)
+            .collect::<Vec<_>>()
+            .join(" OR ")
     ))
 }
 
