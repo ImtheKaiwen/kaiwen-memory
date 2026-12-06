@@ -76,19 +76,30 @@ Equal scores: newer current-revision commit sequence first, then identifier. The
 1. Migration 9 adds `current_state.privacy` (derived from the append-only `sharing_policy` ledger, which stays authoritative) and `current_state.fts_tokens` (from FTS5's `%_docsize`; empty for rows that are never ranked), with a covering index. Existing rows are filled inside the migration transaction after the usual verified backup. Triggers keep the label in the same transaction as the ledger row. `doctor` compares both; `reindex` repairs them.
 2. `memory_terms`, an `fts5vocab` instance view of `memory_fts`, is a **persistent** virtual table created by the writer (readers are query-only and cannot create temporary tables). It stores nothing.
 3. No in-place downgrade, as for every migration. Rollback is the pre-migration backup with the previous binary.
-4. Ranking changes: the compiler version is now `dacc-4`.
+4. Ranking and budgeting change: the compiler version is now `dacc-5`.
 
 ## Behaviour
 
 - Recall and compilation read eligibility, statistics, records and policy revision from one read snapshot; if the policy moved the destination, candidates are chosen again.
 - Redacted records (indexed as the marker) are no longer found by searching for the marker.
+- Pinned records and per-kind listings apply eligibility before their limits. Permitted pinned records that cannot be delivered are listed up to 50, only to be reported; if more exist or they do not fit, the package says incomplete (before, more than 400 permitted pinned records of any state failed the request).
 - Permitted, in-scope records that are not current may still be reported as exclusions of a package. They are ranked in a separate bounded list and take no part in the ranking or limits of eligible records.
+
+## Review warning allowance (maintainer, 2026-12-06)
+
+Amends the budgeting of [ADR-0038](0038-dependency-review-status-in-retrieval.md).
+
+- `cap = min(max_bytes, 4 × budget_tokens)`. The allowance is `cap / 8`, at least 160 and at most 2048 bytes, reserved whether or not any warning exists. Records are selected in `cap` minus the allowance, so selection and order never depend on warnings. Header, records, warnings and footer never exceed `cap`.
+- If all warnings fit, they are written in full as before. If not: every affected entry keeps its own `REVIEW` line where the allowance holds one, with as many dependants as the rest takes (leading entries first); further affected entries are named in one `REVIEW INCOMPLETE` line, or counted if not even the names fit. Any shortening sets `complete=false`.
+- The receipt keeps each entry's full (authorized) review; replay places warnings by the same rule from the stored budget, and re-filters dependants under current policy. Warnings never name records the recipient may not know about. A delta sends the warnings of changed entries under the same allowance; removal notices use the records' room.
+- Cost: less room for records. See the report for the measured effect.
 
 ## Consequences and limits
 
 - Scores changed once for everyone; M5-A figures were re-measured on the same frozen sets ([report](../reports/M5-A1-RETRIEVAL-ISOLATION.md)).
 - **Open: timing side channel.** Response time still depends on the postings and rows of ineligible records. Side channels are not claimed to be eliminated; only physical partitioning would address this one.
-- **Open: review notices use budget.** A delivered record warns about its permitted, in-scope dependants that await review (ADR-0022). The warning counts against the token budget, so with a tight budget the lowest-ranked item can drop out. Order and scores are unaffected, and records the recipient may not know about cause no notice. Whether notices get their own allowance is a maintainer decision.
+- Records written by one batch commit tie on sequence and order by random identifier (see Ties). Open.
+- Commit p95 rose about 30 % at 100 000 records (16.9 to 22.0 ms): a cost regression to consider in M5-B.
 - Later channels (dense, graph) must meet the same rule; filtering after an approximate top-k would reintroduce displacement.
 
 ## Verification

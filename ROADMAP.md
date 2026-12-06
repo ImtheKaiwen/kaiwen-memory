@@ -90,6 +90,6 @@ M4 is merged into `main` (`b26540c`). [M5-A](docs/reports/M5-A-EVALUATION-BASELI
 | Requirement | Gate |
 |---|---|
 | Ineligible and other-workspace records must not change recall scores ([F1](docs/reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant)) | **proposed:** before production and before fusion (M5-F) |
-| M5-A1 retrieval isolation, including compilation candidate displacement ([ADR-0041](docs/adr/0041-eligibility-scoped-lexical-ranking.md), [report](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md)) | mandatory before M5-B (maintainer, 2026-12-06); implemented, awaiting review, not merged. Open: timing side channel, review notices in the budget, final latency targets (search p95 below 50 ms, compile at most 150 ms) |
+| M5-A1 retrieval isolation, including compilation candidate displacement ([ADR-0041](docs/adr/0041-eligibility-scoped-lexical-ranking.md), [report](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md)) | mandatory before M5-B (maintainer, 2026-12-06); implemented, awaiting review, not merged. Open: timing side channel, same-batch identifier ties, final latency targets (search p95 below 50 ms, compile at most 150 ms). M5-B must consider the commit p95 cost regression (about 30 % at 100 000) |
 | Reproducible ordering of equal scores (F2) | proposed: before M5-D comparisons |
 | Evaluation set v2 by an independent author, with the criteria defects fixed | before any retrieval default changes |

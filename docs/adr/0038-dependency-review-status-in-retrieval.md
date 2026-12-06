@@ -22,7 +22,7 @@ Search stays current-only. `memory get` and every search hit carry `dependency_r
 - Disclosure: the traversal uses the ADR-0027 gate. A withheld record is not counted, named, walked through or charged to a bound, so the answer is the same as if it did not exist. `complete` therefore means complete over what the caller may see.
 - Scope: a project-scoped read considers that project and project-less records. A `get` of a project-less record considers all projects the caller can already read.
 - Consistency: record and status are read in one read transaction. Search re-reads its hits there.
-- Context compiler (`dacc-3`): an entry with something to review is followed by a `REVIEW` line (ids and relations). Entry and line are budgeted together: neither is delivered without the other being decided. The warning is stored in the receipt, filtered by current policy on inspect and replay, and a changed warning makes a delta resend the entry. If the workspace keeps changing during compilation the warning says the check is incomplete.
+- Context compiler (`dacc-3`): an entry with something to review is followed by a `REVIEW` line (ids and relations). Entry and line are budgeted together: neither is delivered without the other being decided. (Amended 2026-12-06 by [ADR-0041](0041-eligibility-scoped-lexical-ranking.md#review-warning-allowance-maintainer-2026-12-06): warnings now have a reserved allowance.) The warning is stored in the receipt, filtered by current policy on inspect and replay, and a changed warning makes a delta resend the entry. If the workspace keeps changing during compilation the warning says the check is incomplete.
 - No schema migration: receipts gain an optional field.
 
 ## Alternatives

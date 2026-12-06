@@ -36,7 +36,7 @@ Score equality is not a claim that nothing leaks: response time still depends on
 - Records of one batch commit tie on sequence and fall back to random identifiers; evaluation data is written one record per commit.
 - A cut tie group makes a metric at K sensitive to commit order: report how many queries had one.
 - Every run is repeated on two independently built vaults; delivered order and metrics must be identical.
-- A review notice on a delivered record uses budget (ADR-0041, open item). Report package differences caused by it separately; they do not pass Q0 silently.
+- Review warnings have a reserved allowance (ADR-0041): any selection or order difference is a Q0 failure, whatever causes it.
 
 ## Improvement gate (replaces Q3)
 

@@ -1,11 +1,11 @@
 # M5-A1: retrieval isolation
 
 > **Status:** implemented, awaiting maintainer review; not merged, not released · **Date:** 2026-12-06
-> **Measured commit:** `83c4ec1` · **Design:** [ADR-0041](../adr/0041-eligibility-scoped-lexical-ranking.md) · **Plan:** [M5-A1](../M5-A1-PLAN.md)
+> **Measured commits:** `83c4ec1` (latency incl. 100 000), `b71f6fe` (final quality and 10 000 check) · **Design:** [ADR-0041](../adr/0041-eligibility-scoped-lexical-ranking.md) · **Plan:** [M5-A1](../M5-A1-PLAN.md)
 
 ## Change
 
-Recall and context compilation compute BM25 over the records the request may receive, from the existing FTS5 index. Eligibility (workspace, project, status, validity, privacy label, redaction and, for compilation, a deliverable dependency closure) applies before every statistic, ranking, candidate limit and fallback decision, within one read snapshot. Equal scores: newer current-revision commit first, then identifier. Migration 9; compiler `dacc-4`.
+Recall and context compilation compute BM25 over the records the request may receive, from the existing FTS5 index. Eligibility (workspace, project, status, validity, privacy label, redaction and, for compilation, a deliverable dependency closure) applies before every statistic, ranking, candidate limit and fallback decision, within one read snapshot. Equal scores: newer current-revision commit first, then identifier. Migration 9; compiler `dacc-5`. Review warnings have a [reserved allowance](../adr/0041-eligibility-scoped-lexical-ranking.md#review-warning-allowance-maintainer-2026-12-06).
 
 ## Correctness evidence
 
@@ -16,9 +16,11 @@ Recall and context compilation compute BM25 over the records the request may rec
 | Records the recipient may not know about leave no identifier in the receipt | same |
 | Hidden records do not use up the per-kind limit; label changes apply to the next request; ties list the newer revision first | same |
 | Reproduced candidate displacement is fixed | `m5a1_isolation_prototype.rs` |
+| Review warnings never change selection or order (7 budgets); total budget never exceeded; shortening is stated; no unauthorized dependant named; replay exact | `m5a1_isolation.rs` |
+| Eligibility precedes the pinned limit (405 newer undeliverable pinned records) | same |
+| Policy change between reading policy and records: retried once; refused with `POLICY_CHANGING` after three attempts (search and compilation, deterministic store hook) | same |
 | Exact identifier retrieval unchanged | `rank_parity.rs`, v1 identifier categories |
 
-Not covered by a dedicated test: the 400-record pinned cap under load; a policy change racing a request (the retry path is exercised by no test).
 
 ## Migration results
 
@@ -69,17 +71,36 @@ Frozen M5-A harness and seed, release build, Windows, one machine, warm p95 in m
 - Recall: scores and order are now identical with and without undeliverable records (before: most queries differed). Rebuilt vaults repeat identically.
 - Compilation: **11 strategy and query pairs on held-out still differ** between the two vaults. See below.
 
-### Remaining difference: review notices use budget
+### Review warnings (resolved)
 
-In each of the 11 pairs the delivered records and their order are the same, except that the vault containing the stale records delivers one record fewer at the end. Cause: a delivered record carries a notice listing its permitted, in-scope dependants that await review (ADR-0022), and the notice counts against the token budget. Dependants the recipient may not know about cause no notice (test `a_review_notice_comes_only_from_dependants_the_recipient_may_know`).
+At `83c4ec1`, 11 held-out compilation strategy and query pairs still differed: a delivered record's warning about its stale dependants used item budget, and one record fewer fitted. With the reserved allowance (`b71f6fe`, `data/m5a1-final-baseline.json`): **no order or selection difference in any run on either set**, 0 violations, 0 leaks, other-workspace probe 0, rebuilt vaults identical.
 
-So the requirement of zero interference with candidate selection is **met for ranking and candidate choice, not for the final budgeted package** in this case. Options for the maintainer: keep as is (the safety notice wins); give notices their own bounded allowance outside the item budget; or drop lower-priority notices before items. Nothing was changed.
+### Cost of the allowance
+
+Recall results are unchanged from `83c4ec1`. Compilation has less room for records:
+
+| Compile, exact unless said | M5-A | final |
+|---|---|---|
+| dev recall@5 | 0.788 | 0.778 |
+| dev context recall | 0.821 | 0.795 |
+| dev `budget` category recall@5 (all compile strategies) | 1.000 | 0.667 |
+| held-out context precision | 0.164 | 0.178 |
+| held-out `prefix5` context recall | 0.867 | 0.856 |
+
+The reservation applies whether or not warnings exist, as specified. The size (`cap / 8`) is an implementation choice and was not tuned against these sets.
+
+### 10 000-record check at `b71f6fe`
+
+Warm p95 ms (M5-A in brackets): search 49 (51), compile exact 74 (64), prefix5 126 (96), hybrid 253 (444), fallback 238 (448); at most 1.31×. The 100 000 run was not repeated: the later changes do not touch ranking or the measured retrieval path materially (pinned and kind listings, budgeting).
+
+Latency acceptance (maintainer, 2026-12-06): the transitional results are accepted with option B; final targets unchanged. **Commit p95 rose about 30 % at 100 000 records and is recorded as a cost regression to consider in M5-B.**
 
 ## Remaining limitations
 
 - Timing side channel unresolved: response time depends on ineligible rows and postings. Side channels are not claimed to be eliminated.
-- Review notices and budget (above).
-- Records of one batch commit tie on commit sequence and order by random identifier.
+- The allowance reduces room for records (above); at very small budgets warnings are summarised or only counted.
+- The receipt lists at most 50 undeliverable pinned records.
+- **Same-batch ties:** records written by one batch commit (for example `memory_batch`) share a commit sequence; equal scores among them are ordered by random identifier. Stable within one vault, not reproducible across rebuilds, and not covered by the isolation tests, which write one record per commit.
 - Permitted records that are not current can still appear as exclusions in a receipt.
 - Disclosure of tags, history and diff (open since ADR-0040) is not addressed.
 - v1 data was written by the implementing agent; v2 needs the [blinded authoring workflow](../../eval/v2/CRITERIA.md#blinded-authoring-workflow) before any quality-based default.
