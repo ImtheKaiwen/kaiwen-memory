@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A prepared, not started · **Date:** 2026-12-06
+> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A ready for review · **Date:** 2026-12-06
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 
@@ -85,4 +85,10 @@ Unexplained; neither was reproduced. A retry that passed is not an explanation.
 
 ## M5 status
 
-M4 is merged into `main` (`b26540c`). M5 is not started; [M5-A](docs/M5-A-PLAN.md) is prepared and waits for the maintainer's instruction.
+M4 is merged into `main` (`b26540c`). [M5-A](docs/reports/M5-A-EVALUATION-BASELINE.md) was implemented on 2026-12-06 and is `READY_FOR_REVIEW`; M5-B is not started. Added by M5-A:
+
+| Requirement | Gate |
+|---|---|
+| Ineligible and other-workspace records must not change recall scores ([F1](docs/reports/M5-A-EVALUATION-BASELINE.md#f1-ineligible-records-change-recall-scores-open-security-relevant)) | **proposed:** before production and before fusion (M5-F) |
+| Reproducible ordering of equal scores (F2) | proposed: before M5-D comparisons |
+| Evaluation set v2 by an independent author, with the criteria defects fixed | before any retrieval default changes |

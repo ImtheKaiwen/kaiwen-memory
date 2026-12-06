@@ -1,6 +1,8 @@
 # M5-A: evaluation foundation (implementation plan)
 
 > **Status:** prepared, **not implemented**; starts only on the maintainer's instruction · **Date:** 2026-12-06 · Base: `main` at `b26540c` (M4 merge)
+>
+> Implemented 2026-12-06; this is the plan as prepared. Results and differences: [M5-A report](reports/M5-A-EVALUATION-BASELINE.md) (data lives in `eval/`, harness in `crates/memory-storage/tests/m5_eval/`).
 
 Scope is the M5-A row of the [M5 architecture](M5-ARCHITECTURE.md#11-milestones): frozen multilingual corpora, a harness and baseline numbers, so that later retrieval changes can be judged. Requirements: R-20, R-22 (evaluation part), M5-R1, M5-R3, M5-R4.
 

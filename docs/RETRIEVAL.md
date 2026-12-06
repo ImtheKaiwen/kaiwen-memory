@@ -69,4 +69,4 @@ Not implemented: graph-expansion retrieval, closure attachment of supports, vect
 
 ## M5 proposal
 
-Exact-token retrieval remains the default. The expansion strategies are experimental research evidence from a small synthetic benchmark, not proof of production-quality multilingual retrieval. Planned engine: [M5 architecture](M5-ARCHITECTURE.md).
+Exact-token retrieval remains the default. The expansion strategies are experimental research evidence from a small synthetic benchmark, not proof of production-quality multilingual retrieval. Planned engine: [M5 architecture](M5-ARCHITECTURE.md). Measured baseline and known limits: [M5-A report](reports/M5-A-EVALUATION-BASELINE.md); known gap: full-text statistics are shared across workspaces and undeliverable records, so they affect recall scores.
