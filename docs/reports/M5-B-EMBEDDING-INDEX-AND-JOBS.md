@@ -1,6 +1,7 @@
 # M5-B: embedding spaces and durable indexing jobs
 
-> **Status:** implemented, awaiting maintainer review; draft PR, not merged, not released · **Date:** 2026-12-06
+> **Status:** implemented and optimised after the first review; draft PR, awaiting maintainer decision, not merged, not released · **Date:** 2026-12-06
+> **Reviewed HEAD 3279933:** direction accepted (maintainer, 2026-12-06), not accepted for merge until the three points of the finalization were done (below).
 > **Design:** [ADR-0042](../adr/0042-vector-index-storage-and-jobs.md) (Proposed), [ADR-0034](../adr/0034-derived-index-and-embedding-spaces.md) · **Architecture:** [M5 §4, §6](../M5-ARCHITECTURE.md)
 
 ## What exists
@@ -20,6 +21,7 @@ Migration 10; `memory_core::index` (space identity and validation, `IndexStore`,
 | Eligibility on every vector read (project scopes, privacy floor, other workspace); agents cannot administer | `eligibility_is_applied_to_every_read_of_vectors` |
 | Spaces never mix; one active pointer; active space cannot be discarded | `spaces_never_mix_and_the_pointer_switches_in_one_step` |
 | Rebuildable after losing every derived row | `the_index_is_rebuildable_from_the_canonical_records` |
+| A batch decides each item on its own; a fault rolls the whole batch back; foreground commits are neither blocked nor is indexing starved | `a_batch_decides_each_item_and_a_fault_rolls_the_whole_batch_back`, `indexing_in_the_background_neither_starves_nor_blocks_canonical_commits` |
 | Backoff, dead jobs, error stored as a code only, administrator retry | `failures_back_off_then_die_and_can_be_retried_by_an_administrator` |
 | Space validation, wrong-sized or non-finite vectors refused | `a_space_must_describe_itself_completely` |
 | No space: no rows written; orphan vector reported and removed | `a_workspace_without_a_space_pays_nothing_...` |
@@ -41,19 +43,50 @@ Baselines: **post-M5-A1** (`data/m5a1-*.json`) is the immediate baseline; **M5-A
 
 M5-B changes nothing on the read path, so the differences are machine load, not a speed-up. At 1 000 records: search 5.2, exact 17.5, prefix5 26, hybrid 68, fallback 75. Quality figures and result order are identical to `m5a1-final-baseline.json` (no difference in any compared field). No 100 000 or larger run was made.
 
-### Commit latency (`m5b_cost.rs`, 2 000 records, 400 commits per phase, three runs)
+### CI failure on main: `backup_of_10k_records_under_concurrent_writes_restores_exactly_to_its_boundary`
 
-| Phase | p50 ms | p95 ms |
-|---|---|---|
-| no space | 4.3 to 4.7 | 7.2 to 7.4 |
-| space exists, jobs queue, no worker | 4.3 to 4.9 | 7.5 to 11.7 |
-| space, worker running (5 ms between batches) | 6.5 to 7.0 | 11.9 to 13.5 |
-| space, worker running (100 ms between batches) | 5.6 to 5.8 | 11.5 to 12.3 |
+Windows run 47603367059 (main at `2901bf6`) failed at `spikes/storage-validation/tests/backup.rs:80`: `left: 49, right: 50`.
 
-- Enqueueing alone adds no measurable p50; the p95 spread (7.5 to 11.7) is within run-to-run noise on this machine, which varied by 2 to 3 times between unrelated earlier runs.
-- **A running worker raises commit p50 about 40 to 55 % and p95 about 65 to 85 % in this harness.** It competes for the single writer (claims and completions are writer commands) and, in this harness, for CPU with the fake embedder. A pause between batches reduces it only to about 30 %. The acceptance wording "commit latency unaffected" is therefore met in the sense that **commits never wait for inference** (tested), **not** in the sense of no measurable cost while indexing. Batched completions or a lower-priority path are candidates for M5-C.
-- Worker throughput (fake embedder, dimension 64): about 180 to 330 records per second alone. Not a model figure.
-- Storage: about 1.8 KB per indexed record at 64 dimensions including SQLite overhead and records written during the run (about 256 bytes of vector per chunk).
+- **Line 80 is `assert_eq!(v.idempotency_probed, 50)`**, not the enforcement count. The spike probes 50 recorded operations; it can probe only as many as the backup holds.
+- **Cause: the test, not idempotency.** The backup is taken a fixed 300 ms after four writer threads start. The vault holds 10 commits from populating plus however many updates the writers committed in that time. On a loaded machine that is fewer than 50 operations, so fewer than 50 probes exist. Not reproducible in 25 sequential local runs; reproduced in every run of 16 test processes started together (16 of 16 failed in several rounds, `probed` 40 to 48, which equals the operation count of the backup).
+- No probe that was issued failed to be rejected as an idempotency mismatch in any run that reached the check; the enforcement assertion was never reached in the failing runs, so this is stated for the passing runs only (50 of 50, and 48 of 48 under the same 16-process load after the fix).
+- **Fix without weakening anything:** the test now waits (bounded, 120 s) until the live vault holds at least 80 operations before taking the backup; the assertions `probed == 50` and `enforced == 50` are unchanged. The probe function now reports "needs N recorded operations, the backup holds M" in `problems` instead of silently probing fewer, and records what happened to any probe that was not rejected as a mismatch. 48 of 48 runs pass under the 16-process load that failed 16 of 16 before.
+- The Windows job of PR #5 at `3279933` passed; main still has the red run until this fix is merged.
+
+### Commit latency and indexing: optimisation pass
+
+Method: `m5b_cost.rs`, interleaved rounds (median of 5 for the final run), a fresh vault per run (2 000 records, 400 commits back to back, or 200 at 50 per second), the worker with a backlog of the 2 000 base records for the whole run so that it works as hard as it may. Raw files `data/m5b-cost-*.json`. Single runs of every variant, the baselines included, show outliers of 20 to 30 ms that are machine noise, which is why the median of rounds is used.
+
+**1. CPU against writer contention.** An embedding thread that spins on inference and writes nothing changed commit p95 by +3 % and +7 % in the two 5-round runs (`opt4`, `final`); in 3-round runs it showed +5 % and +63 %, the latter from outlier rounds. A worker with an instant embedder (writer only, no inference CPU) with batched completions and the background lane but before the other steps: p50 7.7 against 3.8 ms, p95 12.9 against 6.2 ms. The cost is writer occupancy, mostly the flush at each background COMMIT and collisions with foreground commits, not inference CPU on this machine.
+
+**2. What was changed**, one step at a time (medians; files `m5b-cost-opt1` to `opt4` and `final`; "dense" = back-to-back commits):
+
+| Step | Dense foreground, full worker | Indexed per second | Worker alone |
+|---|---|---|---|
+| First implementation (one job per transaction, same queue) | p50 +40 to 55 %, p95 +65 to 85 % (`m5b-cost-run*.json`) | 100 to 300 | 180 to 330 |
+| 1. Batched completions (`complete_jobs`, savepoints), separate bounded background queue, foreground first | p50 7.8 ms (3.8 baseline), p95 17.8 ms (6.2 baseline) | 720 | 1 630 |
+| 2. Background transactions with `synchronous=NORMAL` | p50 5.4 ms, p95 12.0 ms | 995 | 3 240 |
+| 3. Quiet window (2 ms) and starvation limit (500 ms) | p50 3.9 ms, p95 6.2 ms (+4 %) | 27 to 35 | 2 370 to 2 470 |
+| 4. Rest of 15 times the job's duration while foreground is active (duty cap) | p50 3.9 ms, p95 6.4 ms (+6 %) | 27 | 1 180 (rest still active after the setup commits) |
+| Worker batch of 4 or 8 instead of 16 (tested, not adopted) | not run | sparse foreground p95 13.5 ms either way, no better than 16 | |
+
+Steps 1 to 3 met the target for back-to-back commits. With **sparse** foreground (50 commits per second) step 3 left the worker with a backlog chaining transactions in every gap: p95 13.0 ms against 9.4 ms inactive (+39 %), 427 records/s. Step 4 fixed that (below). Batch size did not matter: what costs is how often the writer is busy, not how long one transaction is.
+
+**3. Result against the target (at most 20 % commit p95 against the same implementation with indexing inactive)**, `data/m5b-cost-final.json`, 5 rounds, median p95:
+
+| Foreground | Indexing inactive | Full worker | Overhead | Records indexed per second |
+|---|---|---|---|---|
+| back to back (about 260 commits/s) | 6.06 ms (no space), 9.34 ms (space, no worker; one noisy round) | 6.43 ms | +6 % against no space | 27 |
+| 50 commits per second | 10.71 ms (space, no worker) | 11.15 ms | +4 % | 98 |
+| none for more than 1 s (backlog catch-up, worker alone) | | | | about 1 200 to 2 400 |
+
+The target is met in this harness. Commit p50 is unchanged (3.9 ms against 3.8 ms back to back). **The price is indexing speed while canonical writes are active:** a backlog of 2 000 records takes about 75 s at 27 per second under saturated foreground writes, and under sustained writes a new record may wait a long time for its vector. Without a recent foreground write (1 s) the index catches up at full speed. The fixed policy values (2 ms, 15 times, 500 ms, 1 s) were chosen from these runs only.
+
+Before the optimisation (first implementation, `data/m5b-cost-run*.json`): worker alone 180 to 330 records/s; with a worker running commit p50 +40 to 55 %, p95 +65 to 85 %.
+
+Worker alone (idle, `worker_alone` in the final file): 1 182 records/s when started right after the commits (rest still active), 2 400 to 3 200 in the earlier stages; the figures are for the fake embedder and say nothing about a real model.
+
+Storage: about 880 bytes per indexed record at 64 dimensions including SQLite overhead (the earlier figure of 1.8 KB included records written during that run).
 
 ## Limitations
 
@@ -62,6 +95,9 @@ M5-B changes nothing on the read path, so the differences are machine load, not 
 - Deleting rows does not erase bytes from free pages until compaction.
 - Timing side channels of ADR-0041 remain; no new side-channel analysis for vectors.
 - No fairness across workspaces; one worker per space is assumed (leases make more safe, not tuned).
+- Background transactions skip the log flush (see ADR-0042 point 9). Power loss can drop the last background transactions; jobs then reappear as leased or pending and results are recomputed. Not tested by pulling power.
+- Under sustained foreground writes, indexing is deliberately slow (see above). A bounded indexing latency would need a policy decision.
+- The duty-cap constants are fixed, not configurable, and tuned on one Windows machine.
 - Windows results only; Linux and macOS come from CI.
 
 ## Not done

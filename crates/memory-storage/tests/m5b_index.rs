@@ -693,12 +693,18 @@ fn a_space_must_describe_itself_completely() {
             5,
         )
         .unwrap();
-    assert!(v.store.complete_job(&jobs[0], &[vec![1.0; 3]]).is_err());
-    assert!(
+    assert_eq!(
+        v.store.complete_job(&jobs[0], &[vec![1.0; 3]]).unwrap(),
+        Completion::Rejected
+    );
+    assert_eq!(
         v.store
             .complete_job(&jobs[0], &[vec![f32::NAN; DIM as usize]])
-            .is_err()
+            .unwrap(),
+        Completion::Rejected
     );
+    // nothing of a rejected result was stored
+    assert_eq!(v.count("SELECT COUNT(*) FROM memory_vectors"), 0);
 }
 
 #[test]
@@ -724,4 +730,84 @@ fn a_workspace_without_a_space_pays_nothing_and_doctor_sees_a_healthy_index() {
         v.count("SELECT COUNT(*) FROM memory_vectors WHERE memory_id = 'mem_gone'"),
         0
     );
+}
+
+#[test]
+fn a_batch_decides_each_item_and_a_fault_rolls_the_whole_batch_back() {
+    let v = Vault::new();
+    for i in 0..3 {
+        v.add(&format!("r{i}"), "lantern oil");
+    }
+    let e = Arc::new(FakeEmbedder::new(DIM));
+    v.create(&e);
+    let space = v.space(&e);
+    let jobs = v
+        .store
+        .claim_jobs(&space, "w", memory_core::time::now_us(), 60_000_000, 10)
+        .unwrap();
+    assert_eq!(jobs.len(), 3);
+    let good = |j: &IndexJob| e.embed(&chunk_text(&j.title, &j.content)).unwrap();
+    let items = vec![
+        (jobs[0].clone(), good(&jobs[0])),
+        (jobs[1].clone(), vec![vec![1.0; 3]]), // does not fit the space
+        (jobs[2].clone(), good(&jobs[2])),
+    ];
+    // a fault inside the batch: nothing of it is stored, every job is still held
+    v.store.faults().set(Some(Fault::AfterVectors));
+    assert!(v.store.complete_jobs(&items).is_err());
+    assert_eq!(v.count("SELECT COUNT(*) FROM memory_vectors"), 0);
+    assert_eq!(v.status(&space).leased, 3);
+    // without the fault each item has its own outcome, and the refused one stores nothing
+    let done = v.store.complete_jobs(&items).unwrap();
+    assert!(matches!(done[0], Completion::Stored { .. }));
+    assert_eq!(done[1], Completion::Rejected);
+    assert!(matches!(done[2], Completion::Stored { .. }));
+    assert_eq!(v.count("SELECT COUNT(*) FROM memory_vectors"), 2);
+    // the same batch again is refused as a whole: the leases are spent
+    assert!(
+        v.store
+            .complete_jobs(&items)
+            .unwrap()
+            .iter()
+            .all(|c| matches!(c, Completion::LeaseLost | Completion::Rejected))
+    );
+}
+
+#[test]
+fn indexing_in_the_background_neither_starves_nor_blocks_canonical_commits() {
+    let v = Arc::new(Vault::new());
+    for i in 0..150 {
+        v.add(&format!("seed {i}"), "lantern oil");
+    }
+    let e = Arc::new(FakeEmbedder::new(DIM));
+    v.create(&e);
+    let space = v.space(&e);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // a foreground writer commits continuously
+    let writer = {
+        let (v, stop) = (v.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut n = 0;
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) && n < 400 {
+                v.add(&format!("fg {n}"), "harbour wall");
+                n += 1;
+            }
+            n
+        })
+    };
+    // while it runs, the worker still makes progress (no starvation) ...
+    let w = v.worker(&e, "bg");
+    let t = Instant::now();
+    let mut stored = 0;
+    while stored < 16 {
+        assert!(t.elapsed() < Duration::from_secs(60), "worker starved");
+        stored += w.run_once().unwrap().stored;
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let committed = writer.join().unwrap();
+    assert!(committed > 0);
+    // ... and everything converges afterwards
+    w.run_until_idle().unwrap();
+    let st = v.status(&space);
+    assert!(st.complete && st.pending == 0 && st.leased == 0, "{st:?}");
 }

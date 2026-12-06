@@ -154,6 +154,8 @@ pub enum Completion {
     Obsolete,
     /// The lease expired and another attempt took over: nothing was stored.
     LeaseLost,
+    /// The vectors do not fit the space (count, size or a non-finite value): nothing was stored.
+    Rejected,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -220,7 +222,19 @@ pub trait IndexStore: Send + Sync + 'static {
     ) -> Result<Vec<IndexJob>, StoreError>;
     /// Store the vectors of a claimed job (one per chunk, in order) and finish it, in one
     /// transaction.
-    fn complete_job(&self, job: &IndexJob, vectors: &[Vec<f32>]) -> Result<Completion, StoreError>;
+    /// Store the results of several jobs in ONE bounded writer transaction. Each item is decided
+    /// on its own (stored, obsolete, lease lost, rejected); a store failure rolls back the batch
+    /// and leaves every job leased, to be taken over after its lease. Runs behind canonical
+    /// writes.
+    fn complete_jobs(
+        &self,
+        items: &[(IndexJob, Vec<Vec<f32>>)],
+    ) -> Result<Vec<Completion>, StoreError>;
+    fn complete_job(&self, job: &IndexJob, vectors: &[Vec<f32>]) -> Result<Completion, StoreError> {
+        let mut done = self.complete_jobs(&[(job.clone(), vectors.to_vec())])?;
+        done.pop()
+            .ok_or_else(|| StoreError::Internal("empty completion".into()))
+    }
     /// Record a failure by code only; the job is retried later or, after [`MAX_ATTEMPTS`], parked.
     fn fail_job(&self, job: &IndexJob, error_code: &str, now_us: i64) -> Result<(), StoreError>;
     /// Vectors of the current revision of every record this request may receive. The workspace's
@@ -268,9 +282,8 @@ pub enum IndexCommand {
         lease_us: i64,
         max: usize,
     },
-    Complete {
-        job: IndexJob,
-        vectors: Vec<Vec<f32>>,
+    CompleteBatch {
+        items: Vec<(IndexJob, Vec<Vec<f32>>)>,
     },
     Fail {
         job: IndexJob,
@@ -286,7 +299,7 @@ pub enum IndexOutcome {
     Count(u64),
     Report(ReconcileReport),
     Jobs(Vec<IndexJob>),
-    Completion(Completion),
+    Completions(Vec<Completion>),
 }
 
 // ------------------------------------------------------------------------------------ chunking
@@ -517,6 +530,7 @@ impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
             claimed: jobs.len(),
             ..Progress::default()
         };
+        let mut done: Vec<(IndexJob, Vec<Vec<f32>>)> = Vec::with_capacity(jobs.len());
         for job in jobs {
             let chunks = chunk_text(&job.title, &job.content);
             let vectors = match self.embedder.embed(&chunks) {
@@ -533,10 +547,17 @@ impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
                     continue;
                 }
             };
-            match self.store.complete_job(&job, &vectors)? {
-                Completion::Stored { .. } => progress.stored += 1,
-                Completion::Obsolete => progress.obsolete += 1,
-                Completion::LeaseLost => progress.lease_lost += 1,
+            done.push((job, vectors));
+        }
+        // inference is over for the batch: one short writer transaction stores all results
+        if !done.is_empty() {
+            for outcome in self.store.complete_jobs(&done)? {
+                match outcome {
+                    Completion::Stored { .. } => progress.stored += 1,
+                    Completion::Obsolete => progress.obsolete += 1,
+                    Completion::LeaseLost => progress.lease_lost += 1,
+                    Completion::Rejected => progress.failed += 1,
+                }
             }
         }
         Ok(progress)

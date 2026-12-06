@@ -1,0 +1,186 @@
+{
+  "base_records": 2000,
+  "commits_per_run": 400,
+  "dimension": 64,
+  "note": "a fresh vault per run; the worker has a backlog of the base records for the whole run, so it works as hard as it can",
+  "rounds": 3,
+  "variants": [
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 3.7896,
+      "median_p95_ms": 6.0131000000000006,
+      "p50_ms": [
+        12.4894,
+        3.7896,
+        3.6873
+      ],
+      "p50_overhead_vs_no_space_pct": 0.0,
+      "p95_ms": [
+        21.8952,
+        5.9775,
+        6.0131000000000006
+      ],
+      "p95_overhead_vs_no_space_pct": 0.0,
+      "p95_overhead_vs_space_idle_pct": 2.267083914418855,
+      "p99_ms": [
+        46.9909,
+        14.183,
+        13.825099999999999
+      ],
+      "variant": "indexing inactive: no space"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 3.9257,
+      "median_p95_ms": 5.8798,
+      "p50_ms": [
+        3.8555,
+        3.9501,
+        3.9257
+      ],
+      "p50_overhead_vs_no_space_pct": 3.5914080641756385,
+      "p95_ms": [
+        5.8798,
+        5.8241,
+        5.9485
+      ],
+      "p95_overhead_vs_no_space_pct": -2.2168265952670074,
+      "p95_overhead_vs_space_idle_pct": 0.0,
+      "p99_ms": [
+        15.1801,
+        15.6536,
+        16.4348
+      ],
+      "variant": "indexing inactive: space exists, jobs queue, no worker"
+    },
+    {
+      "indexed_per_s": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "median_p50_ms": 3.9156,
+      "median_p95_ms": 9.795200000000001,
+      "p50_ms": [
+        3.9156,
+        3.8022,
+        10.9709
+      ],
+      "p50_overhead_vs_no_space_pct": 3.3248891703609784,
+      "p95_ms": [
+        9.795200000000001,
+        5.9752,
+        20.333000000000002
+      ],
+      "p95_overhead_vs_no_space_pct": 62.897673413048196,
+      "p95_overhead_vs_space_idle_pct": 66.59070036395798,
+      "p99_ms": [
+        15.4262,
+        14.9975,
+        46.8347
+      ],
+      "variant": "CPU only: embedding thread, no store writes"
+    },
+    {
+      "indexed_per_s": [
+        958.191802998641,
+        352.67643263333997,
+        970.2386669834738
+      ],
+      "median_p50_ms": 5.651800000000001,
+      "median_p95_ms": 11.542,
+      "p50_ms": [
+        5.651800000000001,
+        15.1828,
+        5.622
+      ],
+      "p50_overhead_vs_no_space_pct": 49.139750897192336,
+      "p95_ms": [
+        11.542,
+        40.3568,
+        11.3106
+      ],
+      "p95_overhead_vs_no_space_pct": 91.94758111456652,
+      "p95_overhead_vs_space_idle_pct": 96.29919385013095,
+      "p99_ms": [
+        18.0319,
+        59.276799999999994,
+        19.4081
+      ],
+      "variant": "writer only: worker with an instant embedder"
+    },
+    {
+      "indexed_per_s": [
+        324.0250346602154,
+        1020.971277767046,
+        995.4001315670124
+      ],
+      "median_p50_ms": 5.432,
+      "median_p95_ms": 12.013,
+      "p50_ms": [
+        16.1006,
+        5.4161,
+        5.432
+      ],
+      "p50_overhead_vs_no_space_pct": 43.3396664555626,
+      "p95_ms": [
+        32.6189,
+        8.571,
+        12.013
+      ],
+      "p95_overhead_vs_no_space_pct": 99.78047928689027,
+      "p95_overhead_vs_space_idle_pct": 104.30967039695224,
+      "p99_ms": [
+        65.25659999999999,
+        18.0101,
+        18.7092
+      ],
+      "variant": "full worker"
+    },
+    {
+      "indexed_per_s": [
+        248.9347101626915,
+        252.90076909631088,
+        249.8946001193442
+      ],
+      "median_p50_ms": 4.0375000000000005,
+      "median_p95_ms": 11.0243,
+      "p50_ms": [
+        4.085100000000001,
+        3.888,
+        4.0375000000000005
+      ],
+      "p50_overhead_vs_no_space_pct": 6.541587502638824,
+      "p95_ms": [
+        11.0243,
+        8.0675,
+        13.8292
+      ],
+      "p95_overhead_vs_no_space_pct": 83.33804526783189,
+      "p95_overhead_vs_space_idle_pct": 87.49447260110887,
+      "p99_ms": [
+        20.4524,
+        15.5806,
+        19.1769
+      ],
+      "variant": "full worker, 50 ms pause between batches"
+    }
+  ],
+  "worker_alone": {
+    "bytes_per_indexed_record": 884.736,
+    "per_second": 3238.0415482825188,
+    "records": 2000,
+    "seconds": 0.6176573,
+    "stored": 2000,
+    "vault_bytes_after": 7802880,
+    "vault_bytes_before": 6033408
+  }
+}

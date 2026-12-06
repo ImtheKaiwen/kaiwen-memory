@@ -143,8 +143,25 @@ pub(crate) fn exec(
         } => done(IndexOutcome::Jobs(claim(
             c, space_id, worker, *now_us, *lease_us, *max,
         )?)),
-        IndexCommand::Complete { job, vectors } => {
-            done(IndexOutcome::Completion(complete(c, job, vectors, faults)?))
+        IndexCommand::CompleteBatch { items } => {
+            let mut out = Vec::with_capacity(items.len());
+            for (job, vectors) in items {
+                // an item that does not fit its space is refused without touching the others
+                c.execute_batch("SAVEPOINT index_item").map_err(map_write)?;
+                match complete(c, job, vectors, faults) {
+                    Ok(r) => {
+                        c.execute_batch("RELEASE index_item").map_err(map_write)?;
+                        out.push(r);
+                    }
+                    Err(StoreError::Invalid(_)) => {
+                        c.execute_batch("ROLLBACK TO index_item; RELEASE index_item")
+                            .map_err(map_write)?;
+                        out.push(Completion::Rejected);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            done(IndexOutcome::Completions(out))
         }
         IndexCommand::Fail {
             job,

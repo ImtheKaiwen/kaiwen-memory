@@ -50,6 +50,25 @@ fn backup_of_10k_records_under_concurrent_writes_restores_exactly_to_its_boundar
             })
         })
         .collect();
+    // The backup must hold enough recorded operations for the 50-key idempotency probe below.
+    // A fixed sleep does not guarantee that on a loaded machine (the writers may have committed
+    // few updates), so wait for the condition itself, bounded.
+    let reader = store.reader().unwrap();
+    let waited = std::time::Instant::now();
+    loop {
+        let ops: i64 = reader
+            .connection()
+            .query_row("SELECT COUNT(*) FROM operations", [], |r| r.get(0))
+            .unwrap();
+        if ops >= 80 {
+            break;
+        }
+        assert!(
+            waited.elapsed() < Duration::from_secs(120),
+            "writers made no progress: {ops} operations"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     std::thread::sleep(Duration::from_millis(300));
 
     let bdir = TempDir::new().unwrap();
@@ -78,7 +97,11 @@ fn backup_of_10k_records_under_concurrent_writes_restores_exactly_to_its_boundar
     assert!(v.revisions_after_boundary > 0);
     probe_idempotency(&restored, 50, &mut v).unwrap();
     assert_eq!(v.idempotency_probed, 50);
-    assert_eq!(v.idempotency_enforced, 50);
+    assert_eq!(
+        v.idempotency_enforced, 50,
+        "probes that were not rejected as a mismatch: {:?}",
+        v.idempotency_unexpected
+    );
     assert!(v.ok());
 }
 
