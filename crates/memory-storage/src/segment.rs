@@ -355,14 +355,13 @@ pub(crate) fn build(
             };
             while let Some(r) = q.next().map_err(|e| BuildError::Failed(e.to_string()))? {
                 seen += 1;
-                if seen.is_multiple_of(64) {
-                    let pause = delay_us.load(AtOrd::Relaxed);
-                    if pause > 0 {
-                        std::thread::sleep(Duration::from_micros(pause.saturating_mul(64)));
-                    }
-                    if cancel.load(AtOrd::Relaxed) {
-                        return Err(BuildError::Cancelled);
-                    }
+                // test hook: a slow disk (a pause per row, and the cancel flag looked at per row)
+                let pause = delay_us.load(AtOrd::Relaxed);
+                if pause > 0 {
+                    std::thread::sleep(Duration::from_micros(pause));
+                }
+                if (pause > 0 || seen.is_multiple_of(64)) && cancel.load(AtOrd::Relaxed) {
+                    return Err(BuildError::Cancelled);
                 }
                 let id = r
                     .get_ref(0)

@@ -224,7 +224,7 @@ fn a_purge_during_a_build_waits_for_it_and_leaves_no_file() {
     // start a slow rebuild (the generation moved), then purge while it is running
     v.add_to(&v.ws, None, "newer", "lantern harbour compass again", true);
     v.index();
-    v.store.fault_slow_segment_builds(20_000);
+    v.store.fault_slow_segment_builds(100_000); // 0.1 s per row: the build is in flight for seconds
     let started = v.store.segment_counters().builds_started;
     let _ = v.dense(&v.owner, None, 5, None); // falls back to the scan and requests the build
     let t0 = std::time::Instant::now();
