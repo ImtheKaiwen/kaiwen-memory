@@ -23,6 +23,12 @@ struct Out {
 }
 
 fn run(dir: &Path, args: &[&str], stdin: Option<&str>) -> Out {
+    run_stdin(dir, args, stdin, false)
+}
+
+/// `may_exit_unread`: only for a command that is expected to finish without reading its input,
+/// so that writing to it can find the pipe already closed. Everything else must consume it.
+fn run_stdin(dir: &Path, args: &[&str], stdin: Option<&str>, may_exit_unread: bool) -> Out {
     let mut child = Command::new(BIN)
         .args(args)
         .arg("--dir")
@@ -35,9 +41,11 @@ fn run(dir: &Path, args: &[&str], stdin: Option<&str>) -> Out {
         .spawn()
         .unwrap();
     let mut pipe = child.stdin.take().unwrap();
-    // a command may exit without reading its input and close the pipe first
     if let Err(e) = pipe.write_all(stdin.unwrap_or("").as_bytes()) {
-        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+        assert!(
+            may_exit_unread && e.kind() == std::io::ErrorKind::BrokenPipe,
+            "{args:?} did not take its input: {e}"
+        );
     }
     drop(pipe);
     let o = child.wait_with_output().unwrap();
@@ -127,6 +135,17 @@ impl Vault {
         );
         assert_eq!(o.code, 0, "a hook must never fail the client: {}", o.stderr);
         o
+    }
+    /// A hook of a client that was never connected: it has nothing to do and may exit without
+    /// reading the payload. It must still succeed.
+    fn unconnected_hook(&self, client: &str, payload: Value) {
+        let o = run_stdin(
+            &self.dir(),
+            &["agent-hook", client],
+            Some(&payload.to_string()),
+            true,
+        );
+        assert_eq!(o.code, 0, "a hook must never fail the client: {}", o.stderr);
     }
     /// What the owner does once per conversation: see it, then allow it.
     fn allow(&self, client: &str, native: &str, project: &Path) {
@@ -722,7 +741,7 @@ fn a_codex_plugin_needs_no_client_files_and_failed_tools_are_captured() {
         assert!(text.contains("--managed-by=kaiwen-memory") && !text.contains(token.trim()));
     }
 
-    v.hook(
+    v.unconnected_hook(
         "claude-code",
         payload("PostToolUseFailure", "n", &project, json!({})),
     );
