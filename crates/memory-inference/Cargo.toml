@@ -16,6 +16,10 @@ default = []
 # the workspace builds without it; see ADR-0043 for the measured cost.
 candle = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers"]
 
+[[example]]
+name = "real_model_bench"
+required-features = ["candle"]
+
 [dependencies]
 memory-core = { path = "../memory-core" }
 serde.workspace = true
