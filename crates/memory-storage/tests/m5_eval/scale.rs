@@ -1032,8 +1032,10 @@ mod lexprof {
             },
         )
         .unwrap();
-        svc.set_provider(&owner, &ws, "external", "external").unwrap();
-        svc.set_binding(&owner, &ws, &made.principal.id, "external").unwrap();
+        svc.set_provider(&owner, &ws, "external", "external")
+            .unwrap();
+        svc.set_binding(&owner, &ws, &made.principal.id, "external")
+            .unwrap();
         let mut rng = Rng(SEED ^ 0x17);
         let started = Instant::now();
         let mut ids: Vec<String> = Vec::with_capacity(size);
