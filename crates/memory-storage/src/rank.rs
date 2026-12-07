@@ -3,6 +3,7 @@
 //! is eligible the scores are equal, and rows outside the set influence nothing.
 
 use crate::migrate::db_err;
+use crate::prof::{count, end, span};
 use memory_core::StoreError;
 use memory_core::search::{Clause, Eligibility, Normalization, ProjectScope};
 use rusqlite::types::Value;
@@ -77,6 +78,7 @@ fn occurrences(
     } else {
         "term = ?1"
     };
+    let _g1 = span!("occ_scan_filter");
     let mut st = c
         .prepare_cached(&format!(
             "SELECT doc, CASE col WHEN 'title' THEN 1 WHEN 'body' THEN 2 ELSE 0 END, \"offset\"
@@ -87,9 +89,11 @@ fn occurrences(
     let mut out = Vec::new();
     while let Some(r) = rows.next().map_err(db_err)? {
         let doc: i64 = r.get(0).map_err(db_err)?;
+        count!("occ_scan_filter", 1);
         if !eligible.contains_key(&doc) {
             continue;
         }
+        count!("occ_kept", 1);
         let col: u8 = r.get(1).map_err(db_err)?;
         let at: i64 = r.get(2).map_err(db_err)?;
         out.push((doc, col, at));
@@ -109,6 +113,7 @@ fn phrase_frequencies(
     for (i, token) in tokens.iter().enumerate() {
         let prefix = prefix_last && i + 1 == tokens.len();
         let found = occurrences(c, vocab, token, prefix, eligible)?;
+        let _g2 = span!("phrase_shift_sort_intersect");
         // positions where the phrase would start
         let mut shifted: Vec<(i64, u8, i64)> = found
             .into_iter()
@@ -123,6 +128,7 @@ fn phrase_frequencies(
                 .collect(),
         });
     }
+    let _g3 = span!("phrase_aggregate");
     let mut out: HashMap<i64, f64> = HashMap::new();
     for (doc, col, _) in starts.unwrap_or_default() {
         *out.entry(doc).or_default() += WEIGHTS[col as usize];
@@ -144,13 +150,22 @@ pub fn score(
         return Ok(scores);
     }
     let rows = eligible.len() as f64;
-    let average = eligible.values().sum::<i64>() as f64 / rows;
+    let average = {
+        let _g4 = span!("stats_average");
+        eligible.values().sum::<i64>() as f64 / rows
+    };
     for clause in clauses {
-        let tokens = tokenizer.tokens(&clause.text)?;
+        count!("clauses", 1);
+        let tokens = {
+            let _g5 = span!("tokenize");
+            tokenizer.tokens(&clause.text)?
+        };
         if tokens.is_empty() {
             continue;
         }
         let found = phrase_frequencies(c, vocab, &tokens, clause.prefix, eligible)?;
+        let _g6 = span!("bm25");
+        count!("phrase_docs", found.len());
         let hits = found.len() as f64;
         let mut idf = ((rows - hits + 0.5) / (hits + 0.5)).ln();
         if idf <= 0.0 {
@@ -340,12 +355,17 @@ impl<'a> Ranker<'a> {
         e: &Eligibility,
         elig: Option<&std::sync::Arc<crate::eligibility::EligCache>>,
     ) -> Result<Self, StoreError> {
-        let name = crate::vault::meta_get(c, "fts_normalization")?.unwrap_or_default();
-        let normalization = Normalization::parse(&name)
-            .ok_or_else(|| StoreError::Internal("unknown index normalisation".into()))?;
+        let setup = {
+            let _g7 = span!("ranker_setup");
+            let name = crate::vault::meta_get(c, "fts_normalization")?.unwrap_or_default();
+            let normalization = Normalization::parse(&name)
+                .ok_or_else(|| StoreError::Internal("unknown index normalisation".into()))?;
+            Tokenizer::new(normalization.fts_tokenizer())?
+        };
+        let _g8 = span!("eligible_rows");
         Ok(Self {
             c,
-            tokenizer: Tokenizer::new(normalization.fts_tokenizer())?,
+            tokenizer: setup,
             rows: match elig {
                 Some(cache) => match crate::eligibility::generation(c, ws) {
                     Some(g) => match cache.get(ws, g) {
@@ -387,16 +407,18 @@ impl<'a> Ranker<'a> {
         if limit == 0 || clauses.is_empty() {
             return Ok(Vec::new());
         }
-        let mut scored: Vec<(i64, f64)> =
-            score(self.c, "memory_terms", &self.tokenizer, clauses, &self.rows)?
-                .into_iter()
-                .collect();
+        let scores = score(self.c, "memory_terms", &self.tokenizer, clauses, &self.rows)?;
+        let g_topk = span!("topk_sort");
+        count!("scored_docs", scores.len());
+        let mut scored: Vec<(i64, f64)> = scores.into_iter().collect();
         if scored.is_empty() {
             return Ok(Vec::new());
         }
         scored.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
         // everything tied with the last place competes for it
         let cut = scored[limit.min(scored.len()) - 1].1;
+        end!(g_topk);
+        let _g10 = span!("key_lookup_final_sort");
         let mut key = self
             .c
             .prepare_cached("SELECT commit_seq, memory_id FROM current_state WHERE rid = ?1")

@@ -14,6 +14,8 @@ mod eligibility;
 mod inbox;
 mod index;
 pub mod migrate;
+#[cfg_attr(not(feature = "profile"), allow(unused_imports, dead_code))]
+pub mod prof;
 pub mod rank;
 mod read;
 mod redact;

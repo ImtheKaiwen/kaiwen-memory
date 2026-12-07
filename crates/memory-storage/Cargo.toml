@@ -19,5 +19,9 @@ sha2.workspace = true
 memmap2 = "0.9"
 rayon = "1"
 
+[features]
+# phase timers for the lexical profile (A1); absent from default builds
+profile = []
+
 [dev-dependencies]
 tempfile = "3"
