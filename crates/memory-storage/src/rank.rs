@@ -339,15 +339,13 @@ pub(crate) struct Ranker<'a> {
     c: &'a Connection,
     tokenizer: Tokenizer,
     rows: HashMap<i64, i64>,
+    /// The eligibility snapshot that decided `rows`, if one did: every later question of this
+    /// ranker is answered by the same one.
+    held: Option<std::sync::Arc<crate::eligibility::Snapshot>>,
 }
 
 impl<'a> Ranker<'a> {
-    /// The eligible records.
-    pub fn new(c: &'a Connection, ws: &str, e: &Eligibility) -> Result<Self, StoreError> {
-        Self::new_with(c, ws, e, None)
-    }
-
-    /// As [`Ranker::new`]; with `elig`, a snapshot of exactly the generation read in this
+    /// The eligible records. With `elig`, a snapshot of exactly the generation read in this
     /// connection's transaction decides eligibility, else SQLite does (the reference).
     pub(crate) fn new_with(
         c: &'a Connection,
@@ -363,22 +361,23 @@ impl<'a> Ranker<'a> {
             Tokenizer::new(normalization.fts_tokenizer())?
         };
         let _g8 = span!("eligible_rows");
+        let held = elig.and_then(|cache| {
+            let g = crate::eligibility::generation(c, ws)?;
+            let found = cache.get(ws, g);
+            if found.is_none() {
+                cache.request_build(ws, g);
+            }
+            found
+        });
+        let rows = match &held {
+            Some(snap) => snap.rows(e),
+            None => eligible_rows(c, ws, e)?,
+        };
         Ok(Self {
             c,
             tokenizer: setup,
-            rows: match elig {
-                Some(cache) => match crate::eligibility::generation(c, ws) {
-                    Some(g) => match cache.get(ws, g) {
-                        Some(snap) => snap.rows(e),
-                        None => {
-                            cache.request_build(ws, g);
-                            eligible_rows(c, ws, e)?
-                        }
-                    },
-                    None => eligible_rows(c, ws, e)?,
-                },
-                None => eligible_rows(c, ws, e)?,
-            },
+            rows,
+            held,
         })
     }
 
@@ -388,15 +387,15 @@ impl<'a> Ranker<'a> {
 
     /// The permitted, in-scope records that are NOT eligible: reported, never delivered.
     pub fn withheld(mut self, ws: &str, e: &Eligibility) -> Result<Self, StoreError> {
-        let mut rows = eligible_rows(
-            self.c,
-            ws,
-            &Eligibility {
-                validity: None,
-                deliverable_supports: false,
-                ..e.clone()
-            },
-        )?;
+        let relaxed = Eligibility {
+            validity: None,
+            deliverable_supports: false,
+            ..e.clone()
+        };
+        let mut rows = match &self.held {
+            Some(snap) => snap.rows(&relaxed),
+            None => eligible_rows(self.c, ws, &relaxed)?,
+        };
         rows.retain(|rid, _| !self.rows.contains_key(rid));
         self.rows = rows;
         Ok(self)

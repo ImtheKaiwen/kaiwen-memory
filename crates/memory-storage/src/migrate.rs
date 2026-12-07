@@ -67,6 +67,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "eligibility_generations",
         include_str!("../migrations/0012_eligibility_generations.sql"),
     ),
+    (
+        13,
+        "context_listing_indexes",
+        include_str!("../migrations/0013_context_listing_indexes.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -337,6 +342,7 @@ mod tests {
             "7f0ca4bf7a33a52d892362d681791b2d5816d716c2a4feb8e28b20e4d82ea7fc",
             "2fa9389c0d0cc2d06cc178f16eb5b5a248043f89de9ecfc4c0177d99c8c84f28",
             "9dcfa29f43e844e09e95fb742174563ce7f77685156662f91f14f808495b8c39",
+            "c3ecec4eb58d468bf6dae1ba190fa143474d10ea9b5eee3c5b3f0b3fad28920e",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

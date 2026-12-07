@@ -898,7 +898,13 @@ pub(crate) fn label_at(
         .unwrap_or(Privacy::LocalOnly))
 }
 
-fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
+/// `elig`: the materialized eligibility metadata; without a fresh snapshot SQLite decides.
+fn snapshot(
+    c: &Connection,
+    ws: &str,
+    q: &SnapshotQuery,
+    elig: Option<&std::sync::Arc<crate::eligibility::EligCache>>,
+) -> Result<Snapshot, StoreError> {
     let _total = span!("outer:snapshot");
     let head: i64 = c
         .query_row(
@@ -916,36 +922,39 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
     // what the destination may be told about: permitted and in scope, whatever its state
     let (permitted, permitted_args) = rank::permitted_sql(ws, &q.eligibility);
     let g = span!("outer:snap_ranker_new");
-    let ranker = rank::Ranker::new(c, ws, &q.eligibility)?;
+    let ranker = rank::Ranker::new_with(c, ws, &q.eligibility, elig)?;
     end!(g);
     // (eligible, not eligible), each under its own limit: eligibility is applied first, so that
     // records that cannot be delivered take no place of records that can
-    let listed = |extra: &str, limit: usize, others: usize, more: Vec<Value>| {
+    let listed = |index: &str, extra: &str, limit: usize, others: usize, more: Vec<Value>| {
         let _g = span!("outer:snap_listed");
         let mut args = permitted_args.clone();
         args.extend(more);
+        // the index yields the order, so reading stops as soon as both lists are full
         let sql = format!(
-            "SELECT s.rid, s.memory_id FROM current_state s WHERE {permitted} {extra} \
-             ORDER BY s.updated_at_us DESC, s.memory_id"
+            "SELECT s.rid, s.memory_id FROM current_state s INDEXED BY {index}              WHERE {permitted} {extra} ORDER BY s.updated_at_us DESC, s.memory_id"
         );
-        let found = rows(c, &sql, args, |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?;
+        let mut st = c.prepare_cached(&sql).map_err(db_err)?;
+        let mut found = st.query(params_from_iter(args)).map_err(db_err)?;
         let (mut yes, mut no) = (Vec::new(), Vec::new());
-        for (rid, id) in found {
-            let (list, max) = if ranker.contains(rid) {
+        while yes.len() < limit || no.len() < others {
+            let Some(r) = found.next().map_err(db_err)? else {
+                break;
+            };
+            let (list, max) = if ranker.contains(r.get(0).map_err(db_err)?) {
                 (&mut yes, limit)
             } else {
                 (&mut no, others)
             };
             if list.len() < max {
-                list.push(id);
+                list.push(r.get::<_, String>(1).map_err(db_err)?);
             }
         }
         Ok::<_, StoreError>((yes, no))
     };
     // pinned records are mandatory context: they are loaded first and never silently cut off
     let (pinned, pinned_withheld) = listed(
+        "idx_current_pinned",
         "AND s.pinned = 1",
         MAX_SNAPSHOT_RECORDS + 1,
         MAX_REPORTED,
@@ -987,6 +996,7 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
     let mut kinds_withheld = Vec::new();
     for k in &q.kinds {
         let (yes, no) = listed(
+            "idx_current_kind",
             "AND s.kind = ?",
             50,
             MAX_REPORTED,
@@ -1308,7 +1318,7 @@ impl InboxReads for SqliteStore {
         let lease = self.readers.get()?;
         // one read transaction: every row comes from the same WAL snapshot
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let out = snapshot(&tx, ws, q);
+        let out = snapshot(&tx, ws, q, Some(&self.elig));
         drop(tx);
         out
     }
