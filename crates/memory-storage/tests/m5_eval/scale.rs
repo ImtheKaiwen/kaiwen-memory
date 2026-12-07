@@ -1394,3 +1394,62 @@ fn lexical_profile_report() {
         );
     }
 }
+
+/// A1 probe on the existing profile fixture (no new workload): the cost of loading the sharing
+/// policy for a non-owner principal, and the query plan of the context compiler's "pinned" list.
+#[cfg(feature = "profile")]
+#[test]
+#[ignore = "needs the fixture built by lexical_profile_report (KAIWEN_EVAL_VAULT, KAIWEN_EVAL_SIZES)"]
+fn lexical_profile_probe() {
+    use memory_core::inbox::InboxReads;
+    let size: usize = std::env::var("KAIWEN_EVAL_SIZES").unwrap().parse().unwrap();
+    let root = std::path::PathBuf::from(std::env::var("KAIWEN_EVAL_VAULT").unwrap());
+    let dir = root.join(format!("lex{size}"));
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("lexprof-built.json")).unwrap()).unwrap();
+    let ws = m["ws"].as_str().unwrap().to_string();
+    let store =
+        SqliteStore::open(StoreOptions::new(&dir, &VaultConfig::default()).unwrap()).unwrap();
+    let mut ms = Vec::new();
+    for _ in 0..21 {
+        let t = Instant::now();
+        let p = store.sharing_policy(&ws).unwrap();
+        ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        assert!(!p.labels.is_empty());
+    }
+    let labels = store.sharing_policy(&ws).unwrap().labels.len();
+    let c = rusqlite::Connection::open(dir.join("vault.db")).unwrap();
+    let rows: i64 = c
+        .query_row(
+            "SELECT count(*) FROM sharing_policy WHERE workspace_id = ?1",
+            [&ws],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let plan = |sql: &str| -> Vec<String> {
+        let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        st.query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect()
+    };
+    let listed = "SELECT s.rid, s.memory_id FROM current_state s WHERE s.workspace_id = 'x' AND s.status = 'active' AND s.privacy >= 2 AND s.pinned = 1 ORDER BY s.updated_at_us DESC, s.memory_id";
+    let pinned_rows: i64 = c
+        .query_row(
+            "SELECT count(*) FROM current_state WHERE workspace_id = ?1 AND pinned = 1",
+            [&ws],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let report = json!({
+        "records": size,
+        "sharing_policy_rows": rows,
+        "labels_loaded": labels,
+        "sharing_policy_load_ms": percentiles(ms.clone()),
+        "pinned_records": pinned_rows,
+        "listed_query_plan": plan(listed),
+        "note": "load time is for the whole policy (providers, bindings, one label per shared record) as a non-owner request reads it",
+    });
+    println!("{report}");
+    crate::write_report(&format!("m5e-lexprobe-{size}.json"), &report);
+}
