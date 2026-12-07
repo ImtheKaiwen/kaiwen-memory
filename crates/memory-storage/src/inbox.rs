@@ -876,6 +876,12 @@ fn routes(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
     Ok(p)
 }
 
+/// The index is named: SQLite otherwise walks the primary key `(workspace_id, rev)` for the
+/// ordering, which reads the ledger instead of one subject's rows.
+const LABEL_AT_SQL: &str = "SELECT value FROM sharing_policy INDEXED BY idx_policy_subject
+     WHERE workspace_id = ?1 AND subject_kind = 'label' AND subject = ?2 AND rev <= ?3
+     ORDER BY rev DESC LIMIT 1";
+
 pub(crate) fn label_at(
     c: &Connection,
     ws: &str,
@@ -883,11 +889,7 @@ pub(crate) fn label_at(
     revision: u64,
 ) -> Result<Privacy, StoreError> {
     let value: Option<String> = c
-        .prepare_cached(
-            "SELECT value FROM sharing_policy
-             WHERE workspace_id = ?1 AND subject_kind = 'label' AND subject = ?2 AND rev <= ?3
-             ORDER BY rev DESC LIMIT 1",
-        )
+        .prepare_cached(LABEL_AT_SQL)
         .map_err(db_err)?
         .query_row(params![ws, memory_id, revision as i64], |r| r.get(0))
         .optional()
@@ -1321,5 +1323,27 @@ impl InboxReads for SqliteStore {
         let out = snapshot(&tx, ws, q, Some(&self.elig));
         drop(tx);
         out
+    }
+}
+
+#[cfg(test)]
+mod policy_plan {
+    use super::LABEL_AT_SQL;
+
+    #[test]
+    fn one_label_is_found_by_subject_not_by_reading_the_ledger() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::migrate::apply(&mut c).unwrap();
+        let plan: String = c
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {LABEL_AT_SQL}"),
+                rusqlite::params!["w", "m", 1],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("idx_policy_subject (workspace_id=? AND subject_kind=? AND subject=?"),
+            "{plan}"
+        );
     }
 }

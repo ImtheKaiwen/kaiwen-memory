@@ -1,6 +1,6 @@
 # ADR-0047: Additional derived vector representations next to the FP32 reference (M5-E, B0 design proposal)
 
-- Status: **Proposed** (design only; B1 measurements and any production wiring are not started and need maintainer approval). Builds on [ADR-0045](0045-derived-vector-segments.md) (segments, generation binding, purge obligations) and [ADR-0046](0046-materialized-eligibility-metadata.md) (eligibility snapshot). Plan: [M5-E-NEXT-PACKAGES](../M5-E-NEXT-PACKAGES.md), package B.
+- Status: **Proposed**; accepted by the maintainer as a design proposal, not as an implementation decision (2026-12-08) (design only; B1 measurements and any production wiring are not started and need maintainer approval). Builds on [ADR-0045](0045-derived-vector-segments.md) (segments, generation binding, purge obligations) and [ADR-0046](0046-materialized-eligibility-metadata.md) (eligibility snapshot). Plan: [M5-E-NEXT-PACKAGES](../M5-E-NEXT-PACKAGES.md), package B.
 - Date: 2026-12-07
 - Related: [eval/GATES.md](../../eval/GATES.md) (Q5, frozen), [V2 evaluation workflow](../../eval/V2-EVALUATION-WORKFLOW.md)
 
@@ -32,9 +32,24 @@ Three consequences, to be tested rather than assumed:
 
 All candidates are **derived** (ADR-0045: bound to generation and epoch, never in backups, removed before a purge is acknowledged). FP32 stays the reference. The returned scores and order are always the exact FP32 ones; a representation only chooses which rows are rescored.
 
-1. **FP16 storage** (scan converts to f32). Per-element relative error at most 2^-11, so the dot-product error is at most about 5e-4 for unit vectors: a tight shortlist bound. Conversion needs either integer bit manipulation (no dependency, slower) or the `half` crate (a new dependency, needs approval); `unsafe_code` stays denied outside `segment_map.rs`.
-2. **INT8 with a per-vector scale** (scale and norm stored per vector). A rigorous worst-case dot error is `||q|| * (s/2) * sqrt(D)` with `s = max|x| / 127`: about 0.012 to 0.023 for unit vectors at D = 384, **orders of magnitude larger than the score gaps near the top-K** in clustered data. The rigorous shortlist (every candidate whose upper bound reaches the K-th largest lower bound) can therefore be large; typical errors are far smaller than the worst case, but exactness requires the worst-case bound. The design must have a cap on the shortlist and an **exact fallback to the FP32 scan** when it is exceeded; the fraction of requests that fall back is a primary metric. If that fraction is high, INT8 is not beneficial regardless of its payload size.
+1. **FP16 storage** (scan converts to f32). Conversion needs either integer bit manipulation (no dependency, slower) or the `half` crate (a new dependency, needs approval); `unsafe_code` stays denied outside `segment_map.rs`.
+2. **INT8 with a per-vector scale.** Expected to be much looser than FP16: with a scale of `max|x| / 127` the worst-case cosine uncertainty of a 384-dimensional unit vector is of the order of 0.01 to 0.05, larger than the score gaps near the top-K in clustered data. If most requests fall back to FP32, INT8 is not beneficial regardless of its payload size.
 3. **Not in this ADR:** binary vectors, product quantization, Matryoshka truncation (model-specific), graph indexes. They are outside B0.
+
+## Error bound (required before B1)
+
+The reference score is `cos(q, x) = (q . x) / (|q| |x|)` over the stored vectors as they are (they need not be unit vectors), accumulated in `f64` and clamped to [-1, 1]. A shortlist is exact only if its bound holds for that quantity for **every** finite input, so the bound is not derived from assumed unit norms or from a type's nominal precision:
+
+1. **Cosine-invariant prescaling, per vector, before conversion.** `x` is multiplied by the power of two (FP16) or divided by `max|x|` (INT8), computed in `f64`, that brings its largest magnitude into the representation's range. Components near `f32::MAX` cannot overflow, and a vector made entirely of small or subnormal values keeps its direction. Without this, FP16 overflows above 65 504 and flushes components below 2^-25.
+2. **Measured residual, not nominal precision.** At build time, in `f64`: `r = |x' - x^| / |x'|`, where `x'` is the prescaled vector and `x^` is what the scan will actually decode. This includes every rounding, every component that became zero or subnormal, and the quantization step. It is stored with the vector, rounded **up** (never to nearest).
+3. **Normalization.** For non-zero `u`, `v`: `|u/|u| - v/|v|| <= 2 |u - v| / |u|`. Therefore `|cos(q, x) - cos(q, x^)| <= 2 r`. The approximate score divides by the norm of the **decoded** vector, `|x^|`, never by the norm of the original.
+4. **Quantized query** (INT8 integer dot): the query has its own measured residual `r_q`, and the bound is `2 r + 2 r_q`. With an unquantized query `r_q = 0`.
+5. **Arithmetic of the approximate scan.** If it accumulates in `f32`, add the summation bound `gamma = D u / (1 - D u)` with `u = 2^-24` (about 2.3e-5 at D = 384); an exact integer dot or `f64` accumulation needs only the `f64` term (below 1e-12). The reference's own `f64` rounding is added as the same constant.
+6. **Degenerate inputs.** A vector with a non-finite component or zero norm stays unusable, exactly as in the reference. A vector whose decoded form is zero or non-finite, or whose `r` is not finite, is flagged **always rescore**. A query the reference accepts but that cannot be quantized takes the FP32 path.
+
+**Shortlist rule.** `eps` is the sum above. `T` is the K-th largest of `approx - eps` over the eligible vectors; every eligible vector with `approx + eps >= T` is rescored exactly (equality included, so ties resolved by commit and identifier cannot be lost). If the shortlist exceeds its cap, the request takes the exact FP32 scan. **Both the exact rescoring and this fallback are mandatory in exact mode.**
+
+B1 must test the bound itself (no observed `|reference - approx| > eps`) on random, clustered and near-tie vectors, non-unit norms spanning many orders of magnitude, all-subnormal vectors, components near `f32::MAX`, mixed huge and tiny components, and single-non-zero vectors.
 
 Rejection rule written in advance: a configuration that returns anything other than the exact FP32 top-K (ids, scores, order) in exact mode is rejected. FP16 or INT8 used as the *final* scoring representation (no rescoring) would be an approximate mode; it would be labelled as such, never the default, and is evaluated separately if at all.
 
@@ -56,4 +71,4 @@ Exact top-K agreement (recall@K of the true top-K, first lost member, **fraction
 
 ## Limitations
 
-Nothing here is measured; the bounds above are arithmetic. The B1 report may conclude that neither representation is worth wiring, and that is an acceptable outcome. A smaller payload is not evidence of benefit.
+Nothing here is measured; the bounds above are arithmetic and untested. The B1 report may conclude that neither representation is worth wiring, and that is an acceptable outcome. A smaller payload is not evidence of benefit.
