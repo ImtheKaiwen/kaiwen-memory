@@ -645,7 +645,7 @@ pub fn restore_with_ledger(
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
     }
-    crate::segment::wipe_derived_dir(&paths.dir);
+    crate::segment::wipe_derived_dir(&paths.dir)?;
     if ledger.is_some() {
         write_purge_ledger(&conn, &paths)?;
     }

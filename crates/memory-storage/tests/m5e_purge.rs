@@ -283,3 +283,136 @@ fn after_a_crash_or_restart_no_segment_file_survives_and_obligations_are_fulfill
     // the first sweep of the new process looks at every recorded obligation and fulfils it
     reopened.sweep_derived().unwrap();
 }
+
+fn archive_in(
+    v: &Vault,
+    ws: &str,
+    id: &str,
+    key: Option<&str>,
+) -> Result<(), memory_core::ServiceError> {
+    let rev = v.svc.get_memory(&v.owner, ws, id)?.rev;
+    v.svc
+        .archive_memory(&v.owner, ws, id, rev, None, key)
+        .map(|_| ())
+}
+
+#[test]
+fn retrying_a_committed_archive_is_never_acknowledged_while_cleanup_is_unfinished() {
+    let v = Vault::with_options(|o| o.purge_wait = Duration::from_millis(200));
+    let id = secret_with_segment(&v, &v.ws);
+    v.store.fault_fail_segment_removals(true);
+    let first = archive_in(&v, &v.ws, &id, Some("k1"));
+    assert!(first.is_err(), "{first:?}");
+    assert!(!files(&ws_dir(&v, &v.ws)).is_empty());
+    // the same call again (same idempotency key), a call without a key, and a different key:
+    // none may report success while a managed file remains
+    for key in [Some("k1"), None, Some("k2")] {
+        let r = archive_in(&v, &v.ws, &id, key);
+        assert!(
+            r.is_err() || files(&ws_dir(&v, &v.ws)).is_empty(),
+            "key {key:?}: acknowledged with a segment file left: {r:?}"
+        );
+    }
+    v.store.fault_fail_segment_removals(false);
+    // with the fault gone the retry completes and nothing is left
+    let _ = archive_in(&v, &v.ws, &id, Some("k1"));
+    v.store.sweep_derived().unwrap();
+    assert!(files(&ws_dir(&v, &v.ws)).is_empty());
+}
+
+#[test]
+fn retrying_a_committed_redaction_is_never_acknowledged_while_cleanup_is_unfinished() {
+    let v = Vault::with_options(|o| o.purge_wait = Duration::from_millis(200));
+    let id = secret_with_segment(&v, &v.ws);
+    v.store.fault_fail_segment_removals(true);
+    let request = RedactionRequest {
+        memory_ids: vec![id.clone()],
+        ..Default::default()
+    };
+    let (plan, _) = v
+        .svc
+        .redact(&v.owner, &v.ws, request.clone(), None)
+        .unwrap();
+    let first = v
+        .svc
+        .redact(&v.owner, &v.ws, request.clone(), Some(&plan.token));
+    assert!(first.is_err());
+    // replay with the committed plan's token, and a fresh plan for the (now gone) record
+    let again = v
+        .svc
+        .redact(&v.owner, &v.ws, request.clone(), Some(&plan.token));
+    assert!(
+        again.is_err() || files(&ws_dir(&v, &v.ws)).is_empty(),
+        "acknowledged with a segment file left: {:?}",
+        again.as_ref().map(|_| ())
+    );
+    if let Ok((plan2, _)) = v.svc.redact(&v.owner, &v.ws, request.clone(), None) {
+        let r = v.svc.redact(&v.owner, &v.ws, request, Some(&plan2.token));
+        assert!(
+            r.is_err() || files(&ws_dir(&v, &v.ws)).is_empty(),
+            "acknowledged with a segment file left"
+        );
+    }
+    v.store.fault_fail_segment_removals(false);
+    v.store.sweep_derived().unwrap();
+    assert!(files(&ws_dir(&v, &v.ws)).is_empty());
+}
+
+#[test]
+fn a_write_to_a_workspace_with_an_open_obligation_is_not_acknowledged_but_other_workspaces_are() {
+    let v = Vault::with_options(|o| o.purge_wait = Duration::from_millis(200));
+    let id = secret_with_segment(&v, &v.ws);
+    v.store.fault_fail_segment_removals(true);
+    assert!(redact_in(&v, &v.ws, &id).is_err());
+    // a command about the same workspace commits nothing purge-related, but the cleanup is open:
+    // it must not be told "done"
+    let new = memory_core::NewMemory {
+        title: "later".into(),
+        content: "kettle".into(),
+        ..Default::default()
+    };
+    let r = v.svc.create_memory(&v.owner, &v.ws, new, None);
+    assert!(r.is_err(), "acknowledged while the obligation is open");
+    // another workspace is not affected
+    let other = memory_core::NewMemory {
+        title: "elsewhere".into(),
+        content: "tea".into(),
+        ..Default::default()
+    };
+    assert!(
+        v.svc
+            .create_memory(&v.owner, &v.other_ws, other, None)
+            .is_ok()
+    );
+    v.store.fault_fail_segment_removals(false);
+    v.store.sweep_derived().unwrap();
+    let again = memory_core::NewMemory {
+        title: "now".into(),
+        content: "kettle".into(),
+        ..Default::default()
+    };
+    assert!(v.svc.create_memory(&v.owner, &v.ws, again, None).is_ok());
+}
+
+#[test]
+fn a_restore_that_cannot_remove_the_derived_directory_fails_instead_of_claiming_success() {
+    let v = Vault::new();
+    seed_in(&v, &v.ws);
+    let backup = v.dir.path().join("backup.db");
+    memory_storage::backup_database(&v.store.paths().db(), &backup, Duration::from_secs(5))
+        .unwrap();
+    let target = tempfile::TempDir::new().unwrap();
+    // the removal step of the restore fails (a mapped or locked file): the restore must say so
+    // (a restore refuses a non-empty target, so the failure is injected at the removal itself)
+    let dest = target.path().join("restored");
+    memory_storage::fault_fail_restore_wipe(true);
+    let r = memory_storage::restore_vault(&backup, &dest, &memory_storage::InitOptions::default());
+    memory_storage::fault_fail_restore_wipe(false);
+    let err = r.expect_err("restore claimed success although the removal failed");
+    assert!(format!("{err:?}").contains("derived"), "{err:?}");
+    // without the fault a fresh restore succeeds and has no derived directory
+    let dest2 = target.path().join("restored2");
+    memory_storage::restore_vault(&backup, &dest2, &memory_storage::InitOptions::default())
+        .unwrap();
+    assert!(!dest2.join("derived").exists());
+}
