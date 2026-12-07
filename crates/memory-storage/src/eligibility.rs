@@ -316,6 +316,8 @@ pub(crate) struct EligStats {
     pub builds_published: AtomicU64,
     pub builds_discarded: AtomicU64,
     pub evictions: AtomicU64,
+    pub bypassed_small: AtomicU64,
+    pub skipped_over_budget: AtomicU64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -325,16 +327,34 @@ pub struct EligibilityCounters {
     pub builds_published: u64,
     pub builds_discarded: u64,
     pub evictions: u64,
+    /// builds not attempted or discarded because the workspace is at or below the small-workspace threshold
+    pub bypassed_small: u64,
+    /// builds not attempted because the estimated construction memory exceeds the budget
+    pub skipped_over_budget: u64,
     pub snapshots: u64,
+    /// retained cache: published snapshots only (the quantity `eligibility_cache_bytes` bounds)
     pub bytes: u64,
+    /// snapshots no longer in the cache that a running request still references (exact)
+    pub retired_bytes: u64,
 }
 
 #[derive(Default)]
 struct CState {
     snaps: HashMap<String, (Arc<Snapshot>, u64)>,
+    /// removed from `snaps` (replaced, evicted, purged) but possibly still referenced by a request
+    retired: Vec<(std::sync::Weak<Snapshot>, usize)>,
+    /// workspaces found at or below the small-workspace threshold, with the generation checked
+    small: HashMap<String, u64>,
     building: bool,
     use_seq: u64,
     bytes: usize,
+}
+
+impl CState {
+    fn retire(&mut self, old: &Arc<Snapshot>) {
+        self.retired.retain(|(w, _)| w.strong_count() > 0);
+        self.retired.push((Arc::downgrade(old), old.bytes()));
+    }
 }
 
 pub(crate) struct EligCache {
@@ -342,24 +362,43 @@ pub(crate) struct EligCache {
     busy: Duration,
     enabled: bool,
     budget: usize,
+    min_records: usize,
     state: Mutex<CState>,
     cv: std::sync::Condvar,
     /// advanced by every purge of a workspace: a build that started before it is discarded
     epoch: AtomicU64,
     pub(crate) stats: EligStats,
+    /// tests: hold a finished build before it is published
+    pause_publish: std::sync::atomic::AtomicBool,
+    /// tests: builds currently held by `pause_publish`
+    parked: AtomicU64,
 }
 
+/// Conservative transient memory per record while a snapshot is constructed (the packed columns
+/// plus the identifier index and vector growth), used to refuse a build whose construction alone
+/// would exceed the budget. The retained size is about 50 bytes per record.
+const CONSTRUCTION_BYTES_PER_RECORD: usize = 256;
+
 impl EligCache {
-    pub(crate) fn new(db: PathBuf, busy: Duration, enabled: bool, budget: usize) -> Arc<Self> {
+    pub(crate) fn new(
+        db: PathBuf,
+        busy: Duration,
+        enabled: bool,
+        budget: usize,
+        min_records: usize,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
             busy,
             enabled,
             budget,
+            min_records,
             state: Mutex::new(CState::default()),
             cv: std::sync::Condvar::new(),
             epoch: AtomicU64::new(0),
             stats: EligStats::default(),
+            pause_publish: std::sync::atomic::AtomicBool::new(false),
+            parked: AtomicU64::new(0),
         })
     }
 
@@ -390,12 +429,16 @@ impl EligCache {
     }
 
     /// Ask for a snapshot in the background; one build at a time.
-    pub(crate) fn request_build(self: &Arc<Self>, ws: &str) {
+    pub(crate) fn request_build(self: &Arc<Self>, ws: &str, generation: u64) {
         if !self.enabled {
             return;
         }
         {
             let mut st = self.lock();
+            // a small workspace is answered by SQLite until its generation moves
+            if st.small.get(ws) == Some(&generation) {
+                return;
+            }
             if st.building {
                 return;
             }
@@ -440,6 +483,23 @@ impl EligCache {
             let Some(generation) = generation else {
                 return Ok(None);
             };
+            let n: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM current_state WHERE workspace_id = ?1",
+                    [ws],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let n = usize::try_from(n).unwrap_or(usize::MAX);
+            if n <= self.min_records {
+                self.lock().small.insert(ws.to_string(), generation as u64);
+                self.stats.bypassed_small.fetch_add(1, AtOrd::Relaxed);
+                return Ok(None);
+            }
+            if n.saturating_mul(CONSTRUCTION_BYTES_PER_RECORD) > self.budget {
+                self.stats.skipped_over_budget.fetch_add(1, AtOrd::Relaxed);
+                return Ok(None);
+            }
             Snapshot::read(&tx, ws, generation as u64)
         })();
         let Ok(Some(snap)) = built else {
@@ -447,6 +507,15 @@ impl EligCache {
             return;
         };
         let size = snap.bytes();
+        // tests: park here, after the rows were read and before anything is published
+        if self.pause_publish.load(AtOrd::Acquire) {
+            self.parked.fetch_add(1, AtOrd::AcqRel);
+            let until = std::time::Instant::now() + Duration::from_secs(60);
+            while self.pause_publish.load(AtOrd::Acquire) && std::time::Instant::now() < until {
+                std::thread::yield_now();
+            }
+            self.parked.fetch_sub(1, AtOrd::AcqRel);
+        }
         let mut st = self.lock();
         // a purge happened while this was being built: it may describe purged records
         if self.epoch.load(AtOrd::Acquire) != epoch || size > self.budget {
@@ -455,6 +524,7 @@ impl EligCache {
         }
         if let Some((old, _)) = st.snaps.remove(ws) {
             st.bytes -= old.bytes();
+            st.retire(&old);
         }
         // deterministic eviction: the least recently used first (a counter, no clock), then the
         // smallest workspace identifier
@@ -467,6 +537,7 @@ impl EligCache {
             let Some((_, k)) = victim else { break };
             if let Some((old, _)) = st.snaps.remove(&k) {
                 st.bytes -= old.bytes();
+                st.retire(&old);
                 self.stats.evictions.fetch_add(1, AtOrd::Relaxed);
             }
         }
@@ -481,9 +552,24 @@ impl EligCache {
     pub(crate) fn drop_workspace(&self, ws: &str) {
         self.epoch.fetch_add(1, AtOrd::AcqRel);
         let mut st = self.lock();
+        st.small.remove(ws);
         if let Some((old, _)) = st.snaps.remove(ws) {
             st.bytes -= old.bytes();
+            st.retire(&old);
         }
+    }
+
+    /// Tests: a reference to the workspace's published snapshot, as a running request holds one.
+    pub(crate) fn hold(&self, ws: &str) -> Option<Arc<Snapshot>> {
+        self.lock().snaps.get(ws).map(|(s, _)| s.clone())
+    }
+
+    pub(crate) fn set_pause_publish(&self, on: bool) {
+        self.pause_publish.store(on, AtOrd::Release);
+    }
+
+    pub(crate) fn parked(&self) -> u64 {
+        self.parked.load(AtOrd::Acquire)
     }
 
     pub(crate) fn wait_idle(&self, wait: Duration) -> bool {
@@ -504,15 +590,20 @@ impl EligCache {
     }
 
     pub(crate) fn counters(&self) -> EligibilityCounters {
-        let st = self.lock();
+        let mut st = self.lock();
+        st.retired.retain(|(w, _)| w.strong_count() > 0);
+        let retired_bytes = st.retired.iter().map(|(_, b)| *b as u64).sum();
         EligibilityCounters {
             hits: self.stats.hits.load(AtOrd::Relaxed),
             misses: self.stats.misses.load(AtOrd::Relaxed),
             builds_published: self.stats.builds_published.load(AtOrd::Relaxed),
             builds_discarded: self.stats.builds_discarded.load(AtOrd::Relaxed),
             evictions: self.stats.evictions.load(AtOrd::Relaxed),
+            bypassed_small: self.stats.bypassed_small.load(AtOrd::Relaxed),
+            skipped_over_budget: self.stats.skipped_over_budget.load(AtOrd::Relaxed),
             snapshots: st.snaps.len() as u64,
             bytes: st.bytes as u64,
+            retired_bytes,
         }
     }
 }

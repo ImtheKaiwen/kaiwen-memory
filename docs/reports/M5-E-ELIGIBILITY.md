@@ -1,6 +1,6 @@
 # M5-E eligibility slice: materialized eligibility metadata (ADR-0046)
 
-> **Status:** implemented on a **separate draft PR** stacked on the E1 to E3 PR; [ADR-0046](../adr/0046-materialized-eligibility-metadata.md) **Proposed**; maintainer review pending. **Q5 is met for dense retrieval in the controlled 100 000-record run and NOT MET for lexical retrieval.** Changes no default; no adapter exposure. · **Date:** 2026-12-07
+> **Status:** closed with conditions; [ADR-0046](../adr/0046-materialized-eligibility-metadata.md) **Accepted with conditions** (2026-12-07). **Dense: 36.4 ms warm p95 at 100 000 records in one controlled run, accepted as preliminary evidence that the dense Q5 target is achievable, not as performance certification. Lexical: 469.9 ms, Q5 NOT MET overall.** The commit-p95 overhead gate remains unproven. Changes no default; no adapter exposure. · **Date:** 2026-12-07
 > Measurements: commit `31cd45688779097b10159c624c586e04acde90d3`, `uncommitted_changes: false`, one machine (Windows 11, 12 logical CPUs), release build, deterministic synthetic 384-dimension vectors (speed and exactness only). Data: [1k](data/m5e-eligibility-1000.json), [10k](data/m5e-eligibility-10000.json), [100k](data/m5e-eligibility-100000.json), [write cost](data/) (`m5e-cost-mig12-*`).
 
 ## What was built
@@ -9,7 +9,8 @@ Per-request eligibility was 54 ms of the 74.6 ms E1 to E3 result at 100 000 reco
 
 - Migration 12: `eligibility_generations`, advanced by triggers inside the transaction that changes any input (no code path, including a hand edit, can change an input without moving it).
 - `eligibility.rs`: an immutable in-memory per-workspace snapshot (about 50 bytes per record: 5.0 MB at 100 000), built in the background from one read snapshot together with the generation read in it. A request uses it only if its own read transaction reads the **same generation**; otherwise (no snapshot, stale, over budget, build running) it uses the unchanged SQLite path, which stays the reference. The request scope (project, privacy rank, validity, dependency requirement) is applied afresh on every request with bit operations and a closure over the dependency edges, so no authorization decision is cached; principal, grant and policy changes change the scope argument, not a stored value. No TTL, no `PRAGMA data_version`.
-- Bounded memory (`eligibility_cache_bytes`, default 64 MB) with eviction by a per-request use counter; dropped on purge.
+- Retained-cache budget (`eligibility_cache_bytes`, default 64 MB) with eviction by a per-request use counter; dropped on purge. **This bounds what the cache retains, not total process memory** (see Memory below).
+- Workspaces at or below `eligibility_min_records` (default 1 000) bypass the snapshot, because it was measured slower at 1 000 records (below) and faster at 10 000.
 - Both retrieval paths use it: the dense segment path (mask) and lexical `search` (`rid -> token count`).
 
 ## Results (warm, 100 queries x 5 repetitions, query embedding excluded; mean over repetitions; min to max in brackets)
@@ -41,17 +42,38 @@ Interleaved A/B with the existing cost harness, 3 runs x 2 rounds per side, the 
 
 p50 moves by at most +6 % and in both directions; p95 swings between -52 % and +58 % in the same comparison, i.e. **noise (2 to 4 times between rounds) is larger than any effect this A/B can resolve**. As for the covering index in the E1 to E3 report, the 20 % commit-p95 target is therefore **not demonstrated** by this harness; the triggers add one single-row update per affected statement and no measurable p50 cost. The other harness variants (rebuilding, segments busy) were not re-run for this slice because the triggers do not interact with them.
 
-## Tests (`m5e_eligibility`, 11; workspace total 524 passed)
+## Memory: what is bounded and what is not
 
-- Differential, randomized (4 seeds x 60 steps over creation in two projects and the workspace level, relations including dependency chains and cycles, supersession, archive, privacy changes, revision, redaction, writes in another workspace): snapshot equals the SQLite reference for **all 72 scope shapes** after every sixth step.
+| Quantity | Bounded by | Notes |
+|---|---|---|
+| Retained cache (published snapshots) | `eligibility_cache_bytes` (hard, deterministic eviction) | about 50 bytes per record: 5.0 MB at 100 000 records; `counters().bytes` |
+| One construction | admission rule: refused before reading any row if 256 bytes per record exceeds the budget | transient (identifier index, vector growth) is several times the final size; `skipped_over_budget` counts refusals |
+| Retired snapshots (replaced, evicted or purged, still referenced by a running request) | number of concurrent requests x snapshot size; freed when the last request ends | exact: `counters().retired_bytes` |
+| Per-request temporaries (bit sets, eligible set, token map) | not budgeted | proportional to the workspace |
+| **Total process memory** | **not bounded by this feature** | worst case during a build is retained cache plus one construction plus retired snapshots plus request temporaries |
+
+The measured peak-process growth (about 7 MB at 100 000 records) is one workspace, one request at a time; it is not a bound.
+
+## Tests (`m5e_eligibility`, 17)
+
+- Differential, randomized (4 seeds x 60 steps over creation in two projects and the workspace level, relations including dependency chains and cycles, supersession, archive, privacy changes, revision, redaction, writes in another workspace): snapshot equals the SQLite reference for **all 72 scope shapes** after every sixth step. Mutation-checked once (the privacy comparison weakened by one rank: this test failed, the others passed).
 - Staleness: five kinds of canonical change each make the existing snapshot unusable until rebuilt; a hand edit of `current_state` moves the generation; another workspace's writes neither invalidate nor leak into this one.
 - Revocation: withdrawing sharing, with a snapshot present, takes effect on the next request; removing the grant fails the request before any eligibility is built.
 - Lexical results equal with and without the snapshot (ids and score bits, owner and agent, three project scopes), and the accelerated run does use the snapshot.
-- Purge: the snapshot is dropped and rebuilt without the record; project isolation across the five scope shapes; dependency closure for chains, cycles and a broken support.
+- **Eviction order (new):** five workspaces, room for four; the least recently used by the use counter is the one evicted, in both orders of use; retained bytes never exceed the budget; the evicted workspace answers identically from SQLite.
+- **Concurrent generation change (new):** deterministic: a build is held after reading its rows, a commit moves the generation, the build is released and publishes an older snapshot that is **not offered**; plus a threaded stress of one writer, three readers comparing the snapshot with SQLite in the same read transaction, and continuous build requests (no mismatch).
+- **Purge with outstanding readers and in-flight builds (new):** a request holding the old snapshot keeps a consistent view while the cache drops it (`retired_bytes` accounts for it, zero after release) and nobody new can obtain it; a build in flight during a purge is discarded and publishes nothing.
+- **Small workspaces and construction admission (new):** at or below the threshold nothing is built or retained and repeated requests start no builds while the generation is unchanged; growth past it enables a snapshot; a construction estimated above the budget is refused without reading rows.
+- Purge, project isolation, dependency closure for chains, cycles and a broken support, as before.
 
-Not covered, stated plainly: the eviction **order** is not tested directly (the budget test checks that a snapshot that cannot fit is never kept and results are unchanged); the "racing commit" test is deterministic (pinned generations), not a multi-threaded race; the differential test was mutation-checked once (the privacy comparison of the snapshot weakened by one rank: `random_histories...` failed, the other ten passed) but triggers were not mutated individually.
+Not covered, stated plainly: the triggers were not mutated individually; the threaded stress is a stress, not a proof; per-request temporaries are not measured; the small-workspace threshold of 1 000 is the evidence-backed minimum (1 000 measured slower), the real break-even between 1 000 and 10 000 was not measured.
+
+## Recorded, not investigated
+
+- The segment build took 23.7 s in the "on" configuration of the 100 000-record run against 3.0 s in "off" (once, not repeated, no cause found); an open-ended investigation was deliberately not started.
+- The Windows `eligibility_precedes_the_pinned_limit` timeout of the M5-D slice is unresolved (it passed in the recent CI runs).
 
 ## Limitations and unchanged requirements
 
-- Lexical Q5 is not met; dense Q5 is met in one controlled run only. E4, E5, ANN and M5-F are not started; nothing about model choice changes.
+- Lexical Q5 is not met; dense 36.4 ms is one controlled run, preliminary evidence only. E4, E5, ANN and M5-F are not started; nothing about model choice changes.
 - The memory snapshot is a derived accelerator; the SQLite path remains the reference and the fallback for every uncertain case. The end-to-end query deadline before adapter exposure, the Windows `eligibility_precedes_the_pinned_limit` timeout and the other reliability and production requirements are unchanged and unresolved.

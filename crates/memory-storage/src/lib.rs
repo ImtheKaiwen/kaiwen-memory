@@ -72,6 +72,9 @@ pub struct StoreOptions {
     pub eligibility: bool,
     /// Memory budget of the materialized eligibility metadata (all workspaces together).
     pub eligibility_cache_bytes: usize,
+    /// A workspace with at most this many records is answered by SQLite (the snapshot was
+    /// measured slower at 1 000 records, ADR-0046). 0 disables the bypass.
+    pub eligibility_min_records: usize,
     /// How long a purge waits for reader leases and a build in flight before it fails the
     /// acknowledgement (the data is already gone from SQLite and the segments are unusable).
     pub purge_wait: Duration,
@@ -92,6 +95,7 @@ impl StoreOptions {
             segments: true,
             eligibility: true,
             eligibility_cache_bytes: 64 << 20,
+            eligibility_min_records: 1000,
             purge_wait: Duration::from_secs(20),
         })
     }
@@ -215,6 +219,19 @@ impl ReadPool {
     }
 }
 
+/// A held reference to a published eligibility snapshot (tests): as a running request holds one.
+pub struct EligibilityLease(std::sync::Arc<eligibility::Snapshot>);
+
+impl EligibilityLease {
+    pub fn generation(&self) -> u64 {
+        self.0.generation
+    }
+    /// Records the snapshot would admit for a scope.
+    pub fn eligible_count(&self, e: &memory_core::search::Eligibility) -> usize {
+        self.0.compact(e).len()
+    }
+}
+
 /// A held reader lease on a segment (tests): while it lives the file cannot be deleted.
 pub struct SegmentLease(std::sync::Arc<segment::Segment>);
 
@@ -315,6 +332,7 @@ impl SqliteStore {
             opts.busy_timeout,
             opts.eligibility,
             opts.eligibility_cache_bytes,
+            opts.eligibility_min_records,
         );
         Ok(Self {
             paths,
@@ -817,6 +835,24 @@ impl SqliteStore {
         self.elig.counters()
     }
 
+    /// Tests: hold the published snapshot of a workspace, as a running request would.
+    #[doc(hidden)]
+    pub fn hold_eligibility_snapshot(&self, ws: &str) -> Option<EligibilityLease> {
+        self.elig.hold(ws).map(EligibilityLease)
+    }
+
+    /// Tests: park every finished build before it is published (`true`), or release them.
+    #[doc(hidden)]
+    pub fn fault_pause_eligibility_publish(&self, on: bool) {
+        self.elig.set_pause_publish(on);
+    }
+
+    /// Tests: builds currently parked by the pause above.
+    #[doc(hidden)]
+    pub fn eligibility_builds_parked(&self) -> u64 {
+        self.elig.parked()
+    }
+
     /// Wait until no eligibility snapshot is being built (tests and benchmarks).
     pub fn wait_eligibility_idle(&self, wait: Duration) -> bool {
         self.elig.wait_idle(wait)
@@ -871,11 +907,21 @@ impl SqliteStore {
         Ok((reference, fresh))
     }
 
+    /// Tests: ask for a snapshot of the workspace without waiting for the build.
+    #[doc(hidden)]
+    pub fn request_eligibility_build_for_test(&self, workspace_id: &str) {
+        let g = {
+            let lease = self.readers.get().expect("reader");
+            eligibility::generation(lease.conn(), workspace_id).unwrap_or(0)
+        };
+        self.elig.request_build(workspace_id, g);
+    }
+
     /// Tests: ask for a snapshot of the workspace and wait for the build.
     #[doc(hidden)]
     pub fn build_eligibility_snapshot_for_test(&self, workspace_id: &str) {
         self.elig.wait_idle(Duration::from_secs(60));
-        self.elig.request_build(workspace_id);
+        self.request_eligibility_build_for_test(workspace_id);
         self.elig.wait_idle(Duration::from_secs(60));
     }
 

@@ -112,7 +112,7 @@ pub(crate) fn search(
                         Some(g) => match rt.elig.get(ws, g) {
                             Some(snap) => snap.compact(e),
                             None => {
-                                rt.elig.request_build(ws);
+                                rt.elig.request_build(ws, g);
                                 rank::eligible_compact(c, ws, e)?
                             }
                         },

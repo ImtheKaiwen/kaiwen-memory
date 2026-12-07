@@ -12,6 +12,11 @@ use memory_core::validity::RelationKind;
 use memory_core::{RelationInput, Track};
 use std::time::Duration;
 
+/// A vault whose snapshots are not bypassed for being small (the test data is tiny).
+fn vault() -> Vault {
+    Vault::with_options(|o| o.eligibility_min_records = 0)
+}
+
 /// Deterministic generator (no external dependency, no clock).
 struct Rng(u64);
 impl Rng {
@@ -124,7 +129,7 @@ fn snapshot(v: &Vault, ws: &str) {
 #[test]
 fn random_histories_never_make_the_snapshot_differ_from_sqlite() {
     for seed in [1u64, 7, 99, 2024] {
-        let v = Vault::new();
+        let v = vault();
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let mut ids: Vec<String> = Vec::new();
         let mut compared = 0;
@@ -191,7 +196,7 @@ fn random_histories_never_make_the_snapshot_differ_from_sqlite() {
 
 #[test]
 fn a_change_after_the_snapshot_makes_it_unusable_until_rebuilt() {
-    let v = Vault::new();
+    let v = vault();
     let id = v.add("a", "lantern harbour compass");
     v.add("b", "lantern harbour compass two");
     snapshot(&v, &v.ws);
@@ -225,7 +230,7 @@ fn a_change_after_the_snapshot_makes_it_unusable_until_rebuilt() {
 
 #[test]
 fn a_hand_edit_of_the_canonical_tables_moves_the_generation_too() {
-    let v = Vault::new();
+    let v = vault();
     let id = v.add("a", "lantern harbour compass");
     snapshot(&v, &v.ws);
     assert!(assert_same(&v, &v.ws) > 0);
@@ -246,7 +251,7 @@ fn a_hand_edit_of_the_canonical_tables_moves_the_generation_too() {
 
 #[test]
 fn revocation_and_restricted_privacy_apply_to_the_very_next_request() {
-    let v = Vault::new();
+    let v = vault();
     let id = v.add("shared", "lantern harbour compass");
     v.index();
     snapshot(&v, &v.ws);
@@ -285,7 +290,7 @@ fn revocation_and_restricted_privacy_apply_to_the_very_next_request() {
 
 #[test]
 fn lexical_results_are_identical_with_and_without_the_snapshot() {
-    let v = Vault::new();
+    let v = vault();
     for i in 0..30 {
         let project = if i % 3 == 0 {
             None
@@ -335,7 +340,7 @@ fn lexical_results_are_identical_with_and_without_the_snapshot() {
 
 #[test]
 fn another_workspace_never_leaks_into_a_snapshot_or_its_generation() {
-    let v = Vault::new();
+    let v = vault();
     v.add("mine", "lantern harbour compass");
     snapshot(&v, &v.ws);
     let g_before = assert_same(&v, &v.ws);
@@ -362,7 +367,7 @@ fn another_workspace_never_leaks_into_a_snapshot_or_its_generation() {
 
 #[test]
 fn a_project_scope_never_sees_another_projects_records() {
-    let v = Vault::new();
+    let v = vault();
     v.add_to(&v.ws, Some(&v.project.clone()), "in", "lantern", true);
     v.add_to(&v.ws, Some(&v.elsewhere.clone()), "out", "lantern", true);
     v.add_to(&v.ws, None, "shared", "lantern", true);
@@ -388,7 +393,7 @@ fn a_project_scope_never_sees_another_projects_records() {
 
 #[test]
 fn a_purge_drops_the_snapshot_and_nothing_of_the_record_survives_in_it() {
-    let v = Vault::new();
+    let v = vault();
     let id = v.add("secret", "lantern harbour compass");
     v.add("other", "lantern harbour compass again");
     snapshot(&v, &v.ws);
@@ -411,7 +416,7 @@ fn a_purge_drops_the_snapshot_and_nothing_of_the_record_survives_in_it() {
 
 #[test]
 fn dependency_closure_matches_for_chains_cycles_and_missing_support() {
-    let v = Vault::new();
+    let v = vault();
     let a = v.add("a", "lantern");
     let b = v.add("b", "lantern");
     let c = v.add("c", "lantern");
@@ -435,7 +440,10 @@ fn dependency_closure_matches_for_chains_cycles_and_missing_support() {
 #[test]
 fn the_memory_budget_is_bounded_and_eviction_is_deterministic() {
     let run = || {
-        let v = Vault::with_options(|o| o.eligibility_cache_bytes = 1); // nothing fits
+        let v = Vault::with_options(|o| {
+            o.eligibility_cache_bytes = 1;
+            o.eligibility_min_records = 0;
+        }); // nothing fits
         v.add("a", "lantern");
         snapshot(&v, &v.ws);
         let c = v.store.eligibility_counters();
@@ -450,7 +458,10 @@ fn the_memory_budget_is_bounded_and_eviction_is_deterministic() {
     assert_eq!(run(), run());
 
     // two workspaces and room for one: the least recently used goes, the newer stays
-    let v = Vault::with_options(|o| o.eligibility_cache_bytes = 64 << 20);
+    let v = Vault::with_options(|o| {
+        o.eligibility_cache_bytes = 64 << 20;
+        o.eligibility_min_records = 0;
+    });
     v.add("a", "lantern");
     v.add_to(&v.other_ws, None, "b", "lantern", true);
     snapshot(&v, &v.ws);
@@ -463,7 +474,7 @@ fn the_memory_budget_is_bounded_and_eviction_is_deterministic() {
 fn a_request_racing_a_commit_uses_its_own_snapshot_or_falls_back() {
     // the snapshot is keyed by the generation read inside the request's own read transaction, so a
     // commit between "snapshot published" and "request started" is seen as a different generation
-    let v = Vault::new();
+    let v = vault();
     let id = v.add("a", "lantern harbour compass");
     v.index();
     snapshot(&v, &v.ws);
@@ -474,4 +485,283 @@ fn a_request_racing_a_commit_uses_its_own_snapshot_or_falls_back() {
     v.archive(&id);
     let (r2, f2) = v.store.eligibility_sets_for_test(&v.ws, &e).unwrap();
     assert!(f2.is_none(), "{r2:?}");
+}
+
+// ---------------------------------------------------------------- closure tests (review of 2026-12-07)
+
+fn fill(v: &Vault, ws: &str, n: usize) {
+    for i in 0..n {
+        v.add_to(
+            ws,
+            None,
+            &format!("r{i:03}"),
+            &format!("lantern harbour {i} compass"),
+            true,
+        );
+    }
+}
+
+fn all() -> Eligibility {
+    Eligibility {
+        project: ProjectScope::All,
+        min_privacy: 0,
+        validity: None,
+        deliverable_supports: false,
+    }
+}
+
+fn fresh(v: &Vault, ws: &str) -> bool {
+    v.store
+        .eligibility_sets_for_test(ws, &all())
+        .unwrap()
+        .1
+        .is_some()
+}
+
+/// The size of one retained snapshot of 20 equally shaped records.
+fn snapshot_size() -> u64 {
+    let v = vault();
+    fill(&v, &v.ws, 20);
+    snapshot(&v, &v.ws);
+    let bytes = v.store.eligibility_counters().bytes;
+    assert!(bytes > 0);
+    bytes
+}
+
+#[test]
+fn eviction_removes_the_least_recently_used_workspace_deterministically() {
+    let s = snapshot_size();
+    // the budget admits the construction of one 20-record snapshot (256 B per record estimated)
+    // and retains four, not five
+    let budget = 20 * 256 + 80;
+    assert!(4 * s <= budget as u64 && 5 * s > budget as u64, "s = {s}");
+    for touch_first in [true, false] {
+        let v = Vault::with_options(|o| {
+            o.eligibility_min_records = 0;
+            o.eligibility_cache_bytes = budget;
+        });
+        let mut ws = vec![v.ws.clone(), v.other_ws.clone()];
+        for n in 0..3 {
+            ws.push(
+                v.svc
+                    .create_workspace(&v.owner, &format!("w{n}"))
+                    .unwrap()
+                    .id,
+            );
+        }
+        for w in &ws {
+            fill(&v, w, 20);
+        }
+        for w in &ws[..4] {
+            snapshot(&v, w); // use order: 0, 1, 2, 3
+        }
+        assert!(ws[..4].iter().all(|w| fresh(&v, w)));
+        // use order now: 0, 1, 2, 3 (each just used once, in that order); touch one again
+        let touched = if touch_first { 0 } else { 1 };
+        assert!(fresh(&v, &ws[touched]));
+        let lru = if touch_first { 1 } else { 0 };
+        snapshot(&v, &ws[4]); // does not fit: exactly one eviction
+        let c = v.store.eligibility_counters();
+        assert_eq!(c.evictions, 1, "{c:?}");
+        assert!(
+            c.bytes <= budget as u64,
+            "retained bytes exceed the budget: {c:?}"
+        );
+        for (i, w) in ws.iter().enumerate() {
+            assert_eq!(
+                fresh(&v, w),
+                i != lru,
+                "workspace {i} (least recently used: {lru})"
+            );
+        }
+        // an evicted workspace is answered by SQLite, identically
+        let (reference, none) = v.store.eligibility_sets_for_test(&ws[lru], &all()).unwrap();
+        assert!(none.is_none());
+        assert_eq!(reference.len(), 20);
+    }
+}
+
+#[test]
+fn a_commit_between_reading_the_rows_and_publishing_never_makes_a_stale_snapshot_usable() {
+    let v = vault();
+    fill(&v, &v.ws, 12);
+    let id = v.add("victim", "lantern harbour compass");
+    v.store.fault_pause_eligibility_publish(true);
+    v.store.request_eligibility_build_for_test(&v.ws);
+    // deterministic: the build has read its rows and is held before publication
+    let t0 = std::time::Instant::now();
+    while v.store.eligibility_builds_parked() == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "build never parked");
+        std::thread::yield_now();
+    }
+    v.archive(&id); // the generation moves while the build holds the old rows
+    v.store.fault_pause_eligibility_publish(false);
+    assert!(v.store.wait_eligibility_idle(Duration::from_secs(30)));
+    // the old snapshot may be published, but it is not offered for the new generation
+    let (reference, fresh_set) = v.store.eligibility_sets_for_test(&v.ws, &all()).unwrap();
+    assert!(
+        fresh_set.is_none(),
+        "a snapshot older than the commit was offered"
+    );
+    assert_eq!(reference.len(), 12);
+    let page = v
+        .svc
+        .search(&v.owner, &v.ws, QUERY, None, Some(50), None)
+        .unwrap();
+    assert!(!page.items.iter().any(|h| h.record.body.title == "victim"));
+    snapshot(&v, &v.ws);
+    assert!(assert_same(&v, &v.ws) > 0);
+}
+
+#[test]
+fn concurrent_writers_readers_and_builds_never_produce_a_snapshot_that_differs_from_sqlite() {
+    let v = std::sync::Arc::new(vault());
+    fill(&v, &v.ws, 15);
+    snapshot(&v, &v.ws);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let compared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut readers = Vec::new();
+    for t in 0..3 {
+        let (v, stop, compared) = (v.clone(), stop.clone(), compared.clone());
+        readers.push(std::thread::spawn(move || {
+            let scope = scopes(&v);
+            let mut i = t;
+            while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                let e = &scope[i % scope.len()];
+                let (reference, fresh_set) = v.store.eligibility_sets_for_test(&v.ws, e).unwrap();
+                if let Some(f) = fresh_set {
+                    assert_eq!(reference, f, "scope {e:?}");
+                    compared.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                v.store.request_eligibility_build_for_test(&v.ws);
+                i += 3;
+            }
+        }));
+    }
+    let mut ids = Vec::new();
+    for i in 0..25 {
+        ids.push(v.add("w", &format!("lantern harbour {i}")));
+        if i % 3 == 0 {
+            archive_any(&v, &v.ws, &ids[i / 2]);
+        }
+        if i % 5 == 0 {
+            privacy_any(&v, &v.ws, &ids[i / 3], Privacy::LocalOnly);
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    for r in readers {
+        r.join().unwrap();
+    }
+    snapshot(&v, &v.ws);
+    assert!(assert_same(&v, &v.ws) > 0);
+    // not a measurement of anything: the stress did compare fresh snapshots at least sometimes
+    assert!(compared.load(std::sync::atomic::Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn a_purge_while_a_request_still_holds_the_old_snapshot_drops_it_from_the_cache_and_accounts_for_it()
+ {
+    let v = vault();
+    fill(&v, &v.ws, 12);
+    let id = v.add("secret", "lantern harbour compass");
+    snapshot(&v, &v.ws);
+    let lease = v.store.hold_eligibility_snapshot(&v.ws).expect("published");
+    let before = lease.eligible_count(&all());
+    assert_eq!(before, 13);
+    redact_any(&v, &v.ws, &id);
+    let c = v.store.eligibility_counters();
+    assert_eq!(
+        c.snapshots, 0,
+        "the purged workspace's snapshot is still cached: {c:?}"
+    );
+    assert_eq!(c.bytes, 0);
+    assert!(
+        c.retired_bytes > 0,
+        "the reader's copy is accounted separately: {c:?}"
+    );
+    // the reader keeps a consistent view of its own generation; nobody new can obtain it
+    assert_eq!(lease.eligible_count(&all()), before);
+    assert!(
+        !fresh(&v, &v.ws),
+        "a request after the purge was offered the old snapshot"
+    );
+    let page = v
+        .svc
+        .search(&v.owner, &v.ws, QUERY, None, Some(50), None)
+        .unwrap();
+    assert!(!page.items.iter().any(|h| h.record.body.title == "secret"));
+    drop(lease);
+    assert_eq!(v.store.eligibility_counters().retired_bytes, 0);
+    snapshot(&v, &v.ws);
+    assert!(assert_same(&v, &v.ws) > 0);
+    let (r, _) = v.store.eligibility_sets_for_test(&v.ws, &all()).unwrap();
+    assert_eq!(r.len(), 12);
+}
+
+#[test]
+fn a_purge_while_a_build_is_in_flight_discards_that_build() {
+    let v = vault();
+    fill(&v, &v.ws, 12);
+    let id = v.add("secret", "lantern harbour compass");
+    v.store.fault_pause_eligibility_publish(true);
+    v.store.request_eligibility_build_for_test(&v.ws);
+    let t0 = std::time::Instant::now();
+    while v.store.eligibility_builds_parked() == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "build never parked");
+        std::thread::yield_now();
+    }
+    let discarded = v.store.eligibility_counters().builds_discarded;
+    redact_any(&v, &v.ws, &id); // purges while the build holds metadata of the purged record
+    v.store.fault_pause_eligibility_publish(false);
+    assert!(v.store.wait_eligibility_idle(Duration::from_secs(30)));
+    let c = v.store.eligibility_counters();
+    assert_eq!(c.builds_discarded, discarded + 1, "{c:?}");
+    assert_eq!(
+        c.snapshots, 0,
+        "metadata read before the purge was published: {c:?}"
+    );
+    assert!(!fresh(&v, &v.ws));
+    snapshot(&v, &v.ws);
+    assert!(assert_same(&v, &v.ws) > 0);
+}
+
+#[test]
+fn small_workspaces_bypass_the_snapshot_and_a_build_is_refused_when_its_construction_exceeds_the_budget()
+ {
+    // small: at or below the threshold nothing is built and nothing is retained
+    let v = Vault::with_options(|o| o.eligibility_min_records = 30);
+    fill(&v, &v.ws, 20);
+    v.store.build_eligibility_snapshot_for_test(&v.ws);
+    let c = v.store.eligibility_counters();
+    assert_eq!((c.snapshots, c.bytes), (0, 0), "{c:?}");
+    assert_eq!(c.bypassed_small, 1);
+    // repeated requests do not start a build per request while the generation is unchanged
+    for _ in 0..5 {
+        let _ = v
+            .svc
+            .search(&v.owner, &v.ws, QUERY, None, Some(10), None)
+            .unwrap();
+    }
+    v.store.wait_eligibility_idle(Duration::from_secs(10));
+    assert_eq!(v.store.eligibility_counters().bypassed_small, 1);
+    // results are the SQLite results, trivially
+    let (reference, none) = v.store.eligibility_sets_for_test(&v.ws, &all()).unwrap();
+    assert!(none.is_none());
+    assert_eq!(reference.len(), 20);
+    // growing past the threshold makes the workspace eligible for a snapshot
+    fill(&v, &v.ws, 15);
+    v.store.build_eligibility_snapshot_for_test(&v.ws);
+    assert_eq!(v.store.eligibility_counters().snapshots, 1);
+
+    // construction admission: a workspace whose estimated construction exceeds the budget is
+    // never read into memory at all
+    let v = Vault::with_options(|o| {
+        o.eligibility_min_records = 0;
+        o.eligibility_cache_bytes = 1024;
+    });
+    fill(&v, &v.ws, 20); // 20 x 256 B estimated > 1 KiB
+    v.store.build_eligibility_snapshot_for_test(&v.ws);
+    let c = v.store.eligibility_counters();
+    assert_eq!(c.skipped_over_budget, 1, "{c:?}");
+    assert_eq!(c.snapshots, 0);
 }

@@ -351,7 +351,7 @@ impl<'a> Ranker<'a> {
                     Some(g) => match cache.get(ws, g) {
                         Some(snap) => snap.rows(e),
                         None => {
-                            cache.request_build(ws);
+                            cache.request_build(ws, g);
                             eligible_rows(c, ws, e)?
                         }
                     },
