@@ -2,6 +2,7 @@
 //! memory query is qualified by `workspace_id`.
 
 use crate::migrate::db_err;
+use crate::prof::{end, span};
 use crate::rank;
 use crate::versioning::enrich;
 use memory_core::StoreError;
@@ -296,8 +297,14 @@ pub(crate) fn search_with(
     offset: usize,
     elig: Option<&std::sync::Arc<crate::eligibility::EligCache>>,
 ) -> Result<Vec<SearchHit>, StoreError> {
+    let _total = span!("outer:search_with");
+    let g = span!("outer:ranker_new");
     let ranker = rank::Ranker::new_with(c, ws, eligibility, elig)?;
+    end!(g);
+    let g = span!("outer:rank");
     let top = ranker.rank(clauses, offset.saturating_add(limit))?;
+    end!(g);
+    let _hydrate = span!("hydrate");
     let mut hits = Vec::new();
     for ranked in top.into_iter().skip(offset) {
         let record = get_memory(c, ws, &ranked.memory_id)?

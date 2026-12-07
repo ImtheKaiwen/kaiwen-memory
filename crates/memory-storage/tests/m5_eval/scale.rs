@@ -978,3 +978,478 @@ fn eligibility_report() {
         crate::write_report(&format!("m5e-eligibility-{size}.json"), &report);
     }
 }
+
+/// A1: phase profile of lexical search and context compilation (feature `profile`). The existing
+/// implementation is the subject and the reference; only timers are added. Synthetic text: this
+/// says nothing about retrieval quality. Needs `KAIWEN_EVAL_VAULT` (a directory for the fixture).
+#[cfg(feature = "profile")]
+mod lexprof {
+    use super::*;
+    use memory_core::event::Privacy;
+    use memory_core::validity::RelationKind;
+    use memory_core::{RelationInput, Track};
+    use memory_storage::prof;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    pub struct Fixture {
+        pub ws: String,
+        pub projects: Vec<String>,
+        pub owner_token: String,
+        pub agent_token: String,
+        pub build_seconds: f64,
+    }
+
+    /// Records spread over four projects and the workspace level, two thirds shareable, 3 %
+    /// archived, 2 % with a dependency: so that scopes, privacy and closure all matter.
+    fn build(dir: &Path, size: usize) -> Fixture {
+        use memory_core::model::{Grant, PrincipalKind};
+        let base: Vec<&str> = WORDS.split_whitespace().collect();
+        let init = init_vault(dir, &InitOptions::default()).unwrap();
+        let svc = open(dir, "off");
+        let owner = svc.authenticate(&init.owner_token).unwrap();
+        let ws = svc.create_workspace(&owner, "profile").unwrap().id;
+        let projects: Vec<String> = (0..4)
+            .map(|i| {
+                svc.create_project(&owner, &ws, &format!("p{i}"))
+                    .unwrap()
+                    .id
+            })
+            .collect();
+        let made = svc
+            .create_principal(&owner, "profile-agent", PrincipalKind::Agent, false)
+            .unwrap();
+        svc.set_grant(
+            &owner,
+            &ws,
+            &made.principal.id,
+            Grant {
+                read: true,
+                write: true,
+                verify: false,
+                admin: false,
+            },
+        )
+        .unwrap();
+        svc.set_provider(&owner, &ws, "external", "external")
+            .unwrap();
+        svc.set_binding(&owner, &ws, &made.principal.id, "external")
+            .unwrap();
+        let mut rng = Rng(SEED ^ 0x17);
+        let started = Instant::now();
+        let mut ids: Vec<String> = Vec::with_capacity(size);
+        for i in 0..size {
+            let (title, content) = record(i, &mut rng, &base);
+            let project = match i % 5 {
+                4 => None,
+                k => Some(projects[k % 4].clone()),
+            };
+            let id = svc
+                .create_memory(
+                    &owner,
+                    &ws,
+                    NewMemory {
+                        title,
+                        content,
+                        project_id: project,
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap()
+                .value
+                .id;
+            if i % 3 != 0 {
+                svc.set_sharing(&owner, &ws, &id, Privacy::Shareable)
+                    .unwrap();
+            }
+            if i % 50 == 7 && i > 0 {
+                let src = id.clone();
+                let dst = ids[rng.below(ids.len())].clone();
+                let _ = svc.add_relation(
+                    &owner,
+                    &ws,
+                    RelationInput {
+                        kind: RelationKind::DependsOn,
+                        src,
+                        dst,
+                        track: Track::Revision,
+                    },
+                    None,
+                );
+            }
+            ids.push(id);
+        }
+        for i in (0..size).step_by(33) {
+            // about 3 % archived
+            if let Ok(m) = svc.get_memory(&owner, &ws, &ids[i]) {
+                let _ = svc.archive_memory(&owner, &ws, &ids[i], m.rev, None, None);
+            }
+        }
+        Fixture {
+            ws,
+            projects,
+            owner_token: init.owner_token,
+            agent_token: made.token,
+            build_seconds: started.elapsed().as_secs_f64(),
+        }
+    }
+
+    /// Query classes of A0 (deterministic, synthetic).
+    fn classes(size: usize, base: &[&str]) -> Vec<(&'static str, bool, Vec<String>)> {
+        let mut rng = Rng(SEED ^ 0xa0);
+        let head = |rng: &mut Rng| base[rng.below(8)].to_string(); // the most frequent words
+        let any = |rng: &mut Rng| base[rng.below(base.len())].to_string();
+        let numbered =
+            |rng: &mut Rng| format!("{}{}", base[rng.below(base.len())], rng.below(2000));
+        let n = 24;
+        vec![
+            (
+                "common_word",
+                false,
+                (0..n).map(|_| head(&mut rng)).collect(),
+            ),
+            (
+                "common_3",
+                false,
+                (0..n)
+                    .map(|_| (0..3).map(|_| head(&mut rng)).collect::<Vec<_>>().join(" "))
+                    .collect(),
+            ),
+            (
+                "exact_identifier",
+                false,
+                (0..n)
+                    .map(|_| format!("REC-{:07}", rng.below(size)))
+                    .collect(),
+            ),
+            (
+                "rare_numbered",
+                false,
+                (0..n).map(|_| numbered(&mut rng)).collect(),
+            ),
+            (
+                "multi_topic",
+                false,
+                // English head words, Turkish words and numbered terms in one query
+                (0..n)
+                    .map(|_| {
+                        format!(
+                            "{} {} {}",
+                            base[rng.below(30)],
+                            base[30 + rng.below(base.len() - 30)],
+                            numbered(&mut rng)
+                        )
+                    })
+                    .collect(),
+            ),
+            (
+                "long_12",
+                false,
+                (0..n)
+                    .map(|_| (0..12).map(|_| any(&mut rng)).collect::<Vec<_>>().join(" "))
+                    .collect(),
+            ),
+            (
+                // the prefix_len = 4 service turns each word of 4 or more characters into a prefix
+                "prefix",
+                true,
+                (0..n)
+                    .map(|_| {
+                        (0..2)
+                            .map(|_| {
+                                let w = head(&mut rng);
+                                w.chars().take(6).collect::<String>()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect(),
+            ),
+        ]
+    }
+
+    #[derive(Default)]
+    struct Agg {
+        totals: Vec<f64>,
+        phases: Vec<BTreeMap<&'static str, (f64, u64, u64)>>, // per call: ms, calls, count
+    }
+
+    fn summarize(a: &Agg) -> Value {
+        let p = percentiles(a.totals.clone());
+        let mut order: Vec<usize> = (0..a.totals.len()).collect();
+        order.sort_by(|x, y| a.totals[*x].total_cmp(&a.totals[*y]));
+        let tail_from = (a.totals.len() * 95).div_ceil(100).saturating_sub(1);
+        let mean = |idx: &[usize]| {
+            let mut m: BTreeMap<&str, (f64, f64, f64)> = BTreeMap::new();
+            for &i in idx {
+                for (k, v) in &a.phases[i] {
+                    let e = m.entry(k).or_default();
+                    e.0 += v.0;
+                    e.1 += v.1 as f64;
+                    e.2 += v.2 as f64;
+                }
+            }
+            let n = idx.len().max(1) as f64;
+            let round = |x: f64| (x * 1000.0).round() / 1000.0;
+            m.into_iter()
+                .map(|(k, v)| {
+                    (
+                        k.to_string(),
+                        json!({"ms": round(v.0 / n), "spans": round(v.1 / n), "count": round(v.2 / n)}),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>()
+        };
+        json!({
+            "calls": a.totals.len(),
+            "total_p50_ms": p[0], "total_p95_ms": p[1], "total_p99_ms": p[2],
+            "phases_mean_all_calls": mean(&order),
+            "phases_mean_calls_at_or_above_p95": mean(&order[tail_from..]),
+        })
+    }
+
+    fn collect(agg: &mut Agg, ms: f64) {
+        agg.totals.push(ms);
+        agg.phases.push(
+            prof::take()
+                .into_iter()
+                .map(|(n, p)| (n, (p.nanos as f64 / 1e6, p.calls, p.count)))
+                .collect(),
+        );
+    }
+
+    pub fn run(size: usize, eligibility: bool) -> Value {
+        let base: Vec<&str> = WORDS.split_whitespace().collect();
+        let root = PathBuf::from(std::env::var("KAIWEN_EVAL_VAULT").expect("KAIWEN_EVAL_VAULT"));
+        let dir = root.join(format!("lex{size}"));
+        let marker = dir.join("lexprof-built.json");
+        let fx = if marker.exists() {
+            let m: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+            Fixture {
+                ws: m["ws"].as_str().unwrap().into(),
+                projects: m["projects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap().into())
+                    .collect(),
+                owner_token: m["owner_token"].as_str().unwrap().into(),
+                agent_token: m["agent_token"].as_str().unwrap().into(),
+                build_seconds: m["build_seconds"].as_f64().unwrap(),
+            }
+        } else {
+            std::fs::create_dir_all(&dir).unwrap();
+            let fx = build(&dir, size);
+            std::fs::write(&marker, json!({"ws": fx.ws, "projects": fx.projects, "owner_token": fx.owner_token, "agent_token": fx.agent_token, "build_seconds": fx.build_seconds}).to_string()).unwrap();
+            fx
+        };
+        let mut options = StoreOptions::new(&dir, &VaultConfig::default()).unwrap();
+        options.eligibility = eligibility;
+        let store = Arc::new(SqliteStore::open(options).unwrap());
+        let service = |prefix_len: u8, expansion: &str| {
+            let mut cfg = VaultConfig::default();
+            cfg.search.prefix_len = prefix_len;
+            cfg.search.expansion = expansion.into();
+            MemoryService::new(
+                store.clone(),
+                Limits::default(),
+                cfg.search_config().unwrap(),
+            )
+        };
+        let exact = service(0, "off");
+        let prefix = service(4, "off");
+        let hybrid = service(0, "hybrid");
+        let owner = exact.authenticate(&fx.owner_token).unwrap();
+        let agent = exact.authenticate(&fx.agent_token).unwrap();
+        let ws = &fx.ws;
+        let scopes: [(&str, &Principal, Option<&str>); 4] = [
+            ("owner/all", &owner, None),
+            ("owner/project", &owner, Some(&fx.projects[0])),
+            ("agent/all", &agent, None),
+            ("agent/project", &agent, Some(&fx.projects[0])),
+        ];
+        let classes = classes(size, &base);
+        let reps = 3;
+        let mut search_groups = serde_json::Map::new();
+        // first request: starts a snapshot build when enabled; wait so every measured call is warm
+        let _ = exact.search(&owner, ws, "queue", None, Some(20), None);
+        store.wait_eligibility_idle(Duration::from_secs(1800));
+        for (class, use_prefix, qs) in &classes {
+            let svc = if *use_prefix { &prefix } else { &exact };
+            for (scope, who, project) in scopes {
+                for q in qs {
+                    let _ = svc.search(who, ws, q, project, Some(20), None); // warm the file cache
+                }
+                let mut agg = Agg::default();
+                for _ in 0..reps {
+                    for q in qs {
+                        prof::reset();
+                        let t = Instant::now();
+                        svc.search(who, ws, q, project, Some(20), None).unwrap();
+                        collect(&mut agg, t.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+                search_groups.insert(format!("{class} | {scope}"), summarize(&agg));
+            }
+        }
+        // context compilation: exact and hybrid expansion, two scopes, the A0 classes
+        let mut compile_groups = serde_json::Map::new();
+        for (name, svc) in [("off", &exact), ("hybrid", &hybrid)] {
+            for (scope, who, project) in [scopes[1], scopes[3]] {
+                let session = svc.create_session(who, ws, None, "profile").unwrap().id;
+                for (class, _, qs) in classes.iter().filter(|c| !c.1) {
+                    let input = |q: &str| CompileInput {
+                        session_id: session.clone(),
+                        query: Some(q.into()),
+                        project_id: project.map(String::from),
+                        profile: Profile::Task,
+                        budget_tokens: Some(800),
+                        max_bytes: None,
+                        destination: None,
+                        include_historical: false,
+                        base_context_id: None,
+                    };
+                    for q in qs.iter().take(8) {
+                        let _ = svc.compile_context(who, ws, input(q));
+                    }
+                    let mut agg = Agg::default();
+                    for _ in 0..reps {
+                        for q in qs.iter().take(8) {
+                            prof::reset();
+                            let t = Instant::now();
+                            svc.compile_context(who, ws, input(q)).unwrap();
+                            collect(&mut agg, t.elapsed().as_secs_f64() * 1000.0);
+                        }
+                    }
+                    compile_groups.insert(format!("{name} | {class} | {scope}"), summarize(&agg));
+                }
+            }
+        }
+        // what a scan of the term occurrences costs without any Rust-side filtering, per term
+        let mut scan = serde_json::Map::new();
+        if let Ok(c) = rusqlite::Connection::open(dir.join("vault.db")) {
+            for term in [base[0], base[3], base[10], "rec-0000001"] {
+                let t = Instant::now();
+                let n: i64 = c
+                    .query_row(
+                        "SELECT count(*) FROM memory_terms WHERE term = ?1",
+                        [term],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(-1);
+                let count_ms = t.elapsed().as_secs_f64() * 1000.0;
+                let t = Instant::now();
+                let fetched = (|| -> rusqlite::Result<u64> {
+                    let mut st =
+                        c.prepare("SELECT doc, col, \"offset\" FROM memory_terms WHERE term = ?1")?;
+                    let mut rows = st.query([term])?;
+                    let mut n = 0u64;
+                    while let Some(r) = rows.next()? {
+                        n += r.get::<_, i64>(0)? as u64 & 1;
+                    }
+                    Ok(n)
+                })();
+                let seen = fetched.unwrap_or(0);
+                let fetch_ms = t.elapsed().as_secs_f64() * 1000.0;
+                scan.insert(term.to_string(), json!({"occurrences": n, "sql_count_ms": count_ms, "fetch_all_rows_no_filter_ms": fetch_ms, "_": seen}));
+            }
+        }
+        json!({
+            "records": size,
+            "eligibility_snapshot": eligibility,
+            "fixture_build_seconds": fx.build_seconds,
+            "repetitions": reps,
+            "queries_per_class": 24,
+            "search": search_groups,
+            "compile_context": compile_groups,
+            "raw_occurrence_scan": scan,
+            "notes": "phase names prefixed `outer:` include the leaf phases inside them; leaf phases do not overlap. `ranker_setup`, `eligible_rows`, `tokenize`, `occ_scan_filter` (count = occurrences read), `occ_kept` (count = kept after eligibility), `phrase_shift_sort_intersect`, `phrase_aggregate`, `bm25`, `topk_sort`, `key_lookup_final_sort`, `hydrate`.",
+        })
+    }
+}
+
+#[cfg(feature = "profile")]
+#[test]
+#[ignore = "builds a fixture; needs KAIWEN_EVAL_VAULT and the `profile` feature; see docs/reports/M5-E-LEXICAL-PROFILE.md"]
+fn lexical_profile_report() {
+    let sizes = std::env::var("KAIWEN_EVAL_SIZES").unwrap_or_else(|_| "1000".into());
+    let elig = std::env::var("KAIWEN_PROFILE_ELIGIBILITY").map_or(true, |v| v != "0");
+    for size in sizes.split(',').map(|s| s.trim().parse::<usize>().unwrap()) {
+        let report = json!({
+            "schema": "kaiwen-eval-lexprofile/1",
+            "environment": crate::environment(&format!(
+                "KAIWEN_EVAL_SIZES={size} KAIWEN_EVAL_VAULT=<dir> cargo test --release -p memory-storage --features profile --test m5_eval -- --ignored --nocapture lexical_profile_report"
+            )),
+            "seed": SEED,
+            "result": lexprof::run(size, elig),
+        });
+        crate::write_report(
+            &format!(
+                "m5e-lexprofile-{size}{}.json",
+                if elig { "" } else { "-noelig" }
+            ),
+            &report,
+        );
+    }
+}
+
+/// A1 probe on the existing profile fixture (no new workload): the cost of loading the sharing
+/// policy for a non-owner principal, and the query plan of the context compiler's "pinned" list.
+#[cfg(feature = "profile")]
+#[test]
+#[ignore = "needs the fixture built by lexical_profile_report (KAIWEN_EVAL_VAULT, KAIWEN_EVAL_SIZES)"]
+fn lexical_profile_probe() {
+    use memory_core::inbox::InboxReads;
+    let size: usize = std::env::var("KAIWEN_EVAL_SIZES").unwrap().parse().unwrap();
+    let root = std::path::PathBuf::from(std::env::var("KAIWEN_EVAL_VAULT").unwrap());
+    let dir = root.join(format!("lex{size}"));
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("lexprof-built.json")).unwrap()).unwrap();
+    let ws = m["ws"].as_str().unwrap().to_string();
+    let store =
+        SqliteStore::open(StoreOptions::new(&dir, &VaultConfig::default()).unwrap()).unwrap();
+    let mut ms = Vec::new();
+    for _ in 0..21 {
+        let t = Instant::now();
+        let p = store.sharing_policy(&ws).unwrap();
+        ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        assert!(!p.labels.is_empty());
+    }
+    let labels = store.sharing_policy(&ws).unwrap().labels.len();
+    let c = rusqlite::Connection::open(dir.join("vault.db")).unwrap();
+    let rows: i64 = c
+        .query_row(
+            "SELECT count(*) FROM sharing_policy WHERE workspace_id = ?1",
+            [&ws],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let plan = |sql: &str| -> Vec<String> {
+        let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        st.query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect()
+    };
+    let listed = "SELECT s.rid, s.memory_id FROM current_state s WHERE s.workspace_id = 'x' AND s.status = 'active' AND s.privacy >= 2 AND s.pinned = 1 ORDER BY s.updated_at_us DESC, s.memory_id";
+    let pinned_rows: i64 = c
+        .query_row(
+            "SELECT count(*) FROM current_state WHERE workspace_id = ?1 AND pinned = 1",
+            [&ws],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let report = json!({
+        "records": size,
+        "sharing_policy_rows": rows,
+        "labels_loaded": labels,
+        "sharing_policy_load_ms": percentiles(ms.clone()),
+        "pinned_records": pinned_rows,
+        "listed_query_plan": plan(listed),
+        "note": "load time is for the whole policy (providers, bindings, one label per shared record) as a non-owner request reads it",
+    });
+    println!("{report}");
+    crate::write_report(&format!("m5e-lexprobe-{size}.json"), &report);
+}

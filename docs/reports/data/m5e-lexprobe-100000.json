@@ -1,0 +1,16 @@
+{
+  "labels_loaded": 66666,
+  "listed_query_plan": [
+    "SEARCH s USING INDEX idx_current_compact (workspace_id=? AND status=? AND privacy>?)",
+    "USE TEMP B-TREE FOR ORDER BY"
+  ],
+  "note": "load time is for the whole policy (providers, bindings, one label per shared record) as a non-owner request reads it",
+  "pinned_records": 0,
+  "records": 100000,
+  "sharing_policy_load_ms": [
+    48.2695,
+    51.920700000000004,
+    59.2545
+  ],
+  "sharing_policy_rows": 66668
+}

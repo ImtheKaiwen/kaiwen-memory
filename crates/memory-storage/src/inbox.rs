@@ -4,6 +4,7 @@
 
 use crate::SqliteStore;
 use crate::migrate::db_err;
+use crate::prof::{end, span};
 use crate::rank;
 use crate::read;
 use crate::write::{Faults, exec_commit, map_write};
@@ -848,6 +849,7 @@ fn policy(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
 }
 
 fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
+    let _total = span!("outer:snapshot");
     let head: i64 = c
         .query_row(
             "SELECT commit_head FROM workspaces WHERE id = ?1",
@@ -863,10 +865,13 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
     let w = || Value::from(ws.to_string());
     // what the destination may be told about: permitted and in scope, whatever its state
     let (permitted, permitted_args) = rank::permitted_sql(ws, &q.eligibility);
+    let g = span!("outer:snap_ranker_new");
     let ranker = rank::Ranker::new(c, ws, &q.eligibility)?;
+    end!(g);
     // (eligible, not eligible), each under its own limit: eligibility is applied first, so that
     // records that cannot be delivered take no place of records that can
     let listed = |extra: &str, limit: usize, others: usize, more: Vec<Value>| {
+        let _g = span!("outer:snap_listed");
         let mut args = permitted_args.clone();
         args.extend(more);
         let sql = format!(
@@ -903,10 +908,13 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
     let searched = !q.fts.is_empty() || !q.expansions.is_empty();
     if searched {
         // statistics, limits and fallback evidence come from the eligible records only
+        let g = span!("outer:snap_rank_fts");
         for hit in ranker.rank(&q.fts, q.fts_limit)? {
             ids.push(hit.memory_id.clone());
             snap.scores.insert(hit.memory_id, hit.score);
         }
+        end!(g);
+        let g = span!("outer:snap_rank_expansions");
         for (exact, prefix) in &q.expansions {
             let hits = TermHits {
                 exact: ranker
@@ -924,6 +932,7 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
             ids.extend(hits.prefix.iter().map(|h| h.0.clone()));
             snap.term_hits.push(hits);
         }
+        end!(g);
     }
     let mut kinds_withheld = Vec::new();
     for k in &q.kinds {
@@ -940,6 +949,7 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
     ids.extend(pinned_withheld.iter().cloned());
     ids.extend(kinds_withheld);
     if searched {
+        let _g = span!("outer:snap_withheld");
         let mut clauses = q.fts.clone();
         clauses.extend(q.expansions.iter().map(|e| e.1.clone()));
         for hit in ranker
@@ -951,6 +961,7 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
         }
     }
     // load candidates, then their explicit supports (bounded)
+    let _load = span!("outer:snap_load");
     let mut queue = ids;
     let mut seen = BTreeSet::new();
     let mut i = 0;
