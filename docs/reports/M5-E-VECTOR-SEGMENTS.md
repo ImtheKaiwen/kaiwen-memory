@@ -1,6 +1,6 @@
 # M5-E report: derived vector segments, coverage metadata and exact parallel search (E1 to E3)
 
-> **Status:** implemented on a draft PR; [ADR-0045](../adr/0045-derived-vector-segments.md) **Proposed**; maintainer review pending. **Q5 is NOT MET** (details below). Changes no retrieval default; no adapter exposure. · **Date:** 2026-12-07
+> **Status:** E1 to E3 closed with conditions; [ADR-0045](../adr/0045-derived-vector-segments.md) **Accepted with conditions** (2026-12-07). **Q5 was NOT MET by this slice** (details below; the later eligibility slice, ADR-0046, changes this for dense only). Changes no retrieval default; no adapter exposure. · **Date:** 2026-12-07
 > Measurements: commit `b78938ab35d84bd5601aad5e3182a4dd380d2fac`, `uncommitted_changes: false`, one machine (Windows 11, Intel 12th-gen, 12 logical CPUs), release build, deterministic synthetic 384-dimension vectors (speed and exactness only, nothing about retrieval quality). Data: [1k](data/m5e-engines-1000.json), [10k](data/m5e-engines-10000.json), [100k](data/m5e-engines-100000.json). Engines compared: the SQLite scan of M5-D (the oracle), `SegmentScalar` (oracle arithmetic over the mapped segment), `SegmentF32` (f32 pre-score, exact rescoring of the near-ties).
 
 ## Result in one table (warm, 100 queries x 5 repetitions, query embedding excluded; mean over repetitions)
@@ -64,6 +64,12 @@ Reading, with the uncertainty stated: the per-run p95 values scatter by a factor
 - **Segments enabled and idle** (D2 against D1): no measurable difference (p50 -3 %, p95 -7 %).
 - **Concurrent segment rebuilding** (E2 against E1): no measurable p95 difference (+1 %), and p50 is lower than the control because the control's queries run the SQLite scan on the reader pool. During E2 the segment answered 94 % of the dense queries (for example 859 of 877) and 3 to 4 builds were published per run; the builds read on their own reader connection and never take the writer.
 - **Rebuild throughput and memory**: a 2 000-record, 64-dimension segment is 0.69 MB; at 100 000 records and 384 dimensions a build took 2.96 s for 162.4 MB (about 34 000 rows per second, 55 MB per second) and the process peak grew by 158 MB, the mapped file.
+
+## Final targeted checks before closure (2026-12-07)
+
+- **Retrying a committed purge.** `submit_lane` suppressed a sweep failure whenever the purge counter had not moved during the call. Through today's service paths every retry (same idempotency key, no key, another key, a replayed redaction plan) already fails earlier on state ("the memory is archived", plan token) and the new tests `retrying_a_committed_*` pin that, but a store-level command that commits nothing could have been acknowledged while the cleanup obligation was open. **Fixed:** a failed sweep now also refuses the acknowledgement of any command that names a workspace whose obligation is still open (`WriteCommand::workspace_hint`; commands naming no workspace keep the old rule). Consequence, deliberate and fail-safe: while a workspace's cleanup is failing, writes to that workspace report "committed, but the purge is not complete, retry"; other workspaces are unaffected (`a_write_to_a_workspace_with_an_open_obligation...`, mutation-checked: disabling the new rule fails it).
+- **`wipe_derived_dir` ignored errors.** It now returns an error when the directory cannot be removed or still exists afterwards, and a restore propagates it instead of claiming success (`a_restore_that_cannot_remove_the_derived_directory...`, with fault injection `fault_fail_restore_wipe`). A restore already refuses a non-empty target, so a leftover directory cannot normally occur there; this closes the silent-failure path rather than a reproduced one.
+- Not reopened: the numerical range guard and scalar fallback (accepted), the write-path measurements (unchanged, including the observed +68 % p95 in the no-space condition and the undemonstrated 20 % gate).
 
 ## Limitations and what is not claimed
 

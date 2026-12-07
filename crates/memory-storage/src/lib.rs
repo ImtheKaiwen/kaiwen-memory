@@ -25,6 +25,7 @@ mod write;
 pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
 pub use dense::{DenseEngine, DenseTuning};
 pub use redact::MARKER as REDACTION_MARKER;
+pub use segment::fault_fail_restore_wipe;
 pub use segment::{ScanTimes, SegmentCounters};
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, ManagedBackup, Restored, VaultPaths,
@@ -648,6 +649,7 @@ impl SqliteStore {
     /// `background`: derived-data work that must not delay canonical writes (ADR-0042).
     fn submit_lane(&self, cmd: WriteCommand, background: bool) -> Result<WriteOutcome, StoreError> {
         let before = self.purges.load(std::sync::atomic::Ordering::Acquire);
+        let about = cmd.workspace_hint().map(str::to_string);
         let out = self.submit_lane_inner(cmd, background);
         // after the commit and before the caller hears about it: segments that hold vectors of
         // purged records are removed (or the acknowledgement is refused). The sweep always runs
@@ -659,7 +661,17 @@ impl SqliteStore {
         match (out, swept) {
             (Ok(o), Ok(())) => Ok(o),
             (Ok(o), Err(e)) => {
-                if self.purges.load(std::sync::atomic::Ordering::Acquire) != before {
+                // refused when a purge committed during this call, and also when the command is
+                // about a workspace whose cleanup is still open: a retry or no-op of an already
+                // committed purge must not be acknowledged while its obligation is unfinished
+                let own = about.as_deref().is_some_and(|ws| {
+                    self.segments
+                        .unfinished
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains(ws)
+                });
+                if own || self.purges.load(std::sync::atomic::Ordering::Acquire) != before {
                     Err(e)
                 } else {
                     Ok(o)
@@ -703,15 +715,24 @@ impl SqliteStore {
             .map_err(db_err)?
         };
         let mut failed = 0usize;
+        let mut open = std::collections::HashSet::new();
         for (ws, seq) in rows {
             if self.segments.retired_seq(&ws) >= seq {
                 continue;
             }
             match self.segments.retire_workspace(&ws, self.opts.purge_wait) {
                 Ok(()) => self.segments.mark_retired(&ws, seq),
-                Err(()) => failed += 1,
+                Err(()) => {
+                    failed += 1;
+                    open.insert(ws);
+                }
             }
         }
+        *self
+            .segments
+            .unfinished
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = open;
         if failed == 0 {
             self.swept.store(seen, std::sync::atomic::Ordering::Release);
             Ok(())

@@ -212,6 +212,23 @@ pub enum WriteCommand {
     Index(Box<crate::index::IndexCommand>),
 }
 
+impl WriteCommand {
+    /// The workspace a command is about, when it names one. The store uses it to refuse an
+    /// acknowledgement while that workspace's derived-data cleanup is unfinished; `None` means
+    /// the command names no workspace.
+    pub fn workspace_hint(&self) -> Option<&str> {
+        match self {
+            WriteCommand::CreateProject { workspace_id, .. }
+            | WriteCommand::SetGrant { workspace_id, .. }
+            | WriteCommand::CreateTag { workspace_id, .. } => Some(workspace_id),
+            WriteCommand::Commit(c) => Some(&c.workspace_id),
+            WriteCommand::M3(m) => m.workspace_hint(),
+            WriteCommand::Index(i) => i.workspace_hint(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 // Each value crosses the writer queue exactly once; boxing variants would only add noise.
 #[allow(clippy::large_enum_variant)]

@@ -540,6 +540,8 @@ pub(crate) struct Segments {
     pub(crate) last_error: Mutex<Option<String>>,
     /// per workspace, the highest purge obligation (`derived_purge_seq`) whose segments are gone
     retired: Mutex<HashMap<String, u64>>,
+    /// workspaces whose last sweep did not finish (a purge obligation is still open)
+    pub(crate) unfinished: Mutex<std::collections::HashSet<String>>,
     /// number of sweeps that started (tests wait on it instead of sleeping)
     pub(crate) sweeps_started: AtomicU64,
     /// test fault: every file or directory removal fails while this is set
@@ -578,6 +580,7 @@ impl Segments {
             sweep: Mutex::new(()),
             last_error: Mutex::new(first_error),
             retired: Mutex::new(HashMap::new()),
+            unfinished: Mutex::new(std::collections::HashSet::new()),
             sweeps_started: AtomicU64::new(0),
             fail_removals: AtomicBool::new(false),
             corrupt_next: std::sync::atomic::AtomicU8::new(0),
@@ -941,8 +944,40 @@ fn safe_name(s: &str) -> String {
 }
 
 /// Delete every derived segment under a vault directory (restore, offline).
-pub(crate) fn wipe_derived_dir(vault_dir: &Path) {
-    let _ = std::fs::remove_dir_all(vault_dir.join("derived"));
+pub(crate) fn wipe_derived_dir(vault_dir: &Path) -> Result<(), StoreError> {
+    let dir = vault_dir.join("derived");
+    let removed = if FAIL_RESTORE_WIPE.load(AtOrd::Acquire) {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "injected removal failure",
+        ))
+    } else {
+        std::fs::remove_dir_all(&dir)
+    };
+    match removed {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(StoreError::Internal(format!(
+                "the derived data directory could not be removed ({e}): it may still hold vectors of other database lineages or purged records, so the operation is not complete"
+            )));
+        }
+    }
+    // never report success while anything managed is still there
+    if dir.exists() {
+        return Err(StoreError::Internal(
+            "the derived data directory still exists after its removal".into(),
+        ));
+    }
+    Ok(())
+}
+
+static FAIL_RESTORE_WIPE: AtomicBool = AtomicBool::new(false);
+
+/// Tests: make the restore-time removal of the derived directory fail.
+#[doc(hidden)]
+pub fn fault_fail_restore_wipe(on: bool) {
+    FAIL_RESTORE_WIPE.store(on, AtOrd::Release);
 }
 
 // ---------------------------------------------------------------- the exact scan

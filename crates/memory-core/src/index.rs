@@ -305,6 +305,21 @@ pub enum IndexCommand {
     },
 }
 
+impl IndexCommand {
+    /// The workspace the command names, if it names exactly one.
+    pub fn workspace_hint(&self) -> Option<&str> {
+        match self {
+            IndexCommand::CreateSpace { workspace_id, .. }
+            | IndexCommand::Activate { workspace_id, .. }
+            | IndexCommand::Discard { workspace_id, .. }
+            | IndexCommand::Rebuild { workspace_id, .. }
+            | IndexCommand::RetryDead { workspace_id, .. }
+            | IndexCommand::Reconcile { workspace_id, .. } => Some(workspace_id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum IndexOutcome {
     Status(SpaceStatus),
