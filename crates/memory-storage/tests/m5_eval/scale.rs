@@ -1453,3 +1453,154 @@ fn lexical_profile_probe() {
     println!("{report}");
     crate::write_report(&format!("m5e-lexprobe-{size}.json"), &report);
 }
+
+/// M5-E bounded optimization: what the profile harness does not cover, on its fixture, through
+/// the public service only, so that the same source measures the code before and after.
+/// Policy cost (a point read as agent and owner), dense search including authorization,
+/// foreground writes and process memory. Synthetic vectors: speed only.
+#[test]
+#[ignore = "needs the fixture built by lexical_profile_report (KAIWEN_EVAL_VAULT, KAIWEN_EVAL_SIZES)"]
+fn optimization_report() {
+    use memory_core::index::{Embedder, IndexWorker, WorkerConfig};
+    use memory_core::model::Principal;
+    use std::time::Duration;
+
+    let size: usize = std::env::var("KAIWEN_EVAL_SIZES").unwrap().parse().unwrap();
+    let label = std::env::var("KAIWEN_EVAL_LABEL").unwrap_or_else(|_| "run".into());
+    let dir = std::path::PathBuf::from(std::env::var("KAIWEN_EVAL_VAULT").unwrap())
+        .join(format!("lex{size}"));
+    let marker: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("lexprof-built.json")).unwrap()).unwrap();
+    let ws = marker["ws"].as_str().unwrap().to_string();
+    let store = Arc::new(
+        SqliteStore::open(StoreOptions::new(&dir, &VaultConfig::default()).unwrap()).unwrap(),
+    );
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        VaultConfig::default().search_config().unwrap(),
+    );
+    let owner = svc
+        .authenticate(marker["owner_token"].as_str().unwrap())
+        .unwrap();
+    let agent = svc
+        .authenticate(marker["agent_token"].as_str().unwrap())
+        .unwrap();
+    let model = Arc::new(dense::Synthetic::new());
+    let indexed = dir.join("optim-indexed");
+    if !indexed.exists() {
+        svc.index_create_space(&owner, &ws, Embedder::space(&*model))
+            .unwrap();
+        IndexWorker::new(
+            store.clone(),
+            model.clone(),
+            "optim",
+            WorkerConfig::default(),
+        )
+        .run_until_idle()
+        .unwrap();
+        svc.index_activate(&owner, &ws, &Embedder::space(&*model).id())
+            .unwrap();
+        std::fs::write(&indexed, "1").unwrap();
+    }
+    let embedder = dense::SyntheticQuery(model);
+    let options = memory_core::DenseOptions {
+        fallback: memory_core::DenseFallback::None,
+        query_deadline: Duration::from_secs(60),
+    };
+    let base: Vec<&str> = WORDS.split_whitespace().collect();
+    let queries = queries(size, &base);
+    let shown = svc
+        .search(&agent, &ws, base[0], None, Some(20), None)
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|h| h.record.id)
+        .collect::<Vec<_>>();
+    let q3 = |v: Vec<f64>| {
+        let p = percentiles(v);
+        json!({"p50": p[0], "p95": p[1], "p99": p[2]})
+    };
+    let dense_once = |p: &Principal, q: &str| {
+        time_ms(|| {
+            let r = svc
+                .search_dense(p, &ws, q, None, Some(20), None, &embedder, options)
+                .unwrap();
+            assert!(r.complete);
+        })
+    };
+    // warm: file cache, eligibility snapshot, vector segment
+    dense_once(&owner, &queries[0]);
+    assert!(store.wait_segments_idle(Duration::from_secs(3600)));
+    assert!(store.wait_eligibility_idle(Duration::from_secs(3600)));
+    let mut out = serde_json::Map::new();
+    for (name, who) in [("owner", &owner), ("agent", &agent)] {
+        for q in &queries {
+            dense_once(who, q);
+        }
+        let dense_ms: Vec<f64> = (0..3)
+            .flat_map(|_| {
+                queries
+                    .iter()
+                    .map(|q| dense_once(who, q))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let get_ms: Vec<f64> = (0..300)
+            .map(|i| {
+                time_ms(|| {
+                    svc.get_memory(who, &ws, &shown[i % shown.len()]).unwrap();
+                })
+            })
+            .collect();
+        out.insert(format!("dense_{name}_ms"), q3(dense_ms));
+        out.insert(format!("point_read_{name}_ms"), q3(get_ms));
+    }
+    let retained = working_set();
+    // foreground writes, last: they move the fixture's generations
+    let mut created = Vec::new();
+    let create_ms: Vec<f64> = (0..300)
+        .map(|i| {
+            time_ms(|| {
+                let new = NewMemory {
+                    title: format!("{label} write {i}"),
+                    content: format!("{} {} {label}", base[i % base.len()], i),
+                    ..Default::default()
+                };
+                created.push(svc.create_memory(&owner, &ws, new, None).unwrap().value.id);
+            })
+        })
+        .collect();
+    let label_ms: Vec<f64> = created
+        .iter()
+        .map(|id| {
+            time_ms(|| {
+                svc.set_sharing(&owner, &ws, id, memory_core::event::Privacy::Shareable)
+                    .unwrap();
+            })
+        })
+        .collect();
+    out.insert("commit_create_ms".into(), q3(create_ms));
+    out.insert("commit_set_sharing_ms".into(), q3(label_ms));
+    out.insert("working_set_bytes_after_reads".into(), json!(retained));
+    out.insert("peak_working_set_bytes".into(), json!(peak_memory()));
+    let report = json!({
+        "records": size,
+        "label": label,
+        "result": out,
+        "note": "synthetic vectors; memory is of the whole test process",
+    });
+    println!("{report}");
+    crate::write_report(&format!("m5e-optim-{size}-{label}.json"), &report);
+}
+
+fn working_set() -> Option<u64> {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+        return Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024);
+    }
+    let script = format!("(Get-Process -Id {}).WorkingSet64", std::process::id());
+    crate::command_output("powershell", &["-NoProfile", "-Command", &script])
+        .parse()
+        .ok()
+}
