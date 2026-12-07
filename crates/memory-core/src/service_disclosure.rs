@@ -12,17 +12,110 @@
 use super::*;
 use crate::context::Destination;
 use crate::event::SharingPolicy;
+use crate::review::ReadView;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
-#[derive(Clone, Debug)]
-pub(crate) enum Visibility {
+/// Where a label comes from: the store, or the read view already held.
+pub(crate) trait LabelSource {
+    fn label_at(&self, ws: &str, memory_id: &str, revision: u64) -> Result<Privacy, StoreError>;
+}
+
+impl<S: Store> LabelSource for S {
+    fn label_at(&self, ws: &str, memory_id: &str, revision: u64) -> Result<Privacy, StoreError> {
+        self.sharing_label(ws, memory_id, revision)
+    }
+}
+
+/// Labels inside a `read_view`: no second reader is taken while one is held.
+pub(crate) struct ViewLabels<'a>(pub(crate) &'a dyn ReadView);
+
+impl LabelSource for ViewLabels<'_> {
+    fn label_at(&self, _ws: &str, memory_id: &str, revision: u64) -> Result<Privacy, StoreError> {
+        self.0.sharing_label(memory_id, revision)
+    }
+}
+
+/// The sharing policy at ONE revision, without the labels nobody asks about. Providers and
+/// bindings are loaded; a label is read when first needed, as of that same revision. It holds
+/// ledger facts, never authorization decisions, and lives no longer than one operation.
+pub(crate) struct PolicyView<'a> {
+    /// `labels` holds only those the store already read at `revision`.
+    routes: SharingPolicy,
+    ws: String,
+    source: &'a dyn LabelSource,
+    read: RefCell<HashMap<String, Privacy>>,
+}
+
+impl<'a> PolicyView<'a> {
+    pub(crate) fn new(routes: SharingPolicy, ws: &str, source: &'a dyn LabelSource) -> Self {
+        PolicyView {
+            routes,
+            ws: ws.into(),
+            source,
+            read: RefCell::default(),
+        }
+    }
+
+    /// Providers, bindings and revision: what a destination is decided from.
+    pub(crate) fn routes(&self) -> &SharingPolicy {
+        &self.routes
+    }
+
+    pub(crate) fn label(&self, memory_id: &str) -> Privacy {
+        if let Some(l) = self.routes.labels.get(memory_id) {
+            return *l;
+        }
+        if let Some(l) = self.read.borrow().get(memory_id) {
+            return *l;
+        }
+        match self
+            .source
+            .label_at(&self.ws, memory_id, self.routes.revision)
+        {
+            Ok(l) => {
+                self.read.borrow_mut().insert(memory_id.into(), l);
+                l
+            }
+            // what cannot be established is not shared
+            Err(_) => Privacy::LocalOnly,
+        }
+    }
+
+    /// The same policy revision, read through `source` from here on.
+    pub(crate) fn within<'b>(&self, source: &'b dyn LabelSource) -> PolicyView<'b> {
+        PolicyView {
+            routes: self.routes.clone(),
+            ws: self.ws.clone(),
+            source,
+            read: RefCell::new(self.read.borrow().clone()),
+        }
+    }
+}
+
+pub(crate) enum Visibility<'a> {
     All,
     Limited {
         destination: Destination,
-        policy: Box<SharingPolicy>,
+        policy: Box<PolicyView<'a>>,
     },
 }
 
-impl Visibility {
+impl Visibility<'_> {
+    /// The same decision with labels read through `source`.
+    pub(crate) fn within<'b>(&self, source: &'b dyn LabelSource) -> Visibility<'b> {
+        match self {
+            Visibility::All => Visibility::All,
+            Visibility::Limited {
+                destination,
+                policy,
+            } => Visibility::Limited {
+                destination: destination.clone(),
+                policy: Box::new(policy.within(source)),
+            },
+        }
+    }
+
     pub(crate) fn unrestricted(&self) -> bool {
         matches!(self, Visibility::All)
     }
@@ -38,7 +131,7 @@ impl Visibility {
     pub(crate) fn revision(&self) -> Option<u64> {
         match self {
             Visibility::All => None,
-            Visibility::Limited { policy, .. } => Some(policy.revision),
+            Visibility::Limited { policy, .. } => Some(policy.routes().revision),
         }
     }
 
@@ -111,13 +204,18 @@ impl Visibility {
 
 impl<S: Store> MemoryService<S> {
     /// Access check plus the disclosure decision. Call before touching any record.
-    pub(crate) fn visibility(&self, p: &Principal, ws: &str) -> Result<Visibility, E> {
+    pub(crate) fn policy_view<'a>(&'a self, ws: &str) -> Result<PolicyView<'a>, E> {
+        let routes = self.store.sharing_routes(ws).map_err(map)?;
+        Ok(PolicyView::new(routes, ws, &*self.store))
+    }
+
+    pub(crate) fn visibility<'a>(&'a self, p: &Principal, ws: &str) -> Result<Visibility<'a>, E> {
         self.access(p, ws, Need::Read)?;
         if p.kind == PrincipalKind::User {
             return Ok(Visibility::All);
         }
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
-        match m3::destination(p, &policy, None)? {
+        let policy = self.policy_view(ws)?;
+        match m3::destination(p, policy.routes(), None)? {
             Destination::Local => Ok(Visibility::All),
             destination => Ok(Visibility::Limited {
                 destination,

@@ -848,6 +848,56 @@ fn policy(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
     Ok(p)
 }
 
+/// Revision, providers and bindings. Cost follows the history of providers and bindings only,
+/// not the number of labelled records.
+fn routes(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
+    let mut p = SharingPolicy {
+        revision: policy_revision(c, ws)?,
+        ..SharingPolicy::default()
+    };
+    // bounded by the revision read above: the ledger is append-only, so both agree
+    let mut st = c
+        .prepare_cached(
+            "SELECT subject_kind, subject, value FROM sharing_policy INDEXED BY idx_policy_subject
+             WHERE workspace_id = ?1 AND subject_kind IN ('provider', 'binding') AND rev <= ?2
+             ORDER BY subject_kind, subject, rev",
+        )
+        .map_err(db_err)?;
+    let mut found = st.query(params![ws, p.revision as i64]).map_err(db_err)?;
+    while let Some(r) = found.next().map_err(db_err)? {
+        let kind: String = r.get(0).map_err(db_err)?;
+        let map = if kind == "provider" {
+            &mut p.providers
+        } else {
+            &mut p.bindings
+        };
+        map.insert(r.get(1).map_err(db_err)?, r.get(2).map_err(db_err)?);
+    }
+    Ok(p)
+}
+
+pub(crate) fn label_at(
+    c: &Connection,
+    ws: &str,
+    memory_id: &str,
+    revision: u64,
+) -> Result<Privacy, StoreError> {
+    let value: Option<String> = c
+        .prepare_cached(
+            "SELECT value FROM sharing_policy
+             WHERE workspace_id = ?1 AND subject_kind = 'label' AND subject = ?2 AND rev <= ?3
+             ORDER BY rev DESC LIMIT 1",
+        )
+        .map_err(db_err)?
+        .query_row(params![ws, memory_id, revision as i64], |r| r.get(0))
+        .optional()
+        .map_err(db_err)?;
+    // no label, or an unreadable one, is the most restrictive one
+    Ok(value
+        .and_then(|v| Privacy::parse(&v))
+        .unwrap_or(Privacy::LocalOnly))
+}
+
 fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
     let _total = span!("outer:snapshot");
     let head: i64 = c
@@ -859,7 +909,7 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
         .map_err(db_err)?;
     let mut snap = Snapshot {
         head_seq: head as u64,
-        policy: policy(c, ws)?,
+        policy: routes(c, ws)?,
         ..Snapshot::default()
     };
     let w = || Value::from(ws.to_string());
@@ -998,6 +1048,11 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
                     .ok_or_else(|| StoreError::Internal("corrupt relation kind".into()))?,
             });
         }
+    }
+    // the labels of the loaded records, from the same read transaction
+    for id in snap.records.keys() {
+        let label = label_at(c, ws, id, snap.policy.revision)?;
+        snap.policy.labels.insert(id.clone(), label);
     }
     snap.unreported_pinned = unlisted_pinned
         || pinned_withheld
@@ -1217,6 +1272,17 @@ impl InboxReads for SqliteStore {
     }
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
         policy(self.readers.get()?.conn(), ws)
+    }
+    fn sharing_routes(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
+        routes(self.readers.get()?.conn(), ws)
+    }
+    fn sharing_label(
+        &self,
+        ws: &str,
+        memory_id: &str,
+        revision: u64,
+    ) -> Result<Privacy, StoreError> {
+        label_at(self.readers.get()?.conn(), ws, memory_id, revision)
     }
     fn get_receipt(&self, ws: &str, id: &str) -> Result<Option<Receipt>, StoreError> {
         let lease = self.readers.get()?;

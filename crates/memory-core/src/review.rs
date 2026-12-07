@@ -21,6 +21,12 @@ pub const MAX_REVIEW_LISTED: usize = 10;
 pub trait ReadView: DependencyGraph {
     fn head_seq(&self) -> Result<u64, StoreError>;
     fn record(&self, memory_id: &str) -> Result<Option<MemoryRecord>, StoreError>;
+    /// [`crate::inbox::InboxReads::sharing_label`] on the view's own connection.
+    fn sharing_label(
+        &self,
+        memory_id: &str,
+        revision: u64,
+    ) -> Result<crate::event::Privacy, StoreError>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
