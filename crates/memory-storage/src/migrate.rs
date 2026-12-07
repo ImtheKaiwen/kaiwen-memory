@@ -62,6 +62,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "vector_segments",
         include_str!("../migrations/0011_vector_segments.sql"),
     ),
+    (
+        12,
+        "eligibility_generations",
+        include_str!("../migrations/0012_eligibility_generations.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -331,6 +336,7 @@ mod tests {
             "e6de9592bf280c14bd3b433d04ccba739f5805460d4d53e5fa0c03b5f240ffb1",
             "7f0ca4bf7a33a52d892362d681791b2d5816d716c2a4feb8e28b20e4d82ea7fc",
             "2fa9389c0d0cc2d06cc178f16eb5b5a248043f89de9ecfc4c0177d99c8c84f28",
+            "9dcfa29f43e844e09e95fb742174563ce7f77685156662f91f14f808495b8c39",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

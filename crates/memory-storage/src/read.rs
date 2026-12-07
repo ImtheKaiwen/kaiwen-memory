@@ -286,15 +286,17 @@ pub fn history(c: &Connection, ws: &str, id: &str) -> Result<Vec<RevisionEntry>,
 }
 
 /// BM25-ranked full-text search over the eligible records of one workspace (ADR-0041).
-pub fn search(
+/// As [`search`], deciding eligibility from fresh materialized metadata when `elig` has it.
+pub(crate) fn search_with(
     c: &Connection,
     ws: &str,
     clauses: &[Clause],
     eligibility: &Eligibility,
     limit: usize,
     offset: usize,
+    elig: Option<&std::sync::Arc<crate::eligibility::EligCache>>,
 ) -> Result<Vec<SearchHit>, StoreError> {
-    let ranker = rank::Ranker::new(c, ws, eligibility)?;
+    let ranker = rank::Ranker::new_with(c, ws, eligibility, elig)?;
     let top = ranker.rank(clauses, offset.saturating_add(limit))?;
     let mut hits = Vec::new();
     for ranked in top.into_iter().skip(offset) {

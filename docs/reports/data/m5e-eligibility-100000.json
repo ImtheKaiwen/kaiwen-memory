@@ -1,0 +1,119 @@
+{
+  "environment": {
+    "arch": "x86_64",
+    "build": "release",
+    "command": "KAIWEN_EVAL_SIZES=100000 KAIWEN_EVAL_VAULT=<dir> cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture eligibility_report",
+    "commit": "31cd45688779097b10159c624c586e04acde90d3",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpus": 12,
+    "manifest": {
+      "eval/GATES.md": "ba86b11b3c64e1c223042cab7be7110315334d284be1017cb817aadb883263e0",
+      "eval/data/dev-v1.json": "cd72f95e2a9ba99c1a42f4125fe02b879aca6df5f2d14df580ef9dd1e95ac599",
+      "eval/data/heldout-v1.json": "97ff8eca14d53a3c75a648958b7bdf2edd31bc81ff2a7e4ca5984fb5159b886f"
+    },
+    "os": "windows",
+    "uncommitted_changes": false
+  },
+  "queries": 100,
+  "repetitions": 5,
+  "result": {
+    "dense_identical_on_25_queries": true,
+    "dimension": 384,
+    "lexical_identical_on_25_queries": true,
+    "logical_cpus": 12,
+    "note": "synthetic vectors: speed and exactness only; dense and lexical are separate verdicts against Q5 (p95 below 50 ms at 100 000)",
+    "off": {
+      "dense_warm_p50_ms": {
+        "max": 86.651,
+        "mean": 77.119,
+        "min": 48.001,
+        "sd": 16.349
+      },
+      "dense_warm_p95_ms": {
+        "max": 102.798,
+        "mean": 91.164,
+        "min": 61.361,
+        "sd": 17.045
+      },
+      "dense_warm_p99_ms": {
+        "max": 122.68,
+        "mean": 111.933,
+        "min": 103.157,
+        "sd": 7.215
+      },
+      "eligibility_snapshot": false,
+      "lexical_warm_p50_ms": {
+        "max": 116.502,
+        "mean": 102.961,
+        "min": 65.526,
+        "sd": 21.071
+      },
+      "lexical_warm_p95_ms": {
+        "max": 534.238,
+        "mean": 470.033,
+        "min": 323.864,
+        "sd": 85.019
+      },
+      "lexical_warm_p99_ms": {
+        "max": 600.762,
+        "mean": 525.696,
+        "min": 342.548,
+        "sd": 105.115
+      },
+      "peak_process_memory_bytes": 190492672,
+      "segment_build_seconds": 3.0398287,
+      "snapshot_build_seconds": 0.0787757,
+      "snapshot_bytes": 0,
+      "snapshot_hits_during_measurement": 0,
+      "snapshot_misses_during_measurement": 0
+    },
+    "on": {
+      "dense_warm_p50_ms": {
+        "max": 31.536,
+        "mean": 26.515,
+        "min": 20.052,
+        "sd": 4.646
+      },
+      "dense_warm_p95_ms": {
+        "max": 48.223,
+        "mean": 36.353,
+        "min": 23.719,
+        "sd": 9.487
+      },
+      "dense_warm_p99_ms": {
+        "max": 67.665,
+        "mean": 47.538,
+        "min": 29.876,
+        "sd": 15.556
+      },
+      "eligibility_snapshot": true,
+      "lexical_warm_p50_ms": {
+        "max": 85.686,
+        "mean": 72.841,
+        "min": 47.738,
+        "sd": 15.615
+      },
+      "lexical_warm_p95_ms": {
+        "max": 586.584,
+        "mean": 469.932,
+        "min": 340.319,
+        "sd": 94.514
+      },
+      "lexical_warm_p99_ms": {
+        "max": 824.203,
+        "mean": 566.666,
+        "min": 367.752,
+        "sd": 170.317
+      },
+      "peak_process_memory_bytes": 197287936,
+      "segment_build_seconds": 23.7390642,
+      "snapshot_build_seconds": 0.2689124,
+      "snapshot_bytes": 5000260,
+      "snapshot_hits_during_measurement": 1000,
+      "snapshot_misses_during_measurement": 0
+    },
+    "records": 100000
+  },
+  "schema": "kaiwen-eval-eligibility/1",
+  "seed": 5422696065504509957
+}
