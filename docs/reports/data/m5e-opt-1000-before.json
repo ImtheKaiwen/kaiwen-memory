@@ -1,0 +1,39 @@
+{
+  "label": "before",
+  "note": "synthetic vectors; memory is of the whole test process",
+  "records": 1000,
+  "result": {
+    "commit_create_ms": {
+      "p50": 15.6699,
+      "p95": 59.500699999999995,
+      "p99": 105.4636
+    },
+    "commit_set_sharing_ms": {
+      "p50": 9.5417,
+      "p95": 21.326500000000003,
+      "p99": 49.3974
+    },
+    "dense_agent_ms": {
+      "p50": 1.7483,
+      "p95": 2.0312,
+      "p99": 2.1679999999999997
+    },
+    "dense_owner_ms": {
+      "p50": 1.5245,
+      "p95": 1.8182999999999998,
+      "p99": 1.9854
+    },
+    "peak_working_set_bytes": 17965056,
+    "point_read_agent_ms": {
+      "p50": 0.31829999999999997,
+      "p95": 0.42719999999999997,
+      "p99": 0.5141
+    },
+    "point_read_owner_ms": {
+      "p50": 0.0659,
+      "p95": 0.0797,
+      "p99": 0.1308
+    },
+    "working_set_bytes_after_reads": 16498688
+  }
+}

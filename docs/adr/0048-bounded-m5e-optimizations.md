@@ -1,0 +1,30 @@
+# ADR-0048: Narrow policy reads, snapshot-backed context compilation and slot-based lexical scoring (M5-E)
+
+- Status: **Proposed** (implemented in the optimization slice at the maintainer's request; the maintainer reviews it with the code)
+- Date: 2026-12-08
+- Related: [ADR-0027](0027-central-disclosure-gate-and-operational-quotas.md) (disclosure gate), [ADR-0041](0041-eligibility-scoped-lexical-ranking.md), [ADR-0046](0046-materialized-eligibility-metadata.md), [report](../reports/M5-E-OPTIMIZATION.md)
+
+## Context
+
+The [A1 profile](../reports/M5-E-LEXICAL-PROFILE.md) measured three costs: every agent request rebuilt the sharing policy from the whole ledger; compilation ran eligibility in SQLite and scanned every permitted record to list pinned ones; lexical scoring spent time in hash maps and temporary vectors.
+
+## Decision
+
+1. **Policy.** Authorization loads providers, bindings and the revision `R`. A label is read when first needed with `rev <= R`, through `idx_policy_subject`. The ledger is append-only, so the answer at `R` never changes; there is no cache beyond one operation and no cached authorization decision. A label that cannot be read is `local_only`. Inside a read view the view's own connection is used.
+2. **Compilation** uses the eligibility snapshot under the generation rule of ADR-0046, with SQLite as reference and fallback. **Migration 13** adds two partial indexes so that pinned and kind listings are read in order and stop when both limits are reached. Eligibility still precedes every limit.
+3. **Lexical scoring** keeps eligible rows in slots (dense array, map when scattered). Arithmetic and statistics are unchanged.
+
+## Alternatives
+
+- **Cache the full policy keyed by revision:** rejected. It still pays the full load after every label change (agents with a default label change it on each write), and needs invalidation reasoning across restore and purge.
+- **Current-label table or `current_state.privacy` for labels:** `current_state` holds the label of now, not of `R`; reading it would mix revisions inside one request.
+- **No new index; filter pinned rows in the eligibility snapshot:** the snapshot does not hold update time, so ordering would still need the wide rows.
+- **Derived postings, pruning (A4):** not authorized.
+
+## Trade-offs
+
+Migration 13 has no in-place downgrade and adds index maintenance to writes. A reader error during a label lookup withholds the record silently (fail closed) instead of failing the request. Point label reads cost one query per distinct record a response mentions.
+
+## Verification
+
+`m5e_policy` (narrow reads equal the full rebuild at every historic revision; revocation; one-reader; concurrency; restore), `m5e_compile` (packages equal the SQLite-eligibility reference), a query-plan test for the label lookup, and a bit-for-bit differential test of the scoring against the previous implementation.

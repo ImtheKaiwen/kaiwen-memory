@@ -1486,6 +1486,12 @@ fn optimization_report() {
     let agent = svc
         .authenticate(marker["agent_token"].as_str().unwrap())
         .unwrap();
+    // foreground writes alone, for repeated alternating runs (no vector index, no reads)
+    if std::env::var("KAIWEN_EVAL_WRITES_ONLY").is_ok() {
+        let (create, share) = writes(&svc, &owner, &ws, &label);
+        println!("WRITES {label} create {create:?} set_sharing {share:?}");
+        return;
+    }
     let model = Arc::new(dense::Synthetic::new());
     let indexed = dir.join("optim-indexed");
     if !indexed.exists() {
@@ -1558,30 +1564,10 @@ fn optimization_report() {
     }
     let retained = working_set();
     // foreground writes, last: they move the fixture's generations
-    let mut created = Vec::new();
-    let create_ms: Vec<f64> = (0..300)
-        .map(|i| {
-            time_ms(|| {
-                let new = NewMemory {
-                    title: format!("{label} write {i}"),
-                    content: format!("{} {} {label}", base[i % base.len()], i),
-                    ..Default::default()
-                };
-                created.push(svc.create_memory(&owner, &ws, new, None).unwrap().value.id);
-            })
-        })
-        .collect();
-    let label_ms: Vec<f64> = created
-        .iter()
-        .map(|id| {
-            time_ms(|| {
-                svc.set_sharing(&owner, &ws, id, memory_core::event::Privacy::Shareable)
-                    .unwrap();
-            })
-        })
-        .collect();
-    out.insert("commit_create_ms".into(), q3(create_ms));
-    out.insert("commit_set_sharing_ms".into(), q3(label_ms));
+    let (create, share) = writes(&svc, &owner, &ws, &label);
+    let named = |p: [f64; 3]| json!({"p50": p[0], "p95": p[1], "p99": p[2]});
+    out.insert("commit_create_ms".into(), named(create));
+    out.insert("commit_set_sharing_ms".into(), named(share));
     out.insert("working_set_bytes_after_reads".into(), json!(retained));
     out.insert("peak_working_set_bytes".into(), json!(peak_memory()));
     let report = json!({
@@ -1592,6 +1578,39 @@ fn optimization_report() {
     });
     println!("{report}");
     crate::write_report(&format!("m5e-optim-{size}-{label}.json"), &report);
+}
+
+/// Percentiles of 300 creations and of 300 label changes by the owner.
+fn writes(
+    svc: &MemoryService<SqliteStore>,
+    owner: &memory_core::model::Principal,
+    ws: &str,
+    label: &str,
+) -> ([f64; 3], [f64; 3]) {
+    let base: Vec<&str> = WORDS.split_whitespace().collect();
+    let mut created = Vec::new();
+    let create_ms: Vec<f64> = (0..300)
+        .map(|i| {
+            time_ms(|| {
+                let new = NewMemory {
+                    title: format!("{label} write {i}"),
+                    content: format!("{} {} {label}", base[i % base.len()], i),
+                    ..Default::default()
+                };
+                created.push(svc.create_memory(owner, ws, new, None).unwrap().value.id);
+            })
+        })
+        .collect();
+    let label_ms: Vec<f64> = created
+        .iter()
+        .map(|id| {
+            time_ms(|| {
+                svc.set_sharing(owner, ws, id, memory_core::event::Privacy::Shareable)
+                    .unwrap();
+            })
+        })
+        .collect();
+    (percentiles(create_ms), percentiles(label_ms))
 }
 
 fn working_set() -> Option<u64> {
