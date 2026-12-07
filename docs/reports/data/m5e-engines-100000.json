@@ -1,0 +1,234 @@
+{
+  "environment": {
+    "arch": "x86_64",
+    "build": "release",
+    "command": "KAIWEN_EVAL_SIZES=100000 cargo test --release -p memory-storage --test m5_eval -- --ignored --nocapture dense_engine_report",
+    "commit": "b78938ab35d84bd5601aad5e3182a4dd380d2fac",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpus": 12,
+    "manifest": {
+      "eval/GATES.md": "ba86b11b3c64e1c223042cab7be7110315334d284be1017cb817aadb883263e0",
+      "eval/data/dev-v1.json": "cd72f95e2a9ba99c1a42f4125fe02b879aca6df5f2d14df580ef9dd1e95ac599",
+      "eval/data/heldout-v1.json": "97ff8eca14d53a3c75a648958b7bdf2edd31bc81ff2a7e4ca5984fb5159b886f"
+    },
+    "os": "windows",
+    "uncommitted_changes": false
+  },
+  "queries": 100,
+  "repetitions": 5,
+  "result": {
+    "build_seconds_canonical_records": 742.2704453,
+    "dimension": 384,
+    "engines": [
+      {
+        "engine": "SegmentScalar",
+        "identical_to_sqlite_oracle_on_25_queries": true,
+        "median_phase_ms": {
+          "compact_metadata": 1.155,
+          "eligibility": 54.883,
+          "exact_rescoring": 0.0,
+          "result_loading": 4.049,
+          "scan": 31.8,
+          "select": 0.019
+        },
+        "requests_answered_by_segment": 600,
+        "threads": 1,
+        "warm_p50_ms": {
+          "max": 96.365,
+          "mean": 92.551,
+          "min": 89.129,
+          "sd": 2.59
+        },
+        "warm_p95_ms": {
+          "max": 121.773,
+          "mean": 109.837,
+          "min": 99.173,
+          "sd": 8.404
+        },
+        "warm_p99_ms": {
+          "max": 162.742,
+          "mean": 128.277,
+          "min": 103.242,
+          "sd": 23.779
+        }
+      },
+      {
+        "engine": "SegmentScalar",
+        "identical_to_sqlite_oracle_on_25_queries": true,
+        "median_phase_ms": {
+          "compact_metadata": 1.193,
+          "eligibility": 56.156,
+          "exact_rescoring": 0.0,
+          "result_loading": 4.442,
+          "scan": 9.671,
+          "select": 0.024
+        },
+        "requests_answered_by_segment": 600,
+        "threads": 4,
+        "warm_p50_ms": {
+          "max": 74.159,
+          "mean": 71.45,
+          "min": 67.875,
+          "sd": 2.607
+        },
+        "warm_p95_ms": {
+          "max": 97.098,
+          "mean": 87.575,
+          "min": 78.11,
+          "sd": 8.445
+        },
+        "warm_p99_ms": {
+          "max": 187.855,
+          "mean": 111.326,
+          "min": 79.376,
+          "sd": 43.607
+        }
+      },
+      {
+        "engine": "SegmentF32",
+        "identical_to_sqlite_oracle_on_25_queries": true,
+        "median_phase_ms": {
+          "compact_metadata": 1.116,
+          "eligibility": 54.258,
+          "exact_rescoring": 0.1,
+          "result_loading": 3.955,
+          "scan": 16.176,
+          "select": 0.429
+        },
+        "requests_answered_by_segment": 600,
+        "threads": 1,
+        "warm_p50_ms": {
+          "max": 77.742,
+          "mean": 76.639,
+          "min": 75.781,
+          "sd": 0.705
+        },
+        "warm_p95_ms": {
+          "max": 86.969,
+          "mean": 85.518,
+          "min": 83.594,
+          "sd": 1.351
+        },
+        "warm_p99_ms": {
+          "max": 98.128,
+          "mean": 92.803,
+          "min": 87.345,
+          "sd": 4.815
+        }
+      },
+      {
+        "engine": "SegmentF32",
+        "identical_to_sqlite_oracle_on_25_queries": true,
+        "median_phase_ms": {
+          "compact_metadata": 1.128,
+          "eligibility": 54.145,
+          "exact_rescoring": 0.102,
+          "result_loading": 3.944,
+          "scan": 9.683,
+          "select": 0.429
+        },
+        "requests_answered_by_segment": 600,
+        "threads": 2,
+        "warm_p50_ms": {
+          "max": 71.389,
+          "mean": 70.127,
+          "min": 69.359,
+          "sd": 0.834
+        },
+        "warm_p95_ms": {
+          "max": 79.125,
+          "mean": 77.131,
+          "min": 75.615,
+          "sd": 1.515
+        },
+        "warm_p99_ms": {
+          "max": 87.623,
+          "mean": 81.832,
+          "min": 79.129,
+          "sd": 3.472
+        }
+      },
+      {
+        "engine": "SegmentF32",
+        "identical_to_sqlite_oracle_on_25_queries": true,
+        "median_phase_ms": {
+          "compact_metadata": 1.052,
+          "eligibility": 53.066,
+          "exact_rescoring": 0.101,
+          "result_loading": 3.879,
+          "scan": 7.35,
+          "select": 0.434
+        },
+        "requests_answered_by_segment": 600,
+        "threads": 4,
+        "warm_p50_ms": {
+          "max": 67.757,
+          "mean": 66.684,
+          "min": 65.888,
+          "sd": 0.736
+        },
+        "warm_p95_ms": {
+          "max": 76.844,
+          "mean": 74.582,
+          "min": 72.464,
+          "sd": 1.602
+        },
+        "warm_p99_ms": {
+          "max": 80.387,
+          "mean": 78.351,
+          "min": 76.677,
+          "sd": 1.324
+        }
+      },
+      {
+        "engine": "SegmentF32",
+        "identical_to_sqlite_oracle_on_25_queries": true,
+        "median_phase_ms": {
+          "compact_metadata": 1.159,
+          "eligibility": 53.164,
+          "exact_rescoring": 0.104,
+          "result_loading": 3.999,
+          "scan": 7.233,
+          "select": 0.549
+        },
+        "requests_answered_by_segment": 600,
+        "threads": 8,
+        "warm_p50_ms": {
+          "max": 69.705,
+          "mean": 67.403,
+          "min": 66.179,
+          "sd": 1.398
+        },
+        "warm_p95_ms": {
+          "max": 77.652,
+          "mean": 74.944,
+          "min": 73.995,
+          "sd": 1.523
+        },
+        "warm_p99_ms": {
+          "max": 84.632,
+          "mean": 79.664,
+          "min": 74.784,
+          "sd": 4.218
+        }
+      }
+    ],
+    "index_seconds_synthetic_vectors": 902.8198208,
+    "logical_cpus": 12,
+    "note": "synthetic vectors: speed and exactness only, nothing about retrieval quality",
+    "records": 100000,
+    "segment": {
+      "build_seconds": 2.9634154,
+      "bytes": 162400352,
+      "peak_process_memory_after_bytes": 186855424,
+      "peak_process_memory_before_bytes": 28622848
+    },
+    "sqlite_oracle_ms_warm_25_queries": {
+      "p50": 1147.9253,
+      "p95": 1256.961
+    },
+    "vault_bytes_without_segment": 928836253
+  },
+  "schema": "kaiwen-eval-engines/1",
+  "seed": 5422696065504509957
+}

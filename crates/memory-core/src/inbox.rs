@@ -208,6 +208,22 @@ pub enum M3Command {
     },
 }
 
+impl M3Command {
+    /// The workspace the command names, if it names exactly one.
+    pub fn workspace_hint(&self) -> Option<&str> {
+        match self {
+            M3Command::FinishEvent { workspace_id, .. }
+            | M3Command::ResolveCandidate { workspace_id, .. }
+            | M3Command::TransitionEvent { workspace_id, .. }
+            | M3Command::Redact { workspace_id, .. }
+            | M3Command::UpdateSession { workspace_id, .. }
+            | M3Command::SetPolicy { workspace_id, .. }
+            | M3Command::SetReceiptState { workspace_id, .. } => Some(workspace_id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum M3Outcome {
     /// `(event id, state, duplicate)` in submission order.

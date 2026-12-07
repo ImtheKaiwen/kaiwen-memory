@@ -1,6 +1,6 @@
 # M5-E implementation plan: fast exact search, precision and model comparison
 
-> **Status:** PLAN ONLY. Nothing here is implemented, no model has been downloaded, and nothing starts before maintainer approval. Proposals, not decisions; every ADR below would be created as Proposed. · **Date:** 2026-12-06
+> **Status:** E1 to E3 implemented on draft PRs (ADR-0045 Proposed, [report](reports/M5-E-VECTOR-SEGMENTS.md)); **E4, E5 and the v2 evaluation are still plan only**: no model or native runtime has been downloaded or installed, and nothing in E4 to E7 starts before maintainer approval. Proposals, not decisions; every ADR would be created as Proposed. · **Date:** 2026-12-06
 > Inputs: [M5-D report](reports/M5-D-EXACT-DENSE-RETRIEVAL.md), [ADR-0044](adr/0044-exact-dense-retrieval.md), [ADR-0042](adr/0042-vector-index-storage-and-jobs.md), [ADR-0034](adr/0034-derived-index-and-embedding-spaces.md), [M5 architecture](M5-ARCHITECTURE.md), [eval/GATES.md](../eval/GATES.md) (frozen).
 
 ## 1. Goal and what M5-D measured
@@ -66,6 +66,23 @@ Every package: a Proposed ADR first, a comparison against the **unchanged M5-D F
 - Model comparison (E5 and the candidate table) uses dev-v1 for any selection and heldout-v1 once. Both sets are small and written by the harness author; **no production default may be selected from them.** The **independent v2 evaluation set remains required** before choosing a production model, dimension or default. M5-E should *prepare the v2 requirements* (size, authorship independent of the harness author, Turkish/English/cross-lingual coverage with at least ten queries per reported cell) but may not declare a winner.
 - Report quality, latency (query embedding separately from vector search), index bytes, process memory and build/index throughput, each with the exact commit and `uncommitted_changes` flag, and run each measurement at a clean commit.
 - No million-record run; 100 000 is the largest size, using deterministic synthetic vectors (no embedding of 100 000 records). Large synthetic runs are optional and local, not CI.
+
+## 3a. Model comparison order (maintainer-set, 2026-12-06)
+
+Comparison order for E4/E5, always against the exact FP32 result of the existing reference first:
+
+1. **Existing E5 Small FP32 reference** (`intfloat/multilingual-e5-small`, validated in M5-C): the baseline; nothing new is downloaded.
+2. **E5 Small INT8 and ONNX Runtime comparison**: the ONNX files already published in the same revision (`onnx/model.onnx` fp32 470 268 510 B, `onnx/model_qint8_avx512_vnni.onnx` 118 346 824 B; the int8 file targets AVX-512 VNNI and **must be checked against this machine's CPU before any claim**). Needs the `ort` decision below.
+3. **Granite Embedding 97M Multilingual R2** (`ibm-granite/granite-embedding-97m-multilingual-r2`), read-only metadata on 2026-12-06: revision `d0638e6c9b1f30388df3fd3187951b547c422883`, licence Apache-2.0 (card tag), not gated, `ModernBertModel`, hidden size 384, 12 layers, `max_position_embeddings` 32768, **CLS pooling then L2 normalisation** (`1_Pooling/config.json`, `modules.json`), empty query and document prompts (`config_sentence_transformers.json`), weights `model.safetensors` 194 889 568 B (bfloat16 in `config.json`), `tokenizer.json` 25 301 672 B, ONNX `onnx/model.onnx` 390 004 608 B and `onnx/model_quint8_avx2.onnx` 98 247 878 B (the avx2 quantized file is the one more likely to run on this machine; verify). Candle 0.11.1 contains `models/modernbert.rs`, so a Candle run is plausible; **whether that module reproduces the reference outputs for this checkpoint is untested** and needs the M5-C style numerical validation. Same 384 dimension as E5 Small: the segment layout is unchanged. Different tokenizer, pooling and template: a new embedding space.
+4. **E5 Base** (#1 in the table below).
+5. **Qwen3-Embedding-0.6B** (#4 below).
+6. **Other candidates only with a written justification** (the table below lists the ones already examined; none is preferred).
+
+Every step: exact revision, licence, hardware compatibility, runtime support, required files and byte sizes are verified from the repository metadata and written into the proposal **before** any download, and each download needs separate approval. The `ort` release candidate may be evaluated in the design (what it needs, how the native library would be obtained and checked offline, its licence), but installing the dependency or fetching a native runtime is a separate approval. No ANN unless the exact-search measurements of E3 show a need (they do not for the synthetic 100 000 target, see the report).
+
+## 3b. Independent v2 evaluation workflow (to prepare, not to run)
+
+[eval/V2-EVALUATION-WORKFLOW.md](../eval/V2-EVALUATION-WORKFLOW.md) lists what the independent set must satisfy before any production model, dimension or retrieval default is chosen. The frozen v1 datasets and raw results stay untouched.
 
 ## 4. Exact download proposals (nothing downloaded; each needs explicit maintainer approval, in the M5-C way: from the pinned revision, SHA-256 recorded, offline package built with `kaiwen_model`)
 

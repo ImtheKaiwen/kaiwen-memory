@@ -16,12 +16,17 @@ pub mod migrate;
 pub mod rank;
 mod read;
 mod redact;
+mod segment;
+mod segment_map;
 pub mod vault;
 mod versioning;
 mod write;
 
 pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
+pub use dense::{DenseEngine, DenseTuning};
 pub use redact::MARKER as REDACTION_MARKER;
+pub use segment::fault_fail_restore_wipe;
+pub use segment::{ScanTimes, SegmentCounters};
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, ManagedBackup, Restored, VaultPaths,
     acquire_daemon_lock, backup_database, check_location, compact, default_data_dir,
@@ -58,6 +63,11 @@ pub struct StoreOptions {
     pub ack_timeout: Duration,
     /// Test hook: pause before every writer transaction (simulates a slow disk).
     pub writer_delay: Duration,
+    /// Build and use derived vector segments for dense search (ADR-0045). Off: SQLite scan only.
+    pub segments: bool,
+    /// How long a purge waits for reader leases and a build in flight before it fails the
+    /// acknowledgement (the data is already gone from SQLite and the segments are unusable).
+    pub purge_wait: Duration,
 }
 
 impl StoreOptions {
@@ -72,6 +82,8 @@ impl StoreOptions {
             enqueue_wait: Duration::from_millis(250),
             ack_timeout: Duration::from_millis(cfg.daemon.request_timeout_ms),
             writer_delay: Duration::ZERO,
+            segments: true,
+            purge_wait: Duration::from_secs(20),
         })
     }
 }
@@ -194,6 +206,15 @@ impl ReadPool {
     }
 }
 
+/// A held reader lease on a segment (tests): while it lives the file cannot be deleted.
+pub struct SegmentLease(std::sync::Arc<segment::Segment>);
+
+impl SegmentLease {
+    pub fn path(&self) -> &std::path::Path {
+        &self.0.path
+    }
+}
+
 pub struct SqliteStore {
     paths: VaultPaths,
     opts: StoreOptions,
@@ -204,6 +225,14 @@ pub struct SqliteStore {
     faults: Faults,
     read_hook: ReadHook,
     schema_version: u32,
+    segments: std::sync::Arc<segment::Segments>,
+    /// the purge-commit counter value up to which every obligation was found fulfilled
+    swept: std::sync::atomic::AtomicU64,
+    /// purge obligations committed by this store's writer
+    purges: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    tuning: Mutex<dense::DenseTuning>,
+    pools: Mutex<std::collections::HashMap<usize, std::sync::Arc<rayon::ThreadPool>>>,
+    last_scan: Mutex<Option<segment::ScanTimes>>,
 }
 
 /// Test facility, like `Faults`: runs before a search or a context snapshot is read, so that a
@@ -246,6 +275,8 @@ impl SqliteStore {
         let (tx, rx) = sync_channel::<Msg>(opts.queue_capacity.max(1));
         let background = std::sync::Arc::new(Background::default());
         let bg = background.clone();
+        let purges = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let p2 = purges.clone();
         let (cfg, group_max, delay, f2) = (
             opts.search,
             opts.group_max.max(1),
@@ -254,7 +285,7 @@ impl SqliteStore {
         );
         let handle = std::thread::Builder::new()
             .name("kaiwen-writer".into())
-            .spawn(move || writer_loop(conn, &rx, &bg, cfg, group_max, delay, &f2))
+            .spawn(move || writer_loop(conn, &rx, &bg, cfg, group_max, delay, &f2, &p2))
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let readers = ReadPool {
             path: paths.db(),
@@ -263,6 +294,12 @@ impl SqliteStore {
             state: Mutex::new((Vec::new(), 0)),
             cv: Condvar::new(),
         };
+        let segments = segment::Segments::new(
+            paths.root_derived(),
+            paths.db(),
+            opts.busy_timeout,
+            opts.segments,
+        );
         Ok(Self {
             paths,
             opts,
@@ -273,6 +310,13 @@ impl SqliteStore {
             faults,
             read_hook: ReadHook::default(),
             schema_version,
+            segments,
+            // u64::MAX: the first sweep of a process always looks at every obligation
+            swept: std::sync::atomic::AtomicU64::new(u64::MAX),
+            purges,
+            tuning: Mutex::new(dense::DenseTuning::default()),
+            pools: Mutex::new(std::collections::HashMap::new()),
+            last_scan: Mutex::new(None),
         })
     }
 
@@ -310,6 +354,7 @@ fn run_jobs(
     cfg: SearchConfig,
     delay: Duration,
     faults: &Faults,
+    purges: &std::sync::atomic::AtomicU64,
     background: bool,
 ) {
     if !delay.is_zero() {
@@ -324,6 +369,8 @@ fn run_jobs(
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
     }
     let results = write::exec_group(conn, &cmds, cfg, faults);
+    // a purge obligation that committed is made visible to the sweeps before any reply is sent
+    segment::publish_committed(purges);
     if background {
         conn.pragma_update(None, "synchronous", "FULL")
             .expect("cannot restore synchronous=FULL on the writer connection");
@@ -349,6 +396,7 @@ fn try_foreground(rx: &Receiver<Msg>) -> Result<Option<Job>, ()> {
 /// period without foreground jobs, or when it has waited too long (`STARVATION_LIMIT`). A
 /// background transaction is one bounded job; a foreground write that arrives meanwhile waits for
 /// it, never for more. An idle writer blocks, it does not poll.
+#[allow(clippy::too_many_arguments)]
 fn writer_loop(
     mut conn: Connection,
     rx: &Receiver<Msg>,
@@ -357,6 +405,7 @@ fn writer_loop(
     group_max: usize,
     delay: Duration,
     faults: &Faults,
+    purges: &std::sync::atomic::AtomicU64,
 ) {
     let mut carry: Option<Job> = None;
     let mut last_background = Instant::now();
@@ -376,7 +425,15 @@ fn writer_loop(
             && let Some(job) = background.pop()
         {
             let began = Instant::now();
-            run_jobs(&mut conn, vec![job], cfg, Duration::ZERO, faults, true);
+            run_jobs(
+                &mut conn,
+                vec![job],
+                cfg,
+                Duration::ZERO,
+                faults,
+                purges,
+                true,
+            );
             last_background = Instant::now();
             rest_until = if last_foreground.elapsed() < ACTIVE {
                 last_background + (last_background - began) * REST_FACTOR
@@ -422,7 +479,7 @@ fn writer_loop(
                 Ok(None) | Err(()) => break,
             }
         }
-        run_jobs(&mut conn, jobs, cfg, delay, faults, false);
+        run_jobs(&mut conn, jobs, cfg, delay, faults, purges, false);
         last_foreground = Instant::now();
     }
 }
@@ -565,6 +622,13 @@ impl memory_core::index::IndexStore for SqliteStore {
         let lease = self.readers.get()?;
         // one snapshot: eligibility, vectors, records and the policy revision agree
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        let tuning = *self.tuning.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = dense::Runtime {
+            segments: &self.segments,
+            tuning,
+            pool: self.pool_for(tuning.threads),
+            times: &self.last_scan,
+        };
         let read = dense::search(
             &tx,
             workspace_id,
@@ -573,6 +637,7 @@ impl memory_core::index::IndexStore for SqliteStore {
             eligibility,
             limit,
             offset,
+            Some(&rt),
         )?;
         let revision = inbox::policy_revision(&tx, workspace_id)?;
         drop(tx);
@@ -583,6 +648,198 @@ impl memory_core::index::IndexStore for SqliteStore {
 impl SqliteStore {
     /// `background`: derived-data work that must not delay canonical writes (ADR-0042).
     fn submit_lane(&self, cmd: WriteCommand, background: bool) -> Result<WriteOutcome, StoreError> {
+        let before = self.purges.load(std::sync::atomic::Ordering::Acquire);
+        let about = cmd.workspace_hint().map(str::to_string);
+        let out = self.submit_lane_inner(cmd, background);
+        // after the commit and before the caller hears about it: segments that hold vectors of
+        // purged records are removed (or the acknowledgement is refused). The sweep always runs
+        // (it retries unfinished obligations); its failure is reported to a caller only if a
+        // purge committed while this call was in flight, so an unrelated writer is not told
+        // about somebody else's pending purge, and a purging caller is never told "done" while
+        // anything is left (concurrent callers can only err on the cautious side).
+        let swept = self.sweep_derived();
+        match (out, swept) {
+            (Ok(o), Ok(())) => Ok(o),
+            (Ok(o), Err(e)) => {
+                // refused when a purge committed during this call, and also when the command is
+                // about a workspace whose cleanup is still open: a retry or no-op of an already
+                // committed purge must not be acknowledged while its obligation is unfinished
+                let own = about.as_deref().is_some_and(|ws| {
+                    self.segments
+                        .unfinished
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains(ws)
+                });
+                if own || self.purges.load(std::sync::atomic::Ordering::Acquire) != before {
+                    Err(e)
+                } else {
+                    Ok(o)
+                }
+            }
+            (Err(e), _) => Err(e),
+        }
+    }
+
+    /// Retire the derived segments of every workspace with an unfulfilled purge obligation (the
+    /// rows of `derived_purge_seq`, committed together with the deletion of the vectors). One
+    /// sweep at a time; a caller that finds the obligation already fulfilled by another sweep
+    /// returns Ok (the files really are gone: a sweep marks an obligation fulfilled only after
+    /// the workspace directory was removed and verified empty). A failure for one workspace never
+    /// loses another's obligation: every workspace is attempted, and everything unfinished stays
+    /// recorded and is retried by the next call.
+    pub fn sweep_derived(&self) -> Result<(), StoreError> {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        if self.purges.load(Acquire) == self.swept.load(Acquire) {
+            return Ok(());
+        }
+        let _g = self.segments.sweep_lock();
+        // read before the table: a purge that committed before this value was taken is visible
+        // to the read below
+        let seen = self.purges.load(Acquire);
+        if seen == self.swept.load(Acquire) {
+            return Ok(());
+        }
+        self.segments.sweeps_started.fetch_add(1, AcqRel);
+        let rows: Vec<(String, u64)> = {
+            let lease = self.readers.get()?;
+            let mut stmt = lease
+                .conn()
+                .prepare("SELECT workspace_id, seq FROM derived_purge_seq ORDER BY workspace_id")
+                .map_err(db_err)?;
+            stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+            })
+            .map_err(db_err)?
+            .collect::<Result<_, _>>()
+            .map_err(db_err)?
+        };
+        let mut failed = 0usize;
+        let mut open = std::collections::HashSet::new();
+        for (ws, seq) in rows {
+            if self.segments.retired_seq(&ws) >= seq {
+                continue;
+            }
+            match self.segments.retire_workspace(&ws, self.opts.purge_wait) {
+                Ok(()) => self.segments.mark_retired(&ws, seq),
+                Err(()) => {
+                    failed += 1;
+                    open.insert(ws);
+                }
+            }
+        }
+        *self
+            .segments
+            .unfinished
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = open;
+        if failed == 0 {
+            self.swept.store(seen, std::sync::atomic::Ordering::Release);
+            Ok(())
+        } else {
+            Err(StoreError::Internal(format!(
+                "committed, but derived vector segments of {failed} workspace(s) may still retain purged data (a reader, a build or a file removal did not finish): the purge is not complete, retry"
+            )))
+        }
+    }
+
+    /// Dense-search engine settings (evaluation and tests; the default is the segment engine).
+    pub fn set_dense_tuning(&self, t: dense::DenseTuning) {
+        *self.tuning.lock().unwrap_or_else(|e| e.into_inner()) = t;
+    }
+
+    pub fn set_dense_tuning_get(&self) -> dense::DenseTuning {
+        *self.tuning.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn segment_counters(&self) -> segment::SegmentCounters {
+        self.segments.counters()
+    }
+
+    /// Wait until no segment build is running.
+    pub fn wait_segments_idle(&self, wait: Duration) -> bool {
+        self.segments.wait_idle(wait)
+    }
+
+    /// Timings of the last segment scan (scan, selection, rescoring), for the evaluation.
+    pub fn last_scan_times(&self) -> Option<segment::ScanTimes> {
+        self.last_scan
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    #[doc(hidden)]
+    pub fn fault_damage_next_segment(&self, mode: u8) {
+        self.segments
+            .corrupt_next
+            .store(mode, std::sync::atomic::Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn fault_slow_segment_builds(&self, micros_per_row: u64) {
+        self.segments
+            .build_delay_us
+            .store(micros_per_row, std::sync::atomic::Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn last_segment_error(&self) -> Option<String> {
+        self.segments
+            .last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Hold a reader lease on the workspace's segment, as a running search would (tests).
+    #[doc(hidden)]
+    pub fn fault_fail_segment_removals(&self, on: bool) {
+        self.segments
+            .fail_removals
+            .store(on, std::sync::atomic::Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn sweeps_started(&self) -> u64 {
+        self.segments
+            .sweeps_started
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    #[doc(hidden)]
+    pub fn hold_segment_lease(&self, ws: &str) -> Option<SegmentLease> {
+        self.segments.any_lease(ws).map(SegmentLease)
+    }
+
+    /// Directory of the derived segments (they are sensitive; tests assert where they are not).
+    pub fn derived_dir(&self) -> std::path::PathBuf {
+        self.segments.root().to_path_buf()
+    }
+
+    fn pool_for(&self, threads: usize) -> Option<std::sync::Arc<rayon::ThreadPool>> {
+        if threads <= 1 {
+            return None;
+        }
+        let mut pools = self.pools.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = pools.get(&threads) {
+            return Some(p.clone());
+        }
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("kaiwen-scan-{i}"))
+            .build()
+            .ok()?;
+        let pool = std::sync::Arc::new(pool);
+        pools.insert(threads, pool.clone());
+        Some(pool)
+    }
+
+    fn submit_lane_inner(
+        &self,
+        cmd: WriteCommand,
+        background: bool,
+    ) -> Result<WriteOutcome, StoreError> {
         let (reply, rx) = sync_channel(1);
         let sender = self
             .tx

@@ -436,13 +436,14 @@ mod tests {
             assert_eq!(r.target, "/v1/x");
         }
         // the CRLF CRLF terminator split across writes, and header/body split exactly on it
-        let r = roundtrip(|c| {
+        let r = roundtrip_with(patient(), |c| {
             c.write_all(b"GET / HTTP/1.1\r\nHost: h\r").unwrap();
             std::thread::sleep(Duration::from_millis(20));
             c.write_all(b"\n\r").unwrap();
             std::thread::sleep(Duration::from_millis(20));
             c.write_all(b"\n").unwrap();
         })
+        .0
         .unwrap();
         assert_eq!(r.method, "GET");
     }

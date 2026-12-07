@@ -24,6 +24,10 @@ impl VaultPaths {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
+    /// Derived vector segments (ADR-0045): sensitive, rebuildable, never backed up or exported.
+    pub fn root_derived(&self) -> PathBuf {
+        self.dir.join("derived").join("segments")
+    }
     pub fn db(&self) -> PathBuf {
         self.dir.join("vault.db")
     }
@@ -632,8 +636,16 @@ pub fn restore_with_ledger(
                 search,
             )?;
         }
+        // derived data of another database lineage must never match this one: new epochs, and the
+        // generations move on (segments are not part of a backup; a copied one is refused)
+        tx.execute(
+            "UPDATE vector_generations SET epoch = lower(hex(randomblob(16))), generation = generation + 1",
+            [],
+        )
+        .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
     }
+    crate::segment::wipe_derived_dir(&paths.dir)?;
     if ledger.is_some() {
         write_purge_ledger(&conn, &paths)?;
     }

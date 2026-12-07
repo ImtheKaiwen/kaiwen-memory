@@ -255,6 +255,65 @@ pub(crate) fn eligible_rows(
     Ok(rows)
 }
 
+/// Compact metadata of one eligible record (see `eligible_compact`).
+pub(crate) struct EligibleMeta {
+    pub rid: i64,
+    pub rev: i64,
+    pub commit: i64,
+    pub hash: u64,
+}
+
+/// The same eligible records as [`eligible_rows`] (same predicate, same dependency rule), read
+/// through the covering index `idx_current_compact` together with the revision, commit and an
+/// identifier hash, so that no second pass over the wide rows is needed.
+pub(crate) fn eligible_compact(
+    c: &Connection,
+    ws: &str,
+    e: &Eligibility,
+) -> Result<Vec<EligibleMeta>, StoreError> {
+    let (mut sql, mut args) = permitted_sql(ws, e);
+    if let Some(v) = e.validity {
+        sql.push_str(" AND s.validity = ?");
+        args.push(v.to_string().into());
+    }
+    let mut st = c
+        .prepare_cached(&format!(
+            "SELECT s.rid, s.rev, s.commit_seq, s.memory_id FROM current_state s INDEXED BY idx_current_compact              WHERE {sql} AND s.fts_tokens IS NOT NULL"
+        ))
+        .map_err(db_err)?;
+    let mut q = st.query(params_from_iter(args.iter())).map_err(db_err)?;
+    let mut out = Vec::new();
+    while let Some(r) = q.next().map_err(db_err)? {
+        let id = r
+            .get_ref(3)
+            .map_err(db_err)?
+            .as_str()
+            .map_err(|_| StoreError::Internal("corrupt identifier".into()))?;
+        out.push(EligibleMeta {
+            rid: r.get(0).map_err(db_err)?,
+            rev: r.get(1).map_err(db_err)?,
+            commit: r.get(2).map_err(db_err)?,
+            hash: crate::segment::id_hash(id.as_bytes()),
+        });
+    }
+    if e.deliverable_supports {
+        let mut rid = c
+            .prepare_cached(
+                "SELECT rid FROM current_state WHERE workspace_id = ?1 AND memory_id = ?2",
+            )
+            .map_err(db_err)?;
+        let mut removed = HashSet::new();
+        for id in unsupported(c, ws, e)? {
+            removed.insert(
+                rid.query_row(params![ws, id], |r| r.get::<_, i64>(0))
+                    .map_err(db_err)?,
+            );
+        }
+        out.retain(|m| !removed.contains(&m.rid));
+    }
+    Ok(out)
+}
+
 pub(crate) struct Ranked {
     pub memory_id: String,
     pub score: f64,

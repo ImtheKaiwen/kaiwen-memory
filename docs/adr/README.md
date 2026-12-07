@@ -50,3 +50,4 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0042](0042-vector-index-storage-and-jobs.md) | Vector index storage, durable jobs and the eligibility read primitive | Accepted (2026-12-06) |
 | [0043](0043-local-inference-runtime-and-model-packages.md) | Local inference runtime and model packages: Candle CPU, safetensors, pinned packages | Accepted (2026-12-06) |
 | [0044](0044-exact-dense-retrieval.md) | Exact dense retrieval: FP32 cosine, eligibility first, bounded top-K, query lane (experimental) | Accepted (2026-12-06, with conditions) |
+| [0045](0045-derived-vector-segments.md) | Derived memory-mapped vector segments, coverage metadata, bounded parallel exact search (M5-E E1 to E3) | Accepted with conditions (2026-12-07) |
