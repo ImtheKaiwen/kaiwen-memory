@@ -48,7 +48,7 @@ pub struct Licence {
 /// Which runtime runs the package and in which container format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeSpec {
-    /// `candle-bert`, or `reference-hash`: a deterministic non-semantic backend for tests.
+    /// `candle-bert`, `candle-modernbert`, or `reference-hash`: a deterministic non-semantic backend for tests.
     pub kind: String,
     /// `safetensors`: a tensor container that cannot execute code on load.
     pub format: String,
@@ -150,7 +150,10 @@ impl ModelManifest {
                 self.runtime.format
             )));
         }
-        if !matches!(self.runtime.kind.as_str(), "candle-bert" | "reference-hash") {
+        if !matches!(
+            self.runtime.kind.as_str(),
+            "candle-bert" | "candle-modernbert" | "reference-hash"
+        ) {
             return Err(InferenceError::Unsupported(format!(
                 "runtime {:?} is not available in this build",
                 self.runtime.kind

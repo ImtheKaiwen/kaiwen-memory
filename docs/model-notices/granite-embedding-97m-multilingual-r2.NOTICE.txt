@@ -1,0 +1,19 @@
+NOTICE for the model package "granite-embedding-97m-multilingual-r2"
+
+Model:      ibm-granite/granite-embedding-97m-multilingual-r2
+Source:     https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2
+Revision:   d0638e6c9b1f30388df3fd3187951b547c422883
+Authors:    IBM Granite Embedding Team (upstream model card citation)
+Licence:    Apache-2.0. The upstream LICENSE file is included in this package unmodified, as is
+            the upstream model card (README.md).
+
+Tokenizer attribution (upstream model card, "Tokenizer Attribution"): the multilingual tokenizer
+is derived from the GPT-OSS tokenizer released by OpenAI with its gpt-oss models
+(openai/gpt-oss-120b, revision b5c939de8f754692c1647ca79fbf85e8c1e70f8a). The original vocabulary
+of about 200,000 tokens was pruned to 180,000 tokens by removing the least frequent ones. The
+GPT-OSS tokenizer is distributed under the Apache License 2.0.
+
+This notice was written by the Kaiwen Memory project from the upstream model card. The weight,
+tokenizer and configuration files in this package are unmodified copies of the upstream files at
+the revision above, pinned by SHA-256 in kaiwen-model.json. The Kaiwen Memory code that runs them
+is licensed separately (Apache-2.0).

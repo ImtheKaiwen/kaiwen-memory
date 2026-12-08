@@ -201,14 +201,22 @@ impl Tokenizer {
         }
     }
 
-    pub fn pad_id(&self) -> u32 {
+    /// The padding token by its conventional name, `None` when the vocabulary has neither: the
+    /// model configuration must then declare it. Never guessed.
+    pub fn pad_id(&self) -> Option<u32> {
         match self {
-            Self::WordPiece(w) => w.pad_id(),
+            Self::WordPiece(w) => Some(w.pad_id()),
             #[cfg(feature = "candle")]
-            Self::Json(t) => ["[PAD]", "<pad>"]
-                .iter()
-                .find_map(|p| t.token_to_id(p))
-                .unwrap_or(0),
+            Self::Json(t) => ["[PAD]", "<pad>"].iter().find_map(|p| t.token_to_id(p)),
+        }
+    }
+
+    /// Whether `id` names a token of this vocabulary.
+    pub fn has_id(&self, id: u32) -> bool {
+        match self {
+            Self::WordPiece(w) => (id as usize) < w.vocab_size(),
+            #[cfg(feature = "candle")]
+            Self::Json(t) => t.id_to_token(id).is_some(),
         }
     }
 

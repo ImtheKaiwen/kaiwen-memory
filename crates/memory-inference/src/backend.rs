@@ -22,8 +22,22 @@ pub trait Backend: Send + Sync {
     fn hidden_size(&self) -> usize;
     /// Longest sequence (tokens) this model can take.
     fn max_positions(&self) -> usize;
+    /// Special tokens the model's configuration declares; the tokenizer must agree with them.
+    /// `None` leaves them to the tokenizer.
+    fn special_tokens(&self) -> Option<SpecialTokens> {
+        None
+    }
     /// One entry per sequence: `tokens * hidden_size` floats, row-major.
     fn forward(&self, ids: &[Vec<u32>], pad_id: u32) -> Result<Vec<Vec<f32>>, InferenceError>;
+}
+
+/// Token ids a model configuration declares, and the size of its vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpecialTokens {
+    pub pad: u32,
+    pub first: u32,
+    pub last: u32,
+    pub vocab_size: usize,
 }
 
 /// Loads backends of one device kind.
@@ -200,6 +214,7 @@ pub use candle_cpu::CandleCpuFactory;
 #[cfg(feature = "candle")]
 mod candle_cpu {
     use super::*;
+    use crate::modernbert;
     use candle_core::{DType, Device, Tensor};
     use candle_nn::VarBuilder;
     use candle_transformers::models::bert::{BertModel, Config};
@@ -265,6 +280,43 @@ mod candle_cpu {
         }
     }
 
+    struct CandleModernBert(modernbert::ModernBert);
+
+    impl Backend for CandleModernBert {
+        fn name(&self) -> &str {
+            "candle-modernbert"
+        }
+        fn device(&self) -> DeviceKind {
+            DeviceKind::Cpu
+        }
+        fn hidden_size(&self) -> usize {
+            self.0.config().hidden_size
+        }
+        fn max_positions(&self) -> usize {
+            self.0.config().max_position_embeddings
+        }
+        fn special_tokens(&self) -> Option<SpecialTokens> {
+            let c = self.0.config();
+            Some(SpecialTokens {
+                pad: c.pad_token_id,
+                first: c.cls_token_id,
+                last: c.sep_token_id,
+                vocab_size: c.vocab_size,
+            })
+        }
+        fn forward(&self, ids: &[Vec<u32>], pad_id: u32) -> Result<Vec<Vec<f32>>, InferenceError> {
+            if pad_id != self.0.config().pad_token_id {
+                return Err(InferenceError::Runtime(
+                    "padding id differs from the model configuration".into(),
+                ));
+            }
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            self.0.forward(ids)
+        }
+    }
+
     pub struct CandleCpuFactory;
 
     impl BackendFactory for CandleCpuFactory {
@@ -275,10 +327,19 @@ mod candle_cpu {
             Ok(())
         }
         fn load(&self, pkg: &LoadedPackage) -> Result<Box<dyn Backend>, InferenceError> {
-            if pkg.manifest.runtime.kind != "candle-bert" {
-                return Err(InferenceError::Unsupported(
-                    "the candle backend only runs candle-bert packages".into(),
-                ));
+            match pkg.manifest.runtime.kind.as_str() {
+                "candle-bert" => {}
+                "candle-modernbert" => {
+                    let config = modernbert::Config::parse(&pkg.config)?;
+                    let model = modernbert::ModernBert::load(config, &pkg.weights)?;
+                    return Ok(Box::new(CandleModernBert(model)));
+                }
+                _ => {
+                    return Err(InferenceError::Unsupported(
+                        "the candle backend only runs candle-bert and candle-modernbert packages"
+                            .into(),
+                    ));
+                }
             }
             let device = Device::Cpu;
             let config: Config = serde_json::from_slice(&pkg.config)
