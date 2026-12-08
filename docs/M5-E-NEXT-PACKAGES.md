@@ -1,6 +1,6 @@
 # M5-E next work packages: lexical ranking (A) and vector representations (B)
 
-> **Status:** plan only; nothing in this file is implemented and no number below is a result. Proposals, not decisions: each package needs its own ADR created as Proposed and a maintainer go-ahead before code. Starts after the closure of the E1 to E3 and eligibility slices ([ADR-0045](adr/0045-derived-vector-segments.md), [ADR-0046](adr/0046-materialized-eligibility-metadata.md), both Accepted with conditions). · **Date:** 2026-12-07
+> **Status:** historical plan, written before the work; A0 to A3 and B1 were done later (see CURRENT-STATE; B closed with FP32 retained, 2026-12-08). The text and its numbers are the proposal, not results. Proposals, not decisions: each package needs its own ADR created as Proposed and a maintainer go-ahead before code. Starts after the closure of the E1 to E3 and eligibility slices ([ADR-0045](adr/0045-derived-vector-segments.md), [ADR-0046](adr/0046-materialized-eligibility-metadata.md), both Accepted with conditions). · **Date:** 2026-12-07
 > Unchanged constraints: no ANN, no model download, no native runtime download, no paid API, no live agent test, no million-record benchmark, no M5-F, no release; the independent v2 evaluation ([eval/V2-EVALUATION-WORKFLOW.md](../eval/V2-EVALUATION-WORKFLOW.md)) is still required before any default changes. SQLite stays canonical and the reference of every derived path.
 
 ## Starting point (measured, one machine, 100 000 synthetic records, warm, query embedding excluded)
