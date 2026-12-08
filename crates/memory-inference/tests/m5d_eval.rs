@@ -688,7 +688,7 @@ mod real {
                       "load_ms": (load_ms * 10.0).round() / 10.0, "resident_bytes": resident},
             "process_peak_working_set_bytes": peak_working_set(),
             "held_out_runs": [
-                {"purpose": "the single quality run of M5-D: dense vs exact BM25, safety, interference", "set": "heldout-v1", "runs_in_this_report": 1,
+                {"purpose": "KAIWEN_EVAL_PURPOSE, else smoke evidence only: no choice is made from this set", "stated_purpose": std::env::var("KAIWEN_EVAL_PURPOSE").unwrap_or_else(|_| "not stated".into()), "set": "heldout-v1", "runs_in_this_report": 1,
                  "determinism_repeat": "a second dense pass over the same vault inside the same run (no change of any choice)"}
             ],
             "sets": runs.iter().map(|(_, r)| r.json.clone()).collect::<Vec<_>>(),

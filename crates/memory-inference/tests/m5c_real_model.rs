@@ -100,6 +100,10 @@ fn token_ids_equal_the_reference_for_turkish_english_unicode_and_the_limit() {
     let Some((_g, e)) = model() else { return };
     let g = golden();
     assert_eq!(e.effective_max_tokens(), Some(512));
+    assert_eq!(
+        Embedder::space(e).id(),
+        "spc_9a6298da5a0f2ce4c515253e7d267a2a"
+    );
     let mut truncated = 0;
     for c in &g.cases {
         let ids = e.token_ids(purpose(c), &c.text).unwrap();

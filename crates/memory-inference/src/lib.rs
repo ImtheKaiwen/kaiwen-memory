@@ -11,6 +11,8 @@
 pub mod backend;
 pub mod engine;
 pub mod manifest;
+#[cfg(feature = "candle")]
+pub mod modernbert;
 pub mod package;
 pub mod pooling;
 pub mod tokenizer;

@@ -60,6 +60,8 @@ pub enum Purpose {
 struct Loaded {
     backend: Box<dyn Backend>,
     tokenizer: Tokenizer,
+    /// Padding token: declared by the model configuration, else named by the vocabulary.
+    pad: u32,
     /// Effective maximum sequence length: the smaller of the manifest value and the model's.
     max_tokens: usize,
     last_used: Instant,
@@ -107,12 +109,44 @@ fn check_compatible(pkg: &LoadedPackage, backend: &dyn Backend) -> Result<(), In
     }
     if (s.max_tokens as usize) > backend.max_positions() {
         return Err(InferenceError::Manifest(format!(
-            "max_tokens {} exceeds what the model accepts ({})",
+            "max_tokens {} exceeds what this runtime supports for the model ({})",
             s.max_tokens,
             backend.max_positions()
         )));
     }
     Ok(())
+}
+
+/// The padding id to use, after checking that tokenizer and model configuration agree on the
+/// special tokens. Nothing is assumed: without a known padding token the package is refused.
+fn resolve_pad(
+    tokenizer: &Tokenizer,
+    backend: &dyn Backend,
+    max_tokens: usize,
+) -> Result<u32, InferenceError> {
+    let bad = |m: &str| InferenceError::Manifest(m.to_string());
+    let Some(special) = backend.special_tokens() else {
+        return tokenizer
+            .pad_id()
+            .ok_or_else(|| bad("the tokenizer names no padding token"));
+    };
+    if !tokenizer.has_id(special.pad) {
+        return Err(bad(
+            "the tokenizer has no token with the model's padding id",
+        ));
+    }
+    let probe = tokenizer.encode("a", max_tokens)?.ids;
+    if probe.first() != Some(&special.first) || probe.last() != Some(&special.last) {
+        return Err(bad(
+            "the tokenizer's opening and closing tokens differ from the model configuration",
+        ));
+    }
+    if probe.iter().any(|i| *i as usize >= special.vocab_size) {
+        return Err(bad(
+            "the tokenizer produces ids outside the model vocabulary",
+        ));
+    }
+    Ok(special.pad)
 }
 
 /// Both templates as one printable, unambiguous string (they are one fact: the space is only
@@ -164,8 +198,10 @@ fn instantiate(
     let tokenizer = Tokenizer::load(pkg.tokenizer_name(), &pkg.tokenizer)?;
     let max_tokens =
         (pkg.manifest.space.max_tokens as usize).min(selection.backend.max_positions());
+    let pad = resolve_pad(&tokenizer, selection.backend.as_ref(), max_tokens)?;
     Ok(Loaded {
         tokenizer,
+        pad,
         max_tokens,
         last_used: Instant::now(),
         backend: selection.backend,
@@ -362,7 +398,7 @@ impl LocalEmbedder {
             encoded.push(e);
         }
         let ids: Vec<Vec<u32>> = encoded.iter().map(|e| e.ids.clone()).collect();
-        let pad = loaded.tokenizer.pad_id();
+        let pad = loaded.pad;
         let run = catch_unwind(AssertUnwindSafe(|| loaded.backend.forward(&ids, pad)));
         let hidden = match run {
             Ok(Ok(h)) => h,

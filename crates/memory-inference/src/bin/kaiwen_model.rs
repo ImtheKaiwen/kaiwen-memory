@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  kaiwen_model pack --dir D --name N --source URL --revision HEX --licence SPDX \\\n    --runtime candle-bert --weights REL --config REL --tokenizer REL --notice FILE \\\n    [--reference REL]... [--expect REL=SHA256]... --dimension N --precision P --pooling mean|cls|last-token \\\n    --normalization l2|none --document-template T --query-template T --max-tokens N\n  kaiwen_model verify --dir D\n  kaiwen_model install --dir D --store S [--yes]\n  kaiwen_model list --store S"
+        "usage:\n  kaiwen_model pack --dir D --name N --source URL --revision HEX --licence SPDX \\\n    --runtime candle-bert|candle-modernbert --weights REL --config REL --tokenizer REL --notice FILE \\\n    [--reference REL]... [--expect REL=SHA256]... --dimension N --precision P --pooling mean|cls|last-token \\\n    --normalization l2|none --document-template T --query-template T --max-tokens N\n  kaiwen_model verify --dir D\n  kaiwen_model install --dir D --store S [--yes]\n  kaiwen_model list --store S"
     );
     std::process::exit(2)
 }

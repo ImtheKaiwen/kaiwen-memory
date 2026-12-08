@@ -119,6 +119,40 @@ fn main() {
     }
     mark("grid");
 
+    // 3b. the same texts for every model (token-calibrated cells above are not the same text):
+    // 48 distinct chunks of 1000 characters, as the index stores them, and one short query
+    let chunks: Vec<String> = (0..48)
+        .map(|i| {
+            format!("{i}. {UNIT}")
+                .repeat(14)
+                .chars()
+                .take(1000)
+                .collect()
+        })
+        .collect();
+    let chunk_tokens = e.token_ids(Purpose::Document, &chunks[0]).unwrap().len();
+    let mut passes = Vec::new();
+    for _ in 0..3 {
+        let t = Instant::now();
+        e.embed(&chunks).unwrap();
+        passes.push(chunks.len() as f64 / t.elapsed().as_secs_f64());
+    }
+    passes.sort_by(f64::total_cmp);
+    let query = "Fatura servisi hangi veritabanını kullanıyor?";
+    let query_tokens = e.token_ids(Purpose::Query, query).unwrap().len();
+    let mut lat = Vec::new();
+    for _ in 0..200 {
+        let t = Instant::now();
+        e.embed_query(query).unwrap();
+        lat.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    let same_text = serde_json::json!({
+        "chunk_chars": 1000, "chunk_tokens": chunk_tokens, "chunks": chunks.len(),
+        "chunks_per_s_median_of_3": passes[1], "chunks_per_s_min_max": [passes[0], passes[2]],
+        "query_tokens": query_tokens, "query": stats(lat),
+    });
+    mark("same-text");
+
     // 4. unload and reload (files are in the OS cache by now: not a cold-disk figure)
     e.unload();
     mark("unloaded");
@@ -137,6 +171,7 @@ fn main() {
             "headline_tokens": short_len,
             "headline_batch1": headline,
             "grid": grid,
+            "same_text": same_text,
             "stats": format!("{:?}", e.stats()),
             "phase_end_ms": PHASES.lock().unwrap().iter().map(|(n, t)| serde_json::json!({"phase": n, "ms": t})).collect::<Vec<_>>(),
             "threads": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
