@@ -1,6 +1,6 @@
 # ADR-0047: Additional derived vector representations next to the FP32 reference (M5-E, B0 design proposal)
 
-- Status: **Proposed**; accepted by the maintainer as a design proposal, not as an implementation decision (2026-12-08) (design only; B1 measurements and any production wiring are not started and need maintainer approval). Builds on [ADR-0045](0045-derived-vector-segments.md) (segments, generation binding, purge obligations) and [ADR-0046](0046-materialized-eligibility-metadata.md) (eligibility snapshot). Plan: [M5-E-NEXT-PACKAGES](../M5-E-NEXT-PACKAGES.md), package B.
+- Status: **Accepted** (maintainer, 2026-12-08): **retain FP32 vector storage and exact retrieval**. B1 was run as a harness-only screening and E4 is closed as evaluated; FP16 and INT8 representations are **deferred** until a concrete resource requirement justifies them and are not implemented in production. Builds on [ADR-0045](0045-derived-vector-segments.md) (segments, generation binding, purge obligations) and [ADR-0046](0046-materialized-eligibility-metadata.md) (eligibility snapshot). Plan: [M5-E-NEXT-PACKAGES](../M5-E-NEXT-PACKAGES.md), package B.
 - Date: 2026-12-07
 - Related: [eval/GATES.md](../../eval/GATES.md) (Q5, frozen), [V2 evaluation workflow](../../eval/V2-EVALUATION-WORKFLOW.md)
 
@@ -55,11 +55,11 @@ B1 must test the bound itself (no observed `|reference - approx| > eps`) on rand
 
 Rejection rule written in advance: a configuration that returns anything other than the exact FP32 top-K (ids, scores, order) in exact mode is rejected. FP16 or INT8 used as the *final* scoring representation (no rescoring) would be an approximate mode; it would be labelled as such, never the default, and is evaluated separately if at all.
 
-## Decision proposed (for review, not yet taken)
+## Decision
 
-1. B1 is a **harness-only** comparison (no production wiring): first a small screening at 1 000 and 10 000 records comparing the existing FP32 segment, FP16 with exact rescoring and INT8 with exact rescoring, from the same vectors (including multi-chunk memories) and with the existing eligibility masks; 100 000 records are considered only after that report. Given the current dense latency, the main justification for quantization is resource efficiency (total storage and peak memory), not more speed.
-2. Production wiring (B3) only on a separate approval after the B1 report, behind `StoreOptions`, with the purge, restore, damage and crash tests of `m5e_segments` and `m5e_purge`.
-3. The decision between "rescore from the canonical SQLite FP32" and "keep an FP32 segment" is made on B1 numbers (disk, memory, latency), not before.
+1. FP32 stays the only vector representation of the product. No FP16 or INT8 segment is wired (no B3).
+2. The harness (`m5e_quant`, `quant_common`), the raw data and the exactness tests are kept.
+3. A later proposal needs a concrete memory or disk requirement, and first the open questions of the [report](../reports/M5-E-QUANTIZATION-SCREENING.md): shortlist growth and fallback frequency at larger sizes, batched rescoring from SQLite, and the derived-data lifecycle (purge, restore, damage). Any wiring needs its own approval, behind `StoreOptions`, with the tests of `m5e_segments` and `m5e_purge`.
 
 ## Metrics B1 must report (per representation and size)
 
@@ -71,10 +71,10 @@ Exact top-K agreement (recall@K of the true top-K, first lost member, **fraction
 - **Quantize and score approximately:** rejected for the exact mode (ranking changes without a bound).
 - **ANN:** out of scope; its entry condition (exact approaches fail Q5) is not met for dense.
 
-## Limitations
-
-Nothing here is measured; the bounds above are arithmetic and untested. The B1 report may conclude that neither representation is worth wiring, and that is an acceptable outcome. A smaller payload is not evidence of benefit.
-
 ## B1 screening result (2026-12-08)
 
-Harness only, 1 000 and 10 000 records ([report](../reports/M5-E-QUANTIZATION-SCREENING.md)): no bound violation and exact agreement with FP32; recommendation to keep FP32. Nothing is wired; B3 is not proposed.
+Harness only, 1 000 and 10 000 records ([report](../reports/M5-E-QUANTIZATION-SCREENING.md)): no observed bound violation and observed agreement with the FP32 reference. This is **empirical evidence, not a mathematical proof**: the bound of the section above is an argument that was tested, not verified formally.
+
+## Limitations
+
+The measurements are one run on one machine with synthetic text, `K = 20`, and no size above 10 000 records. A smaller payload is not evidence of benefit.

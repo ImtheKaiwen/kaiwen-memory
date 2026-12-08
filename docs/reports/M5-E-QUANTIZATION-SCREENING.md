@@ -1,6 +1,6 @@
 # M5-E E4: FP16 and INT8 screening against the FP32 reference (ADR-0047 B1)
 
-> **Status:** harness-only screening at 1 000 and 10 000 records; nothing is wired into the product. **Recommendation: keep FP32.** Design: [ADR-0047](../adr/0047-additional-vector-representations.md). · **Date:** 2026-12-08
+> **Status:** harness-only screening at 1 000 and 10 000 records; nothing is wired into the product. **Decision (maintainer, 2026-12-08): keep FP32; E4 closed as evaluated, quantized representations deferred.** Design: [ADR-0047](../adr/0047-additional-vector-representations.md). · **Date:** 2026-12-08
 
 ## What was run
 
