@@ -3,6 +3,7 @@
 //! Same rules as every other operation: access check first, validation, trust rules, atomic writes
 //! through the storage port. Nothing here calls a model, a network or a tool.
 
+use super::disclosure::{PolicyView, ViewLabels};
 use super::*;
 use crate::capture::{CaptureError, check_path, read_chunk, source_key};
 use crate::consolidate::statements;
@@ -393,7 +394,7 @@ impl<S: Store> MemoryService<S> {
         if !is_valid_id(principal_id) || !self.store.principal_exists(principal_id).map_err(map)? {
             return Err(E::invalid("principal_id", "unknown principal"));
         }
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let policy = self.store.sharing_routes(ws).map_err(map)?;
         if target != "none" && provider(&policy, target).is_none() {
             return Err(E::invalid("destination", "register the provider first"));
         }
@@ -454,7 +455,7 @@ impl<S: Store> MemoryService<S> {
         if p.kind != PrincipalKind::Agent || created.is_empty() {
             return Ok(());
         }
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let policy = self.policy_view(ws)?;
         let default = policy.label(&format!("default:{}", p.id));
         if default != Privacy::LocalOnly {
             // written after the commit: a crash in between leaves the record local_only
@@ -1961,7 +1962,7 @@ impl<S: Store> MemoryService<S> {
         let privacy = match p.kind {
             PrincipalKind::User => input.privacy.unwrap_or(Privacy::LocalOnly),
             PrincipalKind::Agent => {
-                let policy = self.store.sharing_policy(ws).map_err(map)?;
+                let policy = self.store.sharing_routes(ws).map_err(map)?;
                 let max = match destination(p, &policy, None) {
                     Ok(Destination::Trusted(_) | Destination::External(_)) => {
                         Privacy::TrustedAgents
@@ -2063,12 +2064,13 @@ impl<S: Store> MemoryService<S> {
     }
 
     /// The author always sees it; others only if the firewall permits their destination.
-    fn may_see(&self, p: &Principal, policy: &SharingPolicy, c: &Checkpoint) -> bool {
-        c.principal_id == p.id || destination(p, policy, None).is_ok_and(|d| d.permits(c.privacy))
+    fn may_see(&self, p: &Principal, policy: &PolicyView, c: &Checkpoint) -> bool {
+        c.principal_id == p.id
+            || destination(p, policy.routes(), None).is_ok_and(|d| d.permits(c.privacy))
     }
 
     fn visible_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<Checkpoint, E> {
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let policy = self.policy_view(ws)?;
         let c = self
             .store
             .get_checkpoint(ws, id)
@@ -2079,9 +2081,9 @@ impl<S: Store> MemoryService<S> {
     }
 
     /// A reader other than the author only learns of references the firewall permits.
-    fn filtered(p: &Principal, policy: &SharingPolicy, mut c: Checkpoint) -> Checkpoint {
+    fn filtered(p: &Principal, policy: &PolicyView, mut c: Checkpoint) -> Checkpoint {
         if c.principal_id != p.id {
-            let dest = destination(p, policy, None).ok();
+            let dest = destination(p, policy.routes(), None).ok();
             let permitted = |r: &MemoryRef| {
                 dest.as_ref()
                     .is_some_and(|d| d.permits(policy.label(&r.memory_id)))
@@ -2178,8 +2180,8 @@ impl<S: Store> MemoryService<S> {
     pub fn get_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<CheckpointStatus, E> {
         self.access(p, ws, Need::Read)?;
         let c = self.visible_checkpoint(p, ws, id)?;
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
-        let dest = destination(p, &policy, None).ok();
+        let policy = self.policy_view(ws)?;
+        let dest = destination(p, policy.routes(), None).ok();
         self.status_of(ws, c, |m| {
             dest.as_ref().is_some_and(|d| d.permits(policy.label(m)))
         })
@@ -2194,7 +2196,7 @@ impl<S: Store> MemoryService<S> {
         limit: Option<usize>,
     ) -> Result<Vec<Checkpoint>, E> {
         self.access(p, ws, Need::Read)?;
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let policy = self.policy_view(ws)?;
         let mut v = self
             .store
             .list_checkpoints(ws, session_id, project_id, self.limit(limit)?)
@@ -2215,8 +2217,8 @@ impl<S: Store> MemoryService<S> {
         project_id: Option<&str>,
     ) -> Result<Vec<Checkpoint>, E> {
         self.access(p, ws, Need::Read)?;
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
-        let dest = destination(p, &policy, None)?;
+        let policy = self.policy_view(ws)?;
+        let dest = destination(p, policy.routes(), None)?;
         let permitted: Vec<Privacy> = [
             Privacy::LocalOnly,
             Privacy::TrustedAgents,
@@ -2263,7 +2265,7 @@ impl<S: Store> MemoryService<S> {
         delivery: Option<(&str, &str)>,
     ) -> Result<Handoff, E> {
         let grant = self.access(p, ws, Need::Read)?;
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let policy = self.store.sharing_routes(ws).map_err(map)?;
         let dest = destination(p, &policy, requested)?;
         let c = self
             .store
@@ -2291,7 +2293,8 @@ impl<S: Store> MemoryService<S> {
                 },
             )
             .map_err(map)?;
-        let permitted = |id: &str| dest.permits(snap.policy.label(id));
+        let labels = PolicyView::new(snap.policy.clone(), ws, &*self.store);
+        let permitted = |id: &str| dest.permits(labels.label(id));
         let status = self.status_of(ws, c.clone(), permitted)?;
         let b = &c.body;
         let mut lines = vec![format!("HANDOFF checkpoint {} #{}\n", c.id, c.number)];
@@ -2482,7 +2485,7 @@ impl<S: Store> MemoryService<S> {
         if !(256..=HARD_MAX_BYTES).contains(&max_bytes) {
             return Err(E::invalid("max_bytes", "256-65536"));
         }
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let policy = self.store.sharing_routes(ws).map_err(map)?;
         let dest = destination(p, &policy, input.destination.as_deref())?;
         let base = match &input.base_context_id {
             None => None,
@@ -2600,17 +2603,18 @@ impl<S: Store> MemoryService<S> {
         let (lines, mut detailed) = render_items(&selection.items, &snap, allowance);
         let mut text = wrap(&lines);
         if let Some(b) = &base {
+            let labels = PolicyView::new(snap.policy.clone(), ws, &*self.store);
             let incompatible = if b.state != DeliveryState::Confirmed {
                 Some("baseline_not_acknowledged")
             } else if b.epoch != session.epoch {
                 Some("context_epoch_changed")
             } else if b.destination != dest
                 || !b.items.iter().all(|i| {
-                    dest.permits(snap.policy.label(&i.memory_id))
+                    dest.permits(labels.label(&i.memory_id))
                         && i.review
                             .iter()
                             .flat_map(|r| &r.dependents)
-                            .all(|d| dest.permits(snap.policy.label(&d.memory_id)))
+                            .all(|d| dest.permits(labels.label(&d.memory_id)))
                 })
             {
                 Some("sharing_policy_changed")
@@ -2691,13 +2695,15 @@ impl<S: Store> MemoryService<S> {
     ) -> Result<bool, E> {
         let mut reviews = BTreeMap::new();
         let mut same = false;
-        let sees = |m: &str| dest.permits(snap.policy.label(m));
         self.store
             .read_view(ws, &mut |view| {
                 same = view.head_seq()? == snap.head_seq;
                 if !same {
                     return Ok(());
                 }
+                let labels = ViewLabels(view);
+                let policy = PolicyView::new(snap.policy.clone(), ws, &labels);
+                let sees = |m: &str| dest.permits(policy.label(m));
                 for r in snap.records.values().filter(|r| sees(&r.id)) {
                     // the compiler's own scope: this project and project-less records only
                     let scope = |p: Option<&str>| p.is_none() || p == project;
@@ -2759,8 +2765,8 @@ impl<S: Store> MemoryService<S> {
 
     pub fn inspect_receipt(&self, p: &Principal, ws: &str, id: &str) -> Result<ReceiptView, E> {
         let mut r = self.receipt(p, ws, id)?;
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
-        let dest = destination(p, &policy, None).ok();
+        let policy = self.policy_view(ws)?;
+        let dest = destination(p, policy.routes(), None).ok();
         let ok = |m: &str| dest.as_ref().is_some_and(|d| d.permits(policy.label(m)));
         let before = r.items.len() + r.exclusions.len();
         let mut redacted_warnings = false;
@@ -2806,8 +2812,8 @@ impl<S: Store> MemoryService<S> {
     /// Rebuild the text from immutable revisions, under CURRENT authorization.
     pub fn replay_context(&self, p: &Principal, ws: &str, id: &str) -> Result<Replay, E> {
         let r = self.receipt(p, ws, id)?;
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
-        let mine = destination(p, &policy, None)?;
+        let policy = self.policy_view(ws)?;
+        let mine = destination(p, policy.routes(), None)?;
         if r.profile == Profile::Handoff {
             return Ok(Replay {
                 context_id: r.id,

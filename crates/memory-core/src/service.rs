@@ -706,7 +706,7 @@ impl<S: Store> MemoryService<S> {
             return Ok(());
         }
         self.refuse_recognised(p, ws, None, session, texts, false)?;
-        let policy = self.store.sharing_policy(ws).map_err(map)?;
+        let policy = self.policy_view(ws)?;
         if policy.label(id) != Privacy::LocalOnly && self.held(p, ws, session)? {
             return Err(E::Blocked {
                 code: "REVIEW_REQUIRED",
@@ -832,6 +832,8 @@ impl<S: Store> MemoryService<S> {
         let mut out = None;
         self.store
             .read_view(ws, &mut |view| {
+                let labels = disclosure::ViewLabels(view);
+                let vis = vis.within(&labels);
                 if let Some(r) = view.record(id)? {
                     let own = r.body.project_id.clone();
                     let scope = review::same_project(own.as_deref());
@@ -862,6 +864,8 @@ impl<S: Store> MemoryService<S> {
         let mut items = Vec::new();
         self.store
             .read_view(ws, &mut |view| {
+                let labels = disclosure::ViewLabels(view);
+                let vis = vis.within(&labels);
                 for hit in &page.items {
                     let Some(r) = view.record(&hit.record.id)? else {
                         continue;

@@ -108,6 +108,13 @@ impl memory_core::review::ReadView for SqlGraph<'_> {
     fn record(&self, memory_id: &str) -> Result<Option<MemoryRecord>, StoreError> {
         crate::read::get_memory(self.c, self.ws, memory_id)
     }
+    fn sharing_label(
+        &self,
+        memory_id: &str,
+        revision: u64,
+    ) -> Result<memory_core::event::Privacy, StoreError> {
+        crate::inbox::label_at(self.c, self.ws, memory_id, revision)
+    }
 }
 
 /// Fill validity details of records: active marks and the evidence summary of the CURRENT revision.

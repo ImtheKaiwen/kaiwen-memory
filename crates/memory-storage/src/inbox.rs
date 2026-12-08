@@ -848,7 +848,65 @@ fn policy(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
     Ok(p)
 }
 
-fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
+/// Revision, providers and bindings. Cost follows the history of providers and bindings only,
+/// not the number of labelled records.
+fn routes(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
+    let mut p = SharingPolicy {
+        revision: policy_revision(c, ws)?,
+        ..SharingPolicy::default()
+    };
+    // bounded by the revision read above: the ledger is append-only, so both agree
+    let mut st = c
+        .prepare_cached(
+            "SELECT subject_kind, subject, value FROM sharing_policy INDEXED BY idx_policy_subject
+             WHERE workspace_id = ?1 AND subject_kind IN ('provider', 'binding') AND rev <= ?2
+             ORDER BY subject_kind, subject, rev",
+        )
+        .map_err(db_err)?;
+    let mut found = st.query(params![ws, p.revision as i64]).map_err(db_err)?;
+    while let Some(r) = found.next().map_err(db_err)? {
+        let kind: String = r.get(0).map_err(db_err)?;
+        let map = if kind == "provider" {
+            &mut p.providers
+        } else {
+            &mut p.bindings
+        };
+        map.insert(r.get(1).map_err(db_err)?, r.get(2).map_err(db_err)?);
+    }
+    Ok(p)
+}
+
+/// The index is named: SQLite otherwise walks the primary key `(workspace_id, rev)` for the
+/// ordering, which reads the ledger instead of one subject's rows.
+const LABEL_AT_SQL: &str = "SELECT value FROM sharing_policy INDEXED BY idx_policy_subject
+     WHERE workspace_id = ?1 AND subject_kind = 'label' AND subject = ?2 AND rev <= ?3
+     ORDER BY rev DESC LIMIT 1";
+
+pub(crate) fn label_at(
+    c: &Connection,
+    ws: &str,
+    memory_id: &str,
+    revision: u64,
+) -> Result<Privacy, StoreError> {
+    let value: Option<String> = c
+        .prepare_cached(LABEL_AT_SQL)
+        .map_err(db_err)?
+        .query_row(params![ws, memory_id, revision as i64], |r| r.get(0))
+        .optional()
+        .map_err(db_err)?;
+    // no label, or an unreadable one, is the most restrictive one
+    Ok(value
+        .and_then(|v| Privacy::parse(&v))
+        .unwrap_or(Privacy::LocalOnly))
+}
+
+/// `elig`: the materialized eligibility metadata; without a fresh snapshot SQLite decides.
+fn snapshot(
+    c: &Connection,
+    ws: &str,
+    q: &SnapshotQuery,
+    elig: Option<&std::sync::Arc<crate::eligibility::EligCache>>,
+) -> Result<Snapshot, StoreError> {
     let _total = span!("outer:snapshot");
     let head: i64 = c
         .query_row(
@@ -859,43 +917,46 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
         .map_err(db_err)?;
     let mut snap = Snapshot {
         head_seq: head as u64,
-        policy: policy(c, ws)?,
+        policy: routes(c, ws)?,
         ..Snapshot::default()
     };
     let w = || Value::from(ws.to_string());
     // what the destination may be told about: permitted and in scope, whatever its state
     let (permitted, permitted_args) = rank::permitted_sql(ws, &q.eligibility);
     let g = span!("outer:snap_ranker_new");
-    let ranker = rank::Ranker::new(c, ws, &q.eligibility)?;
+    let ranker = rank::Ranker::new_with(c, ws, &q.eligibility, elig)?;
     end!(g);
     // (eligible, not eligible), each under its own limit: eligibility is applied first, so that
     // records that cannot be delivered take no place of records that can
-    let listed = |extra: &str, limit: usize, others: usize, more: Vec<Value>| {
+    let listed = |index: &str, extra: &str, limit: usize, others: usize, more: Vec<Value>| {
         let _g = span!("outer:snap_listed");
         let mut args = permitted_args.clone();
         args.extend(more);
+        // the index yields the order, so reading stops as soon as both lists are full
         let sql = format!(
-            "SELECT s.rid, s.memory_id FROM current_state s WHERE {permitted} {extra} \
-             ORDER BY s.updated_at_us DESC, s.memory_id"
+            "SELECT s.rid, s.memory_id FROM current_state s INDEXED BY {index}              WHERE {permitted} {extra} ORDER BY s.updated_at_us DESC, s.memory_id"
         );
-        let found = rows(c, &sql, args, |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?;
+        let mut st = c.prepare_cached(&sql).map_err(db_err)?;
+        let mut found = st.query(params_from_iter(args)).map_err(db_err)?;
         let (mut yes, mut no) = (Vec::new(), Vec::new());
-        for (rid, id) in found {
-            let (list, max) = if ranker.contains(rid) {
+        while yes.len() < limit || no.len() < others {
+            let Some(r) = found.next().map_err(db_err)? else {
+                break;
+            };
+            let (list, max) = if ranker.contains(r.get(0).map_err(db_err)?) {
                 (&mut yes, limit)
             } else {
                 (&mut no, others)
             };
             if list.len() < max {
-                list.push(id);
+                list.push(r.get::<_, String>(1).map_err(db_err)?);
             }
         }
         Ok::<_, StoreError>((yes, no))
     };
     // pinned records are mandatory context: they are loaded first and never silently cut off
     let (pinned, pinned_withheld) = listed(
+        "idx_current_pinned",
         "AND s.pinned = 1",
         MAX_SNAPSHOT_RECORDS + 1,
         MAX_REPORTED,
@@ -937,6 +998,7 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
     let mut kinds_withheld = Vec::new();
     for k in &q.kinds {
         let (yes, no) = listed(
+            "idx_current_kind",
             "AND s.kind = ?",
             50,
             MAX_REPORTED,
@@ -998,6 +1060,11 @@ fn snapshot(c: &Connection, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, Sto
                     .ok_or_else(|| StoreError::Internal("corrupt relation kind".into()))?,
             });
         }
+    }
+    // the labels of the loaded records, from the same read transaction
+    for id in snap.records.keys() {
+        let label = label_at(c, ws, id, snap.policy.revision)?;
+        snap.policy.labels.insert(id.clone(), label);
     }
     snap.unreported_pinned = unlisted_pinned
         || pinned_withheld
@@ -1218,6 +1285,17 @@ impl InboxReads for SqliteStore {
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
         policy(self.readers.get()?.conn(), ws)
     }
+    fn sharing_routes(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
+        routes(self.readers.get()?.conn(), ws)
+    }
+    fn sharing_label(
+        &self,
+        ws: &str,
+        memory_id: &str,
+        revision: u64,
+    ) -> Result<Privacy, StoreError> {
+        label_at(self.readers.get()?.conn(), ws, memory_id, revision)
+    }
     fn get_receipt(&self, ws: &str, id: &str) -> Result<Option<Receipt>, StoreError> {
         let lease = self.readers.get()?;
         let row: Option<(String, String)> = lease
@@ -1242,8 +1320,30 @@ impl InboxReads for SqliteStore {
         let lease = self.readers.get()?;
         // one read transaction: every row comes from the same WAL snapshot
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let out = snapshot(&tx, ws, q);
+        let out = snapshot(&tx, ws, q, Some(&self.elig));
         drop(tx);
         out
+    }
+}
+
+#[cfg(test)]
+mod policy_plan {
+    use super::LABEL_AT_SQL;
+
+    #[test]
+    fn one_label_is_found_by_subject_not_by_reading_the_ledger() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::migrate::apply(&mut c).unwrap();
+        let plan: String = c
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {LABEL_AT_SQL}"),
+                rusqlite::params!["w", "m", 1],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("idx_policy_subject (workspace_id=? AND subject_kind=? AND subject=?"),
+            "{plan}"
+        );
     }
 }

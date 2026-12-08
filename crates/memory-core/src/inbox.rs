@@ -320,7 +320,19 @@ pub trait InboxReads {
         privacy: &[Privacy],
         without_task: Option<&str>,
     ) -> Result<Option<Checkpoint>, StoreError>;
+    /// The whole effective policy, every label included. For the owner's inspection: it reads the
+    /// entire ledger. Authorization uses [`Self::sharing_routes`] and [`Self::sharing_label`].
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError>;
+    /// The policy revision with its providers and bindings; `labels` is empty.
+    fn sharing_routes(&self, ws: &str) -> Result<SharingPolicy, StoreError>;
+    /// The label of one record as of `revision`. The ledger is append-only, so the answer for a
+    /// revision never changes. No row, or an unreadable one, is `local_only`.
+    fn sharing_label(
+        &self,
+        ws: &str,
+        memory_id: &str,
+        revision: u64,
+    ) -> Result<Privacy, StoreError>;
     fn get_receipt(&self, ws: &str, id: &str) -> Result<Option<Receipt>, StoreError>;
     /// Candidates, their dependency closure, the sharing policy and the commit head, all read in
     /// ONE transaction.

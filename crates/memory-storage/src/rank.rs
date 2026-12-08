@@ -62,16 +62,122 @@ pub fn docsize_total(blob: &[u8]) -> i64 {
     total
 }
 
-/// `(row, column, position)` of every occurrence of a term (or of every term with a prefix).
-type Occurrences = Vec<(i64, u8, i64)>;
+/// The eligible rows with their token counts, addressed by a slot. Row handles are small and
+/// close together, so a slot is normally `rid - base` in a plain array; a widely scattered set
+/// falls back to a map, so memory follows the number of eligible rows either way.
+pub(crate) struct Docs {
+    base: i64,
+    /// Token count per slot; `ABSENT` where the slot holds no eligible row.
+    len: Vec<u32>,
+    /// Only for a scattered set: row to slot, and slot to row.
+    sparse: Option<(HashMap<i64, u32>, Vec<i64>)>,
+    count: usize,
+    total: i64,
+}
 
+const ABSENT: u32 = u32::MAX;
+
+impl Docs {
+    pub(crate) fn new(rows: &HashMap<i64, i64>) -> Self {
+        let count = rows.len();
+        let total = rows.values().sum();
+        let tokens = |n: i64| u32::try_from(n).unwrap_or(ABSENT - 1).min(ABSENT - 1);
+        let base = rows.keys().copied().min().unwrap_or(0);
+        let top = rows.keys().copied().max().unwrap_or(-1);
+        let span =
+            usize::try_from(top.saturating_sub(base).saturating_add(1)).unwrap_or(usize::MAX);
+        if span <= count.saturating_mul(8).saturating_add(4096) {
+            let mut len = vec![ABSENT; span];
+            for (&rid, &n) in rows {
+                len[(rid - base) as usize] = tokens(n);
+            }
+            return Docs {
+                base,
+                len,
+                sparse: None,
+                count,
+                total,
+            };
+        }
+        let (mut map, mut rids, mut len) = (HashMap::new(), Vec::new(), Vec::new());
+        for (&rid, &n) in rows {
+            map.insert(rid, rids.len() as u32);
+            rids.push(rid);
+            len.push(tokens(n));
+        }
+        Docs {
+            base,
+            len,
+            sparse: Some((map, rids)),
+            count,
+            total,
+        }
+    }
+
+    #[inline]
+    fn slot(&self, rid: i64) -> Option<usize> {
+        match &self.sparse {
+            None => {
+                let i = usize::try_from(rid.wrapping_sub(self.base)).ok()?;
+                (*self.len.get(i)? != ABSENT).then_some(i)
+            }
+            Some((map, _)) => map.get(&rid).map(|&i| i as usize),
+        }
+    }
+
+    fn rid(&self, slot: usize) -> i64 {
+        match &self.sparse {
+            None => self.base + slot as i64,
+            Some((_, rids)) => rids[slot],
+        }
+    }
+}
+
+/// A value per slot, with the slots that have one. `UNSET` is below every real value (weights
+/// and scores are not negative), so "matched with value zero" stays distinct from "not matched".
+struct PerDoc {
+    value: Vec<f64>,
+    touched: Vec<u32>,
+}
+
+const UNSET: f64 = -1.0;
+
+impl PerDoc {
+    fn new(slots: usize) -> Self {
+        PerDoc {
+            value: vec![UNSET; slots],
+            touched: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, slot: usize, x: f64) {
+        let v = &mut self.value[slot];
+        if *v < 0.0 {
+            *v = 0.0;
+            self.touched.push(slot as u32);
+        }
+        *v += x;
+    }
+
+    fn clear(&mut self) {
+        for &slot in &self.touched {
+            self.value[slot as usize] = UNSET;
+        }
+        self.touched.clear();
+    }
+}
+
+/// `f(slot, column, position)` for every occurrence of a term (or of every term with a prefix)
+/// in an eligible row. Column and position are decoded only for those.
 fn occurrences(
     c: &Connection,
     vocab: &str,
     term: &str,
     prefix: bool,
-    eligible: &HashMap<i64, i64>,
-) -> Result<Occurrences, StoreError> {
+    eligible: &Docs,
+    mut f: impl FnMut(usize, u8, &rusqlite::Row) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
     let condition = if prefix {
         // every string starting with `term` sorts inside this range
         "term >= ?1 AND term <= ?1 || char(1114111)"
@@ -81,59 +187,125 @@ fn occurrences(
     let _g1 = span!("occ_scan_filter");
     let mut st = c
         .prepare_cached(&format!(
-            "SELECT doc, CASE col WHEN 'title' THEN 1 WHEN 'body' THEN 2 ELSE 0 END, \"offset\"
-             FROM {vocab} WHERE {condition}"
+            "SELECT doc, col, \"offset\" FROM {vocab} WHERE {condition}"
         ))
         .map_err(db_err)?;
     let mut rows = st.query([term]).map_err(db_err)?;
-    let mut out = Vec::new();
     while let Some(r) = rows.next().map_err(db_err)? {
         let doc: i64 = r.get(0).map_err(db_err)?;
         count!("occ_scan_filter", 1);
-        if !eligible.contains_key(&doc) {
+        let Some(slot) = eligible.slot(doc) else {
             continue;
-        }
+        };
         count!("occ_kept", 1);
-        let col: u8 = r.get(1).map_err(db_err)?;
-        let at: i64 = r.get(2).map_err(db_err)?;
-        out.push((doc, col, at));
+        let col = match r.get_ref(1).map_err(db_err)? {
+            rusqlite::types::ValueRef::Text(b"title") => 1,
+            rusqlite::types::ValueRef::Text(b"body") => 2,
+            _ => 0,
+        };
+        f(slot, col, r)?;
     }
-    Ok(out)
+    Ok(())
 }
 
-/// Weighted frequency of one phrase per eligible row that contains it.
+/// Weighted frequency of one phrase per eligible row that contains it, into `out`.
 fn phrase_frequencies(
     c: &Connection,
     vocab: &str,
     tokens: &[String],
     prefix_last: bool,
-    eligible: &HashMap<i64, i64>,
-) -> Result<HashMap<i64, f64>, StoreError> {
-    let mut starts: Option<Vec<(i64, u8, i64)>> = None;
-    for (i, token) in tokens.iter().enumerate() {
-        let prefix = prefix_last && i + 1 == tokens.len();
-        let found = occurrences(c, vocab, token, prefix, eligible)?;
-        let _g2 = span!("phrase_shift_sort_intersect");
-        // positions where the phrase would start
-        let mut shifted: Vec<(i64, u8, i64)> = found
-            .into_iter()
-            .map(|(d, col, at)| (d, col, at - i as i64))
-            .collect();
-        shifted.sort_unstable();
-        starts = Some(match starts {
-            None => shifted,
-            Some(have) => have
-                .into_iter()
-                .filter(|x| shifted.binary_search(x).is_ok())
-                .collect(),
+    eligible: &Docs,
+    out: &mut PerDoc,
+) -> Result<(), StoreError> {
+    // one token: nothing to align, so occurrences are summed as they are read
+    if let [token] = tokens {
+        return occurrences(c, vocab, token, prefix_last, eligible, |slot, col, _| {
+            out.add(slot, WEIGHTS[col as usize]);
+            Ok(())
         });
     }
-    let _g3 = span!("phrase_aggregate");
-    let mut out: HashMap<i64, f64> = HashMap::new();
-    for (doc, col, _) in starts.unwrap_or_default() {
-        *out.entry(doc).or_default() += WEIGHTS[col as usize];
+    let mut starts: Option<Vec<(usize, u8, i64)>> = None;
+    for (i, token) in tokens.iter().enumerate() {
+        let prefix = prefix_last && i + 1 == tokens.len();
+        // positions where the phrase would start
+        let mut shifted = Vec::new();
+        occurrences(c, vocab, token, prefix, eligible, |slot, col, r| {
+            let at: i64 = r.get(2).map_err(db_err)?;
+            shifted.push((slot, col, at - i as i64));
+            Ok(())
+        })?;
+        let _g2 = span!("phrase_shift_sort_intersect");
+        starts = Some(match starts {
+            None => {
+                shifted.sort_unstable();
+                shifted
+            }
+            Some(mut have) => {
+                shifted.sort_unstable();
+                have.retain(|x| shifted.binary_search(x).is_ok());
+                have
+            }
+        });
+        if starts.as_ref().is_some_and(Vec::is_empty) {
+            break;
+        }
     }
-    Ok(out)
+    let _g3 = span!("phrase_aggregate");
+    for (slot, col, _) in starts.unwrap_or_default() {
+        out.add(slot, WEIGHTS[col as usize]);
+    }
+    Ok(())
+}
+
+/// `(row, score)` of the eligible rows that match any clause, in no particular order.
+fn score_docs(
+    c: &Connection,
+    vocab: &str,
+    tokenizer: &Tokenizer,
+    clauses: &[Clause],
+    eligible: &Docs,
+) -> Result<Vec<(i64, f64)>, StoreError> {
+    if eligible.count == 0 {
+        return Ok(Vec::new());
+    }
+    let rows = eligible.count as f64;
+    let average = eligible.total as f64 / rows;
+    let mut scores = PerDoc::new(eligible.len.len());
+    let mut found = PerDoc::new(eligible.len.len());
+    for clause in clauses {
+        count!("clauses", 1);
+        let tokens = {
+            let _g5 = span!("tokenize");
+            tokenizer.tokens(&clause.text)?
+        };
+        if tokens.is_empty() {
+            continue;
+        }
+        phrase_frequencies(c, vocab, &tokens, clause.prefix, eligible, &mut found)?;
+        let _g6 = span!("bm25");
+        count!("phrase_docs", found.touched.len());
+        let hits = found.touched.len() as f64;
+        let mut idf = ((rows - hits + 0.5) / (hits + 0.5)).ln();
+        if idf <= 0.0 {
+            idf = 1e-6;
+        }
+        for &slot in &found.touched {
+            let slot = slot as usize;
+            let frequency = found.value[slot];
+            let length = f64::from(eligible.len[slot]);
+            scores.add(
+                slot,
+                idf * ((frequency * (K1 + 1.0))
+                    / (frequency + K1 * (1.0 - B + B * length / average))),
+            );
+        }
+        found.clear();
+    }
+    Ok(scores
+        .touched
+        .iter()
+        .map(|&slot| (eligible.rid(slot as usize), scores.value[slot as usize]))
+        .collect())
 }
 
 /// Scores of the eligible rows that match any clause (higher is better). `eligible` maps row to
@@ -145,39 +317,10 @@ pub fn score(
     clauses: &[Clause],
     eligible: &HashMap<i64, i64>,
 ) -> Result<HashMap<i64, f64>, StoreError> {
-    let mut scores: HashMap<i64, f64> = HashMap::new();
-    if eligible.is_empty() {
-        return Ok(scores);
-    }
-    let rows = eligible.len() as f64;
-    let average = {
-        let _g4 = span!("stats_average");
-        eligible.values().sum::<i64>() as f64 / rows
-    };
-    for clause in clauses {
-        count!("clauses", 1);
-        let tokens = {
-            let _g5 = span!("tokenize");
-            tokenizer.tokens(&clause.text)?
-        };
-        if tokens.is_empty() {
-            continue;
-        }
-        let found = phrase_frequencies(c, vocab, &tokens, clause.prefix, eligible)?;
-        let _g6 = span!("bm25");
-        count!("phrase_docs", found.len());
-        let hits = found.len() as f64;
-        let mut idf = ((rows - hits + 0.5) / (hits + 0.5)).ln();
-        if idf <= 0.0 {
-            idf = 1e-6;
-        }
-        for (doc, frequency) in found {
-            let length = eligible[&doc] as f64;
-            *scores.entry(doc).or_default() += idf
-                * ((frequency * (K1 + 1.0)) / (frequency + K1 * (1.0 - B + B * length / average)));
-        }
-    }
-    Ok(scores)
+    let docs = Docs::new(eligible);
+    Ok(score_docs(c, vocab, tokenizer, clauses, &docs)?
+        .into_iter()
+        .collect())
 }
 
 // ------------------------------------------------------------------ the vault's records
@@ -338,16 +481,14 @@ pub(crate) struct Ranked {
 pub(crate) struct Ranker<'a> {
     c: &'a Connection,
     tokenizer: Tokenizer,
-    rows: HashMap<i64, i64>,
+    rows: Docs,
+    /// The eligibility snapshot that decided `rows`, if one did: every later question of this
+    /// ranker is answered by the same one.
+    held: Option<std::sync::Arc<crate::eligibility::Snapshot>>,
 }
 
 impl<'a> Ranker<'a> {
-    /// The eligible records.
-    pub fn new(c: &'a Connection, ws: &str, e: &Eligibility) -> Result<Self, StoreError> {
-        Self::new_with(c, ws, e, None)
-    }
-
-    /// As [`Ranker::new`]; with `elig`, a snapshot of exactly the generation read in this
+    /// The eligible records. With `elig`, a snapshot of exactly the generation read in this
     /// connection's transaction decides eligibility, else SQLite does (the reference).
     pub(crate) fn new_with(
         c: &'a Connection,
@@ -363,42 +504,43 @@ impl<'a> Ranker<'a> {
             Tokenizer::new(normalization.fts_tokenizer())?
         };
         let _g8 = span!("eligible_rows");
+        let held = elig.and_then(|cache| {
+            let g = crate::eligibility::generation(c, ws)?;
+            let found = cache.get(ws, g);
+            if found.is_none() {
+                cache.request_build(ws, g);
+            }
+            found
+        });
+        let rows = match &held {
+            Some(snap) => snap.rows(e),
+            None => eligible_rows(c, ws, e)?,
+        };
         Ok(Self {
             c,
             tokenizer: setup,
-            rows: match elig {
-                Some(cache) => match crate::eligibility::generation(c, ws) {
-                    Some(g) => match cache.get(ws, g) {
-                        Some(snap) => snap.rows(e),
-                        None => {
-                            cache.request_build(ws, g);
-                            eligible_rows(c, ws, e)?
-                        }
-                    },
-                    None => eligible_rows(c, ws, e)?,
-                },
-                None => eligible_rows(c, ws, e)?,
-            },
+            rows: Docs::new(&rows),
+            held,
         })
     }
 
     pub fn contains(&self, rid: i64) -> bool {
-        self.rows.contains_key(&rid)
+        self.rows.slot(rid).is_some()
     }
 
     /// The permitted, in-scope records that are NOT eligible: reported, never delivered.
     pub fn withheld(mut self, ws: &str, e: &Eligibility) -> Result<Self, StoreError> {
-        let mut rows = eligible_rows(
-            self.c,
-            ws,
-            &Eligibility {
-                validity: None,
-                deliverable_supports: false,
-                ..e.clone()
-            },
-        )?;
-        rows.retain(|rid, _| !self.rows.contains_key(rid));
-        self.rows = rows;
+        let relaxed = Eligibility {
+            validity: None,
+            deliverable_supports: false,
+            ..e.clone()
+        };
+        let mut rows = match &self.held {
+            Some(snap) => snap.rows(&relaxed),
+            None => eligible_rows(self.c, ws, &relaxed)?,
+        };
+        rows.retain(|rid, _| !self.contains(*rid));
+        self.rows = Docs::new(&rows);
         Ok(self)
     }
 
@@ -407,16 +549,20 @@ impl<'a> Ranker<'a> {
         if limit == 0 || clauses.is_empty() {
             return Ok(Vec::new());
         }
-        let scores = score(self.c, "memory_terms", &self.tokenizer, clauses, &self.rows)?;
+        let mut scored = score_docs(self.c, "memory_terms", &self.tokenizer, clauses, &self.rows)?;
         let g_topk = span!("topk_sort");
-        count!("scored_docs", scores.len());
-        let mut scored: Vec<(i64, f64)> = scores.into_iter().collect();
+        count!("scored_docs", scored.len());
         if scored.is_empty() {
             return Ok(Vec::new());
         }
-        scored.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
         // everything tied with the last place competes for it
-        let cut = scored[limit.min(scored.len()) - 1].1;
+        if scored.len() > limit {
+            let cut = scored
+                .select_nth_unstable_by(limit - 1, |a, b| b.1.total_cmp(&a.1))
+                .1
+                .1;
+            scored.retain(|x| x.1 >= cut);
+        }
         end!(g_topk);
         let _g10 = span!("key_lookup_final_sort");
         let mut key = self
@@ -424,7 +570,7 @@ impl<'a> Ranker<'a> {
             .prepare_cached("SELECT commit_seq, memory_id FROM current_state WHERE rid = ?1")
             .map_err(db_err)?;
         let mut out: Vec<(i64, Ranked)> = Vec::new();
-        for (rid, score) in scored.into_iter().take_while(|x| x.1 >= cut) {
+        for (rid, score) in scored {
             let (seq, memory_id): (i64, String) = key
                 .query_row([rid], |r| Ok((r.get(0)?, r.get(1)?)))
                 .map_err(db_err)?;
@@ -483,4 +629,103 @@ pub(crate) fn backfill_lengths(c: &Connection) -> Result<(), StoreError> {
         record_length(c, rid)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[path = "rank_oracle.rs"]
+mod oracle;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deterministic pseudo-random numbers.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    /// Scores are bit-identical to the previous implementation for every clause shape, for dense
+    /// and scattered row handles and for every share of eligible rows.
+    #[test]
+    fn scores_equal_the_previous_implementation_bit_for_bit() {
+        let words = [
+            "lantern", "lamp", "harbour", "harbor", "gate", "gateway", "x1", "queue", "ışık",
+        ];
+        let tokenize = Normalization::None.fts_tokenizer();
+        let tokenizer = Tokenizer::new(tokenize).unwrap();
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut compared = 0;
+        for round in 0..30 {
+            let c = Connection::open_in_memory().unwrap();
+            c.execute_batch(&format!(
+                "CREATE VIRTUAL TABLE t USING fts5(scope, title, body, tokenize = '{tokenize}');
+                 CREATE VIRTUAL TABLE v USING fts5vocab(t, instance);"
+            ))
+            .unwrap();
+            // every third round the handles are far apart, which takes the map path
+            let stride = if round % 3 == 2 { 100_000 } else { 1 };
+            let mut all = HashMap::new();
+            for i in 0..60i64 {
+                let text = |rng: &mut Rng, n: usize| {
+                    (0..n)
+                        .map(|_| words[rng.next(words.len())])
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                let scope = text(&mut rng, 1);
+                let (a, b) = (1 + rng.next(4), 1 + rng.next(30));
+                let (title, body) = (text(&mut rng, a), text(&mut rng, b));
+                let rid = 7 + i * stride;
+                c.execute(
+                    "INSERT INTO t(rowid, scope, title, body) VALUES (?1, ?2, ?3, ?4)",
+                    params![rid, scope, title, body],
+                )
+                .unwrap();
+                all.insert(rid, (1 + a + b) as i64);
+            }
+            for share in [0, 1, 4, 7, 8] {
+                let eligible: HashMap<i64, i64> = all
+                    .iter()
+                    .filter(|_| rng.next(8) < share)
+                    .map(|(k, v)| (*k, *v))
+                    .collect();
+                for _ in 0..8 {
+                    let clauses: Vec<Clause> = (0..1 + rng.next(4))
+                        .map(|_| {
+                            let mut text: Vec<&str> = (0..1 + rng.next(3))
+                                .map(|_| words[rng.next(words.len())])
+                                .collect();
+                            let prefix = rng.next(2) == 0;
+                            if prefix {
+                                let last = text.pop().unwrap();
+                                let cut = last.char_indices().nth(3).map_or(last.len(), |x| x.0);
+                                text.push(&last[..cut]);
+                            }
+                            Clause {
+                                text: text.join(" "),
+                                prefix,
+                            }
+                        })
+                        .collect();
+                    let new = score(&c, "v", &tokenizer, &clauses, &eligible).unwrap();
+                    let old = oracle::score(&c, "v", &tokenizer, &clauses, &eligible).unwrap();
+                    let bits = |m: &HashMap<i64, f64>| {
+                        let mut v: Vec<(i64, u64)> =
+                            m.iter().map(|(k, x)| (*k, x.to_bits())).collect();
+                        v.sort_unstable();
+                        v
+                    };
+                    assert_eq!(bits(&new), bits(&old), "{clauses:?}");
+                    compared += new.len();
+                }
+            }
+        }
+        assert!(compared > 5_000, "{compared}");
+    }
 }

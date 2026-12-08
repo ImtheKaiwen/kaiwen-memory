@@ -9,6 +9,8 @@ mod data;
 mod metrics;
 mod scale;
 mod vault;
+#[cfg(feature = "profile")]
+mod writecost;
 
 use data::{SETS, Set, Surface};
 use metrics::{Group, Outcome};

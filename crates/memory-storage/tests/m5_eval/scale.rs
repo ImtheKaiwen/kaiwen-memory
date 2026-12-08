@@ -18,7 +18,7 @@ const SEED: u64 = 0x4b41_4957_454e_0005;
 const QUERIES: usize = 100;
 const REPETITIONS: usize = 5;
 
-const WORDS: &str = "queue cache index service worker buffer ledger invoice report sensor \
+pub(crate) const WORDS: &str = "queue cache index service worker buffer ledger invoice report sensor \
     gateway token schema migration release deploy monitor alert retry timeout \
     batch stream export import backup restore client server session policy \
     kuyruk önbellek dizin hizmet işçi tampon defter fatura rapor algılayıcı \
@@ -141,7 +141,7 @@ fn sizes_on_disk(dir: &Path) -> (u64, u64) {
     (total, index)
 }
 
-fn time_ms(f: impl FnOnce()) -> f64 {
+pub(crate) fn time_ms(f: impl FnOnce()) -> f64 {
     let started = Instant::now();
     f();
     started.elapsed().as_secs_f64() * 1000.0
@@ -160,7 +160,7 @@ fn spread(values: &[f64]) -> Value {
     })
 }
 
-fn percentiles(mut ms: Vec<f64>) -> [f64; 3] {
+pub(crate) fn percentiles(mut ms: Vec<f64>) -> [f64; 3] {
     ms.sort_by(f64::total_cmp);
     [50, 95, 99].map(|p| ms[(ms.len() * p).div_ceil(100) - 1])
 }
@@ -1452,4 +1452,174 @@ fn lexical_profile_probe() {
     });
     println!("{report}");
     crate::write_report(&format!("m5e-lexprobe-{size}.json"), &report);
+}
+
+/// M5-E bounded optimization: what the profile harness does not cover, on its fixture, through
+/// the public service only, so that the same source measures the code before and after.
+/// Policy cost (a point read as agent and owner), dense search including authorization,
+/// foreground writes and process memory. Synthetic vectors: speed only.
+#[test]
+#[ignore = "needs the fixture built by lexical_profile_report (KAIWEN_EVAL_VAULT, KAIWEN_EVAL_SIZES)"]
+fn optimization_report() {
+    use memory_core::index::{Embedder, IndexWorker, WorkerConfig};
+    use memory_core::model::Principal;
+    use std::time::Duration;
+
+    let size: usize = std::env::var("KAIWEN_EVAL_SIZES").unwrap().parse().unwrap();
+    let label = std::env::var("KAIWEN_EVAL_LABEL").unwrap_or_else(|_| "run".into());
+    let dir = std::path::PathBuf::from(std::env::var("KAIWEN_EVAL_VAULT").unwrap())
+        .join(format!("lex{size}"));
+    let marker: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("lexprof-built.json")).unwrap()).unwrap();
+    let ws = marker["ws"].as_str().unwrap().to_string();
+    let store = Arc::new(
+        SqliteStore::open(StoreOptions::new(&dir, &VaultConfig::default()).unwrap()).unwrap(),
+    );
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        VaultConfig::default().search_config().unwrap(),
+    );
+    let owner = svc
+        .authenticate(marker["owner_token"].as_str().unwrap())
+        .unwrap();
+    let agent = svc
+        .authenticate(marker["agent_token"].as_str().unwrap())
+        .unwrap();
+    // foreground writes alone, for repeated alternating runs (no vector index, no reads)
+    if std::env::var("KAIWEN_EVAL_WRITES_ONLY").is_ok() {
+        let (create, share) = writes(&svc, &owner, &ws, &label);
+        println!("WRITES {label} create {create:?} set_sharing {share:?}");
+        return;
+    }
+    let model = Arc::new(dense::Synthetic::new());
+    let indexed = dir.join("optim-indexed");
+    if !indexed.exists() {
+        svc.index_create_space(&owner, &ws, Embedder::space(&*model))
+            .unwrap();
+        IndexWorker::new(
+            store.clone(),
+            model.clone(),
+            "optim",
+            WorkerConfig::default(),
+        )
+        .run_until_idle()
+        .unwrap();
+        svc.index_activate(&owner, &ws, &Embedder::space(&*model).id())
+            .unwrap();
+        std::fs::write(&indexed, "1").unwrap();
+    }
+    let embedder = dense::SyntheticQuery(model);
+    let options = memory_core::DenseOptions {
+        fallback: memory_core::DenseFallback::None,
+        query_deadline: Duration::from_secs(60),
+    };
+    let base: Vec<&str> = WORDS.split_whitespace().collect();
+    let queries = queries(size, &base);
+    let shown = svc
+        .search(&agent, &ws, base[0], None, Some(20), None)
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|h| h.record.id)
+        .collect::<Vec<_>>();
+    let q3 = |v: Vec<f64>| {
+        let p = percentiles(v);
+        json!({"p50": p[0], "p95": p[1], "p99": p[2]})
+    };
+    let dense_once = |p: &Principal, q: &str| {
+        time_ms(|| {
+            let r = svc
+                .search_dense(p, &ws, q, None, Some(20), None, &embedder, options)
+                .unwrap();
+            assert!(r.complete);
+        })
+    };
+    // warm: file cache, eligibility snapshot, vector segment
+    dense_once(&owner, &queries[0]);
+    assert!(store.wait_segments_idle(Duration::from_secs(3600)));
+    assert!(store.wait_eligibility_idle(Duration::from_secs(3600)));
+    let mut out = serde_json::Map::new();
+    for (name, who) in [("owner", &owner), ("agent", &agent)] {
+        for q in &queries {
+            dense_once(who, q);
+        }
+        let dense_ms: Vec<f64> = (0..3)
+            .flat_map(|_| {
+                queries
+                    .iter()
+                    .map(|q| dense_once(who, q))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let get_ms: Vec<f64> = (0..300)
+            .map(|i| {
+                time_ms(|| {
+                    svc.get_memory(who, &ws, &shown[i % shown.len()]).unwrap();
+                })
+            })
+            .collect();
+        out.insert(format!("dense_{name}_ms"), q3(dense_ms));
+        out.insert(format!("point_read_{name}_ms"), q3(get_ms));
+    }
+    let retained = working_set();
+    // foreground writes, last: they move the fixture's generations
+    let (create, share) = writes(&svc, &owner, &ws, &label);
+    let named = |p: [f64; 3]| json!({"p50": p[0], "p95": p[1], "p99": p[2]});
+    out.insert("commit_create_ms".into(), named(create));
+    out.insert("commit_set_sharing_ms".into(), named(share));
+    out.insert("working_set_bytes_after_reads".into(), json!(retained));
+    out.insert("peak_working_set_bytes".into(), json!(peak_memory()));
+    let report = json!({
+        "records": size,
+        "label": label,
+        "result": out,
+        "note": "synthetic vectors; memory is of the whole test process",
+    });
+    println!("{report}");
+    crate::write_report(&format!("m5e-optim-{size}-{label}.json"), &report);
+}
+
+/// Percentiles of 300 creations and of 300 label changes by the owner.
+fn writes(
+    svc: &MemoryService<SqliteStore>,
+    owner: &memory_core::model::Principal,
+    ws: &str,
+    label: &str,
+) -> ([f64; 3], [f64; 3]) {
+    let base: Vec<&str> = WORDS.split_whitespace().collect();
+    let mut created = Vec::new();
+    let create_ms: Vec<f64> = (0..300)
+        .map(|i| {
+            time_ms(|| {
+                let new = NewMemory {
+                    title: format!("{label} write {i}"),
+                    content: format!("{} {} {label}", base[i % base.len()], i),
+                    ..Default::default()
+                };
+                created.push(svc.create_memory(owner, ws, new, None).unwrap().value.id);
+            })
+        })
+        .collect();
+    let label_ms: Vec<f64> = created
+        .iter()
+        .map(|id| {
+            time_ms(|| {
+                svc.set_sharing(owner, ws, id, memory_core::event::Privacy::Shareable)
+                    .unwrap();
+            })
+        })
+        .collect();
+    (percentiles(create_ms), percentiles(label_ms))
+}
+
+fn working_set() -> Option<u64> {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+        return Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024);
+    }
+    let script = format!("(Get-Process -Id {}).WorkingSet64", std::process::id());
+    crate::command_output("powershell", &["-NoProfile", "-Command", &script])
+        .parse()
+        .ok()
 }
