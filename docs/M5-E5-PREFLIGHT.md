@@ -1,6 +1,10 @@
 # E5 preflight: ONNX Runtime evaluation of E5 Small (proposal, nothing installed)
 
-> **Status:** preflight only, for approval. No model weight, native runtime or dependency was downloaded or installed; facts below come from this machine, the existing package, M5-C and public metadata pages read on 2026-12-08. Order of the whole comparison: [M5-E5-COMPARISON-PLAN](M5-E5-COMPARISON-PLAN.md). · **Date:** 2026-12-08
+> **Status:** **DEFERRED** by the maintainer (2026-12-08): the proposed downloads and dependencies are **not authorized**; see the decision below. No model weight, native runtime or dependency was downloaded or installed; facts below come from this machine, the existing package, M5-C and public metadata pages read on 2026-12-08. Order of the whole comparison: [M5-E5-COMPARISON-PLAN](M5-E5-COMPARISON-PLAN.md). · **Date:** 2026-12-08
+
+## Decision (maintainer, 2026-12-08)
+
+The findings are accepted and the ONNX Runtime evaluation is deferred, because: the official INT8 file does not fit this CPU; the alternative INT8 file has unresolved licensing and provenance; the Rust binding is a release candidate; distributing a native runtime adds complexity; and telemetry that is on by default on Windows conflicts with the local-first privacy requirements. This is **not a permanent rejection**: reconsider in M5-G (hardware and runtime management) if justified. Next candidate: Granite. The recommendation at the end of this document is superseded by this section.
 
 ## This machine
 

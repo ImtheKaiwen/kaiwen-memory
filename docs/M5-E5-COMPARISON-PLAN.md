@@ -7,7 +7,7 @@
 | Step | System | New download | Needs approval for | Question answered |
 |---|---|---|---|---|
 | 0 | E5 Small FP32, Candle (validated in M5-C) | none | nothing | baseline for quality, latency, memory |
-| 1 | E5 Small INT8 and ONNX Runtime (files of the same revision) | `onnx/model.onnx` 470 MB, `model_qint8_avx512_vnni.onnx` 118 MB | the files, the `ort` dependency (only a release candidate exists) and how its native library is obtained and verified | does runtime or model precision pay off |
+| 1 (**deferred**, 2026-12-08, [preflight](M5-E5-PREFLIGHT.md); reconsider in M5-G) | E5 Small INT8 and ONNX Runtime | `onnx/model.onnx` 470 MB, `model_qint8_avx512_vnni.onnx` 118 MB | the files, the `ort` dependency (only a release candidate exists) and how its native library is obtained and verified | does runtime or model precision pay off |
 | 2 | Granite Embedding 97M Multilingual R2 | about 220 MB (safetensors and tokenizer) | the files | a smaller 384-dimension model |
 | 3 | E5 Base | about 1.1 GB | the files | capacity, same family |
 | 4 | Qwen3-Embedding-0.6B | about 1.2 GB | the files | a different family, variable dimension |
