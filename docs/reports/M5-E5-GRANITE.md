@@ -84,4 +84,4 @@ Not a cold-disk start. The same-text chunks are repetitive synthetic text. Grani
 
 - Inputs above 512 tokens and Granite's long context are not evaluated. Only CPU on one Windows machine; other platforms run the synthetic tests only (CI has no model).
 - `model.sig` upstream was not downloaded or verified.
-- Unchanged and open: end-to-end query deadline before any adapter exposes dense retrieval, Q5 (lexical, compilation) and Q6, the intermittent Windows writer timeouts and CI timing failures, the purge-test intermittency, and the independent v2 evaluation.
+- Unchanged and open: end-to-end query deadline before any adapter exposes dense retrieval, Q5 (lexical, compilation) and Q6, the intermittent Windows writer timeouts and CI timing failures, the purge-test intermittency, and the independent v2 evaluation. At `d553367` (PR #16) the Windows job failed again on the same fixture write (`add_relation: Timeout`, [run 48075368585](https://github.com/ImtheKaiwen/kaiwen-memory/actions/runs/48075368585)) before reaching the Candle steps; unresolved, and a later pass does not resolve it.
