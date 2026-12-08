@@ -66,6 +66,8 @@ Commands: `cargo fmt --all`; `cargo clippy --workspace --all-targets --locked --
 
 No abstention rule; no latency or memory figure for the fused path; no end-to-end deadline; compiler, receipt and replay untested; lexical and compilation Q5 NOT MET, Q6 NOT DEMONSTRATED; earlier durability, authorization, writer-timeout, purge and platform reliability findings unchanged. v2 blocks any default.
 
+Also open: `the_deadline_bounds_the_lock_wait_not_the_inference_that_follows` (M5-D) failed once on macOS at `95ff24d` (run 48094003287, attempt 1: 585 ms against an expected 600 ms; the test assumes its 100 ms sleep leaves the lock holder about 300 ms) and passed on a rerun of the same commit. **Unresolved**: test and contract unchanged.
+
 ## Recommended next step
 
 Obtain the independent v2 set and measure plain RRF, `evidence-1` and both dense channels on it once, unchanged. Do not add a second rule or tune this one on dev-v1.
