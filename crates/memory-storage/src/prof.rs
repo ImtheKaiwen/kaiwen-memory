@@ -1,6 +1,6 @@
 //! Phase timing for the lexical and context-compilation profile (A1). Compiled only with the
 //! `profile` feature; a default build contains none of it and the reference code is unchanged.
-//! Thread-local: a search runs on the caller's thread.
+//! Phases are thread-local (a search runs on the caller's thread); write jobs are timed globally.
 
 #[cfg(feature = "profile")]
 mod imp {
@@ -17,6 +17,21 @@ mod imp {
 
     thread_local! {
         static P: RefCell<Vec<(&'static str, Phase)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// (queue wait, execution) in nanoseconds of every foreground write job. Process-wide,
+    /// because the writer is its own thread.
+    static WRITES: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn write_job(wait_ns: u64, exec_ns: u64) {
+        WRITES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((wait_ns, exec_ns));
+    }
+
+    pub fn take_write_jobs() -> Vec<(u64, u64)> {
+        std::mem::take(&mut *WRITES.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub struct Span(&'static str, Instant);

@@ -18,7 +18,7 @@ const SEED: u64 = 0x4b41_4957_454e_0005;
 const QUERIES: usize = 100;
 const REPETITIONS: usize = 5;
 
-const WORDS: &str = "queue cache index service worker buffer ledger invoice report sensor \
+pub(crate) const WORDS: &str = "queue cache index service worker buffer ledger invoice report sensor \
     gateway token schema migration release deploy monitor alert retry timeout \
     batch stream export import backup restore client server session policy \
     kuyruk önbellek dizin hizmet işçi tampon defter fatura rapor algılayıcı \
@@ -141,7 +141,7 @@ fn sizes_on_disk(dir: &Path) -> (u64, u64) {
     (total, index)
 }
 
-fn time_ms(f: impl FnOnce()) -> f64 {
+pub(crate) fn time_ms(f: impl FnOnce()) -> f64 {
     let started = Instant::now();
     f();
     started.elapsed().as_secs_f64() * 1000.0
@@ -160,7 +160,7 @@ fn spread(values: &[f64]) -> Value {
     })
 }
 
-fn percentiles(mut ms: Vec<f64>) -> [f64; 3] {
+pub(crate) fn percentiles(mut ms: Vec<f64>) -> [f64; 3] {
     ms.sort_by(f64::total_cmp);
     [50, 95, 99].map(|p| ms[(ms.len() * p).div_ceil(100) - 1])
 }

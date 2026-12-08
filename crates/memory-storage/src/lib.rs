@@ -106,6 +106,8 @@ impl StoreOptions {
 struct Job {
     cmd: WriteCommand,
     reply: SyncSender<Result<WriteOutcome, StoreError>>,
+    #[cfg(feature = "profile")]
+    queued: Instant,
 }
 
 // the channel slot was a `Job` before; boxing would add an allocation to every canonical write
@@ -405,7 +407,18 @@ fn run_jobs(
     if background {
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
     }
+    #[cfg(feature = "profile")]
+    let began = Instant::now();
     let results = write::exec_group(conn, &cmds, cfg, faults);
+    // before the replies, so a caller sees its own job once it has the answer
+    #[cfg(feature = "profile")]
+    if !background {
+        let exec = began.elapsed();
+        for job in &jobs {
+            let wait = began.saturating_duration_since(job.queued);
+            prof::write_job(wait.as_nanos() as u64, exec.as_nanos() as u64);
+        }
+    }
     // a purge obligation that committed is made visible to the sweeps before any reply is sent
     segment::publish_committed(purges);
     if background {
@@ -982,7 +995,12 @@ impl SqliteStore {
             .clone()
             .ok_or_else(|| StoreError::Internal("the store is shutting down".into()))?;
         let deadline = Instant::now() + self.opts.enqueue_wait;
-        let job = Job { cmd, reply };
+        let job = Job {
+            cmd,
+            reply,
+            #[cfg(feature = "profile")]
+            queued: Instant::now(),
+        };
         if background {
             // wait for room in the small background queue, then wake the writer if it is idle
             let mut q = self
