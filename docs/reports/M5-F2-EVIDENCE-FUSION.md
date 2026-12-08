@@ -1,6 +1,6 @@
 # M5-F second slice: lexical evidence-aware fusion
 
-> **Status:** experimental, internal; for review. No default, adapter or compiler change. · **Date:** 2026-12-08 · **Code measured:** `8fb629f0b319b904f7be9dca08042c550ddb811d` · **Rule fixed in:** `1a24805bceeda9f710fa768c1487a289686dbcdf`, before implementation
+> **Status:** experimental, internal; accepted as an experiment (2026-12-08). No default, adapter or compiler change. · **Date:** 2026-12-08 · **Code measured:** `8fb629f0b319b904f7be9dca08042c550ddb811d` · **Rule fixed in:** `1a24805bceeda9f710fa768c1487a289686dbcdf`, before implementation
 
 The rule is [M5-F2-EVIDENCE-RULE](../M5-F2-EVIDENCE-RULE.md), run once, unchanged, with no deviation. Its author had already seen dev-v1: **this is not a blind result and selects nothing.** dev-v1 only: 38 records, 42 queries (33 with a relevant record), written by the harness author. Raw per-query results: [data](data/m5f2-evidence-dev.json). The plain-fusion and single-channel results equal those of the first slice exactly.
 

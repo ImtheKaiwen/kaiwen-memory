@@ -1,6 +1,6 @@
 # ADR-0051: A lexical evidence rule for rank fusion (experimental)
 
-> **Status:** Proposed · **Date:** 2026-12-08
+> **Status:** Accepted as an experimental rule, not a production ranking decision (maintainer, 2026-12-08) · **Date:** 2026-12-08
 
 ## Context
 
