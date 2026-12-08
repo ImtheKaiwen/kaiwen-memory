@@ -14,8 +14,10 @@ mod eligibility;
 mod inbox;
 mod index;
 pub mod migrate;
+mod probe;
 #[cfg_attr(not(feature = "profile"), allow(unused_imports, dead_code))]
 pub mod prof;
+pub use probe::{TimeoutOrigin, TimeoutReport, WriterPhase};
 pub mod rank;
 mod read;
 mod redact;
@@ -106,8 +108,10 @@ impl StoreOptions {
 struct Job {
     cmd: WriteCommand,
     reply: SyncSender<Result<WriteOutcome, StoreError>>,
-    #[cfg(feature = "profile")]
-    queued: Instant,
+    #[cfg_attr(not(feature = "profile"), allow(dead_code))]
+    submitted: Instant,
+    /// set by the writer when it takes the job into a transaction (diagnostics)
+    taken: std::sync::Arc<std::sync::OnceLock<Instant>>,
 }
 
 // the channel slot was a `Job` before; boxing would add an allocation to every canonical write
@@ -155,6 +159,7 @@ impl Background {
 }
 
 struct ReadPool {
+    probe: std::sync::Arc<probe::Probe>,
     path: std::path::PathBuf,
     busy: Duration,
     cap: usize,
@@ -191,7 +196,8 @@ impl Drop for Lease<'_> {
 
 impl ReadPool {
     fn get(&self) -> Result<Lease<'_>, StoreError> {
-        let deadline = Instant::now() + self.busy;
+        let began = Instant::now();
+        let deadline = began + self.busy;
         let mut st = self.state.lock().unwrap();
         loop {
             if let Some(c) = st.0.pop() {
@@ -216,6 +222,8 @@ impl ReadPool {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
+                self.probe
+                    .record(TimeoutOrigin::ReaderLease, began.elapsed(), None, false);
                 return Err(StoreError::Timeout);
             }
             st = self.cv.wait_timeout(st, left).unwrap().0;
@@ -246,6 +254,7 @@ impl SegmentLease {
 }
 
 pub struct SqliteStore {
+    probe: std::sync::Arc<probe::Probe>,
     paths: VaultPaths,
     opts: StoreOptions,
     readers: ReadPool,
@@ -308,6 +317,8 @@ impl SqliteStore {
         let bg = background.clone();
         let purges = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let p2 = purges.clone();
+        let probe = std::sync::Arc::new(probe::Probe::default());
+        let probe2 = probe.clone();
         let (cfg, group_max, delay, f2) = (
             opts.search,
             opts.group_max.max(1),
@@ -316,9 +327,10 @@ impl SqliteStore {
         );
         let handle = std::thread::Builder::new()
             .name("kaiwen-writer".into())
-            .spawn(move || writer_loop(conn, &rx, &bg, cfg, group_max, delay, &f2, &p2))
+            .spawn(move || writer_loop(conn, &rx, &bg, cfg, group_max, delay, &f2, &p2, &probe2))
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let readers = ReadPool {
+            probe: probe.clone(),
             path: paths.db(),
             busy: opts.busy_timeout,
             cap: opts.readers.max(1),
@@ -339,6 +351,7 @@ impl SqliteStore {
             opts.eligibility_min_records,
         );
         Ok(Self {
+            probe,
             paths,
             opts,
             readers,
@@ -364,6 +377,12 @@ impl SqliteStore {
         &self.read_hook
     }
 
+    /// Diagnostics of the most recent `Timeout` of this store, if any (tests and investigation).
+    #[doc(hidden)]
+    pub fn last_timeout(&self) -> Option<TimeoutReport> {
+        self.probe.last()
+    }
+
     pub fn faults(&self) -> &Faults {
         &self.faults
     }
@@ -387,6 +406,7 @@ impl Drop for SqliteStore {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_jobs(
     conn: &mut Connection,
     jobs: Vec<Job>,
@@ -394,8 +414,13 @@ fn run_jobs(
     delay: Duration,
     faults: &Faults,
     purges: &std::sync::atomic::AtomicU64,
+    probe: &probe::Probe,
     background: bool,
 ) {
+    probe.lane(background);
+    for job in &jobs {
+        let _ = job.taken.set(Instant::now());
+    }
     if !delay.is_zero() {
         std::thread::sleep(delay);
     }
@@ -409,13 +434,27 @@ fn run_jobs(
     }
     #[cfg(feature = "profile")]
     let began = Instant::now();
-    let results = write::exec_group(conn, &cmds, cfg, faults);
+    let began_group = Instant::now();
+    let results = write::exec_group(conn, &cmds, cfg, faults, probe);
+    // `Timeout` out of a group means SQLite stayed busy; the phase is still the failing one
+    if results
+        .iter()
+        .any(|r| matches!(r, Err(StoreError::Timeout)))
+    {
+        probe.record(
+            TimeoutOrigin::SqliteBusy,
+            began_group.elapsed(),
+            None,
+            false,
+        );
+    }
+    probe.enter(WriterPhase::AfterCommit);
     // before the replies, so a caller sees its own job once it has the answer
     #[cfg(feature = "profile")]
     if !background {
         let exec = began.elapsed();
         for job in &jobs {
-            let wait = began.saturating_duration_since(job.queued);
+            let wait = began.saturating_duration_since(job.submitted);
             prof::write_job(wait.as_nanos() as u64, exec.as_nanos() as u64);
         }
     }
@@ -428,6 +467,7 @@ fn run_jobs(
     for (job, res) in jobs.into_iter().zip(results) {
         let _ = job.reply.send(res); // the caller may have timed out; the outcome is durable anyway
     }
+    probe.enter(WriterPhase::Idle);
 }
 
 /// The next waiting foreground job, without blocking. `Err` once the store is closed.
@@ -456,6 +496,7 @@ fn writer_loop(
     delay: Duration,
     faults: &Faults,
     purges: &std::sync::atomic::AtomicU64,
+    probe: &probe::Probe,
 ) {
     let mut carry: Option<Job> = None;
     let mut last_background = Instant::now();
@@ -482,6 +523,7 @@ fn writer_loop(
                 Duration::ZERO,
                 faults,
                 purges,
+                probe,
                 true,
             );
             last_background = Instant::now();
@@ -529,7 +571,7 @@ fn writer_loop(
                 Ok(None) | Err(()) => break,
             }
         }
-        run_jobs(&mut conn, jobs, cfg, delay, faults, purges, false);
+        run_jobs(&mut conn, jobs, cfg, delay, faults, purges, probe, false);
         last_foreground = Instant::now();
     }
 }
@@ -1053,11 +1095,13 @@ impl SqliteStore {
             .clone()
             .ok_or_else(|| StoreError::Internal("the store is shutting down".into()))?;
         let deadline = Instant::now() + self.opts.enqueue_wait;
+        let submitted = Instant::now();
+        let taken = std::sync::Arc::new(std::sync::OnceLock::new());
         let job = Job {
             cmd,
             reply,
-            #[cfg(feature = "profile")]
-            queued: Instant::now(),
+            submitted,
+            taken: taken.clone(),
         };
         if background {
             // wait for room in the small background queue, then wake the writer if it is idle
@@ -1082,7 +1126,7 @@ impl SqliteStore {
             drop(q);
             // a full channel already holds messages that wake the writer
             let _ = sender.try_send(Msg::Wake);
-            return self.await_reply(&rx);
+            return self.await_reply(&rx, submitted, &taken);
         }
         let mut backoff = Duration::from_micros(200);
         let mut msg = Msg::Fg(job);
@@ -1103,16 +1147,29 @@ impl SqliteStore {
             }
         }
         drop(sender);
-        self.await_reply(&rx)
+        self.await_reply(&rx, submitted, &taken)
     }
 
     fn await_reply(
         &self,
         rx: &Receiver<Result<WriteOutcome, StoreError>>,
+        submitted: Instant,
+        taken: &std::sync::OnceLock<Instant>,
     ) -> Result<WriteOutcome, StoreError> {
+        let began = Instant::now();
         match rx.recv_timeout(self.opts.ack_timeout) {
             Ok(r) => r,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(StoreError::Timeout), // admitted: outcome unknown
+            // admitted: outcome unknown
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.probe.record(
+                    TimeoutOrigin::AckWait,
+                    began.elapsed(),
+                    taken.get().map(|t| t.duration_since(submitted)),
+                    // only observed: the reply is dropped either way, the contract is unchanged
+                    rx.try_recv().is_ok(),
+                );
+                Err(StoreError::Timeout)
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 Err(StoreError::Internal("the writer stopped".into()))
             }
