@@ -1,12 +1,16 @@
 # M5-E step 2: Granite Embedding 97M R2 against E5 Small
 
-> **Status:** implementation and evaluation, for review. No default changes; lexical search stays the default and dense retrieval stays experimental and unexposed. · **Date:** 2026-12-08
+> **Status:** **accepted** (maintainer, 2026-12-08: Granite is a credible alternative, not a demonstrated overall winner). No default changes; lexical search stays the default and dense retrieval stays experimental and unexposed. · **Date:** 2026-12-08
 
 ## What was done
 
 - The approved 11 files (220 240 069 bytes) of `ibm-granite/granite-embedding-97m-multilingual-r2` at `d0638e6c9b1f30388df3fd3187951b547c422883` were downloaded once, outside the repository. Every size and upstream hash matched (SHA-256 for the two LFS files, git blob hash for the other nine). The package pins a SHA-256 for every file, keeps the upstream `LICENSE` and `README.md`, and adds the [notice](../model-notices/granite-embedding-97m-multilingual-r2.NOTICE.txt) with the GPT-OSS tokenizer attribution. Package digest `9a1f143cb95cc521c4834c0bf0e2fbdd5f04d15e4b4596c5ac8cf3edc99dddba`.
 - A bounded ModernBERT encoder in `memory-inference` ([ADR-0049](../adr/0049-own-modernbert-encoder.md), Proposed), runtime kind `candle-modernbert` (about 370 lines, more than the preflight estimate of 150, because of strict loading, configuration checks and tracing). No new dependency, no schema or storage change.
 - Padding id: taken from the model configuration and checked against the tokenizer, together with the opening and closing tokens. The previous silent fallback to 0 is removed. E5 behaviour is unchanged (its 7 real-model tests pass).
+
+## Input limit (added before merge)
+
+The reviewed implementation accepted any length up to the checkpoint's 32 768 positions, with dense quadratic attention. It now supports at most **512 tokens**: larger manifest limits are refused, and `forward` and `trace` refuse longer inputs before allocating (`m5e_modernbert.rs`). Both embedding-space identities are unchanged (asserted in the real-model tests: Granite `spc_e359730378c3bcd1e35d98f9b8d49929`, E5 `spc_9a6298da5a0f2ce4c515253e7d267a2a`) and the Granite package is unchanged. The quality and speed measurements below were not repeated.
 
 ## Numerical acceptance: passed
 

@@ -16,6 +16,12 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// Longest input this runtime supports, special tokens included. Attention here is dense, so its
+/// memory grows with the square of the length; only inputs up to this length were validated. It is
+/// a property of this implementation, not of a checkpoint: `max_position_embeddings` is what the
+/// checkpoint advertises (Granite: 32 768) and may be far larger.
+pub const MAX_INPUT_TOKENS: usize = 512;
+
 /// What the encoder reads from `config.json`. Nothing has a default: a missing value is an error.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Config {
@@ -216,6 +222,11 @@ impl ModernBert {
         &self.config
     }
 
+    /// The smaller of [`MAX_INPUT_TOKENS`] and the checkpoint's positional capacity.
+    pub fn max_input_tokens(&self) -> usize {
+        self.config.max_position_embeddings.min(MAX_INPUT_TOKENS)
+    }
+
     /// Cosine and sine of the rotary position angles for `len` positions, `head_dim / 2` wide.
     fn rope_table(&self, theta: f64, len: usize) -> candle_core::Result<(Tensor, Tensor)> {
         let dim = self.config.hidden_size / self.config.num_attention_heads;
@@ -323,11 +334,8 @@ impl ModernBert {
         if ids.is_empty() || ids.iter().any(Vec::is_empty) {
             return Err(rt("empty input"));
         }
-        if ids
-            .iter()
-            .any(|s| s.len() > self.config.max_position_embeddings)
-        {
-            return Err(rt("sequence longer than the model accepts"));
+        if ids.iter().any(|s| s.len() > self.max_input_tokens()) {
+            return Err(rt("sequence longer than this runtime supports"));
         }
         if ids
             .iter()

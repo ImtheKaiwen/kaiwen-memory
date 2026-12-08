@@ -89,6 +89,8 @@ fn token_ids_and_final_vectors_match_the_reference() {
     let Some((_g, dir)) = package() else { return };
     let e = open(&dir);
     assert_eq!(e.effective_max_tokens(), Some(512));
+    // identity of the evaluated embedding space: a change here would orphan stored vectors
+    assert_eq!(e.space().id(), "spc_e359730378c3bcd1e35d98f9b8d49929");
     let (mut worst_cos, mut worst_abs, mut truncated) = (1f64, 0f32, 0);
     let g = golden();
     for c in &g.cases {

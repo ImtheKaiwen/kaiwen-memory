@@ -54,4 +54,4 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0046](0046-materialized-eligibility-metadata.md) | Materialized eligibility metadata with a canonical generation, evaluated per request (M5-E eligibility slice) | Accepted with conditions (2026-12-07) |
 | [0047](0047-additional-vector-representations.md) | Additional derived vector representations (FP16, INT8 with exact rescoring) next to the FP32 reference: storage and memory accounting, exactness contract (screened; FP32 retained, quantized representations deferred) | Accepted (2026-12-08) |
 | [0048](0048-bounded-m5e-optimizations.md) | Narrow policy reads, snapshot-backed context compilation and slot-based lexical scoring (M5-E) | Accepted with conditions (2026-12-08) |
-| [0049](0049-own-modernbert-encoder.md) | A bounded ModernBERT encoder of our own (M5-E5) | Proposed |
+| [0049](0049-own-modernbert-encoder.md) | A bounded ModernBERT encoder of our own (M5-E5) | Accepted with conditions (2026-12-08) |

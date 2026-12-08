@@ -11,7 +11,7 @@ use memory_core::index::Embedder;
 use memory_inference::InferenceError;
 use memory_inference::backend::{CandleCpuFactory, DevicePolicy};
 use memory_inference::engine::LocalEmbedder;
-use memory_inference::modernbert::{Config, ModernBert};
+use memory_inference::modernbert::{Config, MAX_INPUT_TOKENS, ModernBert};
 use memory_inference::tokenizer::Tokenizer;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -190,7 +190,49 @@ fn bad_inputs_are_errors() {
     assert!(m.forward(&[vec![2; 65]]).is_err());
 }
 
+/// The checkpoint may advertise far more positions than the runtime supports.
+fn long_context() -> Value {
+    let mut c = config();
+    c["max_position_embeddings"] = json!(32_768);
+    c
+}
+
+#[test]
+fn inputs_above_the_runtime_limit_are_refused_in_forward_and_trace() {
+    assert_eq!(MAX_INPUT_TOKENS, 512);
+    let w = bytes(&tensors(DType::F32));
+    let m = ModernBert::load(parse(&long_context()).unwrap(), &w).unwrap();
+    assert_eq!(m.config().max_position_embeddings, 32_768);
+    assert_eq!(m.max_input_tokens(), 512);
+    assert!(m.forward(&[vec![2; 512]]).is_ok());
+    // one long member refuses the whole batch; a huge input is refused without allocating
+    for ids in [
+        vec![vec![2; 513]],
+        vec![vec![2, 3], vec![2; 513]],
+        vec![vec![2; 32_768]],
+    ] {
+        assert!(why(m.forward(&ids)).contains("runtime supports"));
+        assert!(why(m.trace(&ids)).contains("runtime supports"));
+    }
+    // a checkpoint with fewer positions keeps its own smaller limit
+    let small = ModernBert::load(parse(&config()).unwrap(), &w).unwrap();
+    assert_eq!(small.max_input_tokens(), 64);
+}
+
+#[test]
+fn a_manifest_above_the_runtime_limit_is_refused() {
+    assert!(open_with(long_context(), 512).1.is_ok());
+    for max_tokens in [513, 32_768] {
+        let r = open_with(long_context(), max_tokens).1;
+        assert!(why(r).contains("runtime supports"), "{max_tokens}");
+    }
+}
+
 fn open(config: Value) -> (TempDir, Result<LocalEmbedder, InferenceError>) {
+    open_with(config, 32)
+}
+
+fn open_with(config: Value, max_tokens: u32) -> (TempDir, Result<LocalEmbedder, InferenceError>) {
     let d = TempDir::new().unwrap();
     write_package(
         d.path(),
@@ -199,7 +241,7 @@ fn open(config: Value) -> (TempDir, Result<LocalEmbedder, InferenceError>) {
             dimension: H as u32,
             hidden: H,
             pooling: "cls",
-            max_tokens: 32,
+            max_tokens,
             weights: bytes(&tensors(DType::BF16)),
             config: Some(config.to_string()),
             ..Spec::default()

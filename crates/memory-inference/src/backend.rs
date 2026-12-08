@@ -293,7 +293,8 @@ mod candle_cpu {
             self.0.config().hidden_size
         }
         fn max_positions(&self) -> usize {
-            self.0.config().max_position_embeddings
+            // what this runtime supports, not what the checkpoint advertises
+            self.0.max_input_tokens()
         }
         fn special_tokens(&self) -> Option<SpecialTokens> {
             let c = self.0.config();

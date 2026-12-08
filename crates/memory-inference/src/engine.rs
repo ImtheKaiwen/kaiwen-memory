@@ -109,7 +109,7 @@ fn check_compatible(pkg: &LoadedPackage, backend: &dyn Backend) -> Result<(), In
     }
     if (s.max_tokens as usize) > backend.max_positions() {
         return Err(InferenceError::Manifest(format!(
-            "max_tokens {} exceeds what the model accepts ({})",
+            "max_tokens {} exceeds what this runtime supports for the model ({})",
             s.max_tokens,
             backend.max_positions()
         )));

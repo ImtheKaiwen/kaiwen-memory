@@ -1,6 +1,6 @@
 # ADR-0049: A bounded ModernBERT encoder of our own
 
-> **Status:** Proposed · **Date:** 2026-12-08
+> **Status:** Accepted with conditions (maintainer, 2026-12-08) · **Date:** 2026-12-08
 
 ## Context
 
@@ -9,6 +9,11 @@ Granite Embedding 97M R2 is a ModernBERT checkpoint with SiLU. The ModernBERT mo
 ## Decision
 
 Keep a small encoder in `memory-inference`, adapted from the Candle module with its notice, on the existing `candle` feature: activation from the configuration (`silu` or `gelu`, others refused), every tensor required with its exact shape and none left over, unsupported configurations refused, BF16 or F32 weights computed in F32. Special-token ids come from the configuration and are checked against the tokenizer; no padding id is ever guessed.
+
+## Conditions of acceptance (maintainer, 2026-12-08)
+
+- **512 tokens is the maximum input of this backend** (`MAX_INPUT_TOKENS`). Attention is dense and quadratic, and only inputs up to this length were validated. The checkpoint advertises 32 768 positions; that is not what the runtime supports. A manifest asking for more is refused, and `forward` and `trace` refuse longer inputs before any attention tensor is allocated. Long context needs its own design and validation.
+- No production model or retrieval default changes; both validated models are retained.
 
 ## Alternatives
 
