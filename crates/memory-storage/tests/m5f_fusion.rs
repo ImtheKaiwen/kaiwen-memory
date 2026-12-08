@@ -486,3 +486,37 @@ fn hidden_records_change_no_evidence_decision() {
     ));
     assert_eq!(archived, before_owner);
 }
+
+#[test]
+fn a_hidden_full_identifier_match_changes_no_protection() {
+    let v = Vault::new();
+    v.add("code", "the failure ERR_42 was seen");
+    v.add("file", "see retry.rs for the loop");
+    v.add("noise", "an unrelated ledger");
+    v.index();
+    let agent = v.agent.clone();
+    let query = "ERR_42 in retry.rs";
+    let protected = |p: &Principal| {
+        ask_with(&v, p, query, None, 50, &v.query, evidence())
+            .hits
+            .iter()
+            .filter(|h| h.protected)
+            .map(|h| h.record.body.title.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = decisions(&ask_with(&v, &agent, query, None, 50, &v.query, evidence()));
+    assert_eq!(protected(&agent), ["code".into(), "file".into()].into());
+    let project = v.project.clone();
+    v.add_to(
+        &v.ws,
+        Some(&project),
+        "both",
+        "ERR_42 is raised in retry.rs",
+        false,
+    );
+    v.index();
+    let after = decisions(&ask_with(&v, &agent, query, None, 50, &v.query, evidence()));
+    assert_eq!(after, before);
+    // positive control: who may see the full match gets it alone
+    assert_eq!(protected(&v.owner), ["both".into()].into());
+}
