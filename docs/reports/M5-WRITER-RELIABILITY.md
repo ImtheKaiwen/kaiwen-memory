@@ -56,6 +56,10 @@ Not reproduced: a slow COMMIT or WAL flush (no fault point was added for it), an
 
 `an_outstanding_reader_lease_…_not_reported_complete` failed once under full-suite load during M5-E; which assertion was not recorded. **A mechanism was reproduced:** its search after the purge starts a segment rebuild, and while a build is in flight the final sweep correctly refuses completion within the test's 300 ms; a slowed build makes it fail every time. The test now waits for builds to be idle before that sweep. All its assertions remain. Whether this was the historical failure cannot be shown.
 
+## Occurrence during review
+
+`16e1abd` (run 48113783841, Windows): `a_slow_segment_build_never_blocks_canonical_commits` failed with `Timeout` in the shared dense fixture (`set_sharing`, `dense_common/mod.rs:128`). That fixture did not yet print the diagnostics, so **the origin was again not captured**; it does now. Ubuntu and macOS passed; Windows tests after that file did not run.
+
 ## Remaining risks
 
 Windows writer timeouts unexplained; no end-to-end write or query deadline; the label and MCP findings above; other timing-based sleeps remain in the suite and were not audited; Q5 NOT MET, Q6 NOT DEMONSTRATED; earlier durability, authorization and platform findings unchanged.

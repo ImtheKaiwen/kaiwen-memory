@@ -12,6 +12,8 @@
 
 Reliability slice and F3 preparation (2026-12-08, not merged): [investigation](docs/reports/M5-WRITER-RELIABILITY.md): timeout diagnostics and deterministic tests; **the Windows writer timeout cause is not established**; two timing-dependent tests synchronised; found, not changed: an agent's default sharing label is lost (towards less visibility) after an unknown outcome, and MCP retries can duplicate. [Abstention contract](docs/M5-F3-ABSTENTION-CONTRACT.md) and [v2 comparison protocol](eval/v2/COMPARISON-PROTOCOL.md) prepared; no rule, no data, no compiler change. PR #18 merged (`6b0e990`, head `70ea1c5`).
 
+**Reliability, unresolved (2026-12-08):** Windows writer timeout again at `16e1abd` (`m5e_segments`, fixture `set_sharing`); origin not captured, the fixture now prints it.
+
 **M5-F2: CLOSED** (maintainer, 2026-12-08): ADR-0051 accepted as an experimental rule, not a production ranking decision. Plain RRF, evidence-aware RRF, exact lexical and exact dense retrieval with both models are preserved. A general hybrid advantage over dense retrieval is not demonstrated; abstention and context noise are unresolved. `evidence_share`, RRF weights and candidate depth are not tuned again on dev-v1.
 
 M5-F second slice (experimental, internal): lexical evidence rule `evidence-1` for rank fusion ([ADR-0051](docs/adr/0051-lexical-evidence-rule.md) Proposed, [report](docs/reports/M5-F2-EVIDENCE-FUSION.md), [receipt design](docs/M5-F2-RECEIPT-DESIGN.md), design only). On dev-v1 it ranks above plain RRF, mostly by following the dense order; a benefit over dense alone is not demonstrated. Plain RRF stays the baseline; no default, adapter, schema or compiler change.

@@ -119,13 +119,13 @@ impl Vault {
         let id = self
             .svc
             .create_memory(&self.owner, ws, new, None)
-            .unwrap()
+            .unwrap_or_else(|e| panic!("create_memory: {e:?}: {:?}", self.store.last_timeout()))
             .value
             .id;
         if share {
             self.svc
                 .set_sharing(&self.owner, ws, &id, Privacy::Shareable)
-                .unwrap();
+                .unwrap_or_else(|e| panic!("set_sharing: {e:?}: {:?}", self.store.last_timeout()));
         }
         id
     }
