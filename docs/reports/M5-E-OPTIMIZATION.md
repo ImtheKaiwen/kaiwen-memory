@@ -1,6 +1,6 @@
 # M5-E bounded optimization: policy reads, context compilation, lexical scoring
 
-> **Status:** measurement report for the authorized slice (A2 and A3, items 1 to 3). Decision record: [ADR-0048](../adr/0048-bounded-m5e-optimizations.md) (Proposed). Profile it answers: [M5-E-LEXICAL-PROFILE](M5-E-LEXICAL-PROFILE.md). No ranking-quality change; A4 not started. · **Date:** 2026-12-08
+> **Status:** measurement report for the authorized slice (A2 and A3, items 1 to 3). Decision record: [ADR-0048](../adr/0048-bounded-m5e-optimizations.md) (Accepted with conditions). A2/A3 closed with conditions (maintainer, 2026-12-08). Profile it answers: [M5-E-LEXICAL-PROFILE](M5-E-LEXICAL-PROFILE.md). No ranking-quality change; A4 not started. · **Date:** 2026-12-08
 
 ## What changed
 
@@ -109,7 +109,7 @@ Median over five rounds of the call latency in ms, p50 / p95 / p99:
 | pin | 5.7 / 11.7 / 25.4 | 6.2 / 21.2 / 38.9 | 5.7 / 9.7 / 22.4 | 10.5 / 14.8 / 43.9 | 13.2 / 31.5 / 49.9 |
 | kind change | 6.7 / 20.8 / 37.9 | 6.1 / 14.0 / 23.1 | 4.9 / 9.4 / 19.8 | 11.9 / 23.0 / 44.4 | 6.9 / 15.4 / 38.4 |
 
-**The result is inconclusive.** No removal meets the rule in any operation. Rounds of one variant differ by up to about three times at p50 (creation, `both`: 5.4 to 25.9 ms), far more than any difference between variants, and removing both indexes is not faster than keeping them. `both` over `baseline` at p95 ranges per round from 0.19 to 5.6 times. The medians must not be read as an index effect. Queue wait was below 0.5 ms at p99 in every cell (median), so the call time is transaction time; with one sequential client this does not exercise queueing under concurrency.
+**The result is inconclusive.** No removal meets the rule in any operation. Rounds of one variant differ by up to about three times at p50 (creation, `both`: 5.4 to 25.9 ms), far more than any difference between variants, and removing both indexes is not faster than keeping them. `both` over `baseline` at p95 ranges per round from 0.19 to 5.6 times. The medians must not be read as an index effect, and the experiment equally does not show that the write-latency regression seen at 100 000 records is machine noise. Queue wait was below 0.5 ms at p99 in every cell (median), so the call time is transaction time; with one sequential client this does not exercise queueing under concurrency.
 
 Deterministic costs (WAL pages of 4 KB per operation over 20 operations; size at 10 000 records):
 

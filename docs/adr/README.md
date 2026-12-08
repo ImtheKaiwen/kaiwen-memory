@@ -53,4 +53,4 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0045](0045-derived-vector-segments.md) | Derived memory-mapped vector segments, coverage metadata, bounded parallel exact search (M5-E E1 to E3) | Accepted with conditions (2026-12-07) |
 | [0046](0046-materialized-eligibility-metadata.md) | Materialized eligibility metadata with a canonical generation, evaluated per request (M5-E eligibility slice) | Accepted with conditions (2026-12-07) |
 | [0047](0047-additional-vector-representations.md) | Additional derived vector representations (FP16, INT8 with exact rescoring) next to the FP32 reference: storage and memory accounting, exactness contract (B0 design proposal) | Proposed (accepted as a design proposal, not an implementation decision, 2026-12-08) |
-| [0048](0048-bounded-m5e-optimizations.md) | Narrow policy reads, snapshot-backed context compilation and slot-based lexical scoring (M5-E) | Proposed (2026-12-08) |
+| [0048](0048-bounded-m5e-optimizations.md) | Narrow policy reads, snapshot-backed context compilation and slot-based lexical scoring (M5-E) | Accepted with conditions (2026-12-08) |

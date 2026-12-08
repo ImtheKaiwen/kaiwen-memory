@@ -1,6 +1,6 @@
 # ADR-0048: Narrow policy reads, snapshot-backed context compilation and slot-based lexical scoring (M5-E)
 
-- Status: **Proposed** (implemented in the optimization slice at the maintainer's request; the maintainer reviews it with the code)
+- Status: **Accepted with conditions** (maintainer, 2026-12-08, review of `52d8d7a`). Both migration-13 indexes are kept. Conditions: lexical and context-compilation Q5 NOT MET; Q6 NOT DEMONSTRATED (the index-cost experiment is inconclusive; the observed write-latency regression is neither explained nor attributed to machine noise alone); dense Q5 met in one controlled run, not certified; the unresolved timeout, purge, durability, security and end-to-end deadline requirements stay open
 - Date: 2026-12-08
 - Related: [ADR-0027](0027-central-disclosure-gate-and-operational-quotas.md) (disclosure gate), [ADR-0041](0041-eligibility-scoped-lexical-ranking.md), [ADR-0046](0046-materialized-eligibility-metadata.md), [report](../reports/M5-E-OPTIMIZATION.md)
 
