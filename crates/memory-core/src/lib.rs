@@ -36,7 +36,9 @@ pub use service::{
     RevisionDiff, RotatedToken, Track, UnaffectedSupport, Written,
 };
 pub use service::{DenseChannel, DenseFallback, DenseOptions, DenseSearchResult};
-pub use service::{FusedHit, FusedSearchResult, FusionChannel, FusionOptions, OnIncompleteIndex};
+pub use service::{
+    FusedHit, FusedSearchResult, FusionChannel, FusionOptions, FusionRule, OnIncompleteIndex,
+};
 pub use store::{
     BackupInfo, CommitOp, CommitOutcome, CommitRequest, ImpactResult, ListQuery, MemoryChange,
     NewEvidence, NewRelation, Store, StoreError, WriteCommand, WriteOutcome,

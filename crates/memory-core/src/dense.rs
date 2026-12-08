@@ -219,6 +219,8 @@ pub struct DenseHits {
 pub struct HybridRead {
     /// BM25, best first.
     pub lexical: Vec<crate::model::SearchHit>,
+    /// Per lexical hit: the share of the query's IDF it matches, over the eligible records only.
+    pub shares: Vec<f64>,
     pub dense: DenseRead,
 }
 

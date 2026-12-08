@@ -7,7 +7,10 @@
 
 use super::*;
 use crate::dense::{DenseRead, QueryEmbedder, QueryVector};
-use crate::fusion::{CANDIDATE_DEPTH, Entry, RRF_K, contains_identifier, identifiers, rrf};
+use crate::fusion::{
+    CANDIDATE_DEPTH, EVIDENCE_SHARE, Entry, RRF_K, contains_identifier, evidence_rrf, identifiers,
+    protect_all_or_best, rrf,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -28,8 +31,20 @@ pub enum OnIncompleteIndex {
     Fuse,
 }
 
+/// Which lexical ranks count. Both are experiments.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FusionRule {
+    /// Plain reciprocal rank fusion (ADR-0050): the experimental baseline.
+    #[default]
+    Plain,
+    /// `evidence-1` (docs/M5-F2-EVIDENCE-RULE.md).
+    LexicalEvidence,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct FusionOptions {
+    pub rule: FusionRule,
     pub on_incomplete: OnIncompleteIndex,
     pub identifier_protection: bool,
     /// Bounds only the wait for the model (see [`QueryEmbedder`]).
@@ -39,6 +54,7 @@ pub struct FusionOptions {
 impl Default for FusionOptions {
     fn default() -> Self {
         Self {
+            rule: FusionRule::Plain,
             on_incomplete: OnIncompleteIndex::LexicalOnly,
             identifier_protection: true,
             query_deadline: Duration::from_secs(5),
@@ -53,6 +69,10 @@ pub struct FusedHit {
     pub score: f64,
     pub lexical_rank: Option<usize>,
     pub dense_rank: Option<usize>,
+    /// The lexical rank contributed to the score.
+    pub lexical_counted: bool,
+    /// Under `LexicalEvidence`: the IDF share of a lexical hit, from eligible records only.
+    pub lexical_share: Option<f64>,
     pub protected: bool,
 }
 
@@ -162,6 +182,7 @@ impl<S: Store> MemoryService<S> {
             }
             vis = self.visibility(p, ws)?;
         };
+        let shares = read.shares;
         let shown = |mut hits: Vec<SearchHit>| {
             for h in &mut hits {
                 h.record = vis.record(h.record.clone());
@@ -192,16 +213,39 @@ impl<S: Store> MemoryService<S> {
         } else {
             Vec::new()
         };
-        let protected: BTreeSet<String> = lexical
-            .iter()
-            .filter(|h| {
-                wanted.iter().any(|w| {
-                    contains_identifier(&h.record.body.title, w)
-                        || contains_identifier(&h.record.body.content, w)
+        let protected: BTreeSet<String> = match options.rule {
+            FusionRule::Plain => lexical
+                .iter()
+                .filter(|h| {
+                    wanted.iter().any(|w| {
+                        contains_identifier(&h.record.body.title, w)
+                            || contains_identifier(&h.record.body.content, w)
+                    })
                 })
-            })
-            .map(|h| h.record.id.clone())
-            .collect();
+                .map(|h| h.record.id.clone())
+                .collect(),
+            FusionRule::LexicalEvidence => {
+                let texts: Vec<(&str, &str, &str)> = lexical
+                    .iter()
+                    .map(|h| {
+                        let b = &h.record.body;
+                        (h.record.id.as_str(), b.title.as_str(), b.content.as_str())
+                    })
+                    .collect();
+                protect_all_or_best(&texts, &wanted)
+            }
+        };
+        if shares.len() != lexical.len() {
+            return Err(E::Internal("a lexical hit has no evidence share".into()));
+        }
+        let share_of: BTreeMap<String, f64> = match options.rule {
+            FusionRule::Plain => BTreeMap::new(),
+            FusionRule::LexicalEvidence => lexical
+                .iter()
+                .zip(&shares)
+                .map(|(h, s)| (h.record.id.clone(), *s))
+                .collect(),
+        };
         fn entries(hits: &[SearchHit]) -> Vec<Entry<'_>> {
             hits.iter()
                 .map(|h| Entry {
@@ -210,8 +254,15 @@ impl<S: Store> MemoryService<S> {
                 })
                 .collect()
         }
-        let fused = rrf(&entries(&lexical), &entries(&dense), &protected, RRF_K)
-            .map_err(|_| E::Internal("the two rankings disagree about the same snapshot".into()))?;
+        let (l, d) = (entries(&lexical), entries(&dense));
+        let fused = match options.rule {
+            FusionRule::Plain => rrf(&l, &d, &protected, RRF_K),
+            FusionRule::LexicalEvidence => {
+                let evidence: Vec<bool> = shares.iter().map(|s| *s >= EVIDENCE_SHARE).collect();
+                evidence_rrf(&l, &d, &evidence, &protected, RRF_K)
+            }
+        }
+        .map_err(|_| E::Internal("the two rankings disagree about the same snapshot".into()))?;
         let mut records: BTreeMap<String, MemoryRecord> = dense
             .into_iter()
             .chain(lexical)
@@ -226,6 +277,8 @@ impl<S: Store> MemoryService<S> {
                     score: f.score,
                     lexical_rank: f.lexical_rank,
                     dense_rank: f.dense_rank,
+                    lexical_counted: f.lexical_counted,
+                    lexical_share: share_of.get(&f.memory_id).copied(),
                     protected: f.protected,
                 })
             })
@@ -258,6 +311,8 @@ fn lexical_only(
                 score: 1.0 / (RRF_K + (i + 1) as f64),
                 lexical_rank: Some(i + 1),
                 dense_rank: None,
+                lexical_counted: true,
+                lexical_share: None,
                 protected: false,
             })
             .collect(),

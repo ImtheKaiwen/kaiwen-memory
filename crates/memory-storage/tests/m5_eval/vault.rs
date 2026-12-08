@@ -351,6 +351,7 @@ impl Vault {
         q: &Query,
         embedder: &dyn memory_core::dense::QueryEmbedder,
         identifier_protection: bool,
+        rule: memory_core::FusionRule,
     ) -> (Answer, memory_core::FusedSearchResult) {
         let p = match q.principal.as_deref() {
             None => &self.owner,
@@ -358,6 +359,7 @@ impl Vault {
         };
         let project = q.project.as_ref().map(|x| self.projects[x].as_str());
         let options = memory_core::FusionOptions {
+            rule,
             identifier_protection,
             query_deadline: std::time::Duration::from_secs(60),
             ..Default::default()

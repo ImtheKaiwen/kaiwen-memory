@@ -15,6 +15,7 @@ mod metrics;
 mod vault;
 
 use data::{Query, SETS, Set, Surface};
+use memory_core::FusionRule::{LexicalEvidence, Plain};
 use memory_core::dense::FakeQueryEmbedder;
 use memory_core::index::FakeEmbedder;
 use metrics::{Group, Outcome};
@@ -101,10 +102,15 @@ fn fusion_returns_only_deliverable_records_on_the_frozen_sets() {
         let clean = Vault::build_clean_same_history(&set);
         full.index(embedder.clone());
         clean.index(embedder.clone());
-        for protection in [true, false] {
+        for (rule, protection) in [
+            (Plain, true),
+            (Plain, false),
+            (LexicalEvidence, true),
+            (LexicalEvidence, false),
+        ] {
             let run = |v: &Vault| {
                 measure(&set, v, Surface::Search, &|q| {
-                    let (answer, found) = v.ask_fused(q, &query, protection);
+                    let (answer, found) = v.ask_fused(q, &query, protection, rule);
                     assert_eq!(found.channel, memory_core::FusionChannel::Fused, "{}", q.id);
                     assert!(found.complete, "{}", q.id);
                     answer
@@ -125,6 +131,7 @@ fn fusion_returns_only_deliverable_records_on_the_frozen_sets() {
 #[cfg(feature = "candle")]
 mod real {
     use super::*;
+    use memory_core::FusionRule;
     use memory_core::dense::QueryEmbedder;
     use memory_core::index::Embedder;
     use memory_inference::backend::{CandleCpuFactory, DevicePolicy};
@@ -182,11 +189,17 @@ mod real {
                     vault.ask_dense(q, query).0
                 }),
             );
-            for (suffix, protection) in [("", true), ("_unprotected", false)] {
+            let variants: [(&str, bool, FusionRule); 4] = [
+                ("", true, Plain),
+                ("_unprotected", false, Plain),
+                ("_evidence", true, LexicalEvidence),
+                ("_evidence_unprotected", false, LexicalEvidence),
+            ];
+            for (suffix, protection, rule) in variants {
                 add(
                     &format!("fused_{label}{suffix}"),
                     measure(&set, &vault, Surface::Search, &|q| {
-                        let (answer, found) = vault.ask_fused(q, query, protection);
+                        let (answer, found) = vault.ask_fused(q, query, protection, rule);
                         assert_eq!(found.channel, memory_core::FusionChannel::Fused);
                         answer
                     }),
@@ -200,7 +213,7 @@ mod real {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default();
         let out = json!({"schema": "kaiwen-eval-fusion/1", "set": "dev-v1", "commit": commit,
-            "rrf_k": memory_core::fusion::RRF_K, "candidate_depth": memory_core::fusion::CANDIDATE_DEPTH,
+            "rrf_k": memory_core::fusion::RRF_K, "evidence_share": memory_core::fusion::EVIDENCE_SHARE, "candidate_depth": memory_core::fusion::CANDIDATE_DEPTH,
             "compiler_budget_tokens": "per query, default 800", "spaces": spaces,
             "manifest": data::manifest(), "systems": systems});
         let path = std::env::var("KAIWEN_EVAL_OUT").expect("KAIWEN_EVAL_OUT");
