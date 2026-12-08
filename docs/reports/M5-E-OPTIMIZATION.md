@@ -93,6 +93,40 @@ The default configuration is expansion `off`.
 
 **Q6 (commit p95 at most 1.2 times the baseline) is not demonstrated.** In the 100 000 run "after" is 2.6 times (create) and 5 times (label) higher than "before". Those "before" values are also far below every other run of either code (p95 55 to 67 ms for a creation at 1 000 and 10 000), while the "after" values are inside that range. To check, writes alone were run five times alternating at 10 000: creation p50 13.9 to 14.9 ms before and 13.2 to 16.6 ms after; creation p95 27 to 29 ms before and 29 to 32 ms after, with one "after" round stalled at 73 ms; label p95 15 to 20 ms before and 17 to 20 ms after (stalled round 52 ms). One "before" round of the same series failed with a write timeout, so such stalls are not specific to this change. The cause of the 100 000 difference is **not isolated**; migration 13 does add index maintenance to writes.
 
+## Controlled index-cost experiment (10 000 records, writes only)
+
+Authorized after the review of `f4f9993`. Variants: `baseline` (`main` at `e0ea26a`), `both` (this slice), and this slice's binary on fixtures where `idx_current_kind`, `idx_current_pinned` or both were dropped (disposable copies only; no compilation ran on them). Both binaries carry the same added instrumentation (`profile` feature: queue wait and execution time of each foreground write job) and the same harness (`tests/m5_eval/writecost.rs`). Prepared masters from one 10 000 fixture; every run on a fresh copy; 50 warm-up creations, then 300 each of creation, content revision, label change, pin and kind change; five rounds with rotating variant order; durability and timeouts unchanged; no other work started by us on the machine (not a certified idle machine). Raw data: `data/m5e-q6-writecost-10000.txt`.
+
+Decision rule, fixed before the run: an index is disproportionately expensive only if removing it lowers the median over rounds of p50 or p95 of an operation by more than 10 % and the difference has the same sign in all five rounds.
+
+Median over five rounds of the call latency in ms, p50 / p95 / p99:
+
+| Operation | baseline | both | no kind | no pinned | neither |
+|---|---|---|---|---|---|
+| create | 5.4 / 8.9 / 20.1 | 14.2 / 26.7 / 55.7 | 5.2 / 8.4 / 19.2 | 5.6 / 19.5 / 35.2 | 14.5 / 25.5 / 50.8 |
+| revision update | 5.5 / 11.0 / 22.2 | 13.1 / 26.0 / 46.5 | 5.4 / 14.5 / 25.1 | 5.9 / 19.8 / 50.1 | 14.2 / 25.4 / 52.9 |
+| label change | 3.3 / 5.7 / 10.6 | 3.3 / 5.5 / 16.6 | 3.2 / 7.7 / 16.4 | 6.3 / 13.4 / 23.3 | 8.9 / 16.1 / 27.3 |
+| pin | 5.7 / 11.7 / 25.4 | 6.2 / 21.2 / 38.9 | 5.7 / 9.7 / 22.4 | 10.5 / 14.8 / 43.9 | 13.2 / 31.5 / 49.9 |
+| kind change | 6.7 / 20.8 / 37.9 | 6.1 / 14.0 / 23.1 | 4.9 / 9.4 / 19.8 | 11.9 / 23.0 / 44.4 | 6.9 / 15.4 / 38.4 |
+
+**The result is inconclusive.** No removal meets the rule in any operation. Rounds of one variant differ by up to about three times at p50 (creation, `both`: 5.4 to 25.9 ms), far more than any difference between variants, and removing both indexes is not faster than keeping them. `both` over `baseline` at p95 ranges per round from 0.19 to 5.6 times. The medians must not be read as an index effect. Queue wait was below 0.5 ms at p99 in every cell (median), so the call time is transaction time; with one sequential client this does not exercise queueing under concurrency.
+
+Deterministic costs (WAL pages of 4 KB per operation over 20 operations; size at 10 000 records):
+
+| Operation | baseline | both | no kind | no pinned | neither |
+|---|---|---|---|---|---|
+| create | 31.3 | 33.1 | 31.3 | 33.6 | 31.7 |
+| revision update | 24.5 | 27.1 | 24.4 | 26.8 | 25.3 |
+| label change | 10.0 | 11.0 | 10.4 | 11.2 | 10.0 |
+| pin | 22.4 | 25.2 | 24.5 | 23.7 | 22.6 |
+| kind change | 24.3 | 28.2 | 25.4 | 28.0 | 23.8 |
+
+`idx_current_kind`: 1 253 376 bytes (about 125 bytes per record), and about 2 to 3 more WAL pages per revision-changing write. `idx_current_pinned`: one page (4 096 bytes) in this fixture, and about 1.5 pages when a record is pinned. No alternative index design was proposed or measured, as instructed for an inconclusive result. **Q6 stays NOT DEMONSTRATED**; the experiment stops here.
+
+## Compiler behaviour against the pre-optimization code
+
+`m5e_compile` was replaced. It runs one scenario (five profiles for the owner and an externally bound agent, more withheld pinned records than are listed, dependencies, budget refusal, delivery and delta, label revocation, archive, receipt inspection and replay) and compares the whole transcript with `tests/data/m5e_compile_reference.txt`, **produced by `main` at `e0ea26a`**. The current code reproduces it with SQLite eligibility and with the snapshot (10 of 10 runs); the baseline reproduces its own transcript (5 of 5; its compiler does not use the snapshot, so only that final assertion fails there). The only accepted error is `CONTEXT_BUDGET_INSUFFICIENT`, recorded with its numbers; any other error or panic fails the test. Identifiers and times are normalized and lists ordered by random identifiers are sorted. It is one scenario of 90 records, not a proof over all inputs.
+
 ## Memory (whole test process, MB, before / after)
 
 | Measure | 1 000 | 10 000 | 100 000 |
@@ -100,7 +134,7 @@ The default configuration is expansion `off`.
 | Working set after the reads | 16 / 17 | 33 / 32 | 188 / 180 |
 | Peak working set | 18 / 18 | 33 / 35 | 199 / 186 |
 
-Disk growth of the two new indexes was not measured separately.
+Index sizes at 10 000 records are in the experiment above; at 100 000 they were not measured separately.
 
 ## Verdicts and what remains
 
@@ -108,6 +142,6 @@ Disk growth of the two new indexes was not measured separately.
 - **Compilation Q5: NOT MET.** With the default expansion `off`, `long_12` (170 to 181 ms) and `common_3` for the owner (151 ms) exceed 150 ms. With `hybrid`, `common_3` (356 to 378 ms), `multi_topic` (187 to 214 ms) and `long_12` (915 to 955 ms) do; there the remaining cost is the per-term expansion ranks and the loading of their candidates.
 - **Dense:** below 50 ms in this run for both principals; one run with synthetic vectors, not a certification.
 - **Q6:** not demonstrated (above). The commit-p95 gate stays unproven.
-- Unchanged and open: the intermittent Windows timeout in `eligibility_precedes_the_pinned_limit`; `an_outstanding_reader_lease_delays_physical_deletion_and_the_purge_is_not_reported_complete` failed once under full-suite load on this machine and passed alone and in later full runs; an end-to-end query deadline before adapter exposure; the independent v2 evaluation.
+- **Open, not resolved:** write timeouts (once while indexing synthetic vectors in the 100 000 run, once in a pre-optimization 10 000 write round, and the intermittent Windows timeout in `eligibility_precedes_the_pinned_limit`); their cause is unknown and no timeout was raised; `an_outstanding_reader_lease_delays_physical_deletion_and_the_purge_is_not_reported_complete` failed once under full-suite load on this machine and passed alone and in later full runs (intermittent, not resolved); an end-to-end query deadline before adapter exposure; the independent v2 evaluation.
 
 As instructed, no further optimization was started.

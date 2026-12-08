@@ -27,4 +27,6 @@ Migration 13 has no in-place downgrade and adds index maintenance to writes. A r
 
 ## Verification
 
-`m5e_policy` (narrow reads equal the full rebuild at every historic revision; revocation; one-reader; concurrency; restore), `m5e_compile` (packages equal the SQLite-eligibility reference), a query-plan test for the label lookup, and a bit-for-bit differential test of the scoring against the previous implementation.
+`m5e_policy` (narrow reads equal the full rebuild at every historic revision; revocation; one-reader; concurrency; restore), `m5e_compile` (compilation, receipts, replay and deltas reproduce the transcript of the pre-optimization code, with SQLite eligibility and with the snapshot), a query-plan test for the label lookup, and a bit-for-bit differential test of the scoring against the previous implementation.
+
+Write cost of migration 13: a controlled 10 000-record experiment was inconclusive for latency; `idx_current_kind` costs about 125 bytes per record and 2 to 3 WAL pages per revision-changing write ([report](../reports/M5-E-OPTIMIZATION.md)). Q6 remains not demonstrated.
