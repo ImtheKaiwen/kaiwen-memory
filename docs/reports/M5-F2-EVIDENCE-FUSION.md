@@ -68,6 +68,8 @@ No abstention rule; no latency or memory figure for the fused path; no end-to-en
 
 Also open: `the_deadline_bounds_the_lock_wait_not_the_inference_that_follows` (M5-D) failed once on macOS at `95ff24d` (run 48094003287, attempt 1: 585 ms against an expected 600 ms; the test assumes its 100 ms sleep leaves the lock holder about 300 ms) and passed on a rerun of the same commit. **Unresolved**: test and contract unchanged.
 
+**Reliability, unresolved (2026-12-08):** the Windows writer timeout recurred in `m5a1_isolation` fixtures: `main` at `7038eea` (run 48099805762 attempt 1, `eligibility_precedes_the_pinned_limit`, `create_memory: Timeout`) and `15ac604` (run 48100886095, `disputed_records_do_not_interfere`, `add_relation: Timeout`). Ubuntu and macOS passed; Windows tests after that file did not run in those attempts. No timeout or assertion changed; a passing rerun does not resolve it.
+
 ## Recommended next step
 
 Obtain the independent v2 set and measure plain RRF, `evidence-1` and both dense channels on it once, unchanged. Do not add a second rule or tune this one on dev-v1.

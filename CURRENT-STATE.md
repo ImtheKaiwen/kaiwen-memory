@@ -12,6 +12,8 @@
 
 M5-F second slice (experimental, internal, not merged): lexical evidence rule `evidence-1` for rank fusion ([ADR-0051](docs/adr/0051-lexical-evidence-rule.md) Proposed, [report](docs/reports/M5-F2-EVIDENCE-FUSION.md), [receipt design](docs/M5-F2-RECEIPT-DESIGN.md), design only). On dev-v1 it ranks above plain RRF, mostly by following the dense order; a benefit over dense alone is not demonstrated. Plain RRF stays the baseline; no default, adapter, schema or compiler change.
 
+**Reliability, unresolved (2026-12-08):** the Windows writer timeout recurred in `m5a1_isolation` fixtures: `main` at `7038eea` (run 48099805762 attempt 1, `eligibility_precedes_the_pinned_limit`, `create_memory: Timeout`) and `15ac604` (run 48100886095, `disputed_records_do_not_interfere`, `add_relation: Timeout`). Ubuntu and macOS passed; Windows tests after that file did not run in those attempts. No timeout or assertion changed; a passing rerun does not resolve it.
+
 **Reliability, unresolved (2026-12-08):** `the_deadline_bounds_the_lock_wait_not_the_inference_that_follows` (M5-D) failed once on macOS at `95ff24d` (run 48094003287, attempt 1: 585 ms against an expected 600 ms; the test assumes its 100 ms sleep leaves the lock holder about 300 ms) and passed on a rerun of the same commit. **Unresolved**: test and contract unchanged.
 
 **Reliability (2026-12-08):** intermittent Ubuntu failure of the M0-A spike backup/restore test at `5112769`; reproduced as a test synchronisation fault and the test corrected; no durability defect seen ([details](docs/reports/M5-F-FUSION-FOUNDATION.md#remaining-risks)).
