@@ -60,6 +60,7 @@ The interference test first failed: the clean vault created revised records dire
 - Tie order becomes a score difference in RRF.
 - Compiler, receipt and replay behaviour with fusion is undesigned in code and untested.
 - No latency, memory or large-vault measurement of the fused path; no end-to-end deadline.
+- **New, unresolved:** at `5112769` (run 48085447773) the Ubuntu job failed `online_backup_during_writes_restores_to_an_isolated_directory` (M0-A spike, `storage.rs:803`, "operation records survive backup/restore"); this PR does not touch that crate; Windows and macOS passed. Hypothesis, not shown: the backup was taken before the concurrent writer committed the key the test replays (it only sleeps 200 ms). The log cannot rule out a lost operation record. Test unchanged; later Ubuntu tests did not run in that job; a passing later run does not resolve it.
 - Unchanged from before: lexical and compilation Q5 NOT MET, Q6 NOT DEMONSTRATED, Windows writer timeouts and intermittent CI failures, purge-test intermittency, other durability and authorization findings.
 
 ## Recommended next slice
