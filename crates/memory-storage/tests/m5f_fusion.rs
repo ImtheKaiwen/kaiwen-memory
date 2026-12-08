@@ -10,7 +10,7 @@ use memory_core::index::{EmbedError, FakeEmbedder, SpaceSpec};
 use memory_core::model::*;
 use memory_core::validity::RelationKind;
 use memory_core::{
-    DenseFallback, FusedSearchResult, FusionChannel, FusionOptions, OnIncompleteIndex,
+    DenseFallback, FusedSearchResult, FusionChannel, FusionOptions, FusionRule, OnIncompleteIndex,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -197,7 +197,10 @@ fn records_the_recipient_may_not_receive_change_nothing() {
     };
     let (with, without) = (build(true), build(false));
     let project = |v: &Vault| v.project.clone();
-    for q in [QUERY, "lantern", "ledgers ERR_1"] {
+    for (q, rule) in [QUERY, "lantern", "ledgers ERR_1", "the lantern was"]
+        .into_iter()
+        .flat_map(|q| [(q, FusionRule::Plain), (q, FusionRule::LexicalEvidence)])
+    {
         let a = ask_with(
             &with,
             &with.agent,
@@ -205,7 +208,10 @@ fn records_the_recipient_may_not_receive_change_nothing() {
             Some(&project(&with)),
             50,
             &with.query,
-            FusionOptions::default(),
+            FusionOptions {
+                rule,
+                ..Default::default()
+            },
         );
         let b = ask_with(
             &without,
@@ -214,12 +220,16 @@ fn records_the_recipient_may_not_receive_change_nothing() {
             Some(&project(&without)),
             50,
             &without.query,
-            FusionOptions::default(),
+            FusionOptions {
+                rule,
+                ..Default::default()
+            },
         );
         assert_eq!(a.channel, FusionChannel::Fused, "{q}");
         assert!(a.complete, "{q}");
         assert_eq!(observed(&a), observed(&b), "{q}");
         let raw = serde_json::to_string(&a).unwrap();
+        assert_eq!(decisions(&a), decisions(&b), "{q} {rule:?}");
         for hidden in ["private", "elsewhere", "foreign", "archived", "\"old\""] {
             assert!(!raw.contains(hidden), "{q}: {hidden}");
         }
@@ -333,4 +343,180 @@ fn a_commit_between_the_two_channels_is_seen_by_neither() {
         ask(&v, &v.owner, QUERY, 50).unavailable,
         Some("dense_index_incomplete")
     );
+}
+
+fn evidence() -> FusionOptions {
+    FusionOptions {
+        rule: FusionRule::LexicalEvidence,
+        ..Default::default()
+    }
+}
+
+/// `(title, lexical share in 1e-12 units, counted, protected, score)` of every hit.
+fn decisions(r: &FusedSearchResult) -> Vec<(String, Option<i64>, bool, bool, f64)> {
+    r.hits
+        .iter()
+        .map(|h| {
+            (
+                h.record.body.title.clone(),
+                h.lexical_share.map(|s| (s * 1e12).round() as i64),
+                h.lexical_counted,
+                h.protected,
+                h.score,
+            )
+        })
+        .collect()
+}
+
+/// Corpus for the rule: `the`/`of` are in most records, `quartz` in one.
+fn worded() -> Vault {
+    let v = Vault::new();
+    for (t, b) in [
+        ("answer", "quartz heater of the north shed"),
+        ("c1", "the colour of the door"),
+        ("c2", "the price of the rope"),
+        ("c3", "the name of the dog"),
+        ("c4", "the end of the road"),
+        ("other", "a ledger"),
+    ] {
+        v.add(t, b);
+    }
+    v.index();
+    v
+}
+
+const WORDED: &str = "the quartz of";
+
+#[test]
+fn common_word_matches_count_only_when_they_carry_enough_of_the_query() {
+    let v = worded();
+    let plain = ask(&v, &v.owner, WORDED, 50);
+    let got = ask_with(&v, &v.owner, WORDED, None, 50, &v.query, evidence());
+    for h in &got.hits {
+        let t = &h.record.body.title;
+        let in_plain = plain
+            .hits
+            .iter()
+            .find(|p| p.record.id == h.record.id)
+            .unwrap();
+        assert_eq!(h.lexical_rank, in_plain.lexical_rank, "{t}: ranks are kept");
+        assert_eq!(h.dense_rank, in_plain.dense_rank, "{t}");
+        match t.as_str() {
+            "answer" => assert!(h.lexical_counted && h.lexical_share.unwrap() > 0.99),
+            "other" => assert!(h.lexical_share.is_none()),
+            _ => {
+                assert!(!h.lexical_counted, "{t}: {:?}", h.lexical_share);
+                assert_eq!(h.score, 1.0 / (60.0 + h.dense_rank.unwrap() as f64), "{t}");
+            }
+        }
+    }
+    assert!(plain.hits.iter().all(|h| h.lexical_share.is_none()));
+}
+
+#[test]
+fn hidden_records_change_no_evidence_decision() {
+    let v = worded();
+    let agent = v.agent.clone();
+    let before_owner = decisions(&ask_with(
+        &v,
+        &v.owner,
+        WORDED,
+        None,
+        50,
+        &v.query,
+        evidence(),
+    ));
+    let before_agent = decisions(&ask_with(
+        &v,
+        &agent,
+        WORDED,
+        None,
+        50,
+        &v.query,
+        evidence(),
+    ));
+    // enough private records with the rare word to make it common, if they were counted
+    let hidden: Vec<String> = (0..60)
+        .map(|i| {
+            let project = v.project.clone();
+            v.add_to(
+                &v.ws,
+                Some(&project),
+                &format!("h{i}"),
+                "quartz quartz spare",
+                false,
+            )
+        })
+        .collect();
+    v.index();
+    let after_agent = decisions(&ask_with(
+        &v,
+        &agent,
+        WORDED,
+        None,
+        50,
+        &v.query,
+        evidence(),
+    ));
+    assert_eq!(after_agent, before_agent);
+    // positive control: for the owner, who may see them, they do change the decisions
+    let after_owner = decisions(&ask_with(
+        &v,
+        &v.owner,
+        WORDED,
+        None,
+        50,
+        &v.query,
+        evidence(),
+    ));
+    assert_ne!(after_owner, before_owner);
+    // archived records are eligible for nobody
+    for id in &hidden {
+        v.archive(id);
+    }
+    v.index();
+    let archived = decisions(&ask_with(
+        &v,
+        &v.owner,
+        WORDED,
+        None,
+        50,
+        &v.query,
+        evidence(),
+    ));
+    assert_eq!(archived, before_owner);
+}
+
+#[test]
+fn a_hidden_full_identifier_match_changes_no_protection() {
+    let v = Vault::new();
+    v.add("code", "the failure ERR_42 was seen");
+    v.add("file", "see retry.rs for the loop");
+    v.add("noise", "an unrelated ledger");
+    v.index();
+    let agent = v.agent.clone();
+    let query = "ERR_42 in retry.rs";
+    let protected = |p: &Principal| {
+        ask_with(&v, p, query, None, 50, &v.query, evidence())
+            .hits
+            .iter()
+            .filter(|h| h.protected)
+            .map(|h| h.record.body.title.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = decisions(&ask_with(&v, &agent, query, None, 50, &v.query, evidence()));
+    assert_eq!(protected(&agent), ["code".into(), "file".into()].into());
+    let project = v.project.clone();
+    v.add_to(
+        &v.ws,
+        Some(&project),
+        "both",
+        "ERR_42 is raised in retry.rs",
+        false,
+    );
+    v.index();
+    let after = decisions(&ask_with(&v, &agent, query, None, 50, &v.query, evidence()));
+    assert_eq!(after, before);
+    // positive control: who may see the full match gets it alone
+    assert_eq!(protected(&v.owner), ["both".into()].into());
 }

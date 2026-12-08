@@ -286,6 +286,31 @@ pub fn history(c: &Connection, ws: &str, id: &str) -> Result<Vec<RevisionEntry>,
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
+/// The exact search of [`search_with`], first page only, with the IDF share of every hit
+/// computed by the same ranker, so from the same eligible rows of the same snapshot.
+pub(crate) fn search_with_shares(
+    c: &Connection,
+    ws: &str,
+    clauses: &[Clause],
+    eligibility: &Eligibility,
+    limit: usize,
+    elig: Option<&std::sync::Arc<crate::eligibility::EligCache>>,
+) -> Result<(Vec<SearchHit>, Vec<f64>), StoreError> {
+    let ranker = rank::Ranker::new_with(c, ws, eligibility, elig)?;
+    let shares = ranker.shares(clauses)?;
+    let (mut hits, mut of_hits) = (Vec::new(), Vec::new());
+    for ranked in ranker.rank(clauses, limit)? {
+        let record = get_memory(c, ws, &ranked.memory_id)?
+            .ok_or_else(|| StoreError::Internal("ranked record is missing".into()))?;
+        of_hits.push(shares.get(&ranked.rid).copied().unwrap_or(0.0));
+        hits.push(SearchHit {
+            record,
+            score: ranked.score,
+        });
+    }
+    Ok((hits, of_hits))
+}
+
 /// BM25-ranked full-text search over the eligible records of one workspace (ADR-0041).
 /// As [`search`], deciding eligibility from fresh materialized metadata when `elig` has it.
 pub(crate) fn search_with(

@@ -257,6 +257,48 @@ fn phrase_frequencies(
     Ok(())
 }
 
+/// M5-F, rule `evidence-1` (docs/M5-F2-EVIDENCE-RULE.md): for every eligible row that matches a
+/// clause, the share of the query's total IDF carried by the clauses it matches. Counts and
+/// document frequencies are those of the eligible rows only.
+fn idf_shares(
+    c: &Connection,
+    vocab: &str,
+    tokenizer: &Tokenizer,
+    clauses: &[Clause],
+    eligible: &Docs,
+) -> Result<HashMap<i64, f64>, StoreError> {
+    if eligible.count == 0 {
+        return Ok(HashMap::new());
+    }
+    let rows = eligible.count as f64;
+    let mut matched = PerDoc::new(eligible.len.len());
+    let mut found = PerDoc::new(eligible.len.len());
+    let mut seen = HashSet::new();
+    let mut total = 0.0;
+    for clause in clauses {
+        let tokens = tokenizer.tokens(&clause.text)?;
+        if tokens.is_empty() || !seen.insert((tokens.clone(), clause.prefix)) {
+            continue;
+        }
+        phrase_frequencies(c, vocab, &tokens, clause.prefix, eligible, &mut found)?;
+        let hits = found.touched.len() as f64;
+        let idf = ((rows - hits + 0.5) / (hits + 0.5)).ln().max(1e-6);
+        total += idf;
+        for &slot in &found.touched {
+            matched.add(slot as usize, idf);
+        }
+        found.clear();
+    }
+    Ok(matched
+        .touched
+        .iter()
+        .map(|&slot| {
+            let share = matched.value[slot as usize] / total;
+            (eligible.rid(slot as usize), share)
+        })
+        .collect())
+}
+
 /// `(row, score)` of the eligible rows that match any clause, in no particular order.
 fn score_docs(
     c: &Connection,
@@ -473,6 +515,7 @@ pub(crate) fn eligible_compact(
 }
 
 pub(crate) struct Ranked {
+    pub rid: i64,
     pub memory_id: String,
     pub score: f64,
 }
@@ -544,6 +587,11 @@ impl<'a> Ranker<'a> {
         Ok(self)
     }
 
+    /// The IDF share of every eligible row matching a clause (see `idf_shares`).
+    pub(crate) fn shares(&self, clauses: &[Clause]) -> Result<HashMap<i64, f64>, StoreError> {
+        idf_shares(self.c, "memory_terms", &self.tokenizer, clauses, &self.rows)
+    }
+
     /// The best `limit` rows: higher score first; equal scores newer commit first, then id.
     pub fn rank(&self, clauses: &[Clause], limit: usize) -> Result<Vec<Ranked>, StoreError> {
         if limit == 0 || clauses.is_empty() {
@@ -574,7 +622,14 @@ impl<'a> Ranker<'a> {
             let (seq, memory_id): (i64, String) = key
                 .query_row([rid], |r| Ok((r.get(0)?, r.get(1)?)))
                 .map_err(db_err)?;
-            out.push((seq, Ranked { memory_id, score }));
+            out.push((
+                seq,
+                Ranked {
+                    rid,
+                    memory_id,
+                    score,
+                },
+            ));
         }
         out.sort_by(|a, b| {
             b.1.score

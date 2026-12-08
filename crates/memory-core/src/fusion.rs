@@ -10,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const RRF_K: f64 = 60.0;
 /// How many of the best records each channel contributes, independent of the page asked for.
 pub const CANDIDATE_DEPTH: usize = 50;
+/// Rule `evidence-1`: a lexical hit counts when it matches at least this share of the query's
+/// IDF. Fixed before measurement (docs/M5-F2-EVIDENCE-RULE.md); not tuned.
+pub const EVIDENCE_SHARE: f64 = 0.5;
 
 /// One entry of a channel's ranking, best first. A memory appears at most once per channel.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +28,8 @@ pub struct Fused {
     pub score: f64,
     pub lexical_rank: Option<usize>,
     pub dense_rank: Option<usize>,
+    /// The lexical rank contributed to the score (always, in plain RRF, when there is one).
+    pub lexical_counted: bool,
     /// Placed first by the identifier rule.
     pub protected: bool,
 }
@@ -39,6 +44,32 @@ pub struct Inconsistent;
 pub fn rrf(
     lexical: &[Entry<'_>],
     dense: &[Entry<'_>],
+    protected: &BTreeSet<String>,
+    k: f64,
+) -> Result<Vec<Fused>, Inconsistent> {
+    fuse(lexical, dense, None, protected, k)
+}
+
+/// [`rrf`] in which a lexical rank counts only if `evidence` says so for that position, or the
+/// memory is protected. Ranks are not renumbered. A memory with no counted lexical rank and no
+/// dense rank is dropped.
+pub fn evidence_rrf(
+    lexical: &[Entry<'_>],
+    dense: &[Entry<'_>],
+    evidence: &[bool],
+    protected: &BTreeSet<String>,
+    k: f64,
+) -> Result<Vec<Fused>, Inconsistent> {
+    if evidence.len() != lexical.len() {
+        return Err(Inconsistent);
+    }
+    fuse(lexical, dense, Some(evidence), protected, k)
+}
+
+fn fuse(
+    lexical: &[Entry<'_>],
+    dense: &[Entry<'_>],
+    evidence: Option<&[bool]>,
     protected: &BTreeSet<String>,
     k: f64,
 ) -> Result<Vec<Fused>, Inconsistent> {
@@ -60,16 +91,22 @@ pub fn rrf(
     let term = |r: Option<usize>| r.map_or(0.0, |r| 1.0 / (k + r as f64));
     let mut out: Vec<Fused> = all
         .into_iter()
-        .map(|(id, (_, l, d))| Fused {
-            memory_id: id.to_string(),
-            score: term(l) + term(d),
-            lexical_rank: l,
-            dense_rank: d,
+        .filter_map(|(id, (_, l, d))| {
             // the rule protects exact lexical matches only
-            protected: l.is_some() && protected.contains(id),
+            let protected = l.is_some() && protected.contains(id);
+            let counted = l.is_some_and(|r| protected || evidence.is_none_or(|e| e[r - 1]));
+            (counted || d.is_some()).then(|| Fused {
+                memory_id: id.to_string(),
+                score: term(l.filter(|_| counted)) + term(d),
+                lexical_rank: l,
+                dense_rank: d,
+                lexical_counted: counted,
+                protected,
+            })
         })
         .collect();
     let rank = |r: Option<usize>| r.unwrap_or(usize::MAX);
+    let counted = |f: &Fused| rank(f.lexical_rank.filter(|_| f.lexical_counted));
     out.sort_by(|a, b| {
         b.protected
             .cmp(&a.protected)
@@ -77,7 +114,7 @@ pub fn rrf(
                 (true, true) => rank(a.lexical_rank).cmp(&rank(b.lexical_rank)),
                 _ => b.score.total_cmp(&a.score),
             })
-            .then_with(|| rank(a.lexical_rank).cmp(&rank(b.lexical_rank)))
+            .then_with(|| counted(a).cmp(&counted(b)))
             .then_with(|| rank(a.dense_rank).cmp(&rank(b.dense_rank)))
     });
     Ok(out)
@@ -121,6 +158,32 @@ pub fn contains_identifier(text: &str, identifier: &str) -> bool {
     })
 }
 
+/// The identifier rule of `evidence-1`. `hits` are the lexical candidates, best first, as
+/// `(memory id, title, content)`. Candidates containing ALL of `wanted` are protected; if there is
+/// none, the best candidate for each identifier is. One identifier of several is not enough to
+/// stand beside a full match.
+pub fn protect_all_or_best(hits: &[(&str, &str, &str)], wanted: &[String]) -> BTreeSet<String> {
+    let has = |h: &(&str, &str, &str), w: &String| {
+        contains_identifier(h.1, w) || contains_identifier(h.2, w)
+    };
+    if wanted.is_empty() {
+        return BTreeSet::new();
+    }
+    let full: BTreeSet<String> = hits
+        .iter()
+        .filter(|h| wanted.iter().all(|w| has(h, w)))
+        .map(|h| h.0.to_string())
+        .collect();
+    if !full.is_empty() {
+        return full;
+    }
+    wanted
+        .iter()
+        .filter_map(|w| hits.iter().find(|h| has(h, w)))
+        .map(|h| h.0.to_string())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,6 +222,58 @@ mod tests {
         let got = rrf(&list(&["a", "b", "c"]), &list(&["d", "a"]), &p, RRF_K).unwrap();
         assert_eq!(order(&got), ["c", "a", "d", "b"]);
         assert!(got[0].protected && !got.iter().any(|f| f.memory_id == "d" && f.protected));
+    }
+
+    #[test]
+    fn a_lexical_rank_without_evidence_gives_no_term() {
+        let none = BTreeSet::new();
+        let (l, d) = (
+            list(&["common", "rare", "only_lex"]),
+            list(&["found", "common"]),
+        );
+        let plain = rrf(&l, &d, &none, RRF_K).unwrap();
+        assert_eq!(order(&plain), ["common", "found", "rare", "only_lex"]);
+        let got = evidence_rrf(&l, &d, &[false, true, false], &none, RRF_K).unwrap();
+        // `common` keeps its dense term only; `only_lex` has nothing left; ranks are not moved
+        assert_eq!(order(&got), ["found", "rare", "common"]);
+        assert_eq!(got[2].lexical_rank, Some(1));
+        assert!(!got[2].lexical_counted);
+        assert_eq!(got[1].score, 1.0 / 62.0);
+        assert_eq!(got[2].score, 1.0 / 62.0);
+        // protection counts the rank whatever the evidence says
+        let p: BTreeSet<String> = ["only_lex".to_string()].into();
+        let got = evidence_rrf(&l, &d, &[false, false, false], &p, RRF_K).unwrap();
+        assert_eq!(order(&got), ["only_lex", "found", "common"]);
+        assert!(evidence_rrf(&l, &d, &[true], &none, RRF_K).is_err());
+        // all evidence is plain RRF
+        assert_eq!(
+            evidence_rrf(&l, &d, &[true; 3], &none, RRF_K).unwrap(),
+            plain
+        );
+    }
+
+    #[test]
+    fn one_identifier_of_several_does_not_join_a_full_match() {
+        let wanted = vec!["E42".to_string(), "v2.1".to_string()];
+        let one = ("a", "E42", "");
+        let other = ("b", "", "fixed in v2.1");
+        let both = ("c", "E42", "since v2.1");
+        let again = ("d", "", "E42 again");
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(
+            protect_all_or_best(&[one, other, both], &wanted),
+            set(&["c"])
+        );
+        assert_eq!(
+            protect_all_or_best(&[one, again, other], &wanted),
+            set(&["a", "b"])
+        );
+        // one identifier: every candidate containing it
+        assert_eq!(
+            protect_all_or_best(&[one, other, again], &wanted[..1]),
+            set(&["a", "d"])
+        );
+        assert!(protect_all_or_best(&[one], &[]).is_empty());
     }
 
     #[test]

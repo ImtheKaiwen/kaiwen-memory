@@ -709,16 +709,15 @@ impl memory_core::index::IndexStore for SqliteStore {
         // one read transaction for both channels: a commit that lands meanwhile is seen by
         // neither, so they cannot disagree about a record or its revision
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let lexical = if clauses.is_empty() {
-            Vec::new()
+        let (lexical, shares) = if clauses.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
-            read::search_with(
+            read::search_with_shares(
                 &tx,
                 workspace_id,
                 clauses,
                 eligibility,
                 depth,
-                0,
                 Some(&self.elig),
             )?
         };
@@ -747,6 +746,7 @@ impl memory_core::index::IndexStore for SqliteStore {
         Ok((
             memory_core::dense::HybridRead {
                 lexical,
+                shares,
                 dense: found,
             },
             revision,

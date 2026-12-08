@@ -1459,7 +1459,7 @@ mod m3;
 
 pub use dense::{DenseChannel, DenseFallback, DenseOptions, DenseSearchResult};
 pub use fusion_search::{
-    FusedHit, FusedSearchResult, FusionChannel, FusionOptions, OnIncompleteIndex,
+    FusedHit, FusedSearchResult, FusionChannel, FusionOptions, FusionRule, OnIncompleteIndex,
 };
 pub use m3::*;
 
