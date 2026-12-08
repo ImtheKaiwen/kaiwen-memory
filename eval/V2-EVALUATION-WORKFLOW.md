@@ -7,7 +7,7 @@ No production embedding model, dimension, precision or retrieval default may be 
 ## 1. Roles and independence
 
 - **Author** of queries and relevance judgements: a person or process that did not write the harness, did not see model outputs, and is named in the dataset manifest. Agent-generated text may be used only if the independent reviewer labels relevance blind to any system's ranking.
-- **Reviewer** (second person): checks a 10 % sample for label disagreement; the disagreement rate is reported.
+- **Reviewer** (second person): labels at least 20 % of the held-out queries ([criteria](v2/CRITERIA.md)) without seeing the first labels; the disagreement rate is reported.
 - **Operator** runs the harness; may not edit data after freezing.
 
 ## 2. Dataset requirements
