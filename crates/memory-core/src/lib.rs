@@ -10,6 +10,7 @@ pub mod diff;
 pub mod error;
 pub mod event;
 pub mod extract;
+pub mod fusion;
 pub mod ids;
 pub mod inbox;
 pub mod index;
@@ -35,6 +36,7 @@ pub use service::{
     RevisionDiff, RotatedToken, Track, UnaffectedSupport, Written,
 };
 pub use service::{DenseChannel, DenseFallback, DenseOptions, DenseSearchResult};
+pub use service::{FusedHit, FusedSearchResult, FusionChannel, FusionOptions, OnIncompleteIndex};
 pub use store::{
     BackupInfo, CommitOp, CommitOutcome, CommitRequest, ImpactResult, ListQuery, MemoryChange,
     NewEvidence, NewRelation, Store, StoreError, WriteCommand, WriteOutcome,

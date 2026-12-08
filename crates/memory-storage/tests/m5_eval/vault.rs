@@ -37,6 +37,23 @@ pub struct Answer {
 impl Vault {
     /// `clean` omits what no recipient may ever receive, to see whether it changes rankings.
     pub fn build(set: &Set, normalization: &str, expansion: &str, clean: bool) -> Vault {
+        Vault::build_from(set, normalization, expansion, clean, !clean)
+    }
+
+    /// Like the clean vault, but deliverable records keep their revision history, so that their
+    /// commit order (which breaks ties) is the same as in the full vault (eval/v2/CRITERIA.md).
+    #[allow(dead_code)]
+    pub fn build_clean_same_history(set: &Set) -> Vault {
+        Vault::build_from(set, "none", "off", true, true)
+    }
+
+    fn build_from(
+        set: &Set,
+        normalization: &str,
+        expansion: &str,
+        clean: bool,
+        revise: bool,
+    ) -> Vault {
         let mut cfg = VaultConfig::default();
         cfg.search.normalization = normalization.into();
         cfg.search.expansion = expansion.into();
@@ -96,8 +113,8 @@ impl Vault {
             .collect();
         let mut ids = BTreeMap::new();
         for r in &kept {
-            let (title, body) = match (&r.revised_from, clean) {
-                (Some((t, b)), false) => (t.clone(), b.clone()),
+            let (title, body) = match (&r.revised_from, revise) {
+                (Some((t, b)), true) => (t.clone(), b.clone()),
                 _ => (r.title.clone(), r.body.clone()),
             };
             let target = if r.ws.is_some() { &other } else { &ws };
@@ -131,7 +148,7 @@ impl Vault {
             }
         }
         for r in &kept {
-            if r.revised_from.is_none() || clean {
+            if r.revised_from.is_none() || !revise {
                 continue;
             }
             let mut patch = MemoryPatch {
@@ -321,6 +338,38 @@ impl Vault {
                 .collect(),
             scores: found.page.items.iter().map(|h| h.score).collect(),
             raw: serde_json::to_string(&found.page.items).unwrap(),
+        };
+        (answer, found)
+    }
+}
+
+/// M5-F: the `search` surface through experimental fusion.
+#[allow(dead_code)]
+impl Vault {
+    pub fn ask_fused(
+        &self,
+        q: &Query,
+        embedder: &dyn memory_core::dense::QueryEmbedder,
+        identifier_protection: bool,
+    ) -> (Answer, memory_core::FusedSearchResult) {
+        let p = match q.principal.as_deref() {
+            None => &self.owner,
+            Some(level) => &self.agents[level],
+        };
+        let project = q.project.as_ref().map(|x| self.projects[x].as_str());
+        let options = memory_core::FusionOptions {
+            identifier_protection,
+            query_deadline: std::time::Duration::from_secs(60),
+            ..Default::default()
+        };
+        let found = self
+            .svc
+            .search_fused(p, &self.ws, &q.q, project, Some(50), embedder, options)
+            .unwrap();
+        let answer = Answer {
+            ids: found.hits.iter().map(|h| self.name(&h.record.id)).collect(),
+            scores: found.hits.iter().map(|h| h.score).collect(),
+            raw: serde_json::to_string(&found.hits).unwrap(),
         };
         (answer, found)
     }

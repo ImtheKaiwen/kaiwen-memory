@@ -214,6 +214,14 @@ pub struct DenseHits {
     pub hits: Vec<crate::model::SearchHit>,
 }
 
+/// The lexical and the dense ranking of one request, read from ONE snapshot with one eligibility.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HybridRead {
+    /// BM25, best first.
+    pub lexical: Vec<crate::model::SearchHit>,
+    pub dense: DenseRead,
+}
+
 /// Embeds a search query into one embedding space. Implemented by the local inference engine.
 pub trait QueryEmbedder: Send + Sync {
     fn space(&self) -> &SpaceSpec;

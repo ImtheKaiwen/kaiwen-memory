@@ -258,6 +258,18 @@ pub trait IndexStore: Send + Sync + 'static {
         limit: usize,
         offset: usize,
     ) -> Result<(crate::dense::DenseRead, u64), StoreError>;
+
+    /// M5-F: the best `depth` records of both channels from ONE read transaction, with one
+    /// eligibility, plus the sharing-policy revision of that snapshot.
+    fn hybrid_search(
+        &self,
+        workspace_id: &str,
+        clauses: &[crate::search::Clause],
+        expected_space: &str,
+        query: &crate::dense::QueryVector,
+        eligibility: &Eligibility,
+        depth: usize,
+    ) -> Result<(crate::dense::HybridRead, u64), StoreError>;
 }
 
 /// Writes of the index layer. Each runs as one transaction on the store's writer.

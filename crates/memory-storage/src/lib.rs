@@ -694,6 +694,64 @@ impl memory_core::index::IndexStore for SqliteStore {
         drop(tx);
         Ok((read, revision))
     }
+
+    fn hybrid_search(
+        &self,
+        workspace_id: &str,
+        clauses: &[memory_core::search::Clause],
+        expected_space: &str,
+        query: &memory_core::dense::QueryVector,
+        eligibility: &memory_core::search::Eligibility,
+        depth: usize,
+    ) -> Result<(memory_core::dense::HybridRead, u64), StoreError> {
+        self.read_hook.run();
+        let lease = self.readers.get()?;
+        // one read transaction for both channels: a commit that lands meanwhile is seen by
+        // neither, so they cannot disagree about a record or its revision
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        let lexical = if clauses.is_empty() {
+            Vec::new()
+        } else {
+            read::search_with(
+                &tx,
+                workspace_id,
+                clauses,
+                eligibility,
+                depth,
+                0,
+                Some(&self.elig),
+            )?
+        };
+        // a write committed here must not change what the dense channel reads
+        self.read_hook.run();
+        let tuning = *self.tuning.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = dense::Runtime {
+            segments: &self.segments,
+            tuning,
+            pool: self.pool_for(tuning.threads),
+            times: &self.last_scan,
+            elig: &self.elig,
+        };
+        let found = dense::search(
+            &tx,
+            workspace_id,
+            expected_space,
+            query,
+            eligibility,
+            depth,
+            0,
+            Some(&rt),
+        )?;
+        let revision = inbox::policy_revision(&tx, workspace_id)?;
+        drop(tx);
+        Ok((
+            memory_core::dense::HybridRead {
+                lexical,
+                dense: found,
+            },
+            revision,
+        ))
+    }
 }
 
 impl SqliteStore {
