@@ -74,3 +74,7 @@ Exact top-K agreement (recall@K of the true top-K, first lost member, **fraction
 ## Limitations
 
 Nothing here is measured; the bounds above are arithmetic and untested. The B1 report may conclude that neither representation is worth wiring, and that is an acceptable outcome. A smaller payload is not evidence of benefit.
+
+## B1 screening result (2026-12-08)
+
+Harness only, 1 000 and 10 000 records ([report](../reports/M5-E-QUANTIZATION-SCREENING.md)): no bound violation and exact agreement with FP32; recommendation to keep FP32. Nothing is wired; B3 is not proposed.
