@@ -2,6 +2,10 @@
 
 > **Status:** preflight only, for approval. **No model weight or tokenizer was downloaded, no dependency added, no code changed.** Read on 2026-12-08: the public Hugging Face API and small configuration files at the pinned revision, the model card, `candle-transformers` / `candle-nn` 0.11.1 sources already in the local registry, and `transformers` v4.56.2 `modeling_modernbert.py`. · **Date:** 2026-12-08
 
+## Maintainer approval (2026-12-08)
+
+Reviewed head `ce67438`. Approved: the download of exactly the 11 files below (220 240 069 bytes) at the pinned revision, with every size and upstream hash checked and a SHA-256 pinned for every installed file; weights kept outside the repository; the bounded implementation in `memory-inference` on the existing Candle feature, with Candle's notices kept; offline numerical validation against the installed Transformers and PyTorch; then comparison with E5 Small FP32. Not approved: other artifacts, new dependencies, ONNX or native runtimes, schema or default changes, or merging the implementation PR. The text below records the preflight as reviewed.
+
 ## Identity and licence
 
 - `ibm-granite/granite-embedding-97m-multilingual-r2`, revision `d0638e6c9b1f30388df3fd3187951b547c422883` (also the head of `main` when read), not gated.
