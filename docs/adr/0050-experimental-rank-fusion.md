@@ -1,6 +1,6 @@
 # ADR-0050: Experimental reciprocal rank fusion of exact lexical and dense search
 
-> **Status:** Proposed · **Date:** 2026-12-08
+> **Status:** Accepted as an experimental reference, not a production ranking decision (maintainer, 2026-12-08) · **Date:** 2026-12-08
 
 ## Context
 

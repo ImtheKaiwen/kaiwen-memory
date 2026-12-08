@@ -7,8 +7,8 @@ use kaiwen_storage_spike::{
     looks_synchronised,
 };
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -734,8 +734,11 @@ fn online_backup_during_writes_restores_to_an_isolated_directory() {
     let store = Arc::new(open(&dir));
     populate(&store, 400, 11, 200).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
+    // every acknowledged write as (sequence number, expected revision)
+    let acked = Arc::new(Mutex::new(Vec::new()));
+    let (first_ack, first_acked) = std::sync::mpsc::channel();
     let writer = {
-        let (store, stop) = (store.clone(), stop.clone());
+        let (store, stop, acked) = (store.clone(), stop.clone(), acked.clone());
         std::thread::spawn(move || {
             let reader = store.reader().unwrap();
             let mut i = 0u64;
@@ -757,12 +760,20 @@ fn online_backup_during_writes_restores_to_an_isolated_directory() {
                         T,
                     )
                     .unwrap();
+                acked.lock().unwrap().push((i, cur.rev));
+                if i == 0 {
+                    first_ack.send(()).unwrap();
+                }
                 i += 1;
             }
             i
         })
     };
-    std::thread::sleep(Duration::from_millis(200));
+    // the backup must start after a write was acknowledged, with the writer still running
+    first_acked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the writer acknowledged no write");
+    let before_backup: Vec<(u64, u64)> = acked.lock().unwrap().clone();
     let bdir = TempDir::new().unwrap();
     let bpath = bdir.path().join("backup.db");
     let size = store.backup_to(&bpath).unwrap();
@@ -801,6 +812,22 @@ fn online_backup_during_writes_restores_to_an_isolated_directory() {
         .write(req("w", "bk-0", 0, Some(1), "upd 0"), T)
         .unwrap();
     assert!(again.replayed, "operation records survive backup/restore");
+    // everything acknowledged before the backup began is in it
+    for (i, rev) in before_backup {
+        let r = restored
+            .write(
+                req(
+                    "w",
+                    &format!("bk-{i}"),
+                    i % 400,
+                    Some(rev),
+                    &format!("upd {i}"),
+                ),
+                T,
+            )
+            .unwrap();
+        assert!(r.replayed, "acknowledged write bk-{i} is in the backup");
+    }
     let cur = restored
         .reader()
         .unwrap()

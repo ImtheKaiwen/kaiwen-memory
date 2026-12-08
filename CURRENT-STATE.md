@@ -10,7 +10,7 @@
 
 **M5-F first slice (experimental, internal, not merged):** reciprocal rank fusion of exact lexical and dense search ([ADR-0050](docs/adr/0050-experimental-rank-fusion.md) Proposed, [report](docs/reports/M5-F-FUSION-FOUNDATION.md), [compiler policies](docs/M5-F-FUSION-POLICIES.md)). No CLI, HTTP or MCP surface, no default or compiler change, no schema change. On dev-v1, plain fusion ranks **worse than dense alone** and does not abstain; nothing is selected. v2 [authoring instructions](eval/v2/AUTHORING.md) and validator prepared; no v2 data exists.
 
-**Reliability, unresolved (2026-12-08):** intermittent Ubuntu failure of the M0-A spike backup/restore test at `5112769`; cause not established ([details](docs/reports/M5-F-FUSION-FOUNDATION.md#remaining-risks)).
+**Reliability, unresolved (2026-12-08):** intermittent Ubuntu failure of the M0-A spike backup/restore test at `5112769`; reproduced as a test synchronisation fault and the test corrected; no durability defect seen ([details](docs/reports/M5-F-FUSION-FOUNDATION.md#remaining-risks)).
 
 **2026-12-06 closure:** M5-A (PR #3, merge `ea90030`) and M5-A1 (PR #4, merge `2901bf6`) are **CLOSED / ACCEPTED for continued development** (not production). Preserved limitations: timing side channels, same-batch tie ordering, commit p95 about 30 % higher at 100 000 records, final performance targets unmet, the measured compilation quality trade-offs; the review-warning allowance is provisional (revisit in M5-F).
 

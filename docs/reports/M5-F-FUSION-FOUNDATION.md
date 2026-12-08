@@ -52,7 +52,7 @@ The interference test first failed: the clean vault created revised records dire
 
 ## Independent v2
 
-[Authoring instructions](../../eval/v2/AUTHORING.md) and a validator (`tools/eval/validate_v2.py`: format, minimum counts, second-annotator overlap, hashes; self-test not part of CI). No data or labels were written. CRITERIA asks for a 20 % second annotation and the workflow file for 10 %; the stricter applies and neither file was edited.
+[Authoring instructions](../../eval/v2/AUTHORING.md) and a validator (`tools/eval/validate_v2.py`: format, minimum counts, second-annotator overlap, hashes; self-test not part of CI). No data or labels were written. The workflow file's 10 % reviewer sample was raised to the 20 % of CRITERIA (maintainer instruction); CRITERIA is unchanged. The validator also checks second-annotator ids and grades, requires a development split and prints raw and newline-normalised hashes.
 
 ## Remaining risks
 
@@ -61,6 +61,7 @@ The interference test first failed: the clean vault created revised records dire
 - Compiler, receipt and replay behaviour with fusion is undesigned in code and untested.
 - No latency, memory or large-vault measurement of the fused path; no end-to-end deadline.
 - **New, unresolved:** at `5112769` (run 48085447773) the Ubuntu job failed `online_backup_during_writes_restores_to_an_isolated_directory` (M0-A spike, `storage.rs:803`, "operation records survive backup/restore"); this PR does not touch that crate; Windows and macOS passed. Hypothesis, not shown: the backup was taken before the concurrent writer committed the key the test replays (it only sleeps 200 ms). The log cannot rule out a lost operation record. Test unchanged; later Ubuntu tests did not run in that job; a passing later run does not resolve it.
+- Follow-up on that failure (2026-12-08): delaying the writer reproduced the same assertion at the same line, so the test could take its backup before any write was acknowledged. The test now waits for the first acknowledgement, keeps writing during the backup, and also checks that every write acknowledged before the backup replays in the restored vault; under the same delay it passes. This explains a way to get the failure; the CI run itself cannot be re-examined. No product or timeout change.
 - Unchanged from before: lexical and compilation Q5 NOT MET, Q6 NOT DEMONSTRATED, Windows writer timeouts and intermittent CI failures, purge-test intermittency, other durability and authorization findings.
 
 ## Recommended next slice

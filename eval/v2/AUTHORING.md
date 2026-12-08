@@ -32,7 +32,7 @@ Optional query fields: `project`; `to` (recipient); `as` (`trusted` or `external
 - **2**: answers the query. **1**: helps but does not answer. **0**: everything else; leave it out.
 - Judge the current text of the record. A record the recipient may not receive is never relevant.
 - `rel` is `{}` when nothing answers.
-- A second annotator labels at least 20 % of the held-out queries without seeing the first labels: `{"annotator": "name", "labels": {"q001": {"r001": 2}}}`. Report agreement. (CRITERIA.md asks for 20 %, the workflow file for a 10 % sample; the stricter figure applies.)
+- A second annotator labels at least 20 % of the held-out queries without seeing the first labels: `{"annotator": "name", "labels": {"q001": {"r001": 2}}}`. Report agreement. Grades are the integers 0, 1 or 2; unknown ids and duplicate keys are rejected.
 
 ## Delivery
 
@@ -42,4 +42,4 @@ Write outside the repository. The author or reviewer runs
 python tools/eval/validate_v2.py heldout-v2.json --dev dev-v2.json --second second.json
 ```
 
-which checks format, counts and overlap and prints file hashes, never text. It does not judge quality or independence. Deliver the files and hashes; the hashes are committed as `eval/data/v2/manifest.json` **before** the implementer opens the data. After that a change means v3.
+which checks format, counts, labels and overlap (a development split and the second labels are required) and prints two hashes per file, never text: of the raw bytes, and with CRLF read as LF (what the harness compares). It does not judge quality or independence. Deliver the files and hashes; both hashes are committed in `eval/data/v2/manifest.json` **before** the implementer opens the data. After that a change means v3.
