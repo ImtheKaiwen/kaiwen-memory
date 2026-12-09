@@ -134,6 +134,37 @@ pub struct CommitRequest {
     /// Impact-preview token to re-validate inside the transaction (`STALE_PREVIEW` on mismatch).
     pub expect_impact: Option<String>,
     pub limits: DependencyLimits,
+    /// Set for records an agent creates (ADR-0052). `None`: no label row is written.
+    #[serde(default)]
+    pub initial_label: Option<InitialLabel>,
+}
+
+/// The initial sharing label of the records a commit creates, decided by the writer INSIDE the
+/// commit (ADR-0052, finding A). The label never exceeds `cap` (the restriction of the originating
+/// operation) nor the creator's default at commit time; the ordering is
+/// `local_only < trusted_agents < shareable`.
+///
+/// Checked inside the commit for an initial label: the principal is not revoked
+/// (`PRINCIPAL_REVOKED`), still holds the write grant (and the read grant when `needs_read`)
+/// (`AUTHORIZATION_CHANGED`), the destination still resolves when `needs_read`
+/// (`SHARING_POLICY_UNKNOWN`), and `gate` is current (`POLICY_CHANGED`). Token expiry, token
+/// rotation and adapter-side consent are NOT checked here: they are properties of the credential
+/// or of the adapter, decided before dispatch.
+///
+/// `gate` is the revision of the policy rows the service's decision rested on (providers,
+/// bindings and the creator's default, [`crate::inbox::InboxReads::policy_gate`]). If any of them
+/// changed since, or the creator no longer holds the write grant, the commit is refused and
+/// nothing is written (`POLICY_CHANGED`, `AUTHORIZATION_CHANGED`): stale input fails closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitialLabel {
+    pub cap: crate::event::Privacy,
+    pub gate: u64,
+    /// The operation returns the record to its creator (`create_memory`): the read grant and a
+    /// resolvable destination are then also checked at the write boundary. Durable events return
+    /// nothing and are admitted under the authority their submitter has now (grant and not
+    /// revoked), never under the expiry of the transport credential that carried them.
+    #[serde(default)]
+    pub needs_read: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

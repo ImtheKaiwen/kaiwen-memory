@@ -300,7 +300,16 @@ pub(super) fn destination(
 fn permanent(e: &E) -> bool {
     !matches!(
         e,
-        E::Conflict { .. } | E::QueueFull | E::Timeout | E::Internal(_)
+        E::Conflict { .. }
+            | E::QueueFull
+            | E::Timeout
+            | E::Internal(_)
+            // the sharing policy moved while the event was in flight: nothing was written, and
+            // the next attempt decides again under the then-current policy (ADR-0052)
+            | E::Blocked {
+                code: "POLICY_CHANGED",
+                ..
+            }
     )
 }
 
@@ -444,26 +453,6 @@ impl<S: Store> MemoryService<S> {
             &format!("default:{principal_id}"),
             privacy.as_str(),
         )
-    }
-
-    pub(crate) fn apply_default_label(
-        &self,
-        p: &Principal,
-        ws: &str,
-        created: &[String],
-    ) -> Result<(), E> {
-        if p.kind != PrincipalKind::Agent || created.is_empty() {
-            return Ok(());
-        }
-        let policy = self.policy_view(ws)?;
-        let default = policy.label(&format!("default:{}", p.id));
-        if default != Privacy::LocalOnly {
-            // written after the commit: a crash in between leaves the record local_only
-            for id in created {
-                self.set_policy(p, ws, "label", id, default.as_str())?;
-            }
-        }
-        Ok(())
     }
 
     pub fn sharing_policy(&self, p: &Principal, ws: &str) -> Result<SharingPolicy, E> {
@@ -691,7 +680,16 @@ impl<S: Store> MemoryService<S> {
             ..ProcessReport::default()
         };
         for e in events {
-            let mut created: Vec<String> = Vec::new();
+            // read BEFORE the decisions it guards; the writer compares it inside the commit
+            let submitter = self.store.principal(&e.principal_id).map_err(map)?;
+            let gate = match &submitter {
+                Some(s) if s.kind == PrincipalKind::Agent => Some(
+                    self.store
+                        .policy_gate(&e.workspace_id, &s.id)
+                        .map_err(map)?,
+                ),
+                _ => None,
+            };
             // the check for an identical record and the commit must not interleave with an
             // agent's own write
             let guard = (!self.limits.extraction.is_empty()).then(|| self.extraction_guard());
@@ -717,14 +715,19 @@ impl<S: Store> MemoryService<S> {
                                 _ => {}
                             }
                         }
-                        created.extend(commit.iter().flat_map(|c| &c.ops).filter_map(
-                            |op| match op {
-                                CommitOp::Memory(MemoryChange::Create { memory_id, .. }) => {
-                                    Some(memory_id.clone())
-                                }
-                                _ => None,
-                            },
-                        ));
+                        // the default label is part of the commit (ADR-0052); text extracted
+                        // from messages and restricted conversations get none
+                        if let Some(c) = commit.as_mut() {
+                            c.initial_label = gate.map(|gate| InitialLabel {
+                                cap: if extracted || restricted {
+                                    Privacy::LocalOnly
+                                } else {
+                                    Privacy::Shareable
+                                },
+                                gate,
+                                needs_read: false,
+                            });
+                        }
                         self.m3(M3Command::FinishEvent {
                             workspace_id: e.workspace_id.clone(),
                             event_id: e.id.clone(),
@@ -739,12 +742,6 @@ impl<S: Store> MemoryService<S> {
             drop(guard);
             match result {
                 Ok(o) => {
-                    if !extracted
-                        && !restricted
-                        && let Some(p) = self.store.principal(&e.principal_id).map_err(map)?
-                    {
-                        self.apply_default_label(&p, &e.workspace_id, &created)?;
-                    }
                     // best effort: a refused checkpoint never turns a processed event into a failure
                     let _ = self.auto_checkpoint(&e);
                     r.processed += 1;
@@ -2981,5 +2978,29 @@ impl<S: Store> MemoryService<S> {
     ) -> Result<crate::index::ReconcileReport, E> {
         self.user_admin(p, ws)?;
         self.store.reconcile(ws).map_err(map)
+    }
+}
+
+#[cfg(test)]
+mod retry_classification {
+    use super::*;
+
+    fn blocked(code: &'static str) -> E {
+        E::Blocked {
+            code,
+            message: String::new(),
+            items: Vec::new(),
+        }
+    }
+
+    /// ADR-0052: a policy that moved while an event was in flight wrote nothing and is decided
+    /// again under the then-current policy (bounded by the event's attempts); a revoked principal
+    /// or a withdrawn grant is permanent and quarantines the event.
+    #[test]
+    fn a_moved_policy_is_retried_and_a_revoked_principal_is_quarantined() {
+        assert!(!permanent(&blocked("POLICY_CHANGED")));
+        assert!(permanent(&blocked("PRINCIPAL_REVOKED")));
+        assert!(permanent(&blocked("AUTHORIZATION_CHANGED")));
+        assert!(permanent(&blocked("SHARING_POLICY_UNKNOWN")));
     }
 }

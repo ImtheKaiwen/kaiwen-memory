@@ -325,6 +325,11 @@ pub trait InboxReads {
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError>;
     /// The policy revision with its providers and bindings; `labels` is empty.
     fn sharing_routes(&self, ws: &str) -> Result<SharingPolicy, StoreError>;
+    /// Revision of the policy rows that decide what an agent's new record may be labelled:
+    /// providers, bindings and that principal's default label. Unlike the workspace revision it
+    /// does not move when a record is labelled, so concurrent creations do not invalidate one
+    /// another. Read BEFORE the decisions it guards; the writer compares it inside the commit.
+    fn policy_gate(&self, ws: &str, principal_id: &str) -> Result<u64, StoreError>;
     /// The label of one record as of `revision`. The ledger is append-only, so the answer for a
     /// revision never changes. No row, or an unreadable one, is `local_only`.
     fn sharing_label(

@@ -850,7 +850,7 @@ fn policy(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
 
 /// Revision, providers and bindings. Cost follows the history of providers and bindings only,
 /// not the number of labelled records.
-fn routes(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
+pub(crate) fn routes(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
     let mut p = SharingPolicy {
         revision: policy_revision(c, ws)?,
         ..SharingPolicy::default()
@@ -1287,6 +1287,9 @@ impl InboxReads for SqliteStore {
     }
     fn sharing_routes(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
         routes(self.readers.get()?.conn(), ws)
+    }
+    fn policy_gate(&self, ws: &str, principal_id: &str) -> Result<u64, StoreError> {
+        crate::write::policy_gate(self.readers.get()?.conn(), ws, principal_id)
     }
     fn sharing_label(
         &self,

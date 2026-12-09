@@ -579,6 +579,7 @@ impl<S: Store> MemoryService<S> {
             ops,
             expect_impact,
             limits: self.limits.dependency,
+            initial_label: None,
         }
     }
 
@@ -737,6 +738,10 @@ impl<S: Store> MemoryService<S> {
         origin_session: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
         let grant = self.access(p, ws, Need::Write)?;
+        // read BEFORE the decisions it guards; the writer compares it inside the commit (ADR-0052)
+        let gate = (p.kind == PrincipalKind::Agent)
+            .then(|| self.store.policy_gate(ws, &p.id).map_err(map))
+            .transpose()?;
         let vis = self.visibility(p, ws)?;
         let idem = self.idem(idem)?;
         self.check_text(&req.title, &req.content)?;
@@ -802,13 +807,20 @@ impl<S: Store> MemoryService<S> {
             body: body.clone(),
         })];
         ops.extend(self.evidence_ops(p, grant, &memory_id, 1, &body.evidence));
-        let (outcome, replayed) =
-            self.submit_commit(self.commit_request(p, ws, idem, d, message, ops, None))?;
+        let mut request = self.commit_request(p, ws, idem, d, message, ops, None);
+        // the label is decided inside the commit: a held conversation never receives the default
+        request.initial_label = gate.map(|gate| InitialLabel {
+            cap: if held {
+                Privacy::LocalOnly
+            } else {
+                Privacy::Shareable
+            },
+            gate,
+            needs_read: true,
+        });
+        let (outcome, replayed) = self.submit_commit(request)?;
         let w = self.finish(WriteOutcome::Commit { outcome, replayed })?;
-        if !w.replayed && !held {
-            self.apply_default_label(p, ws, std::slice::from_ref(&w.value.id))?;
-        }
-        // the default label may have changed what the author can see: decide on the new policy
+        // a replay is decided on the CURRENT policy and never writes a label
         let vis = if w.replayed {
             self.visibility(p, ws)?
         } else {

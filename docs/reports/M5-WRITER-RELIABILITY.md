@@ -85,3 +85,15 @@ did not fire. This is a different failure from the writer timeouts above.
 
 `last_timeout()` is a store-wide diagnostic snapshot of the latest timeout. It is not a per-request causal trace:
 under concurrent failures it may describe another caller's timeout, and a later report overwrites an earlier one.
+
+## First diagnosed occurrence (main CI at bb7ad95, Windows, 2026-12-09)
+
+`m5a1_isolation::eligibility_precedes_the_pinned_limit` failed in the fixture's `set_sharing` with
+`TimeoutReport { origin: AckWait, waited: 10.0008 s, taken_after: Some(38.1 µs), writer_phase: Commit, phase_for: 10.0006 s, writer_background: false, reply_was_ready: false }`
+(run 48330363243). Kept apart:
+
+- **Established writer phase:** the caller waited for the acknowledgement; the writer took the job within 38 µs (no queue wait, no lock wait before it began); it was inside the **COMMIT phase for the whole 10 s**, not in begin, execute or post-commit work; no reply was ready.
+- **Possible contributors (none established):** slow storage or a slow synchronisation inside COMMIT, WAL checkpoint activity, and operating-system or runner scheduling. The same test file took 132 s and another test in it reported more than 60 s, which fits a slow runner but does not identify the cause. It is **not** inferred that disk synchronisation itself is responsible.
+- **Unknown:** the root cause; whether the commit eventually succeeded is not recorded.
+
+No timeout was raised, durability was not changed, no job was rerun to provoke it. `last_timeout()` remains a store-wide snapshot, not a per-request trace; here only one fixture call failed.

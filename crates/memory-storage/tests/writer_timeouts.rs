@@ -236,9 +236,11 @@ fn a_relation_with_an_unknown_outcome_is_added_once() {
 }
 
 #[test]
-fn an_unknown_outcome_loses_the_default_sharing_label_towards_less_visibility() {
-    // The default label of an agent is a second write after the commit. When the first one times
-    // out, the second is never made, and a replay does not make it: the record stays local_only.
+fn an_unknown_outcome_keeps_the_default_sharing_label() {
+    // ADR-0052 part A: the default label is written INSIDE the creation commit, so a timed-out
+    // write that commits later carries its label, and the keyed retry replays it. (Before the
+    // change the label was a second write that an unknown outcome lost; see
+    // docs/reports/M5-ATOMIC-WRITE-FINDINGS.md.)
     let v = vault(&short_ack);
     let held = lock(&v);
     let first = v
@@ -249,19 +251,9 @@ fn an_unknown_outcome_loses_the_default_sharing_label_towards_less_visibility() 
     wait_for(&v, 1);
     let again = v
         .svc
-        .create_memory(&v.agent, &v.ws, note("mine"), Some("a1"));
-    // the author may no longer see what it wrote, or sees it as a replay; never more than that
-    if let Ok(w) = &again {
-        assert!(w.replayed);
-    }
-    let id = v
-        .svc
-        .search(&v.owner, &v.ws, "synthetic", None, Some(5), None)
-        .unwrap()
-        .items[0]
-        .record
-        .id
-        .clone();
+        .create_memory(&v.agent, &v.ws, note("mine"), Some("a1"))
+        .unwrap();
+    assert!(again.replayed);
     let policy = v.svc.sharing_policy(&v.owner, &v.ws).unwrap();
-    assert_eq!(policy.label(&id), Privacy::LocalOnly);
+    assert_eq!(policy.label(&again.value.id), Privacy::Shareable);
 }
