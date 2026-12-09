@@ -2148,7 +2148,10 @@ fn concurrent_dependency_changes_never_leave_a_stale_dependent_marked_current() 
             support.id.clone(),
         );
         handles.push(std::thread::spawn(move || {
-            for _ in 0..5 {
+            // A Conflict means the support changed between the read and the commit. The editor
+            // below stops after six updates, so a bounded loop that ends in a panic (never a
+            // silent return) cannot hide a dependent that never got its edge.
+            for _ in 0..2_000 {
                 match svc.add_relation(
                     &owner,
                     &w,
@@ -2168,6 +2171,7 @@ fn concurrent_dependency_changes_never_leave_a_stale_dependent_marked_current() 
                     Err(e) => panic!("{e:?}"),
                 }
             }
+            panic!("dependency edge for {d} was never added");
         }));
     }
     {

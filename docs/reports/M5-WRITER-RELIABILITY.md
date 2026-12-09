@@ -67,3 +67,18 @@ Windows writer timeouts unexplained; no end-to-end write or query deadline; the 
 ## Next
 
 Wait for a diagnosed occurrence before changing anything in the writer. Separately, decide whether to design (1) the default label inside the commit and (2) a stable idempotency key for MCP writes.
+
+## Occurrence at 338c77d (Windows): a test-design race, not a writer timeout
+
+CI run 48116583412 failed on Windows only, in `m2::concurrent_dependency_changes_never_leave_a_stale_dependent_marked_current`
+(`m2.rs:2209`, "no relation exists"), not with a `Timeout`; the fixture diagnostics added at 338c77d therefore
+did not fire. This is a different failure from the writer timeouts above.
+
+- **Established by code reading:** `apply_add_relation` returns `Conflict` when the support's revision changed
+  between the service read and the commit. The test's eight dependents retried only five times (2 ms apart) and then
+  returned without error, so on a slow runner all of them could give up while the editor was still writing and the
+  final non-empty assertion failed. No product invariant (`f.invariants()` runs before it) was violated.
+- **Not reproduced:** five runs with a 30 ms writer delay passed. The cause is therefore a code-reading finding, not a
+  reproduction.
+- **Change (test only):** retry up to 2000 times; exhausting the bound now panics instead of returning silently. The
+  assertion and the invariants are unchanged. Three local runs pass. A passing CI run is not evidence of the cause.
