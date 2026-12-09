@@ -285,6 +285,7 @@ pub fn init_vault(dir: &Path, opts: &InitOptions) -> Result<Initialized, StoreEr
     check_location(dir, opts.allow_synced_dir, opts.allow_in_repository)?;
     opts.config.validate()?;
     let paths = VaultPaths::new(dir);
+    refuse_interrupted_restore(&paths)?;
     if paths.db().exists() || paths.config().exists() {
         return Err(StoreError::AlreadyExists(
             "a vault already exists in this directory".into(),
@@ -416,6 +417,9 @@ pub fn file_sha256(path: &Path) -> Result<String, StoreError> {
 /// manifest. Never overwrites. Safe while the daemon runs.
 pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<BackupInfo, StoreError> {
     use rusqlite::backup::{Backup, StepResult};
+    if let Some(dir) = src.parent() {
+        refuse_interrupted_restore(&VaultPaths::new(dir))?;
+    }
     if dest.exists() || manifest_path(dest).exists() {
         return Err(StoreError::AlreadyExists(
             "the backup destination already exists: choose a new file name".into(),
@@ -499,7 +503,13 @@ pub struct Protection {
     pub ledger_seq: u64,
     pub ledger_head: String,
     pub live_redaction_count: u64,
+    /// Approximate: taken just after the snapshot was released. `ledger_seq`/`ledger_head` are the
+    /// exact boundary; a redaction stamped before this time may still be missing from the restore.
     pub snapshot_at_us: i64,
+    /// The vault given as the reference was itself made by a restore. A restored copy shares the
+    /// original's `vault_id`, so an OLDER copy passed by mistake would satisfy every check here
+    /// while missing redactions the real vault made: confirm that this is the vault in use.
+    pub reference_is_restored_copy: bool,
     /// Obligations of the ledger the backup did not contain and the restore applied.
     pub applied_from_ledger: u64,
     /// Redactions only an explicitly named ledger knew.
@@ -588,6 +598,19 @@ impl Reservation {
                 });
             }
         }
+        // an existing empty directory was claimed in two steps: another writer (an `init`, a
+        // tool) may have added files in between, and a failed restore must never delete those
+        let others = std::fs::read_dir(target)
+            .map_err(internal)?
+            .flatten()
+            .any(|e| e.file_name() != RESTORE_MARKER);
+        if others {
+            let _ = std::fs::remove_file(target.join(RESTORE_MARKER));
+            if created_dir {
+                let _ = std::fs::remove_dir(target);
+            }
+            return Err(busy());
+        }
         Ok(Reservation {
             dir: target.to_path_buf(),
             created_dir,
@@ -609,16 +632,33 @@ impl Drop for Reservation {
         if !self.armed {
             return;
         }
-        for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            let _ = if p.is_dir() {
-                std::fs::remove_dir_all(&p)
-            } else {
-                std::fs::remove_file(&p)
-            };
+        // Everything except the marker first; the marker goes only if all of it did, so a
+        // directory that still holds a database (a sharing violation, a scanner, a permission) is
+        // never left looking like a vault. A leftover marker is the safe state: it blocks opening
+        // and the owner removes the directory.
+        let mut clean = true;
+        match std::fs::read_dir(&self.dir) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.file_name().is_some_and(|n| n == RESTORE_MARKER) {
+                        continue;
+                    }
+                    let r = if p.is_dir() {
+                        std::fs::remove_dir_all(&p)
+                    } else {
+                        std::fs::remove_file(&p)
+                    };
+                    clean &= r.is_ok();
+                }
+            }
+            Err(_) => clean = false,
         }
-        if self.created_dir {
-            let _ = std::fs::remove_dir(&self.dir);
+        if clean {
+            let _ = std::fs::remove_file(self.dir.join(RESTORE_MARKER));
+            if self.created_dir {
+                let _ = std::fs::remove_dir(&self.dir);
+            }
         }
     }
 }
@@ -645,6 +685,7 @@ struct Snapshot {
     explicit_extras: Vec<crate::ledger::Redaction>,
     live_count: u64,
     at_us: i64,
+    reference_is_restored_copy: bool,
 }
 
 /// P2 and P3: one consistent boundary for the reference and the ledger, then the freshness rules.
@@ -656,6 +697,7 @@ fn snapshot(
 ) -> Result<Snapshot, StoreError> {
     use crate::ledger;
     let lp = VaultPaths::new(live);
+    refuse_interrupted_restore(&lp)?;
     if !lp.db().is_file() {
         return Err(refuse(
             "FRESHNESS_UNVERIFIED",
@@ -685,12 +727,12 @@ fn snapshot(
         let missing = refreshed
             .live
             .iter()
-            .filter(|r| e.obligations.get(&r.id) != Some(*r))
+            .filter(|r| !e.obligations.get(&r.id).is_some_and(|x| x.same_as(r)))
             .count();
         let conflicting = refreshed
             .live
             .iter()
-            .any(|r| e.obligations.get(&r.id).is_some_and(|x| x != r));
+            .any(|r| e.obligations.get(&r.id).is_some_and(|x| !x.same_as(r)));
         extras = e
             .obligations
             .values()
@@ -715,15 +757,22 @@ fn snapshot(
         Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_err)?;
     let known = refreshed.ledger.obligations()?;
     for r in ledger::redaction_rows(&bc)? {
-        if known.get(&r.id) != Some(&r) && !extras.iter().any(|x| x == &r) {
+        if !known.get(&r.id).is_some_and(|k| k.same_as(&r)) && !extras.iter().any(|x| x.same_as(&r))
+        {
             return Err(refuse(
                 "LEDGER_STALE",
                 "the backup records a redaction that the live vault and its ledger lack: they are older than the backup",
             ));
         }
     }
+    let reference_is_restored_copy = refreshed
+        .ledger
+        .records
+        .iter()
+        .any(|r| matches!(r.body, crate::ledger::Body::Restored(_)));
     Ok(Snapshot {
         live_count: refreshed.live.len() as u64,
+        reference_is_restored_copy,
         ledger: refreshed.ledger,
         explicit_extras: extras,
         at_us,
@@ -807,6 +856,12 @@ fn restore_reserved(
         if migrate::current_version(&c)? > migrate::latest() {
             return Err(StoreError::Invalid(
                 "the backup was written by a newer version of the software".into(),
+            ));
+        }
+        // the manifest is what the reference was checked against: it must name this database
+        if meta_get(&c, "vault_id")?.as_deref() != Some(manifest.vault_id.as_str()) {
+            return Err(StoreError::Invalid(
+                "the backup's manifest names another vault than the database it describes".into(),
             ));
         }
     }
@@ -936,12 +991,13 @@ fn restore_reserved(
             ledger_head: s.ledger.head(),
             live_redaction_count: s.live_count,
             snapshot_at_us: s.at_us,
+            reference_is_restored_copy: s.reference_is_restored_copy,
             applied_from_ledger: applied,
             explicit_ledger_extras: s.explicit_extras.len() as u64,
             restored_ledger_seq: l.seq(),
             restored_ledger_head: l.head(),
             ledger_durability: durability.as_str(),
-            not_covered: "redactions made in the live vault after snapshot_at_us are not included in this restore",
+            not_covered: "redactions made in the live vault after the verified ledger position (ledger_seq; snapshot_at_us is approximate) are not included in this restore",
         }
     };
     let vault_id = meta_get(&conn, "vault_id")?.unwrap_or_default();
@@ -982,6 +1038,7 @@ pub fn legacy_purge_ledger_path(dir: &Path) -> PathBuf {
 /// `ledger status`: read-only; what the ledger records, what it lacks, and the receipt.
 pub fn ledger_status(dir: &Path) -> Result<crate::ledger::LedgerStatus, StoreError> {
     let paths = VaultPaths::new(dir);
+    refuse_interrupted_restore(&paths)?;
     let c = open_reader(&paths.db(), Duration::from_secs(5))?;
     crate::ledger::status(&c, &paths)
 }
@@ -992,6 +1049,7 @@ pub fn ledger_upgrade(
     dir: &Path,
 ) -> Result<(crate::ledger::LedgerStatus, Option<&'static str>), StoreError> {
     let paths = VaultPaths::new(dir);
+    refuse_interrupted_restore(&paths)?;
     let c = open_reader(&paths.db(), Duration::from_secs(5))?;
     let r = crate::ledger::refresh(&c, &paths)?;
     Ok((
@@ -1533,4 +1591,60 @@ pub fn reset_owner_token(paths: &VaultPaths) -> Result<PathBuf, StoreError> {
         write_new_secret(&path, &token)?;
     }
     Ok(path)
+}
+
+#[cfg(test)]
+mod reservation_tests {
+    use super::*;
+
+    /// A failed restore whose cleanup cannot remove everything must keep the marker: a directory
+    /// that still holds a database must never look like a vault.
+    #[test]
+    fn cleanup_that_cannot_finish_keeps_the_marker() {
+        let root = tempfile::TempDir::new().unwrap();
+        let target = root.path().join("t");
+        let r = Reservation::new(&target).unwrap();
+        std::fs::write(target.join("vault.db"), b"x").unwrap();
+        // an entry that cannot be removed
+        #[cfg(windows)]
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(target.join("vault.db"))
+                .unwrap()
+        };
+        #[cfg(unix)]
+        let guard = {
+            use std::os::unix::fs::PermissionsExt;
+            let sub = target.join("sub");
+            std::fs::create_dir(&sub).unwrap();
+            std::fs::write(sub.join("f"), b"x").unwrap();
+            std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).unwrap();
+            sub
+        };
+        drop(r);
+        assert!(
+            target.join(RESTORE_MARKER).exists(),
+            "an incomplete cleanup leaves the marker"
+        );
+        assert!(refuse_interrupted_restore(&VaultPaths::new(&target)).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&guard, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    #[test]
+    fn a_complete_cleanup_removes_everything_including_a_directory_it_created() {
+        let root = tempfile::TempDir::new().unwrap();
+        let target = root.path().join("t");
+        let r = Reservation::new(&target).unwrap();
+        std::fs::write(target.join("vault.db"), b"x").unwrap();
+        std::fs::create_dir(target.join("credentials")).unwrap();
+        drop(r);
+        assert!(!target.exists());
+    }
 }

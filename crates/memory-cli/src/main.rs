@@ -721,13 +721,18 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
                 "purge_safety": protection.purge_safety, "protection": protection}),
         || {
             format!(
-                "Purge ledger verified against the live vault through ledger record {} ({} redaction(s) in the vault at the snapshot); {} redaction(s) applied to the restore. Redactions made after the snapshot are NOT included. Ledger durability: {}.
+                "Purge ledger verified against the live vault through ledger record {} ({} redaction(s) in the vault at the snapshot); {} redaction(s) applied to the restore. Redactions made after that ledger position are NOT included.{} Ledger durability: {}.
 Restored into {}
 New owner token file: {} (credentials are never restored; all old tokens are invalid)
 Next: kaiwen-memory start --dir {}",
                 protection.ledger_seq,
                 protection.live_redaction_count,
                 protection.applied_from_ledger,
+                if protection.reference_is_restored_copy {
+                    " WARNING: the reference vault is itself a restored copy: confirm it is the vault in use, an older copy would pass every check."
+                } else {
+                    ""
+                },
                 protection.ledger_durability,
                 target.display(),
                 r.token_path.display(),

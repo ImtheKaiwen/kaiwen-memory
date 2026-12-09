@@ -222,7 +222,7 @@ fn a_valid_protected_restore_reports_exactly_what_it_verified() {
         "verified through the live ledger"
     );
     assert_eq!(p.ledger_head, l.v.ledger().head());
-    assert!(p.not_covered.contains("after snapshot_at_us"));
+    assert!(p.not_covered.contains("after the verified ledger position"));
     assert!(p.snapshot_at_us > 0);
     let db = target.path().join("vault.db");
     assert!(!holds(&db, "zzone") && !holds(&db, "zztwo"));
@@ -743,4 +743,152 @@ fn a_restore_that_fails_late_leaves_no_accessible_partial_vault() {
     let e = restore(&bad, &t, l.v.path(), None).unwrap_err();
     assert!(e.to_string().contains("checksum"), "{e}");
     assert!(!t.exists());
+}
+
+// ------------------------------------------------------------------- independent review (PR #23)
+
+#[test]
+fn a_redaction_by_a_principal_the_backup_lacks_leaves_an_openable_restore() {
+    let v = vault();
+    let m1 = v.remember("zzbefore");
+    let backup = v.backup("older.db");
+    // a principal created AFTER the backup redacts: the restore must attribute it to the owner
+    // (the original principal is not in the backup) without making the vault unopenable
+    let alice = v
+        .svc
+        .create_principal(&v.owner, "alice", memory_core::PrincipalKind::User, true)
+        .unwrap();
+    let alice_p = v.svc.authenticate(&alice.token).unwrap();
+    let request = RedactionRequest {
+        memory_ids: vec![m1.clone()],
+        ..Default::default()
+    };
+    let (plan, _) = v
+        .svc
+        .redact(&alice_p, &v.ws, request.clone(), None)
+        .unwrap();
+    v.svc
+        .redact(&alice_p, &v.ws, request, Some(&plan.token))
+        .unwrap();
+    let target = TempDir::new().unwrap();
+    let (_, p) = restore(&backup, target.path(), v.path(), None).unwrap();
+    assert_eq!(p.applied_from_ledger, 1);
+    assert!(!holds(&target.path().join("vault.db"), "zzbefore"));
+    let cfg = VaultConfig::default();
+    // it opens (and opens again), and can itself be the reference of a later restore
+    for _ in 0..2 {
+        SqliteStore::open(StoreOptions::new(target.path(), &cfg).unwrap())
+            .unwrap()
+            .close();
+    }
+    assert!(ledger_status(target.path()).unwrap().behind == 0);
+    let t2 = TempDir::new().unwrap();
+    let (_, p2) = restore(&backup, t2.path(), target.path(), None).unwrap();
+    assert!(p2.reference_is_restored_copy, "and it says so");
+    assert!(!holds(&t2.path().join("vault.db"), "zzbefore"));
+}
+
+#[test]
+fn the_restored_copy_flag_is_set_only_for_a_restored_reference() {
+    let l = lineage();
+    let t = TempDir::new().unwrap();
+    let (_, p) = restore(&l.backup, t.path(), l.v.path(), None).unwrap();
+    assert!(!p.reference_is_restored_copy);
+}
+
+#[test]
+fn a_record_must_be_in_the_canonical_form_to_verify() {
+    let l = lineage();
+    let id = ledger_status(l.v.path()).unwrap().vault_id;
+    let good = std::fs::read_to_string(purge_ledger_path(l.v.path())).unwrap();
+    let lines: Vec<String> = good.lines().map(str::to_string).collect();
+    let join = |ls: &[String]| format!("{}\n", ls.join("\n"));
+    let mut cases: Vec<(&str, String)> = Vec::new();
+    // an unknown field INSIDE the body: the typed body drops it, so the hash still matched before
+    let mut a = lines.clone();
+    a[1] = a[1].replacen("\"body\":{", "\"body\":{\"extra\":1,", 1);
+    cases.push(("an unknown field inside the body", join(&a)));
+    // a repeated key (the last one wins in a parser)
+    let mut b = lines.clone();
+    b[1] = b[1].replacen("\"seq\":1,", "\"seq\":1,\"seq\":1,", 1);
+    cases.push(("a repeated key", join(&b)));
+    // whitespace
+    let mut c = lines.clone();
+    c[1] = c[1].replacen("\"seq\":1", "\"seq\": 1", 1);
+    cases.push(("other spelling", join(&c)));
+    let mut d = lines.clone();
+    d[0] = d[0].replacen("{", "{ ", 1);
+    cases.push(("a non-canonical header", join(&d)));
+    for (what, text) in cases {
+        assert_ne!(text, good, "{what}: the case changed nothing");
+        assert!(
+            Ledger::parse(text.as_bytes(), Some(&id)).is_err(),
+            "{what} must not verify"
+        );
+    }
+    assert!(Ledger::parse(good.as_bytes(), Some(&id)).is_ok());
+}
+
+#[test]
+fn a_manifest_that_names_another_vault_than_its_database_is_refused() {
+    let l = lineage();
+    let other = vault();
+    other.remember("zzelsewhere");
+    let other_id = ledger_status(other.path()).unwrap().vault_id;
+    // the manifest is edited to name the vault given as the reference; the database is not
+    let mpath = memory_storage::manifest_path(&l.backup);
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&mpath).unwrap()).unwrap();
+    m["vault_id"] = serde_json::Value::String(other_id);
+    std::fs::write(&mpath, m.to_string()).unwrap();
+    let target = TempDir::new().unwrap();
+    let e = restore(&l.backup, target.path(), other.path(), None).unwrap_err();
+    assert!(
+        e.to_string().contains("manifest names another vault"),
+        "{e}"
+    );
+    assert!(is_empty_dir(target.path()));
+}
+
+#[test]
+fn a_directory_with_the_restore_marker_is_not_a_vault_for_any_operation() {
+    let l = lineage();
+    let t = TempDir::new().unwrap();
+    // a half-made restore: a copy of a real vault plus the marker
+    for f in ["vault.db", "purge-ledger.jsonl"] {
+        std::fs::copy(l.v.path().join(f), t.path().join(f)).unwrap();
+    }
+    std::fs::write(t.path().join(RESTORE_MARKER), "x").unwrap();
+    assert!(ledger_status(t.path()).is_err());
+    assert!(ledger_upgrade(t.path()).is_err());
+    assert!(
+        init_vault(t.path(), &InitOptions::default()).is_err(),
+        "init refuses it too"
+    );
+    // it cannot be the reference of a restore, nor the source of a backup
+    let target = TempDir::new().unwrap();
+    let e = restore(&l.backup, target.path(), t.path(), None).unwrap_err();
+    assert!(e.to_string().contains("interrupted"), "{e}");
+    assert!(is_empty_dir(target.path()));
+    let dest = t.path().join("b.db");
+    assert!(backup_database(&t.path().join("vault.db"), &dest, Duration::from_secs(5)).is_err());
+}
+
+#[test]
+fn a_legacy_entry_that_disagrees_with_the_ledger_is_an_error_not_ignored() {
+    let l = lineage();
+    let id = ledger_status(l.v.path()).unwrap().vault_id;
+    let mut entry =
+        serde_json::to_value(l.v.ledger().obligations().unwrap().values().next().unwrap()).unwrap();
+    entry["at_us"] = serde_json::json!(entry["at_us"].as_i64().unwrap() + 1);
+    let text =
+        serde_json::json!({"format": "kaiwen-purge-ledger/1", "vault_id": id, "entries": [entry]})
+            .to_string();
+    std::fs::write(l.v.path().join("purge-ledger.json"), text).unwrap();
+    let before = std::fs::read(purge_ledger_path(l.v.path())).unwrap();
+    let e = ledger_upgrade(l.v.path()).unwrap_err();
+    assert!(e.to_string().contains("disagrees"), "{e}");
+    assert_eq!(
+        std::fs::read(purge_ledger_path(l.v.path())).unwrap(),
+        before
+    );
 }

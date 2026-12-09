@@ -1,8 +1,13 @@
 //! The purge ledger, format `/2` (ADR-0052 part C-1): an append-only hash chain of the redactions
 //! a vault has made, kept beside the database in `purge-ledger.jsonl`.
 //!
-//! * Nothing written is ever modified or removed. Every update replaces the file atomically with
-//!   a file whose prefix is the previous bytes.
+//! * This code never modifies or removes a record: every update replaces the file atomically with
+//!   a file whose prefix is the previous bytes. **Tampering is detected** (an edited, reordered,
+//!   inserted or half-written record fails verification), but **removing whole records from the
+//!   END of the file, or deleting the file, is not detectable by the file alone**: the database is
+//!   re-appended, so only obligations that exist only in the ledger (imported `/1` entries,
+//!   explicit-ledger extras, other-lineage obligations) can be lost that way. Anchoring the head
+//!   outside the file is a C-2 requirement.
 //! * Record `N` carries `prev` (the hash of record `N-1`, or the genesis hash of the vault) and its
 //!   own `hash` over a canonical encoding; verification recomputes the whole chain.
 //! * Hashes and sequence numbers are compared for equality and chain membership only, never as a
@@ -45,6 +50,18 @@ pub struct Redaction {
     pub by: String,
     pub at_us: i64,
     pub spec: RedactionSpec,
+}
+
+impl Redaction {
+    /// The same obligation: identity, workspace, time and plan. `by` is attribution only: a
+    /// restore re-attributes a redaction to the restoring owner when the original principal is
+    /// not in the backup, and that must not make the database and the ledger "disagree".
+    pub fn same_as(&self, other: &Redaction) -> bool {
+        self.id == other.id
+            && self.workspace_id == other.workspace_id
+            && self.at_us == other.at_us
+            && self.spec == other.spec
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,19 +239,34 @@ impl Ledger {
             }
     }
 
+    fn header_line(vault_id: &str) -> String {
+        // written by hand in a fixed order: a map type's key order depends on which crates of the
+        // build enable serde_json's `preserve_order`, and a file must verify in every binary
+        format!(
+            "{{\"format\":{},\"vault_id\":{}}}",
+            jstr(FORMAT_V2),
+            jstr(vault_id)
+        )
+    }
+
+    /// The one canonical text of a record. Verification requires a file line to equal it exactly,
+    /// so unknown or repeated keys, other spellings and whitespace do not verify.
+    fn record_line(r: &Record) -> String {
+        format!(
+            "{{\"seq\":{},\"prev\":{},\"kind\":{},\"body\":{},\"hash\":{}}}",
+            r.seq,
+            jstr(&r.prev),
+            jstr(r.body.kind()),
+            r.body.canonical(),
+            jstr(&r.hash)
+        )
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out =
-            serde_json::json!({"format": FORMAT_V2, "vault_id": self.vault_id}).to_string();
+        let mut out = Self::header_line(&self.vault_id);
         out.push('\n');
         for r in &self.records {
-            let body: serde_json::Value =
-                serde_json::from_str(&r.body.canonical()).expect("canonical body is JSON");
-            out.push_str(
-                &serde_json::json!({
-                    "seq": r.seq, "prev": r.prev, "kind": r.body.kind(), "body": body, "hash": r.hash
-                })
-                .to_string(),
-            );
+            out.push_str(&Self::record_line(r));
             out.push('\n');
         }
         out.into_bytes()
@@ -260,6 +292,9 @@ impl Ledger {
             return Err("it belongs to another vault".into());
         }
         let mut ledger = Ledger::new(&vault_id);
+        if text.lines().next() != Some(Self::header_line(&vault_id).as_str()) {
+            return Err("malformed header: not the canonical form".into());
+        }
         for (i, line) in lines.enumerate() {
             let n = i as u64 + 1;
             let v: serde_json::Value =
@@ -287,15 +322,25 @@ impl Ledger {
                     "record {n}: the hash does not match its content (tampered or reordered)"
                 ));
             }
-            ledger.records.push(Record {
+            let record = Record {
                 seq,
                 prev: prev.into(),
                 body,
                 hash: hash.into(),
-            });
+            };
+            if line != Self::record_line(&record) {
+                return Err(format!(
+                    "record {n}: not the canonical form (unknown or repeated fields, or other spelling)"
+                ));
+            }
+            ledger.records.push(record);
         }
         Ok(ledger)
     }
+}
+
+fn jstr(s: &str) -> String {
+    serde_json::to_string(s).expect("a string serializes")
 }
 
 fn bad(path: &Path, m: &str) -> StoreError {
@@ -415,7 +460,7 @@ fn io(e: std::io::Error) -> StoreError {
 
 /// Replace the ledger file atomically: temporary file, flush, rename, directory flush where the
 /// platform allows. The previous file is intact until the rename.
-pub fn write_ledger(dir: &Path, ledger: &Ledger) -> Result<Durability, StoreError> {
+pub(crate) fn write_ledger(dir: &Path, ledger: &Ledger) -> Result<Durability, StoreError> {
     if hit(dir, LedgerFault::BeforeTemp) {
         return Err(StoreError::Internal(
             "injected fault before the temporary file".into(),
@@ -552,6 +597,15 @@ pub fn refresh_locked(
     if legacy.is_file() {
         let bytes = std::fs::read(&legacy).map_err(|e| bad(&legacy, &e.to_string()))?;
         let entries = legacy_obligations(&bytes, &vault_id).map_err(|m| bad(&legacy, &m))?;
+        if let Some(c) = entries
+            .values()
+            .find(|e| known.get(&e.id).is_some_and(|k| !k.same_as(e)))
+        {
+            return Err(bad(
+                &legacy,
+                &format!("it disagrees with the ledger about redaction {}", c.id),
+            ));
+        }
         let mut fresh: Vec<&Redaction> = entries
             .values()
             .filter(|e| !known.contains_key(&e.id))
@@ -571,7 +625,7 @@ pub fn refresh_locked(
     }
     for r in &live {
         match known.get(&r.id) {
-            Some(k) if k != r => {
+            Some(k) if !k.same_as(r) => {
                 return Err(StoreError::Invalid(format!(
                     "the purge ledger and the vault disagree about redaction {}: nothing was changed",
                     r.id
