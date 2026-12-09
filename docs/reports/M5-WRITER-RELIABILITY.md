@@ -1,0 +1,87 @@
+# Bounded reliability investigation: writer timeouts and two timing tests
+
+> **Status:** for review. The cause of the Windows writer timeouts is **not established**. · **Date:** 2026-12-08
+
+No production timeout, durability setting or assertion was changed, and no retry was added.
+
+## Writer timeouts
+
+### Recorded occurrences
+
+All on `windows-latest` in test fixtures unless said otherwise: `eligibility_precedes_the_pinned_limit` (several: M5-C and M5-D merges, `000b5eb`, `7038eea`), `add_relation` at `d553367`, `disputed_records_do_not_interfere` at `15ac604`; and, on the development machine during M5-E, one while indexing synthetic vectors at 100 000 and one in a 10 000 write round. Passing reruns do not resolve any of them.
+
+### What `Timeout` can mean
+
+| Origin | Limit | What happened to the write |
+|---|---|---|
+| Acknowledgement wait | `request_timeout_ms`, 10 s | admitted: **unknown**, may commit later |
+| SQLite busy or locked | `busy_timeout`, 5 s | nothing of that group committed |
+| Read connection not free | 5 s | that step did not start |
+
+Queue admission is a different error (`QueueFull`). Until now the three were indistinguishable, which is why no occurrence could be explained.
+
+### Added: diagnostics
+
+The store records, for the last timeout: origin, time actually waited, whether and when the writer took the job, the writer's phase (lock wait, execute, commit including WAL flush and automatic checkpoint, after commit) and for how long, whether it was running a background transaction, and whether the reply was already there when the wait expired (late scheduling). The failing M5-A1 fixtures print it. **The next occurrence in them should say which origin it is**; this slice has none to show.
+
+### Reproduced deterministically (`writer_timeouts.rs`, 6 tests)
+
+An external connection holds the write lock, so no sleep decides an outcome; small limits are test options.
+
+| Case | Result |
+|---|---|
+| Acknowledgement expires while the writer waits for the lock | commits afterwards, once; retry with the same key replays |
+| A second write behind it | reported as queued, not taken; commits once |
+| Same, retried **without** a key | **duplicate** (only a key makes a retry safe) |
+| SQLite busy | nothing committed; the retry is a first write |
+| Read pool exhausted | its own origin |
+| `add_relation` with unknown outcome | one relation; retry replays |
+| Agent write with a default sharing label, unknown outcome | record stays `local_only`, also after the keyed retry |
+
+Not reproduced: a slow COMMIT or WAL flush (no fault point was added for it), and the CI failure itself.
+
+### Established, and not
+
+- **Correctness and durability:** an acknowledged write is committed with `synchronous=FULL`; a timed-out one is never reported as done and may or may not commit; a keyed retry does not duplicate. No lost acknowledged write was seen.
+- **Defect-like behaviour found (not changed):** the agent's default label is a second write after the commit; after a timeout or crash between them a replay does not apply it. It fails towards **less** visibility. Applying it on replay could undo an owner's later narrowing, so a fix needs a design (apply it in the same commit).
+- **Read from the code, not tested:** the MCP server makes a new idempotency key for each tool call, so a model that repeats a call after `TIMEOUT` can create a duplicate; the CLI retries up to three times with the same key. A redaction whose acknowledgement expires skips the service's immediate ledger write and log truncation, which are repeated at the next start.
+- **Bounded progress:** a caller's wait is bounded; the writer's own work is not, and a stuck flush would stall every write.
+- **Hypothesis, not shown:** in the failing fixtures one synchronous caller owns each vault, there are no index jobs and the vaults are small, which makes queue waiting, the read pool and a competing writer unlikely. That leaves the writer being slow for over 10 s (flush, checkpoint, antivirus or runner scheduling) while 15 fsync-heavy tests run in parallel. If so it is a bounded-progress matter on slow storage rather than a correctness one. The diagnostics exist to test this.
+
+## macOS deadline test
+
+`the_deadline_bounds_the_lock_wait_not_the_inference_that_follows` slept 100 ms and assumed the lock holder still had about 300 ms. **Cause established:** adding 200 ms there fails it the same way (500 ms; CI saw 585). It now waits until the backend is entered, checks that two passes ran one after the other, and for the `inference_busy` case holds the holder in the backend with a gate. The contract asserted is the same: the deadline bounds only the lock wait.
+
+## Purge reader-lease test
+
+`an_outstanding_reader_lease_…_not_reported_complete` failed once under full-suite load during M5-E; which assertion was not recorded. **A mechanism was reproduced:** its search after the purge starts a segment rebuild, and while a build is in flight the final sweep correctly refuses completion within the test's 300 ms; a slowed build makes it fail every time. The test now waits for builds to be idle before that sweep. All its assertions remain. Whether this was the historical failure cannot be shown.
+
+## Occurrence during review
+
+`16e1abd` (run 48113783841, Windows): `a_slow_segment_build_never_blocks_canonical_commits` failed with `Timeout` in the shared dense fixture (`set_sharing`, `dense_common/mod.rs:128`). That fixture did not yet print the diagnostics, so **the origin was again not captured**; it does now. Ubuntu and macOS passed; Windows tests after that file did not run.
+
+## Remaining risks
+
+Windows writer timeouts unexplained; no end-to-end write or query deadline; the label and MCP findings above; other timing-based sleeps remain in the suite and were not audited; Q5 NOT MET, Q6 NOT DEMONSTRATED; earlier durability, authorization and platform findings unchanged.
+
+## Next
+
+Wait for a diagnosed occurrence before changing anything in the writer. Separately, decide whether to design (1) the default label inside the commit and (2) a stable idempotency key for MCP writes.
+
+## Occurrence at 338c77d (Windows): a test-design race, not a writer timeout
+
+CI run 48116583412 failed on Windows only, in `m2::concurrent_dependency_changes_never_leave_a_stale_dependent_marked_current`
+(`m2.rs:2209`, "no relation exists"), not with a `Timeout`; the fixture diagnostics added at 338c77d therefore
+did not fire. This is a different failure from the writer timeouts above.
+
+- **Established by code reading:** `apply_add_relation` returns `Conflict` when the support's revision changed
+  between the service read and the commit. The test's eight dependents retried only five times (2 ms apart) and then
+  returned without error, so on a slow runner all of them could give up while the editor was still writing and the
+  final non-empty assertion failed. No product invariant (`f.invariants()` runs before it) was violated.
+- **Not reproduced:** five runs with a 30 ms writer delay passed. The cause is therefore a code-reading finding, not a
+  reproduction.
+- **Change (test only):** retry until a 30 s wall-clock deadline (not a retry count, so a slow runner cannot stretch it); exceeding it now panics instead of returning silently. The
+  assertion and the invariants are unchanged. Three local runs pass. A passing CI run is not evidence of the cause.
+
+`last_timeout()` is a store-wide diagnostic snapshot of the latest timeout. It is not a per-request causal trace:
+under concurrent failures it may describe another caller's timeout, and a later report overwrites an earlier one.

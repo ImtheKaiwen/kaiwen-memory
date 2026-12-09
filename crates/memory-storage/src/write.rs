@@ -75,7 +75,10 @@ pub(crate) fn exec_group(
     cmds: &[WriteCommand],
     cfg: SearchConfig,
     faults: &Faults,
+    probe: &crate::probe::Probe,
 ) -> Vec<Result<WriteOutcome, StoreError>> {
+    use crate::probe::WriterPhase;
+    probe.enter(WriterPhase::Begin);
     let mut tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
         Ok(t) => t,
         Err(e) => {
@@ -83,6 +86,7 @@ pub(crate) fn exec_group(
             return cmds.iter().map(|_| Err(err.clone())).collect();
         }
     };
+    probe.enter(WriterPhase::Execute);
     let mut results = Vec::with_capacity(cmds.len());
     for cmd in cmds {
         let r = (|| {
@@ -93,6 +97,7 @@ pub(crate) fn exec_group(
         })();
         results.push(r);
     }
+    probe.enter(WriterPhase::Commit);
     if let Err(e) = tx.commit() {
         // nothing in this group became durable: nobody may be acknowledged
         let err = map_write(e);

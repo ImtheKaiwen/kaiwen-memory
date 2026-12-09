@@ -311,6 +311,9 @@ fn an_outstanding_reader_lease_delays_physical_deletion_and_the_purge_is_not_rep
     // searches already cannot use it: no stale segment answers after the purge
     let r = v.dense(&v.owner, None, 50, None);
     assert!(!titles(&r).contains(&"secret".to_string()));
+    // the search above may have requested a rebuild, and a build in flight also keeps a purge
+    // from being complete (by contract): wait for it, so that only the lease is under test here
+    assert!(v.store.wait_segments_idle(Duration::from_secs(60)));
     drop(lease);
     v.store
         .sweep_derived()

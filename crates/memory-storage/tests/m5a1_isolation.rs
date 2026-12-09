@@ -100,16 +100,18 @@ impl Vault {
     fn add_to(&self, ws: &str, new: NewMemory, share: bool) -> String {
         // the messages name the failing step: a bare `Timeout` was the only evidence of the
         // intermittent Windows CI failure (see docs/reports/M5-D-EXACT-DENSE-RETRIEVAL.md)
+        // a `Timeout` has three origins: the store says which one, and what the writer was doing
+        let why = |step: &str| format!("fixture: {step}: {:?}", self.store.last_timeout());
         let id = self
             .svc
             .create_memory(&self.owner, ws, new, None)
-            .expect("fixture: create_memory")
+            .unwrap_or_else(|e| panic!("{e:?}: {}", why("create_memory")))
             .value
             .id;
         if share {
             self.svc
                 .set_sharing(&self.owner, ws, &id, Privacy::Shareable)
-                .expect("fixture: set_sharing");
+                .unwrap_or_else(|e| panic!("{e:?}: {}", why("set_sharing")));
         }
         id
     }
@@ -127,7 +129,12 @@ impl Vault {
         };
         self.svc
             .add_relation(&self.owner, &self.ws, input, None)
-            .expect("fixture: add_relation");
+            .unwrap_or_else(|e| {
+                panic!(
+                    "fixture: add_relation: {e:?}: {:?}",
+                    self.store.last_timeout()
+                )
+            });
     }
 
     fn revision(&self, id: &str) -> u64 {
