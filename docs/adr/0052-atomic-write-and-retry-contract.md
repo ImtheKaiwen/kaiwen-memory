@@ -84,7 +84,7 @@ A adds two indexed reads and a grant read to the creation transaction and one po
 
 ## Backward compatibility and migration
 
-- **A:** no schema change (labels are existing policy rows). `CommitRequest` gains an optional field (`serde(default)`); old commits and operation rows replay as before. `InboxStore` gains one method. A new `POLICY_CHANGED` / `AUTHORIZATION_CHANGED` refusal exists for agent creations; the caller repeats the request under the same key.
+- **A:** no schema change (labels are existing policy rows). `CommitRequest` gains an optional field (`serde(default)`); old commits and operation rows replay as before. `InboxReads` gains one method. A new `POLICY_CHANGED` / `AUTHORIZATION_CHANGED` refusal exists for agent creations; the caller repeats the request under the same key.
 - **B:** `operation_id` is optional; old `mcp-` keys keep working.
 - **C:** migration 14 (the next available) and ledger `/2`, upgrade only.
 
