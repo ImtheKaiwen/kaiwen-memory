@@ -63,6 +63,11 @@ pub fn http_status(e: &ServiceError) -> u16 {
             code: "DEPENDENCY_LIMIT_EXCEEDED",
             ..
         } => 422,
+        // the write grant was withdrawn while the request was in flight (ADR-0052)
+        ServiceError::Blocked {
+            code: "AUTHORIZATION_CHANGED",
+            ..
+        } => 403,
         ServiceError::Blocked {
             code: "EVENT_QUOTA_EXCEEDED" | "QUOTA_EXCEEDED",
             ..

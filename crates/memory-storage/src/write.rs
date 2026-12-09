@@ -415,6 +415,74 @@ fn clear_marks(
     Ok(())
 }
 
+/// Revision of the policy rows an agent's initial label depends on: every provider and binding
+/// row and the principal's own default label. Labels of records do not count, so creations by
+/// different agents never invalidate each other.
+pub(crate) fn policy_gate(c: &Connection, ws: &str, principal_id: &str) -> Result<u64, StoreError> {
+    let default = format!("default:{principal_id}");
+    c.query_row(
+        "SELECT COALESCE(MAX(rev), 0) FROM sharing_policy INDEXED BY idx_policy_subject
+         WHERE workspace_id = ?1
+           AND ((subject_kind IN ('provider', 'binding'))
+                OR (subject_kind = 'label' AND subject = ?2))",
+        params![ws, default],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| v as u64)
+    .map_err(db_err)
+}
+
+/// The label the records of this commit receive: `min(cap, default at commit)`. Fails closed.
+fn initial_label_for(
+    c: &Connection,
+    ws: &str,
+    principal_id: &str,
+    il: &InitialLabel,
+) -> Result<memory_core::event::Privacy, StoreError> {
+    use memory_core::event::Privacy;
+    let may_write: bool = c
+        .query_row(
+            "SELECT can_write FROM grants WHERE workspace_id = ?1 AND principal_id = ?2",
+            params![ws, principal_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(db_err)?
+        .is_some_and(|w| w != 0);
+    if !may_write {
+        return Err(blocked(
+            "AUTHORIZATION_CHANGED",
+            "the write grant of this principal changed while the request was in flight: nothing was written",
+            vec![],
+        ));
+    }
+    if policy_gate(c, ws, principal_id)? != il.gate {
+        return Err(blocked(
+            "POLICY_CHANGED",
+            "the sharing policy changed while the request was in flight: nothing was written; repeat the request",
+            vec![],
+        ));
+    }
+    // the default is read in this transaction; absent or unreadable is the most restrictive
+    let default = c
+        .query_row(
+            "SELECT value FROM sharing_policy INDEXED BY idx_policy_subject
+             WHERE workspace_id = ?1 AND subject_kind = 'label' AND subject = ?2
+             ORDER BY rev DESC LIMIT 1",
+            params![ws, format!("default:{principal_id}")],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(db_err)?
+        .and_then(|v| Privacy::parse(&v))
+        .unwrap_or(Privacy::LocalOnly);
+    Ok(if default.rank() < il.cap.rank() {
+        default
+    } else {
+        il.cap
+    })
+}
+
 pub(crate) fn blocked(code: &'static str, message: &str, items: Vec<String>) -> StoreError {
     StoreError::Blocked {
         code,
@@ -1008,6 +1076,12 @@ pub(crate) fn exec_commit(
         .optional()
         .map_err(db_err)?
         .ok_or(StoreError::NotFound)?;
+    // 0b. the initial label (ADR-0052): conditions the service's decision rested on are checked
+    // HERE, against the state this transaction sees; stale input fails closed and writes nothing
+    let initial: Option<memory_core::event::Privacy> = match &m.initial_label {
+        None => None,
+        Some(il) => Some(initial_label_for(c, ws, &m.principal_id, il)?),
+    };
     // 1. a preview token is re-validated against the CURRENT state inside this transaction
     if let Some(token) = &m.expect_impact {
         let seeds = preview_seeds(c, m)?;
@@ -1057,6 +1131,21 @@ pub(crate) fn exec_commit(
             CommitOp::AddRelation(r) => apply_add_relation(c, &mut ctx, &mut acc, r)?,
             CommitOp::RemoveRelation { relation_id } => {
                 apply_remove_relation(c, &mut ctx, &mut acc, relation_id)?
+            }
+        }
+    }
+    // 3b. the initial label rows, in the same transaction as the records they label. The triggers
+    // `state_privacy_follows_ledger` / `state_privacy_on_create` keep the ranking metadata equal
+    // to the ledger, so no separate step can disagree with it.
+    if let Some(label) = initial.filter(|l| *l != memory_core::event::Privacy::LocalOnly) {
+        for op in &m.ops {
+            if let CommitOp::Memory(MemoryChange::Create { memory_id, .. }) = op {
+                c.execute(
+                    "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us)
+                     SELECT ?1, COALESCE(MAX(rev), 0) + 1, 'label', ?2, ?3, ?4, ?5 FROM sharing_policy WHERE workspace_id = ?1",
+                    params![ws, memory_id, label.as_str(), m.principal_id, m.now_us],
+                )
+                .map_err(map_write)?;
             }
         }
     }

@@ -30,7 +30,8 @@ pub enum ServiceError {
     Timeout,
     PayloadTooLarge(String),
     /// Structured refusal: code is one of STALE_PREVIEW, REVERT_CONFLICT, SUPPORT_NOT_VALID,
-    /// DEPENDENCY_LIMIT_EXCEEDED, RELATION_CYCLE; items name the offending objects.
+    /// DEPENDENCY_LIMIT_EXCEEDED, RELATION_CYCLE, POLICY_CHANGED (repeat the request; nothing was written),
+    /// AUTHORIZATION_CHANGED (the write grant was withdrawn; nothing was written); items name the offending objects.
     Blocked {
         code: &'static str,
         message: String,

@@ -1288,6 +1288,9 @@ impl InboxReads for SqliteStore {
     fn sharing_routes(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
         routes(self.readers.get()?.conn(), ws)
     }
+    fn policy_gate(&self, ws: &str, principal_id: &str) -> Result<u64, StoreError> {
+        crate::write::policy_gate(self.readers.get()?.conn(), ws, principal_id)
+    }
     fn sharing_label(
         &self,
         ws: &str,

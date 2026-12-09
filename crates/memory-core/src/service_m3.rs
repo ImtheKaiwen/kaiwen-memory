@@ -446,26 +446,6 @@ impl<S: Store> MemoryService<S> {
         )
     }
 
-    pub(crate) fn apply_default_label(
-        &self,
-        p: &Principal,
-        ws: &str,
-        created: &[String],
-    ) -> Result<(), E> {
-        if p.kind != PrincipalKind::Agent || created.is_empty() {
-            return Ok(());
-        }
-        let policy = self.policy_view(ws)?;
-        let default = policy.label(&format!("default:{}", p.id));
-        if default != Privacy::LocalOnly {
-            // written after the commit: a crash in between leaves the record local_only
-            for id in created {
-                self.set_policy(p, ws, "label", id, default.as_str())?;
-            }
-        }
-        Ok(())
-    }
-
     pub fn sharing_policy(&self, p: &Principal, ws: &str) -> Result<SharingPolicy, E> {
         self.user_admin(p, ws)?;
         self.store.sharing_policy(ws).map_err(map)
@@ -691,7 +671,16 @@ impl<S: Store> MemoryService<S> {
             ..ProcessReport::default()
         };
         for e in events {
-            let mut created: Vec<String> = Vec::new();
+            // read BEFORE the decisions it guards; the writer compares it inside the commit
+            let submitter = self.store.principal(&e.principal_id).map_err(map)?;
+            let gate = match &submitter {
+                Some(s) if s.kind == PrincipalKind::Agent => Some(
+                    self.store
+                        .policy_gate(&e.workspace_id, &s.id)
+                        .map_err(map)?,
+                ),
+                _ => None,
+            };
             // the check for an identical record and the commit must not interleave with an
             // agent's own write
             let guard = (!self.limits.extraction.is_empty()).then(|| self.extraction_guard());
@@ -717,14 +706,18 @@ impl<S: Store> MemoryService<S> {
                                 _ => {}
                             }
                         }
-                        created.extend(commit.iter().flat_map(|c| &c.ops).filter_map(
-                            |op| match op {
-                                CommitOp::Memory(MemoryChange::Create { memory_id, .. }) => {
-                                    Some(memory_id.clone())
-                                }
-                                _ => None,
-                            },
-                        ));
+                        // the default label is part of the commit (ADR-0052); text extracted
+                        // from messages and restricted conversations get none
+                        if let Some(c) = commit.as_mut() {
+                            c.initial_label = gate.map(|gate| InitialLabel {
+                                cap: if extracted || restricted {
+                                    Privacy::LocalOnly
+                                } else {
+                                    Privacy::Shareable
+                                },
+                                gate,
+                            });
+                        }
                         self.m3(M3Command::FinishEvent {
                             workspace_id: e.workspace_id.clone(),
                             event_id: e.id.clone(),
@@ -739,12 +732,6 @@ impl<S: Store> MemoryService<S> {
             drop(guard);
             match result {
                 Ok(o) => {
-                    if !extracted
-                        && !restricted
-                        && let Some(p) = self.store.principal(&e.principal_id).map_err(map)?
-                    {
-                        self.apply_default_label(&p, &e.workspace_id, &created)?;
-                    }
                     // best effort: a refused checkpoint never turns a processed event into a failure
                     let _ = self.auto_checkpoint(&e);
                     r.processed += 1;

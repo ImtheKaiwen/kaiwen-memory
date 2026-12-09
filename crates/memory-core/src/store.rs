@@ -134,6 +134,24 @@ pub struct CommitRequest {
     /// Impact-preview token to re-validate inside the transaction (`STALE_PREVIEW` on mismatch).
     pub expect_impact: Option<String>,
     pub limits: DependencyLimits,
+    /// Set for records an agent creates (ADR-0052). `None`: no label row is written.
+    #[serde(default)]
+    pub initial_label: Option<InitialLabel>,
+}
+
+/// The initial sharing label of the records a commit creates, decided by the writer INSIDE the
+/// commit (ADR-0052, finding A). The label never exceeds `cap` (the restriction of the originating
+/// operation) nor the creator's default at commit time; the ordering is
+/// `local_only < trusted_agents < shareable`.
+///
+/// `gate` is the revision of the policy rows the service's decision rested on (providers,
+/// bindings and the creator's default, [`crate::inbox::InboxReads::policy_gate`]). If any of them
+/// changed since, or the creator no longer holds the write grant, the commit is refused and
+/// nothing is written (`POLICY_CHANGED`, `AUTHORIZATION_CHANGED`): stale input fails closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitialLabel {
+    pub cap: crate::event::Privacy,
+    pub gate: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
