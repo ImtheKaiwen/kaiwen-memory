@@ -335,7 +335,17 @@ fn backups_never_contain_segments_and_a_restore_starts_without_any() {
     assert!(!bytes.windows(8).any(|w| w == b"KWSEG\0\0\x01"));
     let restored = tempfile::TempDir::new().unwrap();
     let target = restored.path().join("r");
-    memory_storage::restore_vault(&dest, &target, &memory_storage::InitOptions::default()).unwrap();
+    memory_storage::restore_protected(
+        &memory_storage::RestoreRequest {
+            backup: &dest,
+            target: &target,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &memory_storage::InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     assert!(
         !target.join("derived").exists(),
         "a restored vault has no derived data"

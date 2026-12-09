@@ -9,8 +9,9 @@ use memory_core::validity::*;
 use memory_core::{Limits, MemoryPatch, MemoryService, NewMemory, RelationInput, Track};
 use memory_storage::migrate::{self, MIGRATIONS};
 use memory_storage::{
-    CheckStatus, Fault, InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, diagnose,
-    init_vault, rebuild_index, restore_vault, upgrade_schema, verify_backup,
+    CheckStatus, Fault, InitOptions, RestoreRequest, SqliteStore, StoreOptions, VaultConfig,
+    VaultPaths, diagnose, init_vault, rebuild_index, restore_protected, upgrade_schema,
+    verify_backup,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -168,7 +169,17 @@ fn an_m1_vault_is_backed_up_verified_and_migrated_with_all_data_intact() {
     assert_eq!(backups(d.path()).len(), 1);
     // the backup is restorable: a real restore opens, holds the M1 data and works
     let target = TempDir::new().unwrap();
-    let restored = restore_vault(&b[0], target.path(), &InitOptions::default()).unwrap();
+    let restored = restore_protected(
+        &RestoreRequest {
+            backup: &b[0],
+            target: target.path(),
+            live_vault: d.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     assert!(restored.owner_token.starts_with("kwn_"));
     let (_s, svc2) = open(target.path()).unwrap();
     let o2 = svc2.authenticate(&restored.owner_token).unwrap();
@@ -451,7 +462,17 @@ fn backup_and_restore_carry_the_m2_state_and_its_invariants() {
     store.close();
     drop(store);
     let target = TempDir::new().unwrap();
-    let r = restore_vault(&backup, target.path(), &InitOptions::default()).unwrap();
+    let r = restore_protected(
+        &RestoreRequest {
+            backup: &backup,
+            target: target.path(),
+            live_vault: dir.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     let (_s2, svc2) = open(target.path()).unwrap();
     let o2 = svc2.authenticate(&r.owner_token).unwrap();
     assert_eq!(
@@ -650,7 +671,17 @@ fn an_m2_vault_is_migrated_to_m3_and_backup_restore_carries_events_and_receipts(
     let file = out.path().join("m3.kwbackup");
     svc.backup(&owner, &file).unwrap();
     let target = TempDir::new().unwrap();
-    let restored = restore_vault(&file, target.path(), &InitOptions::default()).unwrap();
+    let restored = restore_protected(
+        &RestoreRequest {
+            backup: &file,
+            target: target.path(),
+            live_vault: d.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     let (_s2, svc2) = open(target.path()).unwrap();
     let o2 = svc2.authenticate(&restored.owner_token).unwrap();
     assert_eq!(
@@ -673,7 +704,17 @@ fn an_m2_vault_is_migrated_to_m3_and_backup_restore_carries_events_and_receipts(
     // the pre-migration backup restores the M2 data
     let old = TempDir::new().unwrap();
     let b = backups(d.path());
-    restore_vault(&b[0], old.path(), &InitOptions::default()).unwrap();
+    restore_protected(
+        &RestoreRequest {
+            backup: &b[0],
+            target: old.path(),
+            live_vault: d.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     open(old.path()).unwrap();
 }
 

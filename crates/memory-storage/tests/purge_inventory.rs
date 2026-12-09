@@ -11,9 +11,9 @@ use memory_core::{
     Principal, RelationInput, ServiceError, Track,
 };
 use memory_storage::{
-    Fault, InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, backup_database,
-    compact, delete_managed_backup, init_vault, managed_backups, purge_ledger_path, restore_vault,
-    restore_with_ledger,
+    Fault, InitOptions, RestoreRequest, SqliteStore, StoreOptions, VaultConfig, VaultPaths,
+    backup_database, compact, delete_managed_backup, init_vault, managed_backups,
+    purge_ledger_path, restore_protected,
 };
 use rusqlite::types::Value as Sql;
 use serde_json::json;
@@ -516,12 +516,20 @@ fn a_restore_applies_later_redactions_and_compaction_leaves_no_bytes() {
     assert!(listed.len() == 1 && listed[0].predates_redaction);
 
     // without the ledger an older backup does bring the text back; with it, it does not
-    let plain = TempDir::new().unwrap();
-    restore_vault(&backup, plain.path(), &InitOptions::default()).unwrap();
-    assert!(!inventory(&plain.path().join("vault.db")).is_empty());
+    // (the unprotected restore no longer exists: the backup itself still holds the text)
+    assert!(!inventory(&backup).is_empty());
     let safe = TempDir::new().unwrap();
     let ledger = purge_ledger_path(f.dir.path());
-    restore_with_ledger(&backup, safe.path(), &InitOptions::default(), Some(&ledger)).unwrap();
+    restore_protected(
+        &RestoreRequest {
+            backup: &backup,
+            target: safe.path(),
+            live_vault: f.dir.path(),
+            ledger: Some(&ledger),
+        },
+        &InitOptions::default(),
+    )
+    .unwrap();
     assert_eq!(inventory(&safe.path().join("vault.db")), BTreeSet::new());
     assert!(purge_ledger_path(safe.path()).is_file());
     let search = f.cfg.search_config().unwrap();

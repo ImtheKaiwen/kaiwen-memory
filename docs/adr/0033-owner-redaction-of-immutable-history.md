@@ -46,7 +46,8 @@ Changes from the earlier proposal: replay is refused instead of returning a reda
 ## Backups
 
 - `backups list` marks those older than the latest redaction. `backups delete <name> --confirm <name>` removes one backup and its manifest.
-- `<vault>/purge-ledger.json` holds identifiers only. `restore` applies it: `--purge-ledger <file>`, or the ledger of the current vault, refreshed from its database. When that vault is not the backup's and no file is named, restore fails unless `--no-purge-ledger` is given; the output then says the result is not purge-safe. Writers of the file are serialised by a lock.
+- **Superseded in part by ADR-0052 C-1:** the ledger is now `purge-ledger.jsonl` (append-only hash chain; `/1` is read and imported), the live vault is a required reference, and `--no-purge-ledger` was removed; see [M5-PROTECTED-RESTORE-C1](../reports/M5-PROTECTED-RESTORE-C1.md).
+- `<vault>/purge-ledger.json` (format `/1`) holds identifiers only. `restore` applies it: `--purge-ledger <file>`, or the ledger of the current vault, refreshed from its database. When that vault is not the backup's and no file is named, restore fails unless `--no-purge-ledger` is given; the output then says the result is not purge-safe. Writers of the file are serialised by a lock.
 - The ledger lives beside the vault. If the vault directory is lost, an older backup restored without a copy of the ledger **brings the text back**. Keep a copy with the backups.
 
 ## Physical cleanup

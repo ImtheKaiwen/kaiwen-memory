@@ -1049,7 +1049,13 @@ fn a_backup_holding_a_pending_candidate_is_blanked_when_restored_after_a_purge()
         "--to",
         restored.to_str().unwrap(),
     ]);
-    assert!(out.to_string().contains("ledger_applied"), "{out}");
+    assert!(
+        out["protection"]["applied_from_ledger"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1,
+        "{out}"
+    );
     let db = std::fs::read(restored.join("vault.db")).unwrap();
     let mark = b"BACKUP-CANDIDATE-5521";
     assert!(!db.windows(mark.len()).any(|w| w == mark));

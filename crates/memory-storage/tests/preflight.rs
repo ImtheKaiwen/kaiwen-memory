@@ -4,8 +4,8 @@ use memory_core::Store;
 use memory_core::inbox::RedactionRequest;
 use memory_core::{Limits, MemoryService, NewMemory, Principal, ServiceError};
 use memory_storage::{
-    InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, backup_database, init_vault,
-    ledger_for_restore, purge_ledger_path, restore_with_ledger,
+    InitOptions, RestoreRequest, SqliteStore, StoreOptions, VaultConfig, VaultPaths,
+    backup_database, init_vault, purge_ledger_path, restore_protected,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,6 +91,25 @@ impl Fx {
     }
 }
 
+/// A protected restore into a scratch directory.
+fn protected(
+    backup: &std::path::Path,
+    live: &std::path::Path,
+    explicit: Option<&std::path::Path>,
+) -> Result<(), memory_core::StoreError> {
+    let target = TempDir::new().unwrap();
+    restore_protected(
+        &RestoreRequest {
+            backup,
+            target: target.path(),
+            live_vault: live,
+            ledger: explicit,
+        },
+        &InitOptions::default(),
+    )
+    .map(|_| ())
+}
+
 #[test]
 fn concurrent_redactions_never_lose_a_ledger_entry() {
     for _ in 0..5 {
@@ -158,11 +177,14 @@ fn a_restore_with_a_ledger_leaves_no_redacted_bytes_in_the_new_vault() {
     backup_database(&paths.db(), &backup, Duration::from_secs(5)).unwrap();
     f.redact(&ws, &m);
     let target = TempDir::new().unwrap();
-    restore_with_ledger(
-        &backup,
-        target.path(),
+    restore_protected(
+        &RestoreRequest {
+            backup: &backup,
+            target: target.path(),
+            live_vault: f.dir.path(),
+            ledger: Some(&purge_ledger_path(f.dir.path())),
+        },
         &InitOptions::default(),
-        Some(&purge_ledger_path(f.dir.path())),
     )
     .unwrap();
     for entry in std::fs::read_dir(target.path()).unwrap() {
@@ -274,22 +296,19 @@ fn a_stale_missing_truncated_or_foreign_ledger_never_restores_silently() {
     let here = f.dir.path();
     let elsewhere = TempDir::new().unwrap();
     let nowhere = elsewhere.path().join("none");
-    assert_eq!(ledger_for_restore(&backup, here, None).unwrap(), None);
+    protected(&backup, here, None).unwrap();
     // without the vault that made the backup, nothing can be established
-    assert!(ledger_for_restore(&backup, &nowhere, None).is_err());
+    assert!(protected(&backup, &nowhere, None).is_err());
 
     f.redact(&ws, &first);
     let stale = elsewhere.path().join("stale.json");
     std::fs::copy(purge_ledger_path(here), &stale).unwrap();
     f.redact(&ws, &second);
-    assert!(
-        ledger_for_restore(&backup, here, Some(&stale)).is_err(),
-        "stale"
-    );
+    assert!(protected(&backup, here, Some(&stale)).is_err(), "stale");
     // a lost ledger file is rebuilt from the vault before it is used
     std::fs::remove_file(purge_ledger_path(here)).unwrap();
-    let found = ledger_for_restore(&backup, here, None).unwrap().unwrap();
-    assert_eq!(found, purge_ledger_path(here));
+    protected(&backup, here, None).unwrap();
+    assert!(purge_ledger_path(here).is_file());
 
     let truncated = elsewhere.path().join("truncated.json");
     let text = f.ledger();
@@ -301,12 +320,17 @@ fn a_stale_missing_truncated_or_foreign_ledger_never_restores_silently() {
     )
     .unwrap();
     for bad in [&truncated, &foreign, &nowhere] {
-        assert!(
-            ledger_for_restore(&backup, here, Some(bad)).is_err(),
-            "{bad:?}"
-        );
+        assert!(protected(&backup, here, Some(bad)).is_err(), "{bad:?}");
         let target = TempDir::new().unwrap();
-        let r = restore_with_ledger(&backup, target.path(), &InitOptions::default(), Some(bad));
+        let r = restore_protected(
+            &RestoreRequest {
+                backup: &backup,
+                target: target.path(),
+                live_vault: here,
+                ledger: Some(bad),
+            },
+            &InitOptions::default(),
+        );
         assert!(r.is_err());
         assert!(
             !target.path().join("vault.db").exists(),
@@ -316,9 +340,7 @@ fn a_stale_missing_truncated_or_foreign_ledger_never_restores_silently() {
     // a ledger older than the backup itself is refused even without the live vault
     let later = paths.backups().join("after.db");
     backup_database(&paths.db(), &later, Duration::from_secs(5)).unwrap();
-    let target = TempDir::new().unwrap();
-    let r = restore_with_ledger(&later, target.path(), &InitOptions::default(), Some(&stale));
-    assert!(r.is_err());
+    assert!(protected(&later, here, Some(&stale)).is_err());
 }
 
 #[test]

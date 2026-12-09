@@ -13,6 +13,7 @@ mod dense;
 mod eligibility;
 mod inbox;
 mod index;
+pub mod ledger;
 pub mod migrate;
 mod probe;
 #[cfg_attr(not(feature = "profile"), allow(unused_imports, dead_code))]
@@ -30,15 +31,22 @@ mod write;
 pub use config::{CaptureSettings, DaemonSettings, EventSettings, SearchSettings, VaultConfig};
 pub use dense::{DenseEngine, DenseTuning};
 pub use eligibility::EligibilityCounters;
+pub use ledger::{
+    Durability, LedgerStatus, Receipt, ReceiptCheck, verify_receipt as ledger_verify_receipt,
+};
 pub use redact::MARKER as REDACTION_MARKER;
 pub use segment::fault_fail_restore_wipe;
 pub use segment::{ScanTimes, SegmentCounters};
 pub use vault::{
     Check, CheckStatus, InitOptions, Initialized, ManagedBackup, Restored, VaultPaths,
     acquire_daemon_lock, backup_database, check_location, compact, default_data_dir,
-    delete_managed_backup, diagnose, init_vault, ledger_for_restore, lock_is_held, managed_backups,
-    manifest_path, purge_ledger_path, rebuild_index, replace_secret, reset_owner_token,
-    restore_vault, restore_with_ledger, upgrade_schema, verify_backup, write_new_secret,
+    delete_managed_backup, diagnose, init_vault, legacy_purge_ledger_path, lock_is_held,
+    managed_backups, manifest_path, purge_ledger_path, rebuild_index, replace_secret,
+    reset_owner_token, restore_protected, upgrade_schema, verify_backup, write_new_secret,
+};
+pub use vault::{
+    Protection, RESTORE_MARKER, RestoreRequest, ledger_status, ledger_upgrade,
+    refuse_interrupted_restore,
 };
 pub use write::{Fault, Faults};
 
@@ -300,6 +308,7 @@ impl SqliteStore {
     /// daemon ownership lock (`acquire_daemon_lock`) when running as the vault's daemon.
     pub fn open(opts: StoreOptions) -> Result<Self, StoreError> {
         let paths = VaultPaths::new(&opts.dir);
+        vault::refuse_interrupted_restore(&paths)?;
         if !paths.db().is_file() {
             return Err(StoreError::Invalid(format!(
                 "no vault at {}: run `kaiwen-memory init` first",

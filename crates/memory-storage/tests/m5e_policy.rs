@@ -327,7 +327,17 @@ fn a_restored_vault_answers_from_its_own_ledger() {
     v.label(&a, Privacy::LocalOnly);
     let target = TempDir::new().unwrap();
     let dest = target.path().join("restored");
-    memory_storage::restore_vault(&backup, &dest, &InitOptions::default()).unwrap();
+    memory_storage::restore_protected(
+        &memory_storage::RestoreRequest {
+            backup: &backup,
+            target: &dest,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     let cfg = VaultConfig::default();
     let restored = SqliteStore::open(StoreOptions::new(&dest, &cfg).unwrap()).unwrap();
     let routes = restored.sharing_routes(&v.ws).unwrap();
