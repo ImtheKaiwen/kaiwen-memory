@@ -5,8 +5,8 @@ use memory_core::model::*;
 use memory_core::search::Normalization;
 use memory_core::{Limits, MemoryPatch, MemoryService, NewMemory, ServiceError as E, StoreError};
 use memory_storage::{
-    Fault, InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, diagnose, init_vault,
-    rebuild_index, restore_vault,
+    Fault, InitOptions, RestoreRequest, SqliteStore, StoreOptions, VaultConfig, VaultPaths,
+    diagnose, init_vault, rebuild_index, restore_protected,
 };
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -2008,7 +2008,17 @@ fn backup_while_writing_restores_into_a_new_vault_with_fresh_credentials() {
     );
 
     let target = TempDir::new().unwrap();
-    let restored = restore_vault(&backup, target.path(), &InitOptions::default()).unwrap();
+    let restored = restore_protected(
+        &RestoreRequest {
+            backup: &backup,
+            target: target.path(),
+            live_vault: f.dir.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     assert_ne!(
         restored.owner_token, f.owner_token,
         "credentials are reissued, not restored"
@@ -2077,13 +2087,31 @@ fn restore_never_overwrites_and_rejects_bad_backups() {
     f.svc.backup(&f.owner, &backup).unwrap();
     // never into an existing vault, never into a non-empty directory
     assert!(matches!(
-        restore_vault(&backup, f.dir.path(), &InitOptions::default()),
+        restore_protected(
+            &RestoreRequest {
+                backup: &backup,
+                target: f.dir.path(),
+                live_vault: f.dir.path(),
+                ledger: None
+            },
+            &InitOptions::default()
+        )
+        .map(|r| r.0),
         Err(StoreError::AlreadyExists(_))
     ));
     let busy = TempDir::new().unwrap();
     std::fs::write(busy.path().join("unrelated.txt"), "x").unwrap();
     assert!(matches!(
-        restore_vault(&backup, busy.path(), &InitOptions::default()),
+        restore_protected(
+            &RestoreRequest {
+                backup: &backup,
+                target: busy.path(),
+                live_vault: f.dir.path(),
+                ledger: None
+            },
+            &InitOptions::default()
+        )
+        .map(|r| r.0),
         Err(StoreError::AlreadyExists(_))
     ));
     assert!(busy.path().join("unrelated.txt").is_file());
@@ -2101,7 +2129,7 @@ fn restore_never_overwrites_and_rejects_bad_backups() {
     std::fs::write(&bad, bytes).unwrap();
     let t = TempDir::new().unwrap();
     assert!(
-        matches!(restore_vault(&bad, t.path(), &InitOptions::default()), Err(StoreError::Invalid(m)) if m.contains("checksum"))
+        matches!(restore_protected(&RestoreRequest { backup: &bad, target: t.path(), live_vault: f.dir.path(), ledger: None }, &InitOptions::default()).map(|r| r.0), Err(StoreError::Invalid(m)) if m.contains("checksum"))
     );
     assert!(
         !t.path().join("vault.db").exists(),
@@ -2111,7 +2139,16 @@ fn restore_never_overwrites_and_rejects_bad_backups() {
     let nomf = out.path().join("nomf.kwbackup");
     std::fs::copy(&backup, &nomf).unwrap();
     assert!(matches!(
-        restore_vault(&nomf, t.path(), &InitOptions::default()),
+        restore_protected(
+            &RestoreRequest {
+                backup: &nomf,
+                target: t.path(),
+                live_vault: f.dir.path(),
+                ledger: None
+            },
+            &InitOptions::default()
+        )
+        .map(|r| r.0),
         Err(StoreError::Invalid(_))
     ));
     // the live vault is untouched

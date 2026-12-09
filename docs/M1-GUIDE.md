@@ -63,7 +63,7 @@ All memory commands call the authenticated local daemon; they never open the dat
 | `principal create <name> --kind user\|agent [--admin] [--token-out FILE]` | new principal; token shown once or written to a new file |
 | `grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]` | per-workspace grants |
 | `backup <file>` | online backup through the daemon, or offline under the exclusive lock |
-| `restore <file> --to <new dir> [--purge-ledger <file> \| --no-purge-ledger]` | restore into a NEW directory with fresh credentials; never overwrites a vault; applies recorded redactions |
+| `restore <file> --to <new dir> [--purge-ledger <file>]` | protected restore into a NEW directory with fresh credentials; the vault given by `--dir` is the required freshness reference; never overwrites a vault; applies recorded redactions; refuses a stale, diverged or unverifiable ledger |
 | `session purge <id> --dry-run \| --confirm <token>` (with `--workspace`) | owner only: remove a session's events and checkpoints and block its conversation |
 | `redact --workspace W [--session ID] [--memories ..] [--events ..] [--checkpoints ..] [--tags ..] --dry-run \| --confirm <token>` | owner only: replace named text everywhere it is linked ([ADR-0033](adr/0033-owner-redaction-of-immutable-history.md)) |
 | `compact` | after a redaction: rebuild index and database file; refuses while a daemon runs; not forensic erasure |

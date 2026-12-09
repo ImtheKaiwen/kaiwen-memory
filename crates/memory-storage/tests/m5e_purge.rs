@@ -406,13 +406,31 @@ fn a_restore_that_cannot_remove_the_derived_directory_fails_instead_of_claiming_
     // (a restore refuses a non-empty target, so the failure is injected at the removal itself)
     let dest = target.path().join("restored");
     memory_storage::fault_fail_restore_wipe(true);
-    let r = memory_storage::restore_vault(&backup, &dest, &memory_storage::InitOptions::default());
+    let r = memory_storage::restore_protected(
+        &memory_storage::RestoreRequest {
+            backup: &backup,
+            target: &dest,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &memory_storage::InitOptions::default(),
+    )
+    .map(|r| r.0);
     memory_storage::fault_fail_restore_wipe(false);
     let err = r.expect_err("restore claimed success although the removal failed");
     assert!(format!("{err:?}").contains("derived"), "{err:?}");
     // without the fault a fresh restore succeeds and has no derived directory
     let dest2 = target.path().join("restored2");
-    memory_storage::restore_vault(&backup, &dest2, &memory_storage::InitOptions::default())
-        .unwrap();
+    memory_storage::restore_protected(
+        &memory_storage::RestoreRequest {
+            backup: &backup,
+            target: &dest2,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &memory_storage::InitOptions::default(),
+    )
+    .map(|r| r.0)
+    .unwrap();
     assert!(!dest2.join("derived").exists());
 }

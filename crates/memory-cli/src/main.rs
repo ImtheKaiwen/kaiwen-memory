@@ -21,9 +21,10 @@ use memory_core::search::Normalization;
 use memory_daemon::client::Client;
 use memory_daemon::{DaemonOptions, run_foreground};
 use memory_storage::{
-    CheckStatus, InitOptions, VaultConfig, VaultPaths, acquire_daemon_lock, backup_database,
-    compact, default_data_dir, delete_managed_backup, diagnose, init_vault, ledger_for_restore,
-    lock_is_held, managed_backups, rebuild_index, restore_with_ledger,
+    CheckStatus, InitOptions, Receipt, RestoreRequest, VaultConfig, VaultPaths,
+    acquire_daemon_lock, backup_database, compact, default_data_dir, delete_managed_backup,
+    diagnose, init_vault, ledger_status, ledger_upgrade, ledger_verify_receipt, lock_is_held,
+    managed_backups, rebuild_index, restore_protected,
 };
 use serde_json::{Value, json};
 use std::io::Read;
@@ -686,6 +687,11 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
             ("no-purge-ledger", false),
         ]),
     )?;
+    if p.flag("no-purge-ledger") {
+        return fail(
+            "--no-purge-ledger was removed: a restore always verifies the purge ledger against the live vault. An unprotected recovery is a separate workflow that does not exist yet",
+        );
+    }
     let backup = p.exactly(1, "a backup file")?[0].clone();
     let target = PathBuf::from(p.require("to")?);
     // never into the vault this CLI is pointed at, nor one that is in use
@@ -694,48 +700,92 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
     {
         return fail("refusing to restore over the active vault: choose a NEW directory with --to");
     }
-    // a restore must not silently bring redacted text back
+    // the vault this CLI is pointed at is the authoritative freshness reference
     let explicit = p.get("purge-ledger").map(PathBuf::from);
-    let ledger = if p.flag("no-purge-ledger") {
-        if explicit.is_some() {
-            return fail("give either --purge-ledger or --no-purge-ledger");
-        }
-        None
-    } else {
-        ledger_for_restore(Path::new(&backup), &ctx.dir, explicit.as_deref()).map_err(err1)?
-    };
-    let safety = match (&ledger, p.flag("no-purge-ledger")) {
-        (Some(_), _) => "ledger_applied",
-        (None, false) => "no_redaction_recorded",
-        (None, true) => "unprotected",
-    };
-    let r = restore_with_ledger(
-        Path::new(&backup),
-        &target,
+    let (r, protection) = restore_protected(
+        &RestoreRequest {
+            backup: Path::new(&backup),
+            target: &target,
+            live_vault: &ctx.dir,
+            ledger: explicit.as_deref(),
+        },
         &InitOptions {
             allow_synced_dir: p.flag("allow-synced-dir"),
             allow_in_repository: p.flag("allow-in-repository"),
             config: VaultConfig::default(),
         },
-        ledger.as_deref(),
     )
     .map_err(err1)?;
     ctx.print(
-        &json!({"data_dir": target, "token_file": r.token_path, "vault_id": r.vault_id, "purge_safety": safety}),
+        &json!({"data_dir": target, "token_file": r.token_path, "vault_id": r.vault_id,
+                "purge_safety": protection.purge_safety, "protection": protection}),
         || {
-            let note = match safety {
-                "ledger_applied" => "Redactions in the purge ledger were applied. Later ones than that copy cannot be detected.",
-                "no_redaction_recorded" => "The current vault records no redaction.",
-                _ => "NOT PURGE-SAFE: no ledger was applied; redacted text may be back.",
-            };
             format!(
-                "{note}\nRestored into {}\nNew owner token file: {} (credentials are never restored; all old tokens are invalid)\nNext: kaiwen-memory start --dir {}",
+                "Purge ledger verified against the live vault through ledger record {} ({} redaction(s) in the vault at the snapshot); {} redaction(s) applied to the restore. Redactions made after the snapshot are NOT included. Ledger durability: {}.
+Restored into {}
+New owner token file: {} (credentials are never restored; all old tokens are invalid)
+Next: kaiwen-memory start --dir {}",
+                protection.ledger_seq,
+                protection.live_redaction_count,
+                protection.applied_from_ledger,
+                protection.ledger_durability,
                 target.display(),
                 r.token_path.display(),
                 target.display()
             )
         },
     );
+    Ok(())
+}
+
+fn cmd_ledger(ctx: &Ctx, a: &[String]) -> R {
+    const U: &str =
+        "ledger status | ledger upgrade | ledger verify <ledger file> --receipt <receipt file>";
+    let p = parse(a, &spec(&[("receipt", true)]))?;
+    let words: Vec<&str> = p.positional.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["status"] => {
+            let s = ledger_status(&ctx.dir).map_err(err1)?;
+            ctx.print(&json!(s), || {
+                format!(
+                    "purge ledger {}: {} record(s), {} redaction(s) recorded; {} in the vault not yet recorded, {} only in a legacy ledger.
+Receipt (a historical lower bound, NOT proof of current freshness): vault {} seq {} head {}",
+                    s.format, s.seq, s.recorded, s.behind, s.legacy_unimported, s.receipt.vault_id, s.receipt.seq, s.receipt.head
+                )
+            });
+        }
+        ["upgrade"] => {
+            let (s, durability) = ledger_upgrade(&ctx.dir).map_err(err1)?;
+            ctx.print(&json!({"status": s, "written": durability.is_some(), "ledger_durability": durability}), || {
+                format!(
+                    "purge ledger {}: {} record(s), {} redaction(s) recorded{}",
+                    s.format,
+                    s.seq,
+                    s.recorded,
+                    durability.map_or(String::new(), |d| format!(" (ledger durability: {d})"))
+                )
+            });
+        }
+        ["verify", file] => {
+            let receipt_file = p.require("receipt")?;
+            let receipt: Receipt = serde_json::from_slice(
+                &std::fs::read(receipt_file).map_err(|e| err1(e.to_string()))?,
+            )
+            .map_err(|e| err1(format!("receipt unreadable: {e}")))?;
+            let c = ledger_verify_receipt(Path::new(file), &receipt).map_err(err1)?;
+            ctx.print(&json!(c), || {
+                format!(
+                    "chain intact; receipt {} by this ledger (ledger has {} record(s)). Current freshness is NOT established: a receipt cannot authorize a restore.",
+                    if c.covers_receipt { "covered" } else { "NOT covered" },
+                    c.ledger_seq
+                )
+            });
+            if !c.covers_receipt {
+                return Err(err1("the ledger does not cover this receipt".to_string()));
+            }
+        }
+        _ => return Err(UsageError(U.into()).into()),
+    }
     Ok(())
 }
 
@@ -1213,7 +1263,8 @@ Admin:      principal create <name> --kind user|agent [--admin] [--token-out FIL
             redact --workspace W [--session ID] [--memories ID,..] ... --dry-run | --confirm <token>
             candidate list|approve <id>|reject <id> --workspace W [--state pending]
             reindex | compact | backup <file> | backups list|delete <name> --confirm <name>
-            restore <file> --to <new dir> [--purge-ledger <file> | --no-purge-ledger]
+            restore <file> --to <new dir> [--purge-ledger <file>]   (verified against the vault given by --dir)
+            ledger status | ledger upgrade | ledger verify <file> --receipt <file>
 Structure:  workspace create <name> | workspace list
             project create <name> --workspace W | project list --workspace W
 Memory:     remember --workspace W --title T [--content C | --content-file F | --stdin]
@@ -1301,6 +1352,7 @@ fn run() -> R {
         "reindex" => cmd_reindex(&ctx, rest),
         "backup" => cmd_backup(&ctx, rest),
         "restore" => cmd_restore(&ctx, rest),
+        "ledger" => cmd_ledger(&ctx, rest),
         "principal" => cmd_principal(&ctx, rest),
         "grant" => cmd_grant(&ctx, rest),
         "workspace" => cmd_workspace(&ctx, rest),

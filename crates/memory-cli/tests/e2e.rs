@@ -816,18 +816,25 @@ fn backup_and_restore_through_the_cli_never_overwrite() {
 
     // restore into a new directory with fresh credentials
     let new_dir = v.tmp.path().join("restored");
-    let r = run_in(
-        &new_dir,
-        &[
-            "restore",
-            backup.to_str().unwrap(),
-            "--to",
-            new_dir.to_str().unwrap(),
-            "--no-purge-ledger",
-            "--json",
-        ],
-    );
+    let r = v.run(&[
+        "restore",
+        backup.to_str().unwrap(),
+        "--to",
+        new_dir.to_str().unwrap(),
+        "--json",
+    ]);
     assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    assert_eq!(r.json()["purge_safety"], "verified_against_live_vault");
+    // the unprotected flag no longer exists and nothing replaced it
+    let gone = v.run(&[
+        "restore",
+        backup.to_str().unwrap(),
+        "--to",
+        v.tmp.path().join("never").to_str().unwrap(),
+        "--no-purge-ledger",
+    ]);
+    assert_eq!(gone.code, 1);
+    assert!(gone.stderr.contains("removed"), "{}", gone.stderr);
     let new_token =
         std::fs::read_to_string(new_dir.join("credentials").join("owner.token")).unwrap();
     assert_ne!(new_token, v.token());
@@ -869,15 +876,37 @@ fn backup_and_restore_through_the_cli_never_overwrite() {
     )
     .ok();
     let target = v.tmp.path().join("from-bad");
-    let o = run_in(
-        &target,
-        &[
-            "restore",
-            bad.to_str().unwrap(),
-            "--to",
-            target.to_str().unwrap(),
-        ],
-    );
+    let o = v.run(&[
+        "restore",
+        bad.to_str().unwrap(),
+        "--to",
+        target.to_str().unwrap(),
+    ]);
     assert_eq!(o.code, 1);
+    assert!(o.stderr.contains("checksum"), "{}", o.stderr);
     assert!(!target.join("vault.db").exists());
+}
+
+#[test]
+fn ledger_commands_report_a_historical_receipt_and_never_claim_freshness() {
+    let v = Vault::init();
+    let st = v.ok(&["ledger", "status"]);
+    assert_eq!(st["format"], "kaiwen-purge-ledger/2");
+    assert_eq!(st["seq"], 0);
+    assert_eq!(st["behind"], 0);
+    let up = v.ok(&["ledger", "upgrade"]);
+    assert_eq!(up["written"], false, "nothing to record: no file is made");
+    // a receipt verifies against a ledger file; with no ledger file the command fails cleanly
+    let receipt = v.tmp.path().join("receipt.json");
+    std::fs::write(&receipt, st["receipt"].to_string()).unwrap();
+    let missing = v.tmp.path().join("none.jsonl");
+    let o = v.run(&[
+        "ledger",
+        "verify",
+        missing.to_str().unwrap(),
+        "--receipt",
+        receipt.to_str().unwrap(),
+    ]);
+    assert_eq!(o.code, 1);
+    assert_eq!(v.run(&["ledger", "bogus"]).code, 2);
 }

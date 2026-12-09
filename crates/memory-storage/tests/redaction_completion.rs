@@ -1,5 +1,7 @@
-//! CHARACTERISATION OF EXISTING DEFECTS (finding C, including the resurrection of C6), not desired
-//! permanent behaviour; replaced when ADR-0052 part C is implemented. Design evidence for finding C of the atomic write and retry contract: the interval between a
+//! Finding C of ADR-0052. The restore tests are REGRESSION tests of the protected restoration
+//! (C-1: C6, the stale ledger accepted without the live vault, is closed). The tests of the
+//! interval between a redaction commit and the ledger remain CHARACTERISATIONS of the existing
+//! behaviour, replaced when C-2 (redaction durability) is implemented. Design evidence for finding C of the atomic write and retry contract: the interval between a
 //! durable redaction commit and the purge-ledger file, and what an older backup does in it.
 //! Disposable synthetic vaults only. The unknown outcome is forced deterministically (an external
 //! connection holds the SQLite write lock; the caller's acknowledgement wait is short), and the
@@ -11,8 +13,8 @@ use memory_core::inbox::RedactionRequest;
 use memory_core::model::*;
 use memory_core::{Limits, MemoryService, NewMemory, ServiceError};
 use memory_storage::{
-    InitOptions, SqliteStore, StoreOptions, VaultConfig, VaultPaths, backup_database,
-    ledger_for_restore, purge_ledger_path, restore_with_ledger,
+    InitOptions, RestoreRequest, SqliteStore, StoreOptions, VaultConfig, VaultPaths,
+    backup_database, purge_ledger_path, restore_protected,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -158,12 +160,13 @@ fn holds(db: &Path, marker: &str) -> bool {
 
 fn ledger_ids(dir: &Path) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(purge_ledger_path(dir)).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    // ledger /2: one record per line after the header; redactions are `applied` or `prepared`
     Some(
-        v["entries"]
-            .as_array()?
-            .iter()
-            .filter_map(|e| e["id"].as_str().map(str::to_string))
+        text.lines()
+            .skip(1)
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|r| matches!(r["kind"].as_str(), Some("applied" | "prepared")))
+            .filter_map(|r| r["body"]["id"].as_str().map(str::to_string))
             .collect(),
     )
 }
@@ -288,22 +291,24 @@ fn gap() -> Gap {
 fn restoring_the_older_backup_with_the_live_vault_available_is_protected() {
     let g = gap();
     let current = g.v.dir.path();
-    let ledger = ledger_for_restore(&g.backup, current, None)
-        .unwrap()
-        .unwrap();
+    let target = TempDir::new().unwrap();
+    let (_, p) = restore_protected(
+        &RestoreRequest {
+            backup: &g.backup,
+            target: target.path(),
+            live_vault: current,
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .unwrap();
     assert_eq!(
         ledger_ids(current).unwrap().len(),
         2,
-        "rebuilt from the database"
+        "brought up to the database by appending"
     );
-    let target = TempDir::new().unwrap();
-    restore_with_ledger(
-        &g.backup,
-        target.path(),
-        &InitOptions::default(),
-        Some(&ledger),
-    )
-    .unwrap();
+    assert_eq!(p.purge_safety, "verified_against_live_vault");
+    assert_eq!(p.live_redaction_count, 2);
     let db = target.path().join("vault.db");
     assert!(!holds(&db, "zzone") && !holds(&db, "zztwo"));
 }
@@ -311,12 +316,25 @@ fn restoring_the_older_backup_with_the_live_vault_available_is_protected() {
 #[test]
 fn a_stale_explicit_ledger_is_rejected_while_the_live_vault_can_be_compared() {
     let g = gap();
-    let err = ledger_for_restore(&g.backup, g.v.dir.path(), Some(&g.stale_ledger)).unwrap_err();
-    assert!(err.to_string().contains("older"), "{err}");
+    let target = TempDir::new().unwrap();
+    let err = restore_protected(
+        &RestoreRequest {
+            backup: &g.backup,
+            target: target.path(),
+            live_vault: g.v.dir.path(),
+            ledger: Some(&g.stale_ledger),
+        },
+        &InitOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("LEDGER_STALE"), "{err}");
+    assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 0);
 }
 
 #[test]
-fn without_the_live_vault_a_stale_ledger_cannot_be_told_from_a_current_one() {
+fn without_the_live_vault_a_ledger_is_never_taken_at_its_word() {
+    // C6 is closed: a ledger copy the operator names, with the live vault unavailable, cannot be
+    // told from a stale one, so the protected restore is REFUSED and creates nothing.
     let g = gap();
     let Gap {
         v,
@@ -324,27 +342,26 @@ fn without_the_live_vault_a_stale_ledger_cannot_be_told_from_a_current_one() {
         stale_ledger,
         _keep,
     } = g;
-    // the default flow fails closed when the vault that made the backup is gone ...
     let gone = TempDir::new().unwrap();
     let nothing = gone.path().join("lost");
-    assert!(ledger_for_restore(&backup, &nothing, None).is_err());
-    // ... but a ledger copy the operator names is taken at its word. R2 is not in it.
-    let ledger = ledger_for_restore(&backup, &nothing, Some(&stale_ledger))
-        .unwrap()
-        .unwrap();
-    let target = TempDir::new().unwrap();
-    restore_with_ledger(
-        &backup,
-        target.path(),
-        &InitOptions::default(),
-        Some(&ledger),
-    )
-    .unwrap();
-    let db = target.path().join("vault.db");
-    assert!(!holds(&db, "zzone"), "R1 was in the ledger copy");
-    assert!(
-        holds(&db, "zztwo"),
-        "R2 committed durably but is absent from the ledger copy: its content is back"
-    );
+    for explicit in [None, Some(stale_ledger.as_path())] {
+        let target = TempDir::new().unwrap();
+        let err = restore_protected(
+            &RestoreRequest {
+                backup: &backup,
+                target: target.path(),
+                live_vault: &nothing,
+                ledger: explicit,
+            },
+            &InitOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("FRESHNESS_UNVERIFIED"), "{err}");
+        assert_eq!(
+            std::fs::read_dir(target.path()).unwrap().count(),
+            0,
+            "no partial vault"
+        );
+    }
     drop(v);
 }
