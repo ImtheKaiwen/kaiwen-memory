@@ -1,4 +1,5 @@
-//! Design evidence for finding C of the atomic write and retry contract: the interval between a
+//! CHARACTERISATION OF EXISTING DEFECTS (finding C, including the resurrection of C6), not desired
+//! permanent behaviour; replaced when ADR-0052 part C is implemented. Design evidence for finding C of the atomic write and retry contract: the interval between a
 //! durable redaction commit and the purge-ledger file, and what an older backup does in it.
 //! Disposable synthetic vaults only. The unknown outcome is forced deterministically (an external
 //! connection holds the SQLite write lock; the caller's acknowledgement wait is short), and the

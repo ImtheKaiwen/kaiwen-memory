@@ -1,4 +1,5 @@
-//! Design evidence for finding A of the atomic write and retry contract: the default sharing label
+//! CHARACTERISATION OF AN EXISTING DEFECT (finding A), not desired permanent behaviour; replaced by
+//! regression tests when ADR-0052 part A is implemented. Design evidence for finding A of the atomic write and retry contract: the default sharing label
 //! of an agent is a SECOND commit after the record's own. These tests characterise today's
 //! behaviour (docs/adr/0052-atomic-write-and-retry-contract.md); they do not assert the proposal.
 //! Synthetic data only.

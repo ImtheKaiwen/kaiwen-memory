@@ -1,82 +1,101 @@
 # ADR-0052: Atomic initial label, logical operation identity and redaction completion
 
-> **Status:** Proposed (design only; implementation awaits maintainer approval) · **Date:** 2026-12-09
+> **Status:** Accepted as the architectural direction, subject to the corrections below (maintainer, 2026-12-09). Implementation: **A is authorized; C and B are not yet.** Order: A, then C, then B. All three must be resolved before production readiness. · **Date:** 2026-12-09
 >
-> Evidence: [M5-ATOMIC-WRITE-FINDINGS](../reports/M5-ATOMIC-WRITE-FINDINGS.md). Tests: `crates/memory-storage/tests/atomic_label.rs`, `crates/memory-agent/tests/retry_identity.rs`, `crates/memory-storage/tests/redaction_completion.rs`. No production code changed by this ADR.
+> Evidence: [M5-ATOMIC-WRITE-FINDINGS](../reports/M5-ATOMIC-WRITE-FINDINGS.md). The tests `atomic_label.rs`, `retry_identity.rs` and `redaction_completion.rs` of this ADR's PR are **characterisations of existing defects, not desired permanent behaviour**; each is replaced by a regression test of the corrected behaviour when its fix lands.
 
-## Context
+## Context and classification
 
-Three findings of the writer reliability review ([M5-WRITER-RELIABILITY](../reports/M5-WRITER-RELIABILITY.md)) share one shape: a logical operation is split over several durable steps, and an unknown outcome (a timeout whose write may still commit) lands between them.
+Three findings of the writer reliability review ([M5-WRITER-RELIABILITY](../reports/M5-WRITER-RELIABILITY.md)) share one shape: a logical operation is split over several durable steps and an unknown outcome lands between them.
 
-- **A.** `create_memory` commits the record, then writes its sharing label in a separate policy commit (`apply_default_label`). Confirmed: the label is lost after an unknown outcome (towards less visibility); a narrowing made between the two commits is overwritten by the later, unconditional policy row (reproduced, widening 1 to 3 of 40 narrowings under a widened window); a keyed replay after narrowing answers `NotFound` to the author.
-- **B.** The MCP adapter gives every tool call a fresh idempotency key. Confirmed: a model that retries after an unknown outcome sends the same payload under a different key, and the daemon cannot tell. Redelivery of the same native call id is refused before the daemon.
-- **C.** `redact` returns before the purge ledger is written if its acknowledgement expired. Confirmed: the redaction commits; the ledger lacks it until the next start (`finish_redactions`); the retry is answered `STALE_PLAN`; restoring an older backup is protected while the live vault is readable, and unprotected if the live vault is gone and the operator names an older ledger copy.
+| Finding | Classification (maintainer) |
+| --- | --- |
+| **A4** a narrowing made between the record commit and the default-label commit is overwritten by the later, unconditional policy row (reproduced under a widened window) | **blocking authorization and privacy defect** |
+| **B** a model retry reaches the daemon under a new idempotency key | **write-integrity and retry-identity defect** |
+| **C6** redacted content returns when an older backup is restored with an explicit stale ledger copy while the live vault is unavailable | **blocking privacy defect for protected restoration and purge-safety claims**. It is demonstrated under that explicit operator action. It is **not** a failure of the current default CLI restore path, which fails closed. |
 
-## Decision (proposed)
+Other confirmed facts: A1 the default label is lost after an unknown outcome (towards less visibility); A3 a keyed replay after narrowing is answered `NotFound` to the author; C1 to C3 an expired-acknowledgement redaction commits, the ledger waits for the next start, and the retry answers `STALE_PLAN`. **No actual process termination was tested**: the "process stopped before the ledger write" state is simulated by the state the service leaves on return.
 
-### A. The initial label is part of the creation commit
+## Decision
 
-1. `CommitRequest` gains an optional `initial_label` instruction (`principal_id`, and the rule that selects the default). The writer evaluates it **inside the same transaction** as `Memory::Create`, from the policy rows visible to that transaction, and inserts the label row there. No second commit exists; there is no window.
-2. The effective label is `min(default of the principal at commit, restrictions)` in the order *local_only < shareable*; any restriction wins: an explicit local-only restriction, an extraction policy that keeps the record local, a **held** candidate (never receives the default), an unbound or unknown provider, an unreadable default. Unknown means local_only.
-3. Authorization and extraction-policy enforcement stay where they are, before the commit; only the label moves. Manual, balanced and held candidate paths keep their rules: manual and balanced candidates promoted by an owner take the owner's label decision; held candidates are local_only until the owner shares them.
-4. A batch (event consolidation, `FinishEvent`) writes every label in its one commit; a failure rolls records and labels back together.
-5. **Replay returns the stored result and never writes a label.** What the caller may see is computed from the current policy at replay time (as today). A replay after an owner narrowing therefore cannot restore a wider label. A narrowed record the author can no longer see is answered with a stable `LABEL_NARROWED` (or the same outcome as today) that tells the author the write committed without disclosing content: *open question for the maintainer*.
-6. A later owner change is a later policy row and wins by order; nothing unconditional follows it.
-7. The derived label column used for ranking (`current_state` rank metadata) is written in the same commit, so the index generation and the ledger cannot disagree (`vault::check` already detects a disagreement).
+### A. The initial label is decided inside the creation commit (authorized for implementation)
 
-### B. A logical operation identifier
+1. **Privacy ordering:** `local_only < trusted_agents < shareable` (`Privacy::rank`). An unknown, absent or unreadable value is `local_only`.
+2. **Never above the authorized restriction.** The service computes a **cap** from the originating operation: `local_only` for a held conversation, a restricted conversation, text extracted from messages, or an explicit local-only restriction; `shareable` (that is, "up to the default") otherwise. The writer evaluates, inside the commit, `label = min(cap, the creator's default read in this transaction)`. A `local_only` result writes no row (as today).
+3. **Policy-sensitive conditions are checked at the write boundary, and stale input fails closed.** The commit carries a `gate`: the revision of the rows the decision rested on (every provider and binding row, and the creator's own default). The service reads it **before** the decisions it guards; the writer recomputes it in the transaction and, if it differs, refuses with `POLICY_CHANGED` and writes nothing (the caller repeats the request under the same key; nothing was committed, so no canonical write can duplicate). The gate deliberately excludes record labels, so creations never invalidate one another. The writer also re-checks that the creator still holds the **write grant** (`AUTHORIZATION_CHANGED`). Binding and provider changes are covered by the gate.
+4. **Consent** is an adapter-side authorization (per call, under the authorization lock, before dispatch); the daemon holds no consent state. It cannot be revalidated at the write boundary and remains the adapter's responsibility (finding B). **Extraction policy** is configuration read by the service; its outcome enters the commit as the cap, and the extraction guard still serializes the extraction lane with the commit.
+5. **Paths:** `create_memory` (agent), event consolidation (`FinishEvent`), manual and balanced extraction (their candidate labels were already in the `FinishEvent` transaction and are unchanged), held candidates (cap `local_only`), batches (one commit; labels, records and the event state change together). The post-commit default-label write is **removed** from every path.
+6. **Replay.** Idempotent replay is answered before any other check and writes nothing; it can never widen. A replayed record that is no longer visible to the caller is still answered **`NotFound`**. No other acknowledgement is introduced unless a separately reviewed response contract proves it discloses nothing.
+7. **Existing records.** Records whose initial label was lost earlier stay `local_only`. **No automatic repair widens existing records.**
+8. **Derived metadata.** The label row and the record are in one transaction; the existing triggers keep `current_state.privacy` equal to the ledger, so the index generation and the ledger cannot disagree (`vault::check` already detects a disagreement).
 
-Three identifiers stay distinct:
+### B. A logical operation identity (design only; not authorized)
 
-| Identifier | Scope | Lifetime | Use |
-| --- | --- | --- | --- |
-| Transport request id (JSON-RPC `id`) | one connection | one request | correlate a response |
-| Native tool-call id (`claudecode/toolUseId`, `callId`) | one model invocation | consumed once | authorization binding only; **never an idempotency key** |
-| Logical operation id | one intended write | until acknowledged or expired | idempotency |
+Three identifiers stay distinct: the **transport request id** (JSON-RPC `id`, per request), the **native tool-call id** (`claudecode/toolUseId`, `callId`; consumed once; authorization binding only, **never an idempotency key**) and the **logical operation id** (one intended write).
 
-1. Write tools accept an optional `operation_id`. If absent, the adapter issues one and returns it in **every** result and in every unknown-outcome error (`outcome: "unknown"`, `operation_id`). The tool description tells the model to reuse it when retrying that same write and never otherwise.
-2. The daemon key is `mcp2:{conversation}:{operation_id}` (batch items: `...:{index}`). The daemon already scopes keys by workspace and principal and rejects the same key with a different payload (`IDEMPOTENCY_MISMATCH`); the conversation is added so a key cannot be replayed from another conversation.
-3. The adapter keeps a bounded journal of pending operations (file next to the spool: operation id, tool, argument digest, state), bound to the consent generation. It survives reconnects and restarts; it is discarded on revocation, and a retry after revocation is refused before the daemon (`CAPTURE_NOT_AUTHORIZED`).
-4. Two intentionally separate writes with identical content use different operation ids and remain separate. A key is **never derived from content alone**.
-5. No automatic retry is introduced. A retry exists only when the model (or user) calls the tool again with the same `operation_id`.
+1. A response that carries a server-generated identifier cannot recover a lost response. The design therefore has three cases, kept apart:
+   - **Caller-supplied identity established before dispatch:** an optional `operation_id` argument chosen by the caller before the first attempt and reused on every retry of that intent.
+   - **Adapter-generated identity durably recorded before dispatch:** if the caller supplied none, the adapter generates one and persists it (journal, fsync) **before** sending, so a retry after a lost response or a restart can reuse it.
+   - **Recovery of an unknown outcome when the response was lost:** by listing the pending operations of the conversation from the journal and re-sending with the recorded identity; never by inference.
+2. **A journal cannot infer intent.** Two calls with identical payloads are two intentional writes unless the caller names the same `operation_id`. **No silent deduplication**, and a key is never derived from content alone.
+3. **Scope and validation:** an identifier is validated (length, charset) and scoped by workspace, authenticated principal, conversation, **consent generation**, tool and relevant operation scope (project, batch). The daemon already scopes keys by workspace and principal and answers a different payload under the same key with `IDEMPOTENCY_MISMATCH`.
+4. **Authorization is never bypassed on replay.** Every attempt, including a retry, presents a fresh native tool-call id, is bound and permission-checked like a new call, and only then uses the stored operation identity.
+5. **A revoked or expired identity never becomes a fresh write.** After revocation or expiry a retry is refused; the caller must choose a new `operation_id` deliberately.
+6. **Journal:** bounded entries and age; one file per conversation with exclusive creation and atomic replacement; safe under concurrent adapter processes; crash-safe (write, fsync, rename, directory sync where the platform supports it); discarded on revocation.
+7. **Batches and events keep their semantics:** an event is deduplicated by its own `idempotency_key`; batch items derive item keys from the operation identity and index, so a partial success replays item-wise.
+8. No automatic unkeyed retry is introduced.
 
-### C. Redaction completion
+### C. Redaction durability and protected restoration (design only; not authorized)
 
-Layers, kept apart in text, API and tests: (1) **logical redaction** (the committed `redactions` row and replaced content), (2) **derived-data cleanup** (vectors, segments: purge obligations, ADR-0045), (3) **purge-ledger persistence** (`purge-ledger.json`), (4) **physical compaction** (offline `compact`; application-level, not forensic erasure).
+Layers, kept apart in text, API and tests: **logical redaction** (committed row and replaced content), **derived-data cleanup** (vectors, segments: ADR-0045 purge obligations), **purge-ledger persistence** (`purge-ledger.json`), **physical compaction** (offline; application-level, **not forensic erasure**: file-system blocks, earlier backups and copies outside the vault are untouched).
 
-1. The `redactions` row is already the durable completion obligation (`finish_redactions` runs at every start). Add an explicit completion record (`ledger_recorded`, `log_truncated`, `derived_cleaned`), so progress is visible.
-2. A redaction request carries a stable `redaction_request_id`. A retry with that id returns the stored report **and runs the missing completion steps**; it does not answer `STALE_PLAN` for an operation that committed.
-3. The ledger is written **ahead**: a `prepared` entry (identifiers and spec only, fsynced) before the commit, finalised after it. A crash after the commit always leaves the entry in the file. An entry that is `prepared` and has no database row is applied by a restore (it fails towards more redaction, which the owner confirmed) and reported as such.
-4. Restore is **fail-closed**: an explicit ledger copy that cannot be compared with a live vault is refused unless the operator passes an explicit acknowledgement (`--accept-unverifiable-ledger`); the result then says `purge_safety: "unverified_ledger"`. `--no-purge-ledger` stays, and stays labelled `unprotected`.
-5. The ledger carries a monotonic `sequence`, so a copy can be shown to be older than another copy of the same vault.
+1. **Preparation only after confirmation.** A `prepared` ledger entry (identifiers and spec only, no content) is written **only after** the exact redaction plan has been validated and the owner's confirmation token has been verified against the current records. An unconfirmed, stale (`STALE_PLAN`), invalid or rejected request never reaches the ledger, so it cannot become a redaction through a restore.
+2. **Point of no return.** Once the `prepared` entry is durable (file synced, directory entry synced where supported) the redaction is **authorized and irrevocable**: restore and recovery treat it as intended and complete it. Before that point the request leaves no trace.
+3. **Recovery:**
+
+   | Situation | Behaviour |
+   | --- | --- |
+   | failure before preparation | nothing durable; the request may be repeated |
+   | failure after durable preparation, before the database commit | the entry is `prepared` with no row: start-up completes it by re-validating the same spec and committing; a restore **applies** it (more redaction, which the owner confirmed) and reports it |
+   | transaction rollback | as above; the entry stays `prepared` |
+   | unknown commit outcome | the retry carries the same redaction request id, finds the stored row or the prepared entry, returns the stored report and runs the missing steps (never `STALE_PLAN` for a committed operation) |
+   | failure while finalizing the ledger | the database row is authoritative; `finish_redactions` at every start rewrites the ledger from it |
+   | process termination and restart | start-up reconciles `prepared` entries, the ledger and the log before accepting writes |
+   | concurrent redactions and restoration | serialized by one lock order (below) |
+
+4. **Lock order** (fixed and documented in code): daemon ownership lock, then `purge-ledger.lock`, then the database write lock. Restore takes the ledger lock only to read the copy it applies; it never takes the database write lock of a live vault. The existing ledger locking is preserved.
+5. **Durability:** atomic replacement (write a temporary file, fsync, rename), directory fsync where the platform allows it, and the stated limits where it does not (some Windows file systems, network and synced folders give no directory-entry durability guarantee).
+6. **A sequence number does not prove freshness** without a trusted newer reference. It can show that one copy is older than another copy of the same vault, nothing more.
+7. **Protected restoration is fail-closed.** When the live vault **and** any authoritative freshness reference are unavailable, an unverifiable ledger is **rejected** by the protected restore path. The explicit stale-ledger acceptance of today is removed from the protected path.
+8. **Unprotected recovery is a separate, named workflow**, never reported as purge-safe (`purge_safety: "unprotected"`), not combinable with a ledger argument, and reviewed before it is implemented.
+9. **Every restore entry point is reviewed, the library included:** `restore_vault` (applies no ledger at all), `restore_with_ledger`, `ledger_for_restore`, the CLI `restore`, managed-backup listing (`predates_redaction`) and the daemon if it ever restores. The library's unprotected entry point is renamed or gated so that an unprotected restore cannot be reached by accident.
+10. **Schema:** the current schema version is **13**; a new migration, if one is needed, is version **14** (the next available), upgrade only (nullable completion columns on `redactions`). The ledger format moves to `/2`; readers accept `/1` and treat it as unverifiable under the new rule.
+11. No forensic deletion is claimed.
 
 ## Alternatives
 
-- **A:** keep two commits and add a compare-and-set on the label (leaves the loss window, adds retries); apply the default on replay (can widen after narrowing, rejected by the maintainer); store the label in the record body (changes the revision model).
-- **B:** derive the key from content (merges separate intentional writes, rejected); use the native call id as the key (a model retry has a new id, so it would not help); retry automatically in the adapter (duplicates a canonical write when the first commit lands late, rejected).
-- **C:** write the ledger inside the database transaction only (the file would still be outside the database and the live vault may be gone); a mandatory second copy outside the vault (useful, but a deployment decision, listed as future work).
+- **A:** keep two commits plus a compare-and-set label (leaves the loss window); apply the default on replay (rejected: can widen); a precondition on the whole workspace revision (rejected: every label write would invalidate every concurrent creation); the label inside the record body (changes the revision model).
+- **B:** derive the key from content (merges intentional writes, rejected); use the native call id as the key (a retry has a new id); an adapter retry loop (duplicates a canonical write when the first commit lands late, rejected); an identifier returned only in the response (does not cover a lost response).
+- **C:** the ledger inside the database transaction only (the file is outside the database and the live vault may be gone); a sequence number as freshness (no trusted reference); a mandatory second ledger copy outside the vault (useful, a deployment decision, future work).
 
 ## Trade-offs
 
-A changes the creation transaction and the commit request (a schema-compatible change: label rows are existing `sharing_policy` rows). B adds a small file journal and a tool argument. C adds an fsync before every redaction commit and a restore flag. None adds a dependency, a mandatory service or telemetry.
+A adds two indexed reads and a grant read to the creation transaction and one possible `POLICY_CHANGED` repeat when policy changes concurrently. B adds a small journal and an optional argument. C adds an fsync before every redaction commit and removes a convenience of restore. No dependency, mandatory service or telemetry is added; no durability setting is weakened.
 
 ## Backward compatibility and migration
 
-- **A:** no schema change is needed; labels are policy rows as today. Records created before the change keep their labels; records whose second commit was lost stay `local_only` (a conservative state, never widened automatically). Old operation rows replay as before.
-- **B:** old `mcp-` keys keep working; `operation_id` is optional on the wire; a client that never sends it behaves as today except that results now name it.
-- **C:** the ledger format moves from `kaiwen-purge-ledger/1` to `/2` (readers accept both; `/1` has no `sequence` and no `prepared` state and is treated as unverifiable by the new restore rule). Migration of the `redactions` table adds nullable completion columns (the next migration, upgrade only).
+- **A:** no schema change (labels are existing policy rows). `CommitRequest` gains an optional field (`serde(default)`); old commits and operation rows replay as before. `InboxStore` gains one method. A new `POLICY_CHANGED` / `AUTHORIZATION_CHANGED` refusal exists for agent creations; the caller repeats the request under the same key.
+- **B:** `operation_id` is optional; old `mcp-` keys keep working.
+- **C:** migration 14 (the next available) and ledger `/2`, upgrade only.
 
 ## Privacy and durability analysis
 
-- A narrowing is never overwritten by a default after this change; a replay never widens.
-- The model, hook and tool text never carries privileged instructions; the journal stores digests, not content.
-- C does not claim forensic deletion: file-system blocks, earlier backups and copies outside the vault are untouched. **A demonstrated resurrection of redacted managed content exists today under the conditions in the findings report (live vault unavailable and a stale ledger copy named by the operator); the specification treats it as a blocking privacy defect for any claim of purge-safety.** The default restore path fails closed.
-- Durability: A removes one commit; B adds none; C adds one fsync of a small file before the redaction commit; no durability setting is weakened.
+A narrowing is never overwritten by a default; a replay never widens; lost labels are never repaired upward. The cap and default are enforced where the write happens. C6 is a demonstrated resurrection under an explicit stale-ledger restore with the live vault unavailable; it blocks any purge-safety claim until C is implemented.
 
 ## Verification plan
 
-A: a test per path (manual, balanced, held, batch, replay-after-narrowing, concurrent policy change with a hook placed between statements) plus `vault::check`. B: the adapter tests extended from `retry_identity.rs` (same operation id replays, different payload conflicts, separate ids stay separate, restart, revocation, batch partial success). C: the restore matrix of `redaction_completion.rs` with the proposed refusal, a fault between the ledger entry and the commit, and a retry that completes a missing step. Each with a negative case and a migration test for C.
+**A (regression tests replace the characterisation):** every privacy level; label and record roll back together; unknown acknowledgement then keyed retry; owner narrowing concurrent with creation; default, grant, binding and provider changes (stale gate fails closed); held and local-only restrictions beat permissive defaults; event and batch atomicity with fault injection; replay after narrowing (`NotFound`); no visibility through lexical or dense retrieval; eligibility metadata and vault integrity checks. **B and C** as in the findings report, each with negative cases; C adds the restore matrix, a fault between the prepared entry and the commit, and a migration test.
 
-## Proposed implementation scope (for approval)
+## Implementation scope
 
-1. A (storage commit op, service create path, event processor); 2. B (adapter journal and argument; daemon unchanged); 3. C (ledger `/2`, request id, restore refusal, migration 12). Three separate PRs, A first. Nothing here is implemented.
+1. **A** (authorized): canonical creation transaction, initial-label selection and enforcement, agent default label, event consolidation and `FinishEvent`, manual and balanced extraction, held candidates and local-only restrictions, batches, effective privacy metadata, policy-sensitive validation, replay. 2. **C** (not yet authorized). 3. **B** (not yet authorized). Separate PRs, in this order.

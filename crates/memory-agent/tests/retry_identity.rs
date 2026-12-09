@@ -1,4 +1,4 @@
-//! Design evidence for the atomic write and retry contract (finding B): what idempotency key the
+//! CHARACTERISATION OF AN EXISTING DEFECT (finding B), not desired permanent behaviour. Design evidence for the atomic write and retry contract: what idempotency key the
 //! MCP adapter gives a write, and what a retry of the same logical write looks like to the daemon.
 //! A fake loopback daemon records `Idempotency-Key` and the body of every request, so the scenarios
 //! are deterministic. Synthetic data only. These tests CHARACTERISE the current behaviour; they do
