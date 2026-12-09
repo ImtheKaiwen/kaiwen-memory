@@ -114,3 +114,10 @@ Two tests, each in the snapshot path and, with the dense fixture's warm mode, th
 * **Confirmed (code and tests):** the original lost/overwritten default label; the missing revocation check; the stale dependency label; the permissive default for an unbound destination; the replay path that preceded the checks.
 * **Hypotheses (not established):** the cause of the Windows COMMIT delay; the cause of the one intermittent CLI test failure (1.5 s hook budget under load).
 * **Not claimed:** that every write-path authorization race is resolved; actual process termination or power loss was not exercised.
+
+## CI at 9a88cb1: macOS failure in `the_model_and_the_engine_never_both_record_one_statement` (pre-existing, not caused by this PR)
+
+* **Observed (CI, macOS):** `round 4`, expected one record, found 0. Windows and Ubuntu passed.
+* **Reproduced locally** only under 24 parallel instances: 11 of 24 failed on this branch, 10 of 24 failed on unmodified `main` (0ee7fb9) with the same assertion. **So the failure is not caused by the ADR-0052 changes.**
+* **Cause (established from the failing output):** when the engine's extraction runs first it finds the previous round's similar record ("may revise or contradict an existing record"), holds the statement as a pending candidate for the owner, and the model's concurrent `memory_remember` is refused `REVIEW_REQUIRED`. Result: no record, one waiting candidate. That is the designed outcome of "never both" and depends on which side wins the race; the test assumed exactly one record.
+* **Change (test only):** the assertion now accepts exactly the two designed outcomes, one record and no waiting candidate, or no record and one waiting candidate, and still fails on two records or on a lost statement. 24 parallel instances pass afterwards. No production change.
