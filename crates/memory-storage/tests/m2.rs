@@ -2149,9 +2149,10 @@ fn concurrent_dependency_changes_never_leave_a_stale_dependent_marked_current() 
         );
         handles.push(std::thread::spawn(move || {
             // A Conflict means the support changed between the read and the commit. The editor
-            // below stops after six updates, so a bounded loop that ends in a panic (never a
+            // below stops after six updates, so a wall-clock bound (30 s) that ends in a panic (never a
             // silent return) cannot hide a dependent that never got its edge.
-            for _ in 0..2_000 {
+            let give_up = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while std::time::Instant::now() < give_up {
                 match svc.add_relation(
                     &owner,
                     &w,

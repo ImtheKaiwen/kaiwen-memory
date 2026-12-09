@@ -80,5 +80,8 @@ did not fire. This is a different failure from the writer timeouts above.
   final non-empty assertion failed. No product invariant (`f.invariants()` runs before it) was violated.
 - **Not reproduced:** five runs with a 30 ms writer delay passed. The cause is therefore a code-reading finding, not a
   reproduction.
-- **Change (test only):** retry up to 2000 times; exhausting the bound now panics instead of returning silently. The
+- **Change (test only):** retry until a 30 s wall-clock deadline (not a retry count, so a slow runner cannot stretch it); exceeding it now panics instead of returning silently. The
   assertion and the invariants are unchanged. Three local runs pass. A passing CI run is not evidence of the cause.
+
+`last_timeout()` is a store-wide diagnostic snapshot of the latest timeout. It is not a per-request causal trace:
+under concurrent failures it may describe another caller's timeout, and a later report overwrites an earlier one.

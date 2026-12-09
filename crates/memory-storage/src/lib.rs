@@ -378,6 +378,10 @@ impl SqliteStore {
     }
 
     /// Diagnostics of the most recent `Timeout` of this store, if any (tests and investigation).
+    ///
+    /// This is a store-wide snapshot of the latest timeout, not a per-request causal trace: with
+    /// several concurrent failures the report may belong to a different request than the caller's,
+    /// and an earlier report is overwritten by a later one.
     #[doc(hidden)]
     pub fn last_timeout(&self) -> Option<TimeoutReport> {
         self.probe.last()
