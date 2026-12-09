@@ -1820,3 +1820,64 @@ fn held_and_restricted_writes_stay_local_only_whatever_the_default_says() {
         .unwrap();
     assert_eq!(label_of(&f, &later), Privacy::TrustedAgents);
 }
+
+#[test]
+fn explicit_owner_extraction_sharing_does_not_loosen_a_restricted_agent_write() {
+    // the owner shares user-text extraction explicitly; an agent-authored write in the same held
+    // conversation is a different operation, restricted to local_only whatever else is configured
+    let mut f = fx();
+    let project = f.svc.create_project(&f.owner, &f.ws, "demo").unwrap().id;
+    f.limits.extraction.insert(
+        project.clone(),
+        ExtractionPolicy {
+            mode: ExtractionMode::Balanced,
+            share: ExtractionShare::TrustedAgents,
+        },
+    );
+    let f = f.restart();
+    let agent = f.agent("hooked");
+    f.bind(&agent, "synthetic", "trusted");
+    f.svc
+        .set_default_sharing(&f.owner, &f.ws, &agent.id, Privacy::TrustedAgents)
+        .unwrap();
+    let session = f
+        .svc
+        .create_session(&agent, &f.ws, Some(&project), "synthetic-client")
+        .unwrap()
+        .id;
+    said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. Let's use feature flags.",
+    );
+    let held = f
+        .svc
+        .create_memory_from(
+            &agent,
+            &f.ws,
+            NewMemory {
+                project_id: Some(project.clone()),
+                title: "Agent note".into(),
+                content: "agent authored content".into(),
+                ..Default::default()
+            },
+            None,
+            Some(&session),
+        )
+        .unwrap()
+        .value
+        .id;
+    assert_eq!(label_of(&f, &held), Privacy::LocalOnly, "restricted write");
+    let r = f.process();
+    assert_eq!(r.promoted, 1, "{r:?}");
+    let extracted: Vec<_> = memory_ids(&f).into_iter().filter(|i| *i != held).collect();
+    assert_eq!(extracted.len(), 1);
+    assert_eq!(
+        label_of(&f, &extracted[0]),
+        Privacy::TrustedAgents,
+        "the owner's explicit extraction policy still applies to user text"
+    );
+    assert_eq!(label_of(&f, &held), Privacy::LocalOnly, "unchanged");
+}

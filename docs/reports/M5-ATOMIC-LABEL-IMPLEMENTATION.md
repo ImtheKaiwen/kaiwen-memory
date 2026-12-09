@@ -53,6 +53,9 @@ The gate and grant checks apply to agent creations only; other write paths still
 | write grant | service, then **in the commit** | `AUTHORIZATION_CHANGED` |
 | read grant, destination resolves | service, then **in the commit**, only for `create_memory` (it returns the record) | `AUTHORIZATION_CHANGED`, `SHARING_POLICY_UNKNOWN` |
 | providers, bindings, creator's default | read before the decisions, **compared in the commit** | `POLICY_CHANGED` |
+| existing records a creation depends on (`depends_on`) | service (visibility), then **in the commit**: each support must have an effective label the destination may receive, read in the same transaction; a revision check on the support is kept | `DEPENDENCY_CHANGED` (409; names no record), whole batch rolled back |
+| destination unknown or unbound, durable event | **in the commit**: processed, but the label is forced to `local_only` | never wider than the destination can be shown to be |
+| keyed replay of a creation that returns the record (`create_memory`) | **in the commit**, before the stored result is returned: principal not revoked, grants held | `PRINCIPAL_REVOKED`, `AUTHORIZATION_CHANGED`; no gate is compared, so unrelated policy revisions do not fail an authorized replay |
 | cap (held, restricted, extracted) | service decision enters the commit | label never above the cap |
 
 These apply to the creation paths that carry an initial label (agent `create_memory`, event consolidation, extraction). **This is not a general authorization rewrite: every other write path (updates, relations, evidence, validity, owner writes) still relies on the service check made before the commit, and a revocation racing with those is not addressed here.**
@@ -73,14 +76,26 @@ The explicit extraction label cannot override a restriction that requires `local
 
 **Stale policy and events.** `POLICY_CHANGED` wrote nothing; an event that meets it is **retried** (state back to accepted, bounded by the event's attempts) and decides again under the then-current policy, not quarantined and never reported as processed. `PRINCIPAL_REVOKED`, `AUTHORIZATION_CHANGED` and `SHARING_POLICY_UNKNOWN` are permanent and quarantine the event, so the owner decides. Unit-tested as `retry_classification`; a deterministic end-to-end interleaving inside event processing is not available without a test seam and was not added.
 
-**Dependencies of event batches.** A candidate's `depends_on` is checked with the submitter's current visibility when the commit is built, so a support the submitter cannot see quarantines the event and creates no record and no edge (tested). Record labels are deliberately outside the policy gate, so a narrowing of the support's own label in the interval between that check and the commit is not caught by it; disclosure is still decided per record at read time (the existing dependency-closure tests), so the new edge discloses nothing.
+**Dependencies of event batches (closed).** A candidate's `depends_on` is still checked with the submitter's visibility when the commit is built. Because individual labels are not in the policy gate, the commit now re-reads the effective label of every existing support in its own transaction and refuses with `DEPENDENCY_CHANGED` (no identifier in the message) when the destination may no longer receive it; the revision check on the support stays. A targeted precondition: concurrent creations that do not reference the narrowed record are unaffected. Tests: `a_support_narrowed_between_the_check_and_the_commit_rolls_back_the_whole_batch` (deterministic, direct commit boundary, both records and the key untouched), a positive control and a wider-destination case.
 
-## Pre-existing issues outside the approved scope (recorded, not changed)
+**Unknown or unbound destinations (closed).** A durable event from an agent whose destination does not resolve is accepted and processed as before (historical events are not rejected), but its records are `local_only`; `create_memory` still refuses with `SHARING_POLICY_UNKNOWN`. Test: `an_unbound_agents_durable_event_is_processed_but_only_local`.
 
-1. Other write paths do not recheck principal revocation or grants at the write boundary.
-2. The record-label race for a dependency described above.
-3. Event processing for an agent with no resolvable destination still labels by the default (the destination is not required for a durable event); `create_memory` refuses with `SHARING_POLICY_UNKNOWN` as before.
-4. Extraction does not consult the held state.
+**Extraction (distinguished, tested).** Extraction handles only what a hook captured of the *user's* own message, in a conversation without external content, under the owner's explicit project policy (`share = local_only` by default; `trusted_agents` is the owner's choice). It is a different operation from an agent-authored write. The restrictions that make a write `local_only` (held conversation, restricted candidates) apply to agent-authored writes and are computed only on those paths; there is no mandatory restriction on the extraction path that the explicit label could override, and extraction is refused outright for external content. Test: `explicit_owner_extraction_sharing_does_not_loosen_a_restricted_agent_write` (the held agent write stays `local_only`, the user-text extraction takes the owner's explicit label).
+
+**Keyed replay.** The idempotency lookup precedes the label checks. A replay that would return the record to its creator now first requires an active principal and the grants; it does not compare the policy gate. The service-level `NotFound` for a replayed record that has since become withheld is unchanged. Test: `a_keyed_replay_is_not_a_way_around_a_revocation`.
+
+## Remaining limitations (documented, not changed; production-hardening)
+
+1. Other write paths (updates, relations, evidence, validity, owner writes) rely on the service check before the commit and do not recheck revocation or grants at the write boundary.
+2. Transport credential lifetime and adapter-side consent are decided before dispatch and are deliberately not rechecked; accepted durable events are processed under the authority their submitter has now.
+3. A deterministic end-to-end test of `POLICY_CHANGED` retry inside event processing needs a test seam and is covered by a classification unit test instead.
+4. Extraction does not consult the held state (by design, see above).
+
+## Intermittent test: `recovery_checkpoints_summarise_nothing_and_do_not_hide_that_a_summary_is_old`
+
+**Observed (fact):** one failure in a full-workspace run, at `m4_consolidation.rs` (the `SessionStart` assertion): the hook output was only the generic hint, with neither the checkpoint text nor a "no context" note. It passed in 3 isolated runs, in 8 parallel runs and with the ADR-0052 changes stashed.
+**Established by code reading:** `agent-hook` runs with a 1.5 s per-call budget and fails open; `Hooks::handoff` discards API errors (`.ok()?`), so a slow daemon call omits the hand-off without any message. Nothing in this PR touches that path.
+**Hypothesis (not established):** the 1.5 s budget was exhausted on a loaded runner during the full workspace run. Not reproduced, so no causal defect is established. The test now retries `SessionStart` up to three times and still asserts the delivered content; the hook budget was not changed.
 
 ## Dense isolation (`crates/memory-storage/tests/atomic_label_dense.rs`)
 
@@ -89,3 +104,13 @@ Two tests, each in the snapshot path and, with the dense fixture's warm mode, th
 ## Race evidence (deterministic)
 
 `atomic_label.rs`: an external connection holds the SQLite write lock; a `create_memory` that returns `Timeout` has passed every service-side check and been admitted; the test changes the state inside the lock-holding transaction and releases it. Revoked principal, withdrawn write grant, withdrawn read grant, a changed default, a changed binding and a changed provider each leave no record and no label row; a positive control without a change commits with its label. A mutation check (the principal test with the revocation check disabled) fails, as it must. The refusal codes are asserted at the commit boundary (`the_commit_names_why_it_refused`).
+
+## Test counts (local, exact)
+
+`cargo test --locked --workspace --no-fail-fast`: **609 passed, 0 failed, 14 ignored** (the earlier run of 602/1 failed was the intermittent test above). `cargo fmt --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. New in this PR: `atomic_label.rs` 26 tests, `atomic_label_dense.rs` 2, `m3.rs` +3, one `memory-core` unit test. Mutation checks: disabling the revocation, dependency, unbound-destination or replay check each makes its tests fail.
+
+## Confirmed findings versus hypotheses
+
+* **Confirmed (code and tests):** the original lost/overwritten default label; the missing revocation check; the stale dependency label; the permissive default for an unbound destination; the replay path that preceded the checks.
+* **Hypotheses (not established):** the cause of the Windows COMMIT delay; the cause of the one intermittent CLI test failure (1.5 s hook budget under load).
+* **Not claimed:** that every write-path authorization race is resolved; actual process termination or power loss was not exercised.

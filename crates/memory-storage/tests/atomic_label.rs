@@ -835,3 +835,193 @@ fn a_dependency_the_submitter_can_no_longer_see_quarantines_the_event() {
         "no dependency edge"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// ADR-0052 A, closure: dependencies on existing records, unknown destinations, keyed replay.
+// ---------------------------------------------------------------------------------------------
+
+fn dependent_batch(
+    v: &Vault,
+    support: &str,
+    gate: u64,
+    key: &str,
+) -> memory_core::store::CommitRequest {
+    use memory_core::store::{CommitOp, CommitRequest, InitialLabel, MemoryChange, NewRelation};
+    use memory_core::validity::RelationKind;
+    let body = |title: &str| RevisionBody {
+        project_id: None,
+        kind: MemoryKind::Observation,
+        title: title.into(),
+        content: "synthetic".into(),
+        status: Status::Active,
+        importance: 50,
+        pinned: false,
+        verification: Verification::Unverified,
+        source_kind: SourceKind::Agent,
+        evidence: Vec::new(),
+        valid_from: None,
+        valid_to: None,
+    };
+    let (a, b) = (
+        memory_core::ids::new_id("mem"),
+        memory_core::ids::new_id("mem"),
+    );
+    CommitRequest {
+        workspace_id: v.ws.clone(),
+        principal_id: v.agent.id.clone(),
+        idempotency_key: Some(key.into()),
+        request_digest: format!("digest-{key}"),
+        message: "batch".into(),
+        now_us: memory_core::time::now_us(),
+        ops: vec![
+            CommitOp::Memory(MemoryChange::Create {
+                memory_id: a.clone(),
+                body: body("first"),
+            }),
+            CommitOp::Memory(MemoryChange::Create {
+                memory_id: b.clone(),
+                body: body("second"),
+            }),
+            CommitOp::AddRelation(NewRelation {
+                id: memory_core::ids::new_id("rel"),
+                kind: RelationKind::DependsOn,
+                src: b,
+                dst: support.into(),
+                src_rev: 1,
+                dst_rev: 1,
+                bind_revision: true,
+            }),
+        ],
+        expect_impact: None,
+        limits: Default::default(),
+        initial_label: Some(InitialLabel {
+            cap: Privacy::Shareable,
+            gate,
+            needs_read: false,
+        }),
+    }
+}
+
+fn shared_support(v: &Vault) -> String {
+    let id = v
+        .svc
+        .create_memory(&v.owner, &v.ws, note("support"), None)
+        .unwrap()
+        .value
+        .id;
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &id, Privacy::Shareable)
+        .unwrap();
+    id
+}
+
+#[test]
+fn a_support_narrowed_between_the_check_and_the_commit_rolls_back_the_whole_batch() {
+    use memory_core::store::WriteCommand;
+    let v = vault(&|_| {});
+    let support = shared_support(&v);
+    // the service has checked the support and read the gate; THEN the owner narrows its label,
+    // which the policy gate (provider, binding, default) does not cover
+    let req = dependent_batch(&v, &support, gate(&v), "dep-race-1");
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &support, Privacy::LocalOnly)
+        .unwrap();
+    let err = v.store.submit(WriteCommand::Commit(req)).map(|_| ());
+    let e = format!("{err:?}");
+    assert_eq!(blocked_code(err), "DEPENDENCY_CHANGED");
+    assert!(!e.contains(&support), "no hidden identifier is named: {e}");
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM memories"),
+        1,
+        "only the support"
+    );
+    assert_eq!(count(&v, "SELECT COUNT(*) FROM relations"), 0);
+    assert_eq!(
+        count(
+            &v,
+            "SELECT COUNT(*) FROM operations WHERE idempotency_key = 'dep-race-1'"
+        ),
+        0,
+        "the key is not consumed"
+    );
+}
+
+#[test]
+fn the_same_batch_with_a_disclosable_support_commits_with_its_labels() {
+    use memory_core::store::WriteCommand;
+    let v = vault(&|_| {});
+    let support = shared_support(&v);
+    let req = dependent_batch(&v, &support, gate(&v), "dep-ok-1");
+    v.store.submit(WriteCommand::Commit(req)).unwrap();
+    assert_eq!(count(&v, "SELECT COUNT(*) FROM relations"), 1);
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM current_state WHERE privacy = 2"),
+        3
+    );
+}
+
+#[test]
+fn a_dependency_only_a_wider_destination_may_not_see_is_refused_at_the_commit() {
+    // a trusted-agents label is enough for a trusted destination, not for an external one
+    use memory_core::store::WriteCommand;
+    let v = vault(&|_| {});
+    let support = shared_support(&v);
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &support, Privacy::TrustedAgents)
+        .unwrap();
+    let req = dependent_batch(&v, &support, gate(&v), "dep-wide-1");
+    assert_eq!(
+        blocked_code(v.store.submit(WriteCommand::Commit(req)).map(|_| ())),
+        "DEPENDENCY_CHANGED"
+    );
+}
+
+#[test]
+fn an_unbound_agents_durable_event_is_processed_but_only_local() {
+    let v = vault(&|_| {});
+    v.svc
+        .submit_events(&v.agent, &v.ws, vec![batch(2)])
+        .unwrap();
+    v.svc
+        .set_binding(&v.owner, &v.ws, &v.agent.id, "none")
+        .unwrap();
+    let r = v.svc.process_pending(Some(&v.ws), 10).unwrap();
+    assert_eq!((r.committed, r.quarantined), (1, 0), "{r:?}");
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM current_state WHERE privacy = 0"),
+        2
+    );
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM current_state WHERE privacy > 0"),
+        0,
+        "a permissive default is not honoured without a destination"
+    );
+}
+
+#[test]
+fn a_keyed_replay_is_not_a_way_around_a_revocation() {
+    let v = vault(&|_| {});
+    direct_read(&v, gate(&v), "replay-1").unwrap();
+    // the same request again: a replay without mutation
+    direct_read(&v, gate(&v), "replay-1").unwrap();
+    assert_eq!(count(&v, "SELECT COUNT(*) FROM memories"), 1);
+    // unrelated policy revisions do not make an authorized replay fail
+    let old_gate = gate(&v);
+    v.svc
+        .set_default_sharing(&v.owner, &v.ws, &v.agent.id, Privacy::TrustedAgents)
+        .unwrap();
+    assert_ne!(gate(&v), old_gate);
+    direct_read(&v, old_gate, "replay-1").unwrap();
+    // revoked: no protected result through the replay
+    raw(&v)
+        .execute(
+            "UPDATE principals SET disabled_at_us = 1 WHERE id = ?1",
+            [&v.agent.id],
+        )
+        .unwrap();
+    assert_eq!(
+        blocked_code(direct_read(&v, old_gate, "replay-1")),
+        "PRINCIPAL_REVOKED"
+    );
+    assert_eq!(count(&v, "SELECT COUNT(*) FROM memories"), 1);
+}

@@ -374,13 +374,24 @@ fn recovery_checkpoints_summarise_nothing_and_do_not_hide_that_a_summary_is_old(
             .contains("not been summarised")
     );
 
-    let start = v.hook(
-        "claude-code",
-        "SessionStart",
-        "b",
-        &project,
-        json!({"source": "startup"}),
-    );
+    // The hook is fail-open with a 1.5 s budget per daemon call (`agent-hook`): on a loaded runner
+    // the hand-off can be omitted, which the client never sees as an error. One failure was seen
+    // in a full-workspace run and never reproduced (isolated, 8 parallel, and with/without the
+    // ADR-0052 changes); the cause is a hypothesis, not established. A bounded retry keeps the
+    // assertion on the CONTENT of a delivered hand-off.
+    let mut start = String::new();
+    for _ in 0..3 {
+        start = v.hook(
+            "claude-code",
+            "SessionStart",
+            "b",
+            &project,
+            json!({"source": "startup"}),
+        );
+        if start.contains("wire the retry queue") {
+            break;
+        }
+    }
     assert!(
         start.contains("wire the retry queue") && start.contains("after the last summary"),
         "{start}"

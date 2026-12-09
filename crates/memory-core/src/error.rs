@@ -31,7 +31,7 @@ pub enum ServiceError {
     PayloadTooLarge(String),
     /// Structured refusal: code is one of STALE_PREVIEW, REVERT_CONFLICT, SUPPORT_NOT_VALID,
     /// DEPENDENCY_LIMIT_EXCEEDED, RELATION_CYCLE, POLICY_CHANGED (repeat the request; nothing was written),
-    /// AUTHORIZATION_CHANGED (the write grant was withdrawn; nothing was written); items name the offending objects.
+    /// AUTHORIZATION_CHANGED (the write or read grant was withdrawn), PRINCIPAL_REVOKED, DEPENDENCY_CHANGED (an existing support is no longer disclosable to the author; names nothing); nothing was written; items name the offending objects.
     Blocked {
         code: &'static str,
         message: String,

@@ -432,16 +432,15 @@ pub(crate) fn policy_gate(c: &Connection, ws: &str, principal_id: &str) -> Resul
     .map_err(db_err)
 }
 
-/// The label the records of this commit receive: `min(cap, default at commit)`. Fails closed.
-fn initial_label_for(
+/// The principal is not revoked and still holds the grants the operation needs (ADR-0052 A.3).
+/// Revocation is a property of the principal (`DisablePrincipal` sets `disabled_at_us` and keeps
+/// the grant rows), so it is checked on its own; expiry and rotation of the credential are not.
+fn authorize_principal(
     c: &Connection,
     ws: &str,
     principal_id: &str,
-    il: &InitialLabel,
-) -> Result<memory_core::event::Privacy, StoreError> {
-    use memory_core::event::Privacy;
-    // revocation is a property of the principal (`DisablePrincipal` sets `disabled_at_us` and keeps
-    // the grant rows), so it is checked on its own; expiry and rotation of the credential are not
+    needs_read: bool,
+) -> Result<(), StoreError> {
     let active: bool = c
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM principals WHERE id = ?1 AND disabled_at_us IS NULL)",
@@ -464,30 +463,50 @@ fn initial_label_for(
         )
         .optional()
         .map_err(db_err)?;
-    if !grant.is_some_and(|(w, r)| w != 0 && (!il.needs_read || r != 0)) {
+    if !grant.is_some_and(|(w, r)| w != 0 && (!needs_read || r != 0)) {
         return Err(blocked(
             "AUTHORIZATION_CHANGED",
             "the grant of this principal changed while the request was in flight: nothing was written",
             vec![],
         ));
     }
-    if il.needs_read {
-        // the record is returned to its creator: the destination must still resolve
-        let policy = crate::inbox::routes(c, ws)?;
-        let resolves = policy.bindings.get(principal_id).is_some_and(|b| {
-            b == "local"
-                || matches!(
-                    policy.providers.get(b).map(String::as_str),
-                    Some("trusted" | "external")
-                )
-        });
-        if !resolves {
-            return Err(blocked(
-                "SHARING_POLICY_UNKNOWN",
-                "the destination of this principal no longer resolves: nothing was written",
-                vec![],
-            ));
+    Ok(())
+}
+
+/// What the commit decided about the destination of its records.
+struct Resolved {
+    label: memory_core::event::Privacy,
+    /// Lowest privacy rank the destination may receive; 3 = none (the destination is unknown).
+    min_rank: u8,
+}
+
+/// The label the records of this commit receive: `min(cap, default at commit)`. Fails closed.
+fn initial_label_for(
+    c: &Connection,
+    ws: &str,
+    principal_id: &str,
+    il: &InitialLabel,
+) -> Result<Resolved, StoreError> {
+    use memory_core::event::Privacy;
+    authorize_principal(c, ws, principal_id, il.needs_read)?;
+    let policy = crate::inbox::routes(c, ws)?;
+    let min_rank = policy.bindings.get(principal_id).and_then(|b| {
+        if b == "local" {
+            return Some(0);
         }
+        match policy.providers.get(b).map(String::as_str) {
+            Some("trusted") => Some(Privacy::TrustedAgents.rank()),
+            Some("external") => Some(Privacy::Shareable.rank()),
+            _ => None,
+        }
+    });
+    if il.needs_read && min_rank.is_none() {
+        // the record is returned to its creator: the destination must still resolve
+        return Err(blocked(
+            "SHARING_POLICY_UNKNOWN",
+            "the destination of this principal no longer resolves: nothing was written",
+            vec![],
+        ));
     }
     if policy_gate(c, ws, principal_id)? != il.gate {
         return Err(blocked(
@@ -509,11 +528,66 @@ fn initial_label_for(
         .map_err(db_err)?
         .and_then(|v| Privacy::parse(&v))
         .unwrap_or(Privacy::LocalOnly);
-    Ok(if default.rank() < il.cap.rank() {
+    let mut label = if default.rank() < il.cap.rank() {
         default
     } else {
         il.cap
+    };
+    // an unknown or unbound destination never authorizes wider sharing: a durable event of such
+    // an agent is still accepted and processed, but only local
+    if min_rank.is_none() {
+        label = Privacy::LocalOnly;
+    }
+    Ok(Resolved {
+        label,
+        min_rank: min_rank.unwrap_or(3),
     })
+}
+
+/// Existing records a creation depends on must still be disclosable to its author: label
+/// narrowings are outside the policy gate, so this is checked against the labels this
+/// transaction sees. A failure writes nothing, names nothing and rolls back the whole batch.
+fn check_dependencies(
+    c: &Connection,
+    ws: &str,
+    ops: &[CommitOp],
+    min_rank: u8,
+) -> Result<(), StoreError> {
+    let created: std::collections::HashSet<&str> = ops
+        .iter()
+        .filter_map(|o| match o {
+            CommitOp::Memory(MemoryChange::Create { memory_id, .. }) => Some(memory_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for o in ops {
+        let CommitOp::AddRelation(r) = o else {
+            continue;
+        };
+        if r.kind != RelationKind::DependsOn
+            || !created.contains(r.src.as_str())
+            || created.contains(r.dst.as_str())
+        {
+            continue;
+        }
+        let privacy: Option<i64> = c
+            .query_row(
+                "SELECT privacy FROM current_state WHERE workspace_id = ?1 AND memory_id = ?2",
+                params![ws, r.dst],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        // absent or unreadable is not disclosable
+        if !privacy.is_some_and(|p| p >= i64::from(min_rank)) {
+            return Err(blocked(
+                "DEPENDENCY_CHANGED",
+                "a record this write depends on is no longer available to its author: nothing was written",
+                vec![],
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn blocked(code: &'static str, message: &str, items: Vec<String>) -> StoreError {
@@ -1092,6 +1166,12 @@ pub(crate) fn exec_commit(
             if digest != m.request_digest {
                 return Err(StoreError::IdempotencyMismatch);
             }
+            // a replay that returns the record to its creator is a disclosure like any other: a
+            // principal revoked (or stripped of read) since the first attempt does not receive it.
+            // Unrelated policy revisions do not matter: no gate is compared here.
+            if let Some(il) = m.initial_label.as_ref().filter(|il| il.needs_read) {
+                authorize_principal(c, ws, &m.principal_id, il.needs_read)?;
+            }
             let outcome: CommitOutcome = serde_json::from_str(&json)
                 .map_err(|e| StoreError::Internal(format!("corrupt stored result: {e}")))?;
             return Ok(WriteOutcome::Commit {
@@ -1113,7 +1193,11 @@ pub(crate) fn exec_commit(
     // HERE, against the state this transaction sees; stale input fails closed and writes nothing
     let initial: Option<memory_core::event::Privacy> = match &m.initial_label {
         None => None,
-        Some(il) => Some(initial_label_for(c, ws, &m.principal_id, il)?),
+        Some(il) => {
+            let r = initial_label_for(c, ws, &m.principal_id, il)?;
+            check_dependencies(c, ws, &m.ops, r.min_rank)?;
+            Some(r.label)
+        }
     };
     // 1. a preview token is re-validated against the CURRENT state inside this transaction
     if let Some(token) = &m.expect_impact {
