@@ -327,7 +327,11 @@ fn direct(v: &Vault, cap: Privacy, gate: u64, key: &str) -> Result<(), memory_co
         })],
         expect_impact: None,
         limits: Default::default(),
-        initial_label: Some(InitialLabel { cap, gate }),
+        initial_label: Some(InitialLabel {
+            cap,
+            gate,
+            needs_read: false,
+        }),
     };
     v.store.submit(WriteCommand::Commit(req)).map(|_| ())
 }
@@ -527,4 +531,307 @@ fn a_record_is_visible_to_another_agent_only_with_a_label_that_allows_it() {
         .set_sharing(&v.owner, &v.ws, &wide, Privacy::LocalOnly)
         .unwrap();
     assert_eq!(seen("alphawide"), 0, "and a narrowing hides it again");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Authorization at the write boundary (ADR-0052 A.3). The interleaving is deterministic: an
+// external connection holds the SQLite write lock, so the writer cannot start the admitted
+// commit. A caller that returns `Timeout` has therefore passed every service-side check and been
+// admitted; the test then changes the state inside the lock-holding transaction and releases it.
+// ---------------------------------------------------------------------------------------------
+
+fn agent_sql(v: &Vault, template: &str) -> String {
+    template
+        .replace("{agent}", &v.agent.id)
+        .replace("{ws}", &v.ws)
+}
+
+fn narrow_default() -> &'static str {
+    "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us)
+     SELECT '{ws}', COALESCE(MAX(rev), 0) + 1, 'label', 'default:{agent}', 'local_only', '{agent}', 1
+     FROM sharing_policy WHERE workspace_id = '{ws}'"
+}
+
+/// The creation is admitted, `change` happens before the writer can run it, and the writer must
+/// refuse it: nothing of it (record, label row) exists afterwards.
+fn refused_after_admission(v: &Vault, change: &str) {
+    let held = lock(v);
+    let r = v
+        .svc
+        .create_memory(&v.agent, &v.ws, note("racing"), Some("race-key-0001"));
+    assert_eq!(
+        r.map(drop),
+        Err(ServiceError::Timeout),
+        "admitted after every service-side check"
+    );
+    held.execute_batch(&agent_sql(v, change)).unwrap();
+    held.execute_batch("COMMIT").unwrap();
+    // the queue is ordered: once this later write exists, the admitted one has been handled
+    let owner = v.owner.clone();
+    let (svc, ws) = (&v.svc, v.ws.clone());
+    let _ = svc.create_project(&owner, &ws, "after-the-race");
+    let until = Instant::now() + Duration::from_secs(60);
+    while count(
+        v,
+        "SELECT COUNT(*) FROM projects WHERE name = 'after-the-race'",
+    ) == 0
+    {
+        assert!(Instant::now() < until, "the queue never advanced");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(count(v, "SELECT COUNT(*) FROM memories"), 0, "no record");
+    assert_eq!(
+        count(
+            v,
+            "SELECT COUNT(*) FROM sharing_policy WHERE subject_kind = 'label' AND subject LIKE 'mem%'"
+        ),
+        0,
+        "no label row"
+    );
+}
+
+#[test]
+fn a_principal_revoked_after_service_authorization_cannot_commit() {
+    let v = vault(&short_ack);
+    refused_after_admission(
+        &v,
+        "UPDATE principals SET disabled_at_us = 1 WHERE id = '{agent}'",
+    );
+}
+
+#[test]
+fn a_write_grant_withdrawn_after_service_authorization_cannot_commit() {
+    let v = vault(&short_ack);
+    refused_after_admission(
+        &v,
+        "UPDATE grants SET can_write = 0 WHERE principal_id = '{agent}' AND workspace_id = '{ws}'",
+    );
+}
+
+#[test]
+fn a_read_grant_withdrawn_before_the_record_is_returned_cannot_commit() {
+    // create_memory returns the record to its creator, so the read grant is part of the boundary
+    let v = vault(&short_ack);
+    refused_after_admission(
+        &v,
+        "UPDATE grants SET can_read = 0 WHERE principal_id = '{agent}' AND workspace_id = '{ws}'",
+    );
+}
+
+#[test]
+fn a_default_binding_or_provider_changed_after_service_authorization_cannot_commit() {
+    for change in [
+        narrow_default(),
+        "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us)
+         SELECT '{ws}', COALESCE(MAX(rev), 0) + 1, 'binding', '{agent}', 'none', '{agent}', 1
+         FROM sharing_policy WHERE workspace_id = '{ws}'",
+        "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us)
+         SELECT '{ws}', COALESCE(MAX(rev), 0) + 1, 'provider', 'external', 'trusted', '{agent}', 1
+         FROM sharing_policy WHERE workspace_id = '{ws}'",
+    ] {
+        let v = vault(&short_ack);
+        refused_after_admission(&v, change);
+    }
+}
+
+#[test]
+fn the_same_interleaving_without_a_change_commits_with_its_label() {
+    // positive control: the harness itself does not make every creation fail
+    let v = vault(&short_ack);
+    let held = lock(&v);
+    let r = v
+        .svc
+        .create_memory(&v.agent, &v.ws, note("racing"), Some("race-key-0001"));
+    assert_eq!(r.map(drop), Err(ServiceError::Timeout));
+    drop(held);
+    let until = Instant::now() + Duration::from_secs(60);
+    while count(&v, "SELECT COUNT(*) FROM memories") == 0 {
+        assert!(Instant::now() < until, "the admitted write never committed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM current_state WHERE privacy = 2"),
+        1
+    );
+}
+
+fn direct_read(v: &Vault, gate: u64, key: &str) -> Result<(), memory_core::StoreError> {
+    use memory_core::store::{CommitOp, CommitRequest, InitialLabel, MemoryChange, WriteCommand};
+    let body = RevisionBody {
+        project_id: None,
+        kind: MemoryKind::Observation,
+        title: "direct".into(),
+        content: "synthetic".into(),
+        status: Status::Active,
+        importance: 50,
+        pinned: false,
+        verification: Verification::Unverified,
+        source_kind: SourceKind::Agent,
+        evidence: Vec::new(),
+        valid_from: None,
+        valid_to: None,
+    };
+    let req = CommitRequest {
+        workspace_id: v.ws.clone(),
+        principal_id: v.agent.id.clone(),
+        idempotency_key: Some(key.into()),
+        request_digest: format!("digest-{key}"),
+        message: "direct".into(),
+        now_us: memory_core::time::now_us(),
+        ops: vec![CommitOp::Memory(MemoryChange::Create {
+            memory_id: memory_core::ids::new_id("mem"),
+            body,
+        })],
+        expect_impact: None,
+        limits: Default::default(),
+        initial_label: Some(InitialLabel {
+            cap: Privacy::Shareable,
+            gate,
+            needs_read: true,
+        }),
+    };
+    v.store.submit(WriteCommand::Commit(req)).map(|_| ())
+}
+
+#[test]
+fn the_commit_names_why_it_refused() {
+    let v = vault(&|_| {});
+    // revoked principal (grant rows stay, as `DisablePrincipal` leaves them)
+    raw(&v)
+        .execute(
+            "UPDATE principals SET disabled_at_us = 1 WHERE id = ?1",
+            [&v.agent.id],
+        )
+        .unwrap();
+    assert_eq!(
+        blocked_code(direct(&v, Privacy::Shareable, gate(&v), "k-revoked")),
+        "PRINCIPAL_REVOKED"
+    );
+    raw(&v)
+        .execute(
+            "UPDATE principals SET disabled_at_us = NULL WHERE id = ?1",
+            [&v.agent.id],
+        )
+        .unwrap();
+    // read grant: required only where the operation returns the record
+    raw(&v)
+        .execute(
+            "UPDATE grants SET can_read = 0 WHERE principal_id = ?1",
+            [&v.agent.id],
+        )
+        .unwrap();
+    assert_eq!(
+        blocked_code(direct_read(&v, gate(&v), "k-read")),
+        "AUTHORIZATION_CHANGED"
+    );
+    direct(&v, Privacy::Shareable, gate(&v), "k-event-like").unwrap();
+    // an unbound destination: required only where the operation returns the record
+    raw(&v)
+        .execute(
+            "UPDATE grants SET can_read = 1 WHERE principal_id = ?1",
+            [&v.agent.id],
+        )
+        .unwrap();
+    v.svc
+        .set_binding(&v.owner, &v.ws, &v.agent.id, "none")
+        .unwrap();
+    assert_eq!(
+        blocked_code(direct_read(&v, gate(&v), "k-unbound")),
+        "SHARING_POLICY_UNKNOWN"
+    );
+}
+
+#[test]
+fn an_unbound_agent_cannot_create_and_nothing_is_written() {
+    let v = vault(&|_| {});
+    v.svc
+        .set_binding(&v.owner, &v.ws, &v.agent.id, "none")
+        .unwrap();
+    let r = v.svc.create_memory(&v.agent, &v.ws, note("a"), None);
+    assert!(
+        matches!(
+            &r,
+            Err(ServiceError::Blocked {
+                code: "SHARING_POLICY_UNKNOWN",
+                ..
+            })
+        ),
+        "{r:?}"
+    );
+    assert_eq!(count(&v, "SELECT COUNT(*) FROM memories"), 0);
+}
+
+// Durable events keep their admission semantics: they are processed under the authority the
+// submitter has NOW (not revoked, grant held), never under the expiry of the transport
+// credential that carried them.
+
+#[test]
+fn an_accepted_event_is_processed_after_its_credential_expired() {
+    let v = vault(&|_| {});
+    v.svc
+        .submit_events(&v.agent, &v.ws, vec![batch(3)])
+        .unwrap();
+    raw(&v)
+        .execute(
+            "UPDATE principals SET token_expires_at_us = 1 WHERE id = ?1",
+            [&v.agent.id],
+        )
+        .unwrap();
+    let r = v.svc.process_pending(Some(&v.ws), 10).unwrap();
+    assert_eq!(r.committed, 1, "{r:?}");
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM current_state WHERE privacy = 2"),
+        3
+    );
+}
+
+#[test]
+fn an_accepted_event_of_a_revoked_principal_is_quarantined_and_writes_nothing() {
+    let v = vault(&|_| {});
+    v.svc
+        .submit_events(&v.agent, &v.ws, vec![batch(2)])
+        .unwrap();
+    raw(&v)
+        .execute(
+            "UPDATE principals SET disabled_at_us = 1 WHERE id = ?1",
+            [&v.agent.id],
+        )
+        .unwrap();
+    let r = v.svc.process_pending(Some(&v.ws), 10).unwrap();
+    assert_eq!((r.quarantined, r.committed), (1, 0), "{r:?}");
+    assert_eq!(count(&v, "SELECT COUNT(*) FROM memories"), 0);
+}
+
+#[test]
+fn a_dependency_the_submitter_can_no_longer_see_quarantines_the_event() {
+    use memory_core::event::*;
+    let v = vault(&|_| {});
+    let support = v
+        .svc
+        .create_memory(&v.agent, &v.ws, note("support"), None)
+        .unwrap()
+        .value
+        .id;
+    // the owner narrows it before the event is processed
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &support, Privacy::LocalOnly)
+        .unwrap();
+    let mut e = batch(1);
+    e.idempotency_key = "dep-0001".into();
+    e.payload = serde_json::json!({"candidates": [
+        {"key": "d", "title": "dependent", "content": "synthetic", "depends_on": [support]}]});
+    let _: EventType = e.event_type;
+    v.svc.submit_events(&v.agent, &v.ws, vec![e]).unwrap();
+    let r = v.svc.process_pending(Some(&v.ws), 10).unwrap();
+    assert_eq!((r.quarantined, r.committed), (1, 0), "{r:?}");
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM memories"),
+        1,
+        "only the support"
+    );
+    assert_eq!(
+        count(&v, "SELECT COUNT(*) FROM relations"),
+        0,
+        "no dependency edge"
+    );
 }

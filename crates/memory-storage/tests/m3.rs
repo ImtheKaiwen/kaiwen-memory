@@ -4,7 +4,7 @@
 
 use memory_core::context::{DeliveryState, PackKind, Profile};
 use memory_core::event::*;
-use memory_core::extract::{ExtractionMode, ExtractionPolicy};
+use memory_core::extract::{ExtractionMode, ExtractionPolicy, ExtractionShare};
 use memory_core::model::*;
 use memory_core::validity::Validity;
 use memory_core::{
@@ -1686,4 +1686,137 @@ fn resuming_finds_an_old_summary_and_offers_only_what_the_recipient_may_receive(
         .unwrap();
     let stranger = f.svc.authenticate(&stranger.token).unwrap();
     assert!(f.svc.resumable_checkpoints(&stranger, &f.ws, None).is_err());
+}
+
+// ------------------------------------------------------------------ ADR-0052 part A: label caps
+
+fn label_of(f: &Fx, id: &str) -> Privacy {
+    f.svc.sharing_policy(&f.owner, &f.ws).unwrap().label(id)
+}
+
+fn memory_ids(f: &Fx) -> Vec<String> {
+    rusqlite::Connection::open(f.dir.path().join("vault.db"))
+        .unwrap()
+        .prepare("SELECT memory_id FROM current_state ORDER BY rid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// A project that extracts automatically under `share`, and an agent whose DEFAULT label is
+/// `trusted_agents`: the record extracted from a message takes the OWNER's extraction policy,
+/// never the agent's default.
+fn extracted_label(share: ExtractionShare) -> Privacy {
+    let mut f = fx();
+    let project = f.svc.create_project(&f.owner, &f.ws, "demo").unwrap().id;
+    f.limits.extraction.insert(
+        project.clone(),
+        ExtractionPolicy {
+            mode: ExtractionMode::Balanced,
+            share,
+        },
+    );
+    let f = f.restart();
+    let agent = f.agent("hooked");
+    f.bind(&agent, "synthetic", "trusted");
+    f.svc
+        .set_default_sharing(&f.owner, &f.ws, &agent.id, Privacy::TrustedAgents)
+        .unwrap();
+    let session = f
+        .svc
+        .create_session(&agent, &f.ws, Some(&project), "synthetic-client")
+        .unwrap()
+        .id;
+    said(
+        &f,
+        &agent,
+        &session,
+        "k",
+        "We decided to freeze the schema. Let's use feature flags.",
+    );
+    let r = f.process();
+    assert_eq!(r.promoted, 1, "{r:?}");
+    let ids = memory_ids(&f);
+    assert_eq!(ids.len(), 1);
+    label_of(&f, &ids[0])
+}
+
+#[test]
+fn an_extracted_record_takes_the_owner_extraction_share_not_the_agent_default() {
+    // owner policy "local_only" (the default) is a restriction the agent's permissive default
+    // cannot override; owner policy "trusted_agents" is the one explicit way to share
+    assert_eq!(
+        extracted_label(ExtractionShare::LocalOnly),
+        Privacy::LocalOnly
+    );
+    assert_eq!(
+        extracted_label(ExtractionShare::TrustedAgents),
+        Privacy::TrustedAgents
+    );
+}
+
+#[test]
+fn held_and_restricted_writes_stay_local_only_whatever_the_default_says() {
+    let (f, agent, project, session) = extracting(ExtractionMode::Balanced, 500);
+    f.bind(&agent, "synthetic", "trusted");
+    f.svc
+        .set_default_sharing(&f.owner, &f.ws, &agent.id, Privacy::TrustedAgents)
+        .unwrap();
+    let batch = |key: &str, title: &str| {
+        let mut e = ev(
+            key,
+            EventType::AssistantMessageCaptured,
+            Some(&session),
+            json!({"candidates": [{"key": "g", "title": title, "content": format!("{title} content")}]}),
+        );
+        e.project_id = Some(project.clone());
+        e
+    };
+    let new = |title: &str| NewMemory {
+        project_id: Some(project.clone()),
+        title: title.into(),
+        content: format!("{title} content"),
+        ..Default::default()
+    };
+    // nothing is waiting: structured candidates and a direct write take the default
+    f.submit(&agent, batch("free", "Delta queue"));
+    assert_eq!(f.process().committed, 1);
+    let free = memory_ids(&f);
+    assert_eq!(label_of(&f, &free[0]), Privacy::TrustedAgents);
+    let direct = f
+        .svc
+        .create_memory(&agent, &f.ws, new("Epsilon cache"), None)
+        .unwrap()
+        .value
+        .id;
+    assert_eq!(label_of(&f, &direct), Privacy::TrustedAgents);
+    // a user statement is captured and not yet processed: the conversation is held
+    let mut said = msg("said", "Let's ship the Gamma importer separately.");
+    (said.session_id, said.project_id, said.source_kind) =
+        (Some(session.clone()), Some(project.clone()), "hook".into());
+    f.submit(&agent, said);
+    let held = f
+        .svc
+        .create_memory_from(&agent, &f.ws, new("Zeta bus"), None, Some(&session))
+        .unwrap()
+        .value
+        .id;
+    assert_eq!(label_of(&f, &held), Privacy::LocalOnly, "direct write");
+    // processing leaves a candidate waiting: structured candidates are restricted as well
+    f.process();
+    f.submit(&agent, batch("later", "Theta ring"));
+    f.process();
+    let later = memory_ids(&f).into_iter().last().unwrap();
+    assert_eq!(
+        label_of(&f, &later),
+        Privacy::LocalOnly,
+        "structured candidates"
+    );
+    // the owner may still share it explicitly
+    f.svc
+        .set_sharing(&f.owner, &f.ws, &later, Privacy::TrustedAgents)
+        .unwrap();
+    assert_eq!(label_of(&f, &later), Privacy::TrustedAgents);
 }

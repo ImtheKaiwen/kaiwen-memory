@@ -816,6 +816,7 @@ impl<S: Store> MemoryService<S> {
                 Privacy::Shareable
             },
             gate,
+            needs_read: true,
         });
         let (outcome, replayed) = self.submit_commit(request)?;
         let w = self.finish(WriteOutcome::Commit { outcome, replayed })?;

@@ -850,7 +850,7 @@ fn policy(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
 
 /// Revision, providers and bindings. Cost follows the history of providers and bindings only,
 /// not the number of labelled records.
-fn routes(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
+pub(crate) fn routes(c: &Connection, ws: &str) -> Result<SharingPolicy, StoreError> {
     let mut p = SharingPolicy {
         revision: policy_revision(c, ws)?,
         ..SharingPolicy::default()

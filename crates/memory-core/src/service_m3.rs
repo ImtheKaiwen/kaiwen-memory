@@ -300,7 +300,16 @@ pub(super) fn destination(
 fn permanent(e: &E) -> bool {
     !matches!(
         e,
-        E::Conflict { .. } | E::QueueFull | E::Timeout | E::Internal(_)
+        E::Conflict { .. }
+            | E::QueueFull
+            | E::Timeout
+            | E::Internal(_)
+            // the sharing policy moved while the event was in flight: nothing was written, and
+            // the next attempt decides again under the then-current policy (ADR-0052)
+            | E::Blocked {
+                code: "POLICY_CHANGED",
+                ..
+            }
     )
 }
 
@@ -716,6 +725,7 @@ impl<S: Store> MemoryService<S> {
                                     Privacy::Shareable
                                 },
                                 gate,
+                                needs_read: false,
                             });
                         }
                         self.m3(M3Command::FinishEvent {
@@ -2968,5 +2978,29 @@ impl<S: Store> MemoryService<S> {
     ) -> Result<crate::index::ReconcileReport, E> {
         self.user_admin(p, ws)?;
         self.store.reconcile(ws).map_err(map)
+    }
+}
+
+#[cfg(test)]
+mod retry_classification {
+    use super::*;
+
+    fn blocked(code: &'static str) -> E {
+        E::Blocked {
+            code,
+            message: String::new(),
+            items: Vec::new(),
+        }
+    }
+
+    /// ADR-0052: a policy that moved while an event was in flight wrote nothing and is decided
+    /// again under the then-current policy (bounded by the event's attempts); a revoked principal
+    /// or a withdrawn grant is permanent and quarantines the event.
+    #[test]
+    fn a_moved_policy_is_retried_and_a_revoked_principal_is_quarantined() {
+        assert!(!permanent(&blocked("POLICY_CHANGED")));
+        assert!(permanent(&blocked("PRINCIPAL_REVOKED")));
+        assert!(permanent(&blocked("AUTHORIZATION_CHANGED")));
+        assert!(permanent(&blocked("SHARING_POLICY_UNKNOWN")));
     }
 }

@@ -65,7 +65,7 @@ pub fn http_status(e: &ServiceError) -> u16 {
         } => 422,
         // the write grant was withdrawn while the request was in flight (ADR-0052)
         ServiceError::Blocked {
-            code: "AUTHORIZATION_CHANGED",
+            code: "AUTHORIZATION_CHANGED" | "PRINCIPAL_REVOKED",
             ..
         } => 403,
         ServiceError::Blocked {

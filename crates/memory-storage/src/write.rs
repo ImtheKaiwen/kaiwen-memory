@@ -440,21 +440,54 @@ fn initial_label_for(
     il: &InitialLabel,
 ) -> Result<memory_core::event::Privacy, StoreError> {
     use memory_core::event::Privacy;
-    let may_write: bool = c
+    // revocation is a property of the principal (`DisablePrincipal` sets `disabled_at_us` and keeps
+    // the grant rows), so it is checked on its own; expiry and rotation of the credential are not
+    let active: bool = c
         .query_row(
-            "SELECT can_write FROM grants WHERE workspace_id = ?1 AND principal_id = ?2",
-            params![ws, principal_id],
-            |r| r.get::<_, i64>(0),
+            "SELECT EXISTS(SELECT 1 FROM principals WHERE id = ?1 AND disabled_at_us IS NULL)",
+            [principal_id],
+            |r| r.get(0),
         )
-        .optional()
-        .map_err(db_err)?
-        .is_some_and(|w| w != 0);
-    if !may_write {
+        .map_err(db_err)?;
+    if !active {
         return Err(blocked(
-            "AUTHORIZATION_CHANGED",
-            "the write grant of this principal changed while the request was in flight: nothing was written",
+            "PRINCIPAL_REVOKED",
+            "this principal was revoked while the request was in flight: nothing was written",
             vec![],
         ));
+    }
+    let grant: Option<(i64, i64)> = c
+        .query_row(
+            "SELECT can_write, can_read FROM grants WHERE workspace_id = ?1 AND principal_id = ?2",
+            params![ws, principal_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db_err)?;
+    if !grant.is_some_and(|(w, r)| w != 0 && (!il.needs_read || r != 0)) {
+        return Err(blocked(
+            "AUTHORIZATION_CHANGED",
+            "the grant of this principal changed while the request was in flight: nothing was written",
+            vec![],
+        ));
+    }
+    if il.needs_read {
+        // the record is returned to its creator: the destination must still resolve
+        let policy = crate::inbox::routes(c, ws)?;
+        let resolves = policy.bindings.get(principal_id).is_some_and(|b| {
+            b == "local"
+                || matches!(
+                    policy.providers.get(b).map(String::as_str),
+                    Some("trusted" | "external")
+                )
+        });
+        if !resolves {
+            return Err(blocked(
+                "SHARING_POLICY_UNKNOWN",
+                "the destination of this principal no longer resolves: nothing was written",
+                vec![],
+            ));
+        }
     }
     if policy_gate(c, ws, principal_id)? != il.gate {
         return Err(blocked(
