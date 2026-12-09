@@ -1,6 +1,6 @@
 # ADR-0052: Atomic initial label, logical operation identity and redaction completion
 
-> **Status:** Accepted as the architectural direction, subject to the corrections below (maintainer, 2026-12-09). Implementation: **A is authorized; C and B are not yet.** Order: A, then C, then B. All three must be resolved before production readiness. · **Date:** 2026-12-09
+> **Status:** Accepted as the architectural direction, subject to the corrections below (maintainer, 2026-12-09). Implementation: **A is accepted and implemented (PR #21, merge 6dcaba1) with the residual boundaries listed in its [report](../reports/M5-ATOMIC-LABEL-IMPLEMENTATION.md): other write paths, transport-credential lifetime and adapter-side consent are not rechecked at commit.** C: implementation design proposed in [M5-REDACTION-DURABILITY-DESIGN](../reports/M5-REDACTION-DURABILITY-DESIGN.md), not authorized. B: not yet. Order: A, then C, then B. All three must be resolved before production readiness. · **Date:** 2026-12-09
 >
 > Evidence: [M5-ATOMIC-WRITE-FINDINGS](../reports/M5-ATOMIC-WRITE-FINDINGS.md). The tests `atomic_label.rs`, `retry_identity.rs` and `redaction_completion.rs` of this ADR's PR are **characterisations of existing defects, not desired permanent behaviour**; each is replaced by a regression test of the corrected behaviour when its fix lands.
 

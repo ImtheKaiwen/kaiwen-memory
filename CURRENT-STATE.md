@@ -16,7 +16,7 @@ Reliability slice and F3 preparation (2026-12-08, not merged): [investigation](d
 
 **M5-F2: CLOSED** (maintainer, 2026-12-08): ADR-0051 accepted as an experimental rule, not a production ranking decision. Plain RRF, evidence-aware RRF, exact lexical and exact dense retrieval with both models are preserved. A general hybrid advantage over dense retrieval is not demonstrated; abstention and context noise are unresolved. `evidence_share`, RRF weights and candidate depth are not tuned again on dev-v1.
 
-Atomic initial sharing label (ADR-0052 part A, draft PR, not merged): implemented inside the creation commit; see [report](docs/reports/M5-ATOMIC-LABEL-IMPLEMENTATION.md). Parts C and B remain open.
+Atomic initial sharing label (ADR-0052 part A, merged in PR #21, 6dcaba1): implemented inside the creation commit with principal, grant, destination, policy-gate and dependency revalidation; see [report](docs/reports/M5-ATOMIC-LABEL-IMPLEMENTATION.md). Parts C and B remain open.
 
 Atomic write and retry contract (design): [ADR-0052](docs/adr/0052-atomic-write-and-retry-contract.md) accepted as direction (only A authorized; C and B not yet), [findings](docs/reports/M5-ATOMIC-WRITE-FINDINGS.md). Three confirmed gaps (label commit, MCP retry identity, redaction completion) with synthetic tests; nothing is implemented. A demonstrated resurrection of redacted content under a stale ledger copy with the live vault unavailable is recorded as a privacy finding.
 
