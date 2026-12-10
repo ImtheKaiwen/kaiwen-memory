@@ -161,3 +161,23 @@ Next, run 2 (planned, budget 2 of 4): the real `m5a1_isolation` binary, two time
 ### Diagnostic run 2 of 4 (2026-12-10, run 48572518118): real `m5a1_isolation` binary, serial and parallel, twice each
 
 Wall time of the whole `cargo test` invocation including the test run (the binary was already built): serial 57.8 s and 60.5 s; default parallelism 80.0 s and 79.3 s. **The result lines were lost**: the step wrapped the pipeline in `Measure-Command`, which discards its output, so pass/fail and any `Timeout:` evidence line were not captured. The step is `continue-on-error`, so a failure would not have shown in the job conclusion either. What can honestly be said: the parallel runs took about 20 s longer than the serial ones in both repetitions, and no run was long enough to contain a 10 s stall on top of a normal serial run's duration in a way that would single out one mode; the difference is not explained by the data, and **no stall was observed or excluded**. Run 2 is therefore a defect of the diagnostic, not evidence. Budget used: 2 of 4; the next run (3) must capture the output (write it to a file inside the step) and will repeat the comparison once, with run 4 kept in reserve. The cause remains **unknown**; the stall stays an **open production blocker** for Windows (PR CI stalls recorded on PR #24 write 905 and PR #31 write 818).
+
+### Diagnostic run 3 of 4 (2026-12-10, run 48577415127): real `m5a1_isolation` binary, output captured
+
+| Mode | Repetition | Result | Time |
+|---|---|---|---|
+| serial (`--test-threads=1`) | 1 | 15 passed | 85.0 s |
+| default parallelism | 1 | 15 passed | 82.5 s |
+| serial | 2 | 15 passed | 84.3 s |
+| default parallelism | 2 | **1 failed**, 14 passed: `eligibility_precedes_the_pinned_limit`, AckWait 10 s in the commit phase of `create_memory`, **write #905**, earlier writes p50 0.031 s, p99 0.92 s, max 1.59 s | 111.0 s |
+
+What the data supports, and no more:
+
+- The stall was reproduced once in four runs, only in a parallel run; the serial runs passed twice (2 of 2). Four runs are too few to say that serial execution prevents it.
+- The failing write is again **#905 of the same test** (`eligibility_precedes_the_pinned_limit`), as in the PR #24 failure; the PR #31 and PR #33 failures were at writes 818, 618 and 202 in tests of the same binary. A repeated ordinal in one test is a reason to suspect something tied to a position in the run (for example database or WAL growth) rather than pure chance, but the ordinal depends on how many fixtures run in the binary at the same time, so this is **not** established.
+- The preceding latency tail (p99 0.9 to 1.3 s, max 1.6 to 6.0 s in the failing runs) is heavier than the synthetic probe of run 1 (no commit over 0.5 s), which stayed far from the stall.
+- Nothing here identifies the stalled operation (the writer thread's commit phase for 10 s with the reply not ready); the cause is **unknown**.
+
+Run 4 is reserved. The next diagnostic step that fits the allowed measurements is a bounded observation inside the failing binary itself (commit latency and checkpoint boundary per write, printed when a commit exceeds 1 s), not another blind repetition; it needs a code change in test support only. Until a cause is proven this remains an **open production blocker on Windows**; no timeout was raised and no durability setting was changed.
+
+**Additional observation (PR #33, third Windows failure of the day in this test, write #904 `add_relation`).** Every stall this week that was examined (PR #24 write 905; run 3 write 905; PR #33 writes 904, then earlier 618 and 202 in other tests of the same binary) lies in `m5a1_isolation`. `eligibility_precedes_the_pinned_limit` performs about 810 sequential writes by itself (405 memories and 405 relations) at a median of about 33 ms each, so it is the longest single burst of commits in the repository's tests (tens of seconds), and its failures cluster at 904 to 905 of the binary-wide write counter. This fits "the chance of a stall grows with the length of an uninterrupted burst of commits on this runner", but it equally fits a size or position effect; it was **not** tested. The next measurement (run 4, reserved) is therefore the in-binary observation described above, ideally running this one test alone and in parallel with the rest, with per-commit timing printed beyond 1 s.
