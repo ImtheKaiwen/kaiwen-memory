@@ -503,6 +503,39 @@ pub fn list_tags(c: &Connection, ws: &str) -> Result<Vec<Tag>, StoreError> {
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
+/// The effective validity of a memory as of a commit sequence: the strongest mark that existed
+/// then (created at or before it, not cleared at or before it). Superseded beats disputed beats
+/// needs_review. Only the kind is read: never the reason, trigger or path.
+pub fn validity_as_of(
+    c: &Connection,
+    ws: &str,
+    id: &str,
+    seq: u64,
+) -> Result<crate::Validity, StoreError> {
+    let mut st = c
+        .prepare_cached(
+            "SELECT DISTINCT kind FROM validity_marks
+             WHERE workspace_id = ?1 AND memory_id = ?2 AND created_commit_seq <= ?3
+               AND (cleared_commit_seq IS NULL OR cleared_commit_seq > ?3)",
+        )
+        .map_err(db_err)?;
+    let kinds: Vec<String> = st
+        .query_map(params![ws, id, seq as i64], |r| r.get(0))
+        .map_err(db_err)?
+        .collect::<Result<_, _>>()
+        .map_err(db_err)?;
+    let has = |k: &str| kinds.iter().any(|x| x == k);
+    Ok(if has("superseded") {
+        crate::Validity::Superseded
+    } else if has("disputed") {
+        crate::Validity::Disputed
+    } else if has("needs_review") {
+        crate::Validity::NeedsReview
+    } else {
+        crate::Validity::Current
+    })
+}
+
 /// Revision of a memory as of a commit sequence; `None` if it had no revision yet.
 pub fn memory_rev_as_of(
     c: &Connection,

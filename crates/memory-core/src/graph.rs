@@ -16,7 +16,7 @@
 //!   cut is reported (`truncated`), never silent. Order is deterministic.
 
 use crate::store::StoreError;
-use crate::validity::RelationKind;
+use crate::validity::{RelationKind, Validity};
 use serde::Serialize;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -91,6 +91,9 @@ pub struct GraphNode {
     pub depth: u32,
     /// Revision of the memory as of the query commit.
     pub rev: u64,
+    /// Effective validity as of the query commit (the kind of the strongest mark then; never the
+    /// reason or the trigger). A node the caller cannot see is never in the view.
+    pub validity: Validity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -145,6 +148,8 @@ pub const HARD_MAX_NODE_RELATIONS: usize = 20_000;
 pub trait AsOfGraph {
     /// Revision of `id` as of the commit, or `None` if it did not exist then.
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError>;
+    /// Effective validity of `id` as of the commit. Only called for nodes the caller may see.
+    fn validity_as_of(&self, id: &str) -> Result<Validity, StoreError>;
     /// The next page (at most `limit`) of the relations touching `id` that existed at the commit
     /// and match `scan`, strictly after `after`, in `(kind, relation id)` order.
     fn edges_as_of(
@@ -170,6 +175,7 @@ pub fn traverse(
         id: seed.to_string(),
         depth: 0,
         rev: seed_rev,
+        validity: g.validity_as_of(seed)?,
     }];
     let mut known: BTreeSet<String> = BTreeSet::from([seed.to_string()]);
     let mut edges: Vec<AsOfEdge> = Vec::new();
@@ -238,6 +244,7 @@ pub fn traverse(
                         id: other.clone(),
                         depth: depth + 1,
                         rev,
+                        validity: g.validity_as_of(other)?,
                     });
                     queue.push_back((other.clone(), depth + 1));
                 }
