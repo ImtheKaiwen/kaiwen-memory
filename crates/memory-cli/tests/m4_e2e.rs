@@ -1945,4 +1945,19 @@ fn a_lost_response_a_retried_batch_and_a_down_daemon_never_double_write() {
     assert!(!up.0, "{}", up.1);
     assert_eq!(stored("MARK-DOWN"), 1);
     assert_eq!(pending(), 0);
+
+    // 4. a checkpoint saved and the answer lost: the retry is the same checkpoint, not a second
+    // (`memory_checkpoint` takes no operation_id: a checkpoint is identified by its content)
+    let cp = json!({"action": "save", "task": "wire the codec", "remaining": ["fuzz test"],
+        "next_action": "write the fuzz test"});
+    proxy.lose_next_response("/checkpoints");
+    let lost = attempt("memory_checkpoint", cp.clone(), "toolu-e2e-cp-01");
+    assert!(lost.0, "{}", lost.1);
+    let retry = attempt("memory_checkpoint", cp, "toolu-e2e-cp-02");
+    assert!(!retry.0, "{}", retry.1);
+    let answer: Value = serde_json::from_str(&retry.1).unwrap();
+    assert_eq!(
+        answer["created"], false,
+        "the first attempt had stored it: {answer}"
+    );
 }
