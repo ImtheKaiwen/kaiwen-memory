@@ -311,7 +311,7 @@ fn only_structure_is_ever_serialized() {
         let k: std::collections::BTreeSet<_> = n.as_object().unwrap().keys().cloned().collect();
         assert_eq!(
             k,
-            ["depth", "id", "rev", "validity"]
+            ["archived", "depth", "id", "rev", "validity"]
                 .map(String::from)
                 .into_iter()
                 .collect()
