@@ -467,18 +467,37 @@ pub enum LedgerFault {
 
 static FAULTS: Mutex<Vec<(PathBuf, LedgerFault)>> = Mutex::new(Vec::new());
 
+/// The same directory under any spelling (a symbolic link such as macOS's /var, a directory that
+/// does not exist yet): the parent is resolved when the directory itself cannot be.
+fn fault_key(dir: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(dir) {
+        return c;
+    }
+    match (
+        dir.parent().filter(|p| !p.as_os_str().is_empty()),
+        dir.file_name(),
+    ) {
+        (Some(p), Some(n)) => std::fs::canonicalize(p)
+            .unwrap_or_else(|_| p.to_path_buf())
+            .join(n),
+        _ => dir.to_path_buf(),
+    }
+}
+
 #[doc(hidden)]
 pub fn inject_ledger_fault(dir: &Path, fault: Option<LedgerFault>) {
+    let key = fault_key(dir);
     let mut f = FAULTS.lock().unwrap_or_else(|e| e.into_inner());
-    f.retain(|(d, _)| d != dir);
+    f.retain(|(d, _)| *d != key);
     if let Some(x) = fault {
-        f.push((dir.to_path_buf(), x));
+        f.push((key, x));
     }
 }
 
 fn hit(dir: &Path, at: LedgerFault) -> bool {
+    let key = fault_key(dir);
     let mut f = FAULTS.lock().unwrap_or_else(|e| e.into_inner());
-    match f.iter().position(|(d, x)| d == dir && *x == at) {
+    match f.iter().position(|(d, x)| *d == key && *x == at) {
         Some(i) => {
             f.remove(i);
             true
