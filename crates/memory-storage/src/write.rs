@@ -92,16 +92,53 @@ pub(crate) fn exec_group(
         let r = (|| {
             let sp = tx.savepoint().map_err(map_write)?;
             let out = exec_one(&sp, cmd, cfg, faults)?; // Err => savepoint dropped => rolled back
-            sp.commit().map_err(map_write)?;
+            if let Err(e) = sp.commit() {
+                // a redaction past its point of no return is pending, whatever fails after it
+                return Err(match &out {
+                    WriteOutcome::M3(memory_core::inbox::M3Outcome::Redacted(rep))
+                        if rep.redaction_id.is_some() =>
+                    {
+                        blocked(
+                            "REDACTION_PENDING",
+                            &format!(
+                                "redaction {} was authorized and recorded durably, but completing it failed ({}). It is NOT rolled back: repeat the same confirmation, or restart; do not treat it as not redacted",
+                                rep.redaction_id.as_deref().unwrap_or(""),
+                                map_write(e)
+                            ),
+                            rep.redaction_id.iter().cloned().collect(),
+                        )
+                    }
+                    _ => map_write(e),
+                });
+            }
             Ok(out)
         })();
         results.push(r);
     }
     probe.enter(WriterPhase::Commit);
     if let Err(e) = tx.commit() {
-        // nothing in this group became durable: nobody may be acknowledged
+        // nothing in this group became durable: nobody may be acknowledged. A redaction that
+        // reached its point of no return is the exception in what it is TOLD: it was authorized
+        // and recorded in the ledger, so it is pending, never "not redacted".
         let err = map_write(e);
-        return results.into_iter().map(|_| Err(err.clone())).collect();
+        return results
+            .into_iter()
+            .map(|r| match r {
+                Ok(WriteOutcome::M3(memory_core::inbox::M3Outcome::Redacted(rep)))
+                    if rep.redaction_id.is_some() =>
+                {
+                    Err(blocked(
+                        "REDACTION_PENDING",
+                        &format!(
+                            "redaction {} was authorized and recorded durably, but the commit failed ({err}). It is NOT rolled back: repeat the same confirmation, or restart; do not treat it as not redacted",
+                            rep.redaction_id.as_deref().unwrap_or("")
+                        ),
+                        rep.redaction_id.into_iter().collect(),
+                    ))
+                }
+                _ => Err(err.clone()),
+            })
+            .collect();
     }
     results
 }

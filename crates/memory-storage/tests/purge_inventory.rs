@@ -641,3 +641,111 @@ fn redaction_while_the_event_processor_runs_creates_nothing_afterwards() {
     // anything processed between the last plan and now would show up here
     assert_eq!(inventory(&f.dir.path().join("vault.db")), BTreeSet::new());
 }
+
+// ---------------------------------------------------------------------------------------------
+// ADR-0052 C-2 review: an obligation that was authorized is applied with exactly the confirmed
+// scope; re-expanding it (new events of a purged session) must never make the row differ from the
+// ledger, which would stop the vault from opening for good.
+
+fn row_and_ledger_specs(dir: &Path) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let c = rusqlite::Connection::open(dir.join("vault.db")).unwrap();
+    let rows = c
+        .prepare("SELECT spec_json FROM redactions ORDER BY at_us")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|s| serde_json::from_str(&s.unwrap()).unwrap())
+        .collect();
+    let id = memory_storage::ledger_status(dir).unwrap().vault_id;
+    let ledger = memory_storage::ledger::read_file(&purge_ledger_path(dir), &id)
+        .unwrap()
+        .unwrap();
+    let mut specs: Vec<_> = ledger
+        .obligations()
+        .unwrap()
+        .into_values()
+        .map(|r| (r.at_us, serde_json::to_value(&r.spec).unwrap()))
+        .collect();
+    specs.sort_by_key(|s| s.0);
+    (rows, specs.into_iter().map(|s| s.1).collect())
+}
+
+#[test]
+fn a_pending_redaction_completes_exactly_the_confirmed_scope() {
+    let f = fx();
+    let token = f.plan(f.everything()).token;
+    f.store.faults().set(Some(Fault::BeforeRedactionCommit));
+    let e = f
+        .svc
+        .redact(&f.owner, &f.ws, f.everything(), Some(&token))
+        .unwrap_err();
+    assert!(
+        matches!(
+            &e,
+            ServiceError::Blocked {
+                code: "REDACTION_PENDING",
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    f.store.faults().set(None);
+    // between the authorization and its completion the session gains an event
+    f.svc
+        .submit_events(
+            &f.owner,
+            &f.ws,
+            vec![event_input(
+                "k-late",
+                &f.session,
+                "zzafter the confirmation",
+            )],
+        )
+        .unwrap();
+    f.svc
+        .redact(&f.owner, &f.ws, f.everything(), Some(&token))
+        .unwrap();
+    let (rows, ledger) = row_and_ledger_specs(f.dir.path());
+    assert_eq!(
+        rows, ledger,
+        "the row carries what the ledger recorded, nothing more"
+    );
+    // the ledger and the vault still agree: refresh, status, restart all work
+    memory_storage::ledger_upgrade(f.dir.path()).unwrap();
+    f.store.close();
+    let (store, _svc) = open(f.dir.path(), &f.cfg);
+    store.close();
+}
+
+#[test]
+fn a_restore_replays_exactly_the_recorded_scope_so_the_restored_vault_opens() {
+    let f = fx();
+    let paths = VaultPaths::new(f.dir.path());
+    let backup = paths.backups().join("older.db");
+    backup_database(&paths.db(), &backup, Duration::from_secs(5)).unwrap();
+    // an event the backup does not contain, in the session that is then redacted
+    f.svc
+        .submit_events(
+            &f.owner,
+            &f.ws,
+            vec![event_input("k-new", &f.session, "zzlater event")],
+        )
+        .unwrap();
+    f.redact();
+    let target = TempDir::new().unwrap();
+    restore_protected(
+        &RestoreRequest {
+            backup: &backup,
+            target: target.path(),
+            live_vault: f.dir.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .unwrap();
+    // the restored vault's rows and ledger agree, it opens, and it can be the reference of a
+    // later restore
+    memory_storage::ledger_upgrade(target.path()).unwrap();
+    let (store, _svc) = open(target.path(), &f.cfg);
+    store.close();
+}

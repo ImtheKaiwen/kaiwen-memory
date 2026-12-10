@@ -12,9 +12,10 @@
 use memory_core::inbox::RedactionRequest;
 use memory_core::model::*;
 use memory_core::{Limits, MemoryService, NewMemory, ServiceError};
+use memory_storage::ledger::{Body, LedgerFault, inject_ledger_fault, read_file};
 use memory_storage::{
-    InitOptions, RestoreRequest, SqliteStore, StoreOptions, VaultConfig, VaultPaths,
-    backup_database, purge_ledger_path, restore_protected,
+    Fault, InitOptions, RestoreRequest, SqliteStore, StoreOptions, VaultConfig, VaultPaths,
+    backup_database, ledger_status, purge_ledger_path, restore_protected,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -201,7 +202,8 @@ fn redact_with_expired_ack(v: &mut Vault, id: &str, confirm: &str) -> ServiceErr
 }
 
 #[test]
-fn a_redaction_whose_ack_expired_still_commits_and_only_the_next_start_writes_the_ledger() {
+fn a_redaction_whose_ack_expired_still_commits_and_its_obligation_was_in_the_ledger_before_the_commit()
+ {
     let mut v = vault();
     let id = v.remember("zzalpha");
     let token = v.token(&id);
@@ -213,16 +215,17 @@ fn a_redaction_whose_ack_expired_still_commits_and_only_the_next_start_writes_th
         !holds(&v.db(), "zzalpha"),
         "content replaced in the live database"
     );
-    // ... but the service returned before the ledger step: the file does not know it
-    assert_eq!(ledger_ids(v.dir.path()), None, "no ledger file was written");
-    // only the next start repairs it (`finish_redactions`), not a retry
-    v.store.close();
-    let (store, _svc) = open(v.dir.path(), &v.cfg, false);
+    // ... and (ADR-0052 C-2) the ledger already held the obligation BEFORE the commit, as a
+    // `prepared` record: the service returning early no longer leaves the file unaware
     assert_eq!(
         ledger_ids(v.dir.path()).map(|l| l.len()),
         Some(1),
-        "written at the next start"
+        "the prepared obligation was written before the commit"
     );
+    // the next start only adds the completing `finalized` record
+    v.store.close();
+    let (store, _svc) = open(v.dir.path(), &v.cfg, false);
+    assert_eq!(ledger_ids(v.dir.path()).map(|l| l.len()), Some(1));
     store.close();
 }
 
@@ -275,8 +278,8 @@ fn gap() -> Gap {
     let _ = redact_with_expired_ack(&mut v, &r2, &t2);
     assert_eq!(
         ledger_ids(v.dir.path()).unwrap().len(),
-        1,
-        "R2 is missing from the file"
+        2,
+        "R2 is in the file as a prepared obligation (C-2); only the copy taken after R1 is stale"
     );
     assert_eq!(recorded(&v.db()).len(), 2);
     Gap {
@@ -364,4 +367,397 @@ fn without_the_live_vault_a_ledger_is_never_taken_at_its_word() {
         );
     }
     drop(v);
+}
+
+// ---------------------------------------------------------------------------------------------
+// ADR-0052 C-2: redaction durability. Faults are injected at named points (the ledger writer and
+// the redaction transaction); real process termination and power loss are not exercised.
+
+fn ledger_of(dir: &Path) -> memory_storage::ledger::Ledger {
+    let id = ledger_status(dir).unwrap().vault_id;
+    read_file(&purge_ledger_path(dir), &id).unwrap().unwrap()
+}
+
+fn kinds(dir: &Path) -> Vec<&'static str> {
+    ledger_of(dir)
+        .records
+        .iter()
+        .map(|r| match r.body {
+            Body::Applied(_) => "applied",
+            Body::Prepared(_) => "prepared",
+            Body::Finalized(_) => "finalized",
+            Body::Imported(_) => "imported",
+            Body::Restored(_) => "restored",
+        })
+        .collect()
+}
+
+fn op_id(ws: &str, token: &str) -> String {
+    format!(
+        "red_{}",
+        &memory_core::ids::sha256_hex(format!("kaiwen-redaction-id/1\n{ws}\n{token}").as_bytes())
+            [..32]
+    )
+}
+
+fn code_of(e: &ServiceError) -> String {
+    match e {
+        ServiceError::Blocked { code, .. } => (*code).to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_identity_is_deterministic_and_a_repeated_confirmation_is_the_same_operation() {
+    let mut v = vault();
+    let m = v.remember("zzidem");
+    let token = v.token(&m);
+    let (first, _) = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap();
+    assert_eq!(
+        first.redaction_id.as_deref(),
+        Some(op_id(&v.ws, &token).as_str())
+    );
+    // the same confirmation again: not STALE_PLAN (the records changed because of it), not a
+    // second redaction, and the report is the one the first call returned
+    let (again, _) = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap();
+    assert_eq!(again, first);
+    assert_eq!(recorded(&v.db()).len(), 1);
+    assert_eq!(kinds(v.dir.path()), ["prepared", "finalized"]);
+    // a different confirmation is a different operation
+    let m2 = v.remember("zzidem2");
+    let t2 = v.token(&m2);
+    assert_ne!(op_id(&v.ws, &t2), op_id(&v.ws, &token));
+}
+
+#[test]
+fn a_failure_to_record_the_obligation_leaves_nothing_durable_and_can_be_repeated() {
+    for fault in [LedgerFault::BeforeTemp, LedgerFault::AfterTemp] {
+        let mut v = vault();
+        let m = v.remember("zzprep");
+        let token = v.token(&m);
+        inject_ledger_fault(v.dir.path(), Some(fault));
+        let e = v
+            .svc
+            .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+            .unwrap_err();
+        assert_ne!(code_of(&e), "REDACTION_PENDING", "{fault:?}: {e:?}");
+        assert!(recorded(&v.db()).is_empty(), "{fault:?}: no row");
+        assert!(holds(&v.db(), "zzprep"), "{fault:?}: text untouched");
+        assert!(
+            ledger_status(v.dir.path()).unwrap().recorded == 0,
+            "{fault:?}: no obligation"
+        );
+        inject_ledger_fault(v.dir.path(), None);
+        // the same confirmation still works (nothing changed): one redaction
+        v.svc
+            .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+            .unwrap();
+        assert_eq!(recorded(&v.db()).len(), 1, "{fault:?}");
+        assert!(!holds(&v.db(), "zzprep"));
+    }
+}
+
+#[test]
+fn a_failure_after_the_point_of_no_return_is_pending_never_not_redacted() {
+    let mut v = vault();
+    let m = v.remember("zzpend");
+    let token = v.token(&m);
+    for fault in [Fault::DuringRedaction, Fault::BeforeRedactionCommit] {
+        v.store.faults().set(Some(fault));
+        let e = v
+            .svc
+            .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+            .unwrap_err();
+        assert_eq!(code_of(&e), "REDACTION_PENDING", "{fault:?}: {e:?}");
+        // the transaction rolled back: no row, text still there; the obligation is durable
+        assert!(recorded(&v.db()).is_empty());
+        assert!(holds(&v.db(), "zzpend"));
+        assert_eq!(kinds(v.dir.path()), ["prepared"], "{fault:?}");
+    }
+    v.store.faults().set(None);
+    // repeating the same confirmation completes exactly that plan, once
+    let (done, _) = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap();
+    assert_eq!(
+        done.redaction_id.as_deref(),
+        Some(op_id(&v.ws, &token).as_str())
+    );
+    assert_eq!(recorded(&v.db()).len(), 1);
+    assert!(!holds(&v.db(), "zzpend"));
+    assert_eq!(kinds(v.dir.path()), ["prepared", "finalized"]);
+    // the audit columns are set once the ledger and the derived data are complete
+    let c = rusqlite::Connection::open(v.db()).unwrap();
+    let (led, der): (Option<i64>, Option<i64>) = c
+        .query_row(
+            "SELECT ledger_marked_at_us, derived_cleaned_at_us FROM redactions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(led.is_some() && der.is_some(), "{led:?} {der:?}");
+}
+
+#[test]
+fn a_restart_completes_an_authorized_redaction_that_never_committed() {
+    // F3: the process stops after the obligation was recorded and before the commit
+    let mut v = vault();
+    let m = v.remember("zzcrash");
+    let token = v.token(&m);
+    v.store.faults().set(Some(Fault::BeforeRedactionCommit));
+    let e = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap_err();
+    assert_eq!(code_of(&e), "REDACTION_PENDING");
+    assert!(recorded(&v.db()).is_empty());
+    v.store.close();
+    let (store, _svc) = open(v.dir.path(), &v.cfg, false);
+    assert_eq!(recorded(&v.db()).len(), 1, "applied at start-up");
+    assert!(!holds(&v.db(), "zzcrash"));
+    assert_eq!(kinds(v.dir.path()), ["prepared", "finalized"]);
+    store.close();
+    // and again: everything is idempotent
+    let (store, _svc) = open(v.dir.path(), &v.cfg, false);
+    assert_eq!(recorded(&v.db()).len(), 1);
+    assert_eq!(kinds(v.dir.path()), ["prepared", "finalized"]);
+    store.close();
+}
+
+#[test]
+fn an_unknown_outcome_is_resolved_by_repeating_the_confirmation() {
+    // F5: the acknowledgement expired while the writer was committing
+    let mut v = vault();
+    let m = v.remember("zzunknown");
+    let token = v.token(&m);
+    let err = redact_with_expired_ack(&mut v, &m, &token);
+    assert_eq!(err.code(), "TIMEOUT", "{err:?}");
+    assert_eq!(kinds(v.dir.path()), ["prepared"]);
+    // not STALE_PLAN, not a second redaction: the stored report of the committed operation
+    let (rep, _) = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap();
+    assert_eq!(
+        rep.redaction_id.as_deref(),
+        Some(op_id(&v.ws, &token).as_str())
+    );
+    assert_eq!(recorded(&v.db()).len(), 1);
+    assert_eq!(kinds(v.dir.path()), ["prepared", "finalized"]);
+}
+
+#[test]
+fn a_restore_applies_an_obligation_whose_commit_never_happened() {
+    let mut v = vault();
+    let m = v.remember("zzrestore");
+    let backup = v.backup("older.db");
+    let token = v.token(&m);
+    v.store.faults().set(Some(Fault::BeforeRedactionCommit));
+    let e = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap_err();
+    assert_eq!(code_of(&e), "REDACTION_PENDING");
+    // the live vault still holds the text (nothing committed); its ledger holds the obligation
+    assert!(holds(&v.db(), "zzrestore"));
+    let target = TempDir::new().unwrap();
+    let (_, p) = restore_protected(
+        &RestoreRequest {
+            backup: &backup,
+            target: target.path(),
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(p.applied_from_ledger, 1, "more redaction, never less");
+    assert!(!holds(&target.path().join("vault.db"), "zzrestore"));
+}
+
+#[test]
+fn an_authorized_obligation_that_cannot_be_applied_refuses_the_start_and_is_kept() {
+    let mut v = vault();
+    let m = v.remember("zzunrec");
+    let token = v.token(&m);
+    v.store.faults().set(Some(Fault::BeforeRedactionCommit));
+    let _ = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap_err();
+    v.store.close();
+    // a prepared obligation for a workspace this vault does not have (not a restored vault)
+    let id = ledger_status(v.dir.path()).unwrap().vault_id;
+    let mut l = ledger_of(v.dir.path());
+    l.append(Body::Prepared(memory_storage::ledger::Redaction {
+        id: "red_44444444444444444444444444444444".into(),
+        workspace_id: "wrk_missing".into(),
+        by: "prn_x".into(),
+        at_us: 9,
+        spec: Default::default(),
+    }));
+    let _ = id;
+    let file = purge_ledger_path(v.dir.path());
+    std::fs::write(&file, l.to_bytes()).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let cfg = VaultConfig::default();
+    let e = match SqliteStore::open(StoreOptions::new(v.dir.path(), &cfg).unwrap()) {
+        Ok(_) => panic!("the vault must not open"),
+        Err(e) => e,
+    };
+    assert!(e.to_string().contains("authorized redaction"), "{e}");
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        before,
+        "the ledger is left alone"
+    );
+}
+
+#[test]
+fn the_completion_audit_is_written_once_and_history_stays_immutable() {
+    let mut v = vault();
+    let m = v.remember("zzaudit");
+    let token = v.token(&m);
+    v.svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap();
+    let c = rusqlite::Connection::open(v.db()).unwrap();
+    for sql in [
+        "UPDATE redactions SET spec_json = '{}'",
+        "UPDATE redactions SET redacted_by = 'x'",
+        "UPDATE redactions SET report_json = '{}'",
+        "UPDATE redactions SET ledger_marked_at_us = 1",
+        "UPDATE redactions SET derived_cleaned_at_us = 1",
+        "UPDATE redactions SET state = 'applying'",
+        "DELETE FROM redactions",
+    ] {
+        assert!(c.execute(sql, []).is_err(), "{sql} must be refused");
+    }
+    let n: i64 = c
+        .query_row("SELECT COUNT(*) FROM redactions WHERE ledger_marked_at_us IS NOT NULL AND derived_cleaned_at_us IS NOT NULL", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 1);
+}
+
+#[test]
+fn a_row_made_before_the_audit_columns_returns_a_rebuilt_report() {
+    // a pre-migration-14 row: no stored report, no audit; made through the permitted transitions
+    let mut v = vault();
+    let m = v.remember("zzold");
+    let token = v.token(&m);
+    let id = op_id(&v.ws, &token);
+    {
+        let c = rusqlite::Connection::open(v.db()).unwrap();
+        let by: String = c
+            .query_row("SELECT id FROM principals LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let spec = serde_json::json!({"sessions": [], "conversations": [], "memories": [m],
+            "events": [], "checkpoints": [], "tags": []})
+        .to_string();
+        c.execute(
+            "INSERT INTO redactions(id, workspace_id, redacted_by, at_us, state, spec_json) VALUES (?1,?2,?3,1,'applying',?4)",
+            rusqlite::params![id, v.ws, by, spec],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE redactions SET state = 'applied' WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+    }
+    let (rep, _) = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap();
+    assert_eq!(rep.redaction_id.as_deref(), Some(id.as_str()));
+    assert_eq!(rep.memories, vec![m]);
+    assert!(!rep.dry_run);
+    assert_eq!(recorded(&v.db()).len(), 1, "no second redaction");
+}
+
+#[test]
+fn a_redaction_waiting_for_the_ledger_lock_times_out_with_nothing_durable() {
+    let mut v = vault();
+    let m = v.remember("zzlock");
+    let token = v.token(&m);
+    let held = memory_storage::ledger::lock(v.dir.path()).unwrap();
+    let e = v
+        .svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap_err();
+    assert!(
+        !matches!(
+            &e,
+            ServiceError::Blocked {
+                code: "REDACTION_PENDING",
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(recorded(&v.db()).is_empty());
+    assert!(holds(&v.db(), "zzlock"));
+    drop(held);
+    assert_eq!(ledger_status(v.dir.path()).unwrap().recorded, 0);
+    v.svc
+        .redact(&v.owner, &v.ws, Vault::request(&m), Some(&token))
+        .unwrap();
+    assert_eq!(recorded(&v.db()).len(), 1);
+}
+
+#[test]
+fn recording_an_obligation_never_finalizes_an_uncommitted_row_of_the_same_group() {
+    // two redactions in one writer group: the second one's `prepare` runs on the writer's own
+    // uncommitted transaction, which already holds the first one's row. If the group commit then
+    // fails, the first must still be an unsettled obligation, not a finalized one.
+    let mut v = vault();
+    let (a, b) = (v.remember("zzgroupa"), v.remember("zzgroupb"));
+    let c = rusqlite::Connection::open(v.db()).unwrap();
+    c.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let by: String = c
+        .query_row("SELECT id FROM principals LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    let red = |id: &str, m: &str| memory_storage::ledger::Redaction {
+        id: id.into(),
+        workspace_id: v.ws.clone(),
+        by: by.clone(),
+        at_us: 7,
+        spec: memory_core::inbox::RedactionSpec {
+            memories: vec![m.into()],
+            ..Default::default()
+        },
+    };
+    let (ra, rb) = (
+        red("red_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &a),
+        red("red_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &b),
+    );
+    memory_storage::ledger::prepare(&c, &ra).unwrap();
+    // A's row is in the transaction, not committed
+    c.execute(
+        "INSERT INTO redactions(id, workspace_id, redacted_by, at_us, state, spec_json) VALUES (?1,?2,?3,7,'applying','{}')",
+        rusqlite::params![ra.id, v.ws, by],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE redactions SET state = 'applied' WHERE id = ?1",
+        [&ra.id],
+    )
+    .unwrap();
+    memory_storage::ledger::prepare(&c, &rb).unwrap();
+    c.execute_batch("ROLLBACK").unwrap(); // the group commit "failed"
+    let l = ledger_of(v.dir.path());
+    let pending: Vec<String> = l.unfinalized().into_keys().collect();
+    assert_eq!(
+        pending,
+        [ra.id.clone(), rb.id.clone()],
+        "both stay authorized"
+    );
+    assert!(!l.settled().contains(&ra.id), "A was never finalized");
 }

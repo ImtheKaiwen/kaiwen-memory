@@ -228,6 +228,39 @@ impl Ledger {
         Ok(out)
     }
 
+    /// Redactions recorded as `prepared` that no later `finalized` or `applied` record settled:
+    /// authorized by the owner, point of no return passed, completion not yet recorded.
+    pub fn unfinalized(&self) -> BTreeMap<String, Redaction> {
+        let mut out = BTreeMap::new();
+        for r in &self.records {
+            match &r.body {
+                Body::Prepared(x) => {
+                    out.insert(x.id.clone(), x.clone());
+                }
+                Body::Finalized(f) => {
+                    out.remove(&f.id);
+                }
+                Body::Applied(x) => {
+                    out.remove(&x.id);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Ids a `finalized` or `applied` record settles.
+    pub fn settled(&self) -> std::collections::BTreeSet<String> {
+        self.records
+            .iter()
+            .filter_map(|r| match &r.body {
+                Body::Finalized(f) => Some(f.id.clone()),
+                Body::Applied(x) => Some(x.id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn contains_receipt(&self, r: &Receipt) -> bool {
         r.vault_id == self.vault_id
             && if r.seq == 0 {
@@ -434,18 +467,37 @@ pub enum LedgerFault {
 
 static FAULTS: Mutex<Vec<(PathBuf, LedgerFault)>> = Mutex::new(Vec::new());
 
+/// The same directory under any spelling (a symbolic link such as macOS's /var, a directory that
+/// does not exist yet): the parent is resolved when the directory itself cannot be.
+fn fault_key(dir: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(dir) {
+        return c;
+    }
+    match (
+        dir.parent().filter(|p| !p.as_os_str().is_empty()),
+        dir.file_name(),
+    ) {
+        (Some(p), Some(n)) => std::fs::canonicalize(p)
+            .unwrap_or_else(|_| p.to_path_buf())
+            .join(n),
+        _ => dir.to_path_buf(),
+    }
+}
+
 #[doc(hidden)]
 pub fn inject_ledger_fault(dir: &Path, fault: Option<LedgerFault>) {
+    let key = fault_key(dir);
     let mut f = FAULTS.lock().unwrap_or_else(|e| e.into_inner());
-    f.retain(|(d, _)| d != dir);
+    f.retain(|(d, _)| *d != key);
     if let Some(x) = fault {
-        f.push((dir.to_path_buf(), x));
+        f.push((key, x));
     }
 }
 
 fn hit(dir: &Path, at: LedgerFault) -> bool {
+    let key = fault_key(dir);
     let mut f = FAULTS.lock().unwrap_or_else(|e| e.into_inner());
-    match f.iter().position(|(d, x)| d == dir && *x == at) {
+    match f.iter().position(|(d, x)| *d == key && *x == at) {
         Some(i) => {
             f.remove(i);
             true
@@ -500,7 +552,8 @@ pub(crate) fn write_ledger(dir: &Path, ledger: &Ledger) -> Result<Durability, St
 
 /// `purge-ledger.lock`: one writer at a time across threads and processes, held from before the
 /// database is read, so an older snapshot cannot replace a newer one. Lock order: daemon
-/// ownership, then this, then the database write lock (never taken here).
+/// ownership, then the database write lock, then this (a redaction takes it inside its writer
+/// transaction, bounded). No holder of this lock ever waits for the database write lock.
 pub fn lock(dir: &Path) -> Result<File, StoreError> {
     let f = std::fs::OpenOptions::new()
         .read(true)
@@ -623,6 +676,7 @@ pub fn refresh_locked(
             }
         }
     }
+    let mut unfinalized = ledger.unfinalized();
     for r in &live {
         match known.get(&r.id) {
             Some(k) if !k.same_as(r) => {
@@ -631,7 +685,13 @@ pub fn refresh_locked(
                     r.id
                 )));
             }
-            Some(_) => {}
+            Some(_) => {
+                // the row exists and the ledger only holds the obligation: record its completion
+                // as a NEW record (a prepared record is never modified)
+                if unfinalized.remove(&r.id).is_some() {
+                    ledger.append(Body::Finalized(Finalized { id: r.id.clone() }));
+                }
+            }
             None => {
                 ledger.append(Body::Applied(r.clone()));
                 known.insert(r.id.clone(), r.clone());
@@ -648,6 +708,68 @@ pub fn refresh_locked(
         written,
         live,
     })
+}
+
+/// How long a redaction waits for the ledger lock (a restore or another writer holds it for the
+/// duration of one read and one file replacement). Nothing durable exists before this wait ends.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn lock_bounded(dir: &Path) -> Result<File, StoreError> {
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("purge-ledger.lock"))
+        .map_err(io)?;
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(StoreError::Timeout);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(io(e)),
+        }
+    }
+}
+
+fn dir_of(c: &Connection) -> Result<PathBuf, StoreError> {
+    c.path()
+        .and_then(|p| Path::new(p).parent().map(Path::to_path_buf))
+        .ok_or_else(|| StoreError::Internal("the database has no file location".into()))
+}
+
+/// The point of no return of a redaction (ADR-0052 C-2): the owner's confirmed plan is recorded in
+/// the ledger, durably, BEFORE the database commit. Held under the ledger lock (taken after the
+/// database write lock; no ledger-lock holder waits for the write lock, which is why this order
+/// cannot deadlock). An error means NOTHING is durable and the request may be repeated; `Ok`
+/// means the obligation exists (its durability class is returned) and the redaction must be
+/// completed, by this call chain, by a repeat of the same confirmation, or at start-up.
+pub fn prepare(c: &Connection, red: &Redaction) -> Result<Durability, StoreError> {
+    let dir = dir_of(c)?;
+    let _lock = lock_bounded(&dir)?;
+    // Only append. `c` is the writer's transaction: its rows are NOT committed yet, so the ledger
+    // must not be brought up to them here (an earlier redaction of the same group would be
+    // finalized before it is durable). Rows are recorded by the refresh after the commit.
+    let vault_id = meta_get(c, "vault_id")?.unwrap_or_default();
+    let mut ledger =
+        read_file(&ledger_path(&dir), &vault_id)?.unwrap_or_else(|| Ledger::new(&vault_id));
+    if ledger.obligations()?.contains_key(&red.id) {
+        return Ok(Durability::FileAndDirectorySynced);
+    }
+    ledger.append(Body::Prepared(red.clone()));
+    write_ledger(&dir, &ledger)
+}
+
+/// The prepared-but-unsettled obligation with this id, if the ledger holds one.
+pub fn prepared_of(c: &Connection, id: &str) -> Result<Option<Redaction>, StoreError> {
+    let dir = dir_of(c)?;
+    let vault_id = meta_get(c, "vault_id")?.unwrap_or_default();
+    Ok(read_file(&ledger_path(&dir), &vault_id)?.and_then(|l| l.unfinalized().remove(id)))
 }
 
 /// `write_purge_ledger` of the writer and of start-up: lock, refresh, release.

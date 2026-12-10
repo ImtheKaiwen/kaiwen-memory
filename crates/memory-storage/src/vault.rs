@@ -1060,11 +1060,25 @@ pub fn ledger_upgrade(
 
 /// Brought up to the database by appending, so it can be repeated after any interruption.
 pub(crate) fn write_purge_ledger(c: &Connection, paths: &VaultPaths) -> Result<(), StoreError> {
-    crate::ledger::refresh(c, paths).map(|_| ())
+    let r = crate::ledger::refresh(c, paths)?;
+    // audit: the rows whose completion the ledger now records. Best effort and repeated at every
+    // start; a connection that cannot write simply leaves it for the next one.
+    let now = now_us();
+    for id in r.ledger.settled() {
+        let _ = c.execute(
+            "UPDATE redactions SET ledger_marked_at_us = ?2 WHERE id = ?1 AND state = 'applied' AND ledger_marked_at_us IS NULL",
+            params![id, now],
+        );
+    }
+    Ok(())
 }
 
 /// What follows a committed redaction, repeated at every start in case it was interrupted.
-pub(crate) fn finish_redactions(c: &Connection, paths: &VaultPaths) -> Result<(), StoreError> {
+pub(crate) fn finish_redactions(
+    c: &mut Connection,
+    paths: &VaultPaths,
+    cfg: SearchConfig,
+) -> Result<(), StoreError> {
     let rows: bool = c
         .query_row("SELECT EXISTS(SELECT 1 FROM redactions)", [], |r| r.get(0))
         .map_err(db_err)?;
@@ -1072,12 +1086,134 @@ pub(crate) fn finish_redactions(c: &Connection, paths: &VaultPaths) -> Result<()
         || crate::ledger::ledger_path(&paths.dir).is_file()
         || crate::ledger::legacy_path(&paths.dir).is_file()
     {
-        // the ledger first: it must not depend on whether the log can be emptied now
+        // 1. an obligation the owner authorized (a `prepared` record) whose rows never committed
+        //    is completed first: it is more redaction the owner confirmed, never less
+        reconcile_prepared(c, paths, cfg)?;
+        // 2. the ledger next: it must not depend on whether the log can be emptied now
         write_purge_ledger(c, paths)?;
+        // 3. rows made before migration 14 have no confirmed derived-data cleanup
+        complete_derived(c, cfg)?;
     }
     if rows {
         let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     }
+    Ok(())
+}
+
+/// Start-up: complete every `prepared` obligation that has no row. An obligation that cannot be
+/// applied here refuses the start with a named error: a vault with an unfulfilled, authorized
+/// redaction is never opened quietly. The one exception is a RESTORED vault, whose ledger carries
+/// obligations of workspaces the backup did not contain: those are kept, not applied.
+fn reconcile_prepared(
+    c: &mut Connection,
+    paths: &VaultPaths,
+    cfg: SearchConfig,
+) -> Result<(), StoreError> {
+    use crate::ledger;
+    let vault_id = meta_get(c, "vault_id")?.unwrap_or_default();
+    let ledger = {
+        let _lock = ledger::lock(&paths.dir)?;
+        ledger::read_file(&ledger::ledger_path(&paths.dir), &vault_id)?
+    };
+    let Some(ledger) = ledger else {
+        return Ok(());
+    };
+    let restored = ledger
+        .records
+        .iter()
+        .any(|r| matches!(r.body, ledger::Body::Restored(_)));
+    let mut pending: Vec<_> = ledger.unfinalized().into_values().collect();
+    pending.sort_by(|a, b| (a.at_us, &a.id).cmp(&(b.at_us, &b.id)));
+    for red in pending {
+        let has_row: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM redactions WHERE id = ?1)",
+                [&red.id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if has_row {
+            continue; // the next refresh appends its `finalized` record
+        }
+        let ws_known: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ?1)",
+                [&red.workspace_id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if !ws_known {
+            if restored {
+                continue;
+            }
+            return Err(StoreError::Blocked {
+                code: "LEDGER_UNRECONCILED",
+                message: format!(
+                    "the purge ledger holds an authorized redaction ({}) for a workspace this vault does not have; the vault is not opened. Do not delete the ledger: restore the matching backup or contact the maintainer",
+                    red.id
+                ),
+                items: vec![red.id.clone()],
+            });
+        }
+        let owner: String = c
+            .query_row(
+                "SELECT id FROM principals WHERE is_admin = 1 ORDER BY (name = 'owner') DESC, created_at_us LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        let tx = c.transaction().map_err(db_err)?;
+        crate::redact::complete_prepared(
+            &tx,
+            &red.workspace_id,
+            &red,
+            "",
+            &owner,
+            cfg,
+            &crate::write::Faults::default(),
+        )?;
+        tx.commit().map_err(db_err)?;
+    }
+    Ok(())
+}
+
+/// Rows made before migration 14: run the (idempotent) derived-data deletion for what they
+/// redacted and record it. New rows record it in their own transaction.
+fn complete_derived(c: &mut Connection, cfg: SearchConfig) -> Result<(), StoreError> {
+    let old: Vec<(String, String, String)> = c
+        .prepare(
+            "SELECT id, workspace_id, spec_json FROM redactions WHERE state = 'applied' AND derived_cleaned_at_us IS NULL",
+        )
+        .map_err(db_err)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(db_err)?
+        .collect::<Result<_, _>>()
+        .map_err(db_err)?;
+    if old.is_empty() {
+        return Ok(());
+    }
+    let tx = c.transaction().map_err(db_err)?;
+    let mut any_memories = false;
+    for (_, ws, spec_json) in &old {
+        let spec: memory_core::inbox::RedactionSpec = serde_json::from_str(spec_json)
+            .map_err(|e| StoreError::Internal(format!("redaction spec: {e}")))?;
+        if !spec.memories.is_empty() {
+            crate::index::purge_memories(&tx, ws, &spec.memories)?;
+            any_memories = true;
+        }
+    }
+    if any_memories {
+        reindex(&tx, cfg)?;
+    }
+    let now = now_us();
+    for (id, _, _) in &old {
+        tx.execute(
+            "UPDATE redactions SET derived_cleaned_at_us = ?2 WHERE id = ?1",
+            params![id, now],
+        )
+        .map_err(db_err)?;
+    }
+    tx.commit().map_err(db_err)?;
     Ok(())
 }
 

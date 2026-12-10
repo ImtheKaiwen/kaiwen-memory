@@ -319,7 +319,7 @@ impl SqliteStore {
         vault::apply_pragmas(&conn, opts.busy_timeout, false)?;
         let schema_version = vault::upgrade_schema(&paths, &mut conn, migrate::MIGRATIONS)?;
         vault::ensure_fts(&conn, opts.search)?;
-        vault::finish_redactions(&conn, &paths)?;
+        vault::finish_redactions(&mut conn, &paths, opts.search)?;
         let faults = Faults::default();
         let (tx, rx) = sync_channel::<Msg>(opts.queue_capacity.max(1));
         let background = std::sync::Arc::new(Background::default());
