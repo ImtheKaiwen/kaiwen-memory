@@ -9,6 +9,10 @@ on:
         description: "Also run the real m5a1_isolation binary: serial x2, then default parallelism x2"
         type: boolean
         default: false
+      alone:
+        description: "Run 4: eligibility_precedes_the_pinned_limit alone x4 (DIAG lines kept), then the whole binary in parallel x2"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,4 +51,19 @@ jobs:
             $t = Measure-Command { & cargo @a *> $log }
             Get-Content $log | Select-String -Pattern 'Timeout:|test result|FAILED|panicked' | ForEach-Object { Write-Output ("[$mode] " + $_.Line) }
             Write-Output ("ISOLATION mode=$mode seconds=" + [math]::Round($t.TotalSeconds,1))
+          }
+      - name: m5a1_isolation run 4 (one test alone, then whole binary parallel)
+        if: ${{ inputs.alone }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          cargo test -p memory-storage --test m5a1_isolation --locked --no-run
+          foreach ($mode in @('alone','alone','alone','alone','parallel','parallel')) {
+            $a = @('test','-p','memory-storage','--test','m5a1_isolation','--locked')
+            if ($mode -eq 'alone') { $a += 'eligibility_precedes_the_pinned_limit' }
+            $a += @('--','--nocapture')
+            $log = "run4-$mode-$([guid]::NewGuid().ToString('N')).log"
+            $t = Measure-Command { & cargo @a *> $log }
+            Write-Output ("RUN4 mode=$mode seconds=" + [math]::Round($t.TotalSeconds,1))
+            Get-Content $log | Select-String -Pattern 'DIAG |Timeout:|test result|FAILED|panicked' | ForEach-Object { Write-Output ("[$mode] " + $_.Line) }
           }

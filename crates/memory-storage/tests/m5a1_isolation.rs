@@ -72,6 +72,17 @@ impl Vault {
         let took = t.elapsed().as_secs_f64();
         let mut l = self.latency.lock().unwrap_or_else(|e| e.into_inner());
         l.push((step, took));
+        // diagnostic run 4: observation only (open Windows finding): every slow write and a size
+        // sample every 100 writes, to see whether stalls follow the write ordinal or file sizes
+        if took > 0.5 || l.len().is_multiple_of(100) {
+            eprintln!(
+                "DIAG write #{} step={step} took={took:.3}s age={:.1}s active={} files={}",
+                l.len(),
+                self.started.elapsed().as_secs_f64(),
+                ACTIVE.load(std::sync::atomic::Ordering::SeqCst),
+                self.file_sizes()
+            );
+        }
         match r {
             Ok(v) => v,
             Err(e) => {
@@ -96,6 +107,30 @@ impl Vault {
                 )
             }
         }
+    }
+
+    /// Sizes of the database files of this vault (diagnostic only).
+    fn file_sizes(&self) -> String {
+        let mut out = Vec::new();
+        let mut stack = vec![(self._dir.path().to_path_buf(), 0)];
+        while let Some((d, depth)) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if depth < 2 {
+                        stack.push((p, depth + 1));
+                    }
+                } else if let (Some(n), Ok(m)) =
+                    (p.file_name().and_then(|n| n.to_str()), e.metadata())
+                {
+                    if n.contains(".db") || n.contains("wal") || n.contains("shm") {
+                        out.push(format!("{n}={}", m.len()));
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.join(",")
     }
 
     fn new(expansion: &str) -> Vault {
