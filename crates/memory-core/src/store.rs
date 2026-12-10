@@ -389,6 +389,13 @@ pub trait Store:
         memory_id: &str,
         seq: u64,
     ) -> Result<Option<u64>, StoreError>;
+    /// Whether the revision current at a commit sequence was archived.
+    fn memory_archived_as_of(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+        seq: u64,
+    ) -> Result<bool, StoreError>;
     /// The marks active on a memory as of a commit sequence (kind, trigger, path; no reason).
     fn memory_marks_as_of(
         &self,

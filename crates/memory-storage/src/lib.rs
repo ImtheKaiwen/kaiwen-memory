@@ -1378,6 +1378,14 @@ impl Store for SqliteStore {
     ) -> Result<Option<u64>, StoreError> {
         versioning::memory_rev_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
     }
+    fn memory_archived_as_of(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+        seq: u64,
+    ) -> Result<bool, StoreError> {
+        versioning::memory_archived_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+    }
     fn memory_marks_as_of(
         &self,
         workspace_id: &str,

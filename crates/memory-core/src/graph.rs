@@ -125,6 +125,9 @@ pub struct GraphNode {
     /// Effective validity as of the query commit (the kind of the strongest mark then; never the
     /// reason or the trigger). A node the caller cannot see is never in the view.
     pub validity: Validity,
+    /// Whether the memory was archived as of the query commit (an archive and a revert are
+    /// revisions, so this is the status of that revision).
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -179,6 +182,8 @@ pub const HARD_MAX_NODE_RELATIONS: usize = 20_000;
 pub trait AsOfGraph {
     /// Revision of `id` as of the commit, or `None` if it did not exist then.
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError>;
+    /// Whether `id` was archived as of the commit. Only called for nodes the caller may see.
+    fn archived_as_of(&self, id: &str) -> Result<bool, StoreError>;
     /// The marks active on `id` as of the commit. Only called for nodes the caller may see.
     fn marks_as_of(&self, id: &str) -> Result<Vec<AsOfMark>, StoreError>;
     /// The next page (at most `limit`) of the relations touching `id` that existed at the commit
@@ -207,6 +212,7 @@ pub fn traverse(
         depth: 0,
         rev: seed_rev,
         validity: visible_validity(&g.marks_as_of(seed)?, sees),
+        archived: g.archived_as_of(seed)?,
     }];
     let mut known: BTreeSet<String> = BTreeSet::from([seed.to_string()]);
     let mut edges: Vec<AsOfEdge> = Vec::new();
@@ -276,6 +282,7 @@ pub fn traverse(
                         depth: depth + 1,
                         rev,
                         validity: visible_validity(&g.marks_as_of(other)?, sees),
+                        archived: g.archived_as_of(other)?,
                     });
                     queue.push_back((other.clone(), depth + 1));
                 }

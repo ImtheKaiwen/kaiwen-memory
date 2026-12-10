@@ -26,6 +26,9 @@ impl AsOfGraph for Fake {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         Ok(self.memories.get(id).filter(|c| **c <= self.at).map(|_| 1))
     }
+    fn archived_as_of(&self, _id: &str) -> Result<bool, StoreError> {
+        Ok(false)
+    }
     fn marks_as_of(&self, id: &str) -> Result<Vec<memory_core::graph::AsOfMark>, StoreError> {
         Ok(self.marks.get(id).cloned().unwrap_or_default())
     }

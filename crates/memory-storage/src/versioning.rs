@@ -561,6 +561,26 @@ pub fn memory_rev_as_of(
     Ok(v.map(|v| v as u64))
 }
 
+/// Whether the revision of a memory current at a commit sequence was archived (an archive and a
+/// revert are ordinary revisions, so history answers this exactly). `false` if it did not exist.
+pub fn memory_archived_as_of(
+    c: &Connection,
+    ws: &str,
+    id: &str,
+    seq: u64,
+) -> Result<bool, StoreError> {
+    let status: Option<String> = c
+        .query_row(
+            "SELECT status FROM memory_revisions WHERE workspace_id = ?1 AND memory_id = ?2 AND commit_seq <= ?3
+             ORDER BY rev DESC LIMIT 1",
+            params![ws, id, seq as i64],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_err)?;
+    Ok(status.as_deref() == Some("archived"))
+}
+
 /// The query of [`relations_as_of`] (exposed for the plan test only).
 #[doc(hidden)]
 pub fn relations_as_of_sql(scan: &memory_core::graph::EdgeScan) -> String {
