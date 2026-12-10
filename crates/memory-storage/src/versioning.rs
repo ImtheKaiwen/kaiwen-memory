@@ -502,3 +502,79 @@ pub fn list_tags(c: &Connection, ws: &str) -> Result<Vec<Tag>, StoreError> {
         .map_err(db_err)?;
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
+
+/// Revision of a memory as of a commit sequence; `None` if it had no revision yet.
+pub fn memory_rev_as_of(
+    c: &Connection,
+    ws: &str,
+    id: &str,
+    seq: u64,
+) -> Result<Option<u64>, StoreError> {
+    let v: Option<i64> = c
+        .query_row(
+            "SELECT MAX(rev) FROM memory_revisions WHERE workspace_id = ?1 AND memory_id = ?2 AND commit_seq <= ?3",
+            params![ws, id, seq as i64],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    Ok(v.map(|v| v as u64))
+}
+
+/// Relations touching a memory that existed at a commit sequence: created at or before it and not
+/// removed at or before it. Stable `(kind, id)` order.
+pub fn relations_as_of(
+    c: &Connection,
+    ws: &str,
+    id: &str,
+    seq: u64,
+    scan: &memory_core::graph::EdgeScan,
+    after: memory_core::graph::After,
+    limit: usize,
+) -> Result<Vec<memory_core::graph::AsOfEdge>, StoreError> {
+    use memory_core::graph::GraphDirection::{Both, In, Out};
+    // direction, kinds and the keyset position are conditions of the query: they are applied
+    // BEFORE the row limit, so a page can never be filled with rows the caller does not want
+    let touching = match scan.direction {
+        Out => "src_memory_id = ?2",
+        In => "dst_memory_id = ?2",
+        Both => "(src_memory_id = ?2 OR dst_memory_id = ?2)",
+    };
+    let kinds = if scan.kinds.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = scan
+            .kinds
+            .iter()
+            .map(|k| format!("'{}'", k.as_str()))
+            .collect();
+        format!(" AND kind IN ({})", list.join(","))
+    };
+    let (ak, ai) = after.unwrap_or(("", ""));
+    let sql = format!(
+        "SELECT id, kind, src_memory_id, dst_memory_id, bound_rev FROM relations
+         WHERE workspace_id = ?1 AND {touching}{kinds}
+           AND created_commit_seq <= ?3 AND (removed_commit_seq IS NULL OR removed_commit_seq > ?3)
+           AND (kind > ?5 OR (kind = ?5 AND id > ?6))
+         ORDER BY kind, id LIMIT ?4"
+    );
+    let mut st = c.prepare_cached(&sql).map_err(db_err)?;
+    let rows = st
+        .query_map(params![ws, id, seq as i64, limit as i64, ak, ai], |r| {
+            let kind: String = r.get(1)?;
+            Ok(memory_core::graph::AsOfEdge {
+                relation_id: r.get(0)?,
+                kind: RelationKind::parse(&kind).ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        1,
+                        rusqlite::types::Type::Text,
+                        "unknown relation kind".into(),
+                    )
+                })?,
+                src: r.get(2)?,
+                dst: r.get(3)?,
+                bound_rev: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
+            })
+        })
+        .map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}

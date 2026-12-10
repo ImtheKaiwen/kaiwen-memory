@@ -382,6 +382,25 @@ pub trait Store:
         include_removed: bool,
     ) -> Result<Vec<Relation>, StoreError>;
     fn get_relation(&self, workspace_id: &str, id: &str) -> Result<Option<Relation>, StoreError>;
+    /// Revision of a memory as of a commit sequence (`None`: it did not exist yet).
+    fn memory_rev_as_of(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+        seq: u64,
+    ) -> Result<Option<u64>, StoreError>;
+    /// One page of the relations touching a memory that existed at a commit sequence and match
+    /// the scan's kinds and direction (applied BEFORE the limit), strictly after `after`, in
+    /// `(kind, id)` order.
+    fn relations_as_of(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+        seq: u64,
+        scan: &crate::graph::EdgeScan,
+        after: crate::graph::After,
+        limit: usize,
+    ) -> Result<Vec<crate::graph::AsOfEdge>, StoreError>;
     fn list_tags(&self, workspace_id: &str) -> Result<Vec<Tag>, StoreError>;
     /// Read-only dependency evaluation on a consistent snapshot (the Impact Analyzer).
     fn impact(

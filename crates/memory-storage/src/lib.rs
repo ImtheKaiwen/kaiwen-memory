@@ -1368,6 +1368,33 @@ impl Store for SqliteStore {
     fn get_relation(&self, workspace_id: &str, id: &str) -> Result<Option<Relation>, StoreError> {
         versioning::get_relation(self.readers.get()?.conn(), workspace_id, id)
     }
+    fn memory_rev_as_of(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+        seq: u64,
+    ) -> Result<Option<u64>, StoreError> {
+        versioning::memory_rev_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+    }
+    fn relations_as_of(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+        seq: u64,
+        scan: &memory_core::graph::EdgeScan,
+        after: memory_core::graph::After,
+        limit: usize,
+    ) -> Result<Vec<memory_core::graph::AsOfEdge>, StoreError> {
+        versioning::relations_as_of(
+            self.readers.get()?.conn(),
+            workspace_id,
+            memory_id,
+            seq,
+            scan,
+            after,
+            limit,
+        )
+    }
     fn list_tags(&self, workspace_id: &str) -> Result<Vec<Tag>, StoreError> {
         versioning::list_tags(self.readers.get()?.conn(), workspace_id)
     }

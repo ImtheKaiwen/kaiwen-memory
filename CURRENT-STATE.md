@@ -16,6 +16,7 @@ Reliability slice and F3 preparation (2026-12-08, not merged): [investigation](d
 
 **M5-F2: CLOSED** (maintainer, 2026-12-08): ADR-0051 accepted as an experimental rule, not a production ranking decision. Plain RRF, evidence-aware RRF, exact lexical and exact dense retrieval with both models are preserved. A general hybrid advantage over dense retrieval is not demonstrated; abstention and context noise are unresolved. `evidence_share`, RRF weights and candidate depth are not tuned again on dev-v1.
 
+M5-H slice 1 (service level, not production): bounded as-of relation graph, structure only ([report](docs/reports/M5-H-ASOF-GRAPH-SLICE1.md)); no exposure, no retrieval integration, no historical validity yet.
 M5-G first slice (not production): deterministic resource-manager decisions in `memory_core::resources` ([report](docs/reports/M5-G-RESOURCE-MANAGER.md)); no probing, no integration, thresholds uncalibrated.
 Redaction durability (ADR-0052 part C-2, merged in PR #24, `0089a2b`; independent review findings fixed): [report](docs/reports/M5-REDACTION-DURABILITY-C2.md). Schema 14. Part B: first slice (caller-chosen `operation_id`) in [this report](docs/reports/M5-MCP-OPERATION-IDENTITY-B.md); journal and pending-operation recovery not implemented.
 
