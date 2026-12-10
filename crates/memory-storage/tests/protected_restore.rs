@@ -333,7 +333,11 @@ fn tampered_or_malformed_ledgers_are_refused_and_never_rewritten() {
         .replacen("\"at_us\":", "\"at_us\":1", 1);
     cases.push(("a record edited", join(&edited)));
     let mut kind = owned.clone();
-    kind[1] = kind[1].replacen("\"applied\"", "\"mystery\"", 1);
+    kind[1] = kind[1].replacen("\"prepared\"", "\"mystery\"", 1).replacen(
+        "\"applied\"",
+        "\"mystery\"",
+        1,
+    );
     cases.push(("unknown kind", join(&kind)));
     let mut extra = owned.clone();
     extra[1] = extra[1].replacen("{\"", "{\"extra\":1,\"", 1);

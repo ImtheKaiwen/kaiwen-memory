@@ -9,7 +9,7 @@ use crate::migrate::db_err;
 use crate::write::{Fault, Faults, blocked, map_write, mark_needs_review};
 use memory_core::StoreError;
 use memory_core::event::{CheckpointBody, RECOVERY_CHECKPOINT_TASK};
-use memory_core::ids::{new_id, sha256_hex};
+use memory_core::ids::sha256_hex;
 use memory_core::inbox::{RedactionReport, RedactionRequest, RedactionSpec};
 use memory_core::search::SearchConfig;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -316,6 +316,116 @@ fn spec_of(c: &Connection, ws: &str, r: &RedactionRequest) -> Result<RedactionSp
     })
 }
 
+/// The identity of a confirmed redaction: a function of the workspace and the confirmation token,
+/// which itself binds the exact plan. A repeat of the same confirmation is the same operation.
+fn operation_id(ws: &str, token: &str) -> String {
+    format!(
+        "red_{}",
+        &sha256_hex(format!("kaiwen-redaction-id/1\n{ws}\n{token}").as_bytes())[..32]
+    )
+}
+
+/// After the point of no return an error is never "not redacted": the owner authorized exactly
+/// this plan and it is recorded durably; it completes when the same confirmation is repeated or
+/// at the next start.
+fn pending(id: &str, cause: &StoreError) -> StoreError {
+    blocked(
+        "REDACTION_PENDING",
+        &format!(
+            "redaction {id} was authorized and recorded durably, but completing it failed ({cause}). It is NOT rolled back: repeat the same confirmation, or restart; do not treat it as not redacted"
+        ),
+        vec![id.to_string()],
+    )
+}
+
+/// What the first confirmed call returned (identifiers and counts only), as stored.
+fn report_json(r: &RedactionReport) -> String {
+    json!({
+        "token": r.token, "sessions": r.sessions, "events": r.events, "checkpoints": r.checkpoints,
+        "memories": r.memories, "commits": r.commits, "operations": r.operations, "tags": r.tags,
+        "derived_memories": r.derived_memories, "candidate_events": r.candidate_events,
+        "candidate_checkpoints": r.candidate_checkpoints, "dependents": r.dependents,
+        "unidentified_sessions": r.unidentified_sessions,
+    })
+    .to_string()
+}
+
+fn strings(v: &Value, k: &str) -> Vec<String> {
+    v[k].as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The report of an already recorded redaction. Rows made before migration 14 stored none: it is
+/// rebuilt from the row and its targets (what was redacted; the candidate lists, which were only
+/// advice to the owner, are not recoverable and are empty).
+fn stored_report(
+    c: &Connection,
+    ws: &str,
+    id: &str,
+    token: &str,
+) -> Result<Option<RedactionReport>, StoreError> {
+    let row: Option<(String, Option<String>)> = c
+        .query_row(
+            "SELECT spec_json, report_json FROM redactions WHERE id = ?1 AND workspace_id = ?2",
+            params![id, ws],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db_err)?;
+    let Some((spec_json, stored)) = row else {
+        return Ok(None);
+    };
+    if let Some(j) = stored {
+        let v: Value = serde_json::from_str(&j).map_err(|e| StoreError::Internal(e.to_string()))?;
+        return Ok(Some(RedactionReport {
+            dry_run: false,
+            redaction_id: Some(id.to_string()),
+            token: v["token"].as_str().unwrap_or(token).to_string(),
+            sessions: strings(&v, "sessions"),
+            events: v["events"].as_u64().unwrap_or(0),
+            checkpoints: v["checkpoints"].as_u64().unwrap_or(0),
+            memories: strings(&v, "memories"),
+            commits: v["commits"].as_u64().unwrap_or(0),
+            operations: v["operations"].as_u64().unwrap_or(0),
+            tags: v["tags"].as_u64().unwrap_or(0),
+            derived_memories: strings(&v, "derived_memories"),
+            candidate_events: strings(&v, "candidate_events"),
+            candidate_checkpoints: strings(&v, "candidate_checkpoints"),
+            dependents: strings(&v, "dependents"),
+            unidentified_sessions: strings(&v, "unidentified_sessions"),
+        }));
+    }
+    let spec: RedactionSpec =
+        serde_json::from_str(&spec_json).map_err(|e| StoreError::Internal(e.to_string()))?;
+    let count = |kind: &str| -> Result<u64, StoreError> {
+        c.query_row(
+            "SELECT COUNT(*) FROM redaction_targets WHERE redaction_id = ?1 AND kind = ?2",
+            params![id, kind],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n as u64)
+        .map_err(db_err)
+    };
+    Ok(Some(RedactionReport {
+        dry_run: false,
+        redaction_id: Some(id.to_string()),
+        token: token.to_string(),
+        sessions: spec.sessions.clone(),
+        events: spec.events.len() as u64,
+        checkpoints: spec.checkpoints.len() as u64,
+        memories: spec.memories.clone(),
+        commits: count("commit")?,
+        operations: count("operation")?,
+        tags: spec.tags.len() as u64,
+        ..RedactionReport::default()
+    }))
+}
+
 /// `confirm` None: report only.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn request(
@@ -328,6 +438,17 @@ pub(crate) fn request(
     cfg: SearchConfig,
     faults: &Faults,
 ) -> Result<RedactionReport, StoreError> {
+    // A repeat of a confirmation that was already acted on: the same operation, never STALE_PLAN
+    // (the records changed BECAUSE of it) and never applied twice.
+    if let Some(confirm) = confirm {
+        let id = operation_id(ws, confirm);
+        if let Some(done) = stored_report(c, ws, &id, confirm)? {
+            return Ok(done);
+        }
+        if let Some(prepared) = crate::ledger::prepared_of(c, &id)? {
+            return complete_prepared(c, ws, &prepared, confirm, by, cfg, faults);
+        }
+    }
     let p = plan(c, ws, spec_of(c, ws, r)?, true)?;
     let current = token(c, ws, &p)?;
     let Some(confirm) = confirm else {
@@ -340,9 +461,77 @@ pub(crate) fn request(
             Vec::new(),
         ));
     }
-    let id = new_id("red");
-    apply(c, ws, &id, &p, by, now_us, cfg, faults)?;
-    Ok(report(&p, current, Some(id)))
+    let id = operation_id(ws, &current);
+    // POINT OF NO RETURN: the confirmed plan is durable in the ledger before anything commits.
+    // An error here means nothing is durable and the request may simply be repeated.
+    crate::ledger::prepare(
+        c,
+        &crate::ledger::Redaction {
+            id: id.clone(),
+            workspace_id: ws.to_string(),
+            by: by.to_string(),
+            at_us: now_us,
+            spec: p.spec.clone(),
+        },
+    )?;
+    let rep = report(&p, current, Some(id.clone()));
+    apply(
+        c,
+        ws,
+        &id,
+        &p,
+        by,
+        now_us,
+        cfg,
+        faults,
+        Some(&report_json(&rep)),
+    )
+    .map_err(|e| pending(&id, &e))?;
+    Ok(rep)
+}
+
+/// A redaction the owner authorized (a `prepared` record) whose rows were never committed:
+/// finish exactly that plan. Used by a repeated confirmation, and by start-up.
+pub(crate) fn complete_prepared(
+    c: &Connection,
+    ws: &str,
+    prepared: &crate::ledger::Redaction,
+    confirm: &str,
+    by: &str,
+    cfg: SearchConfig,
+    faults: &Faults,
+) -> Result<RedactionReport, StoreError> {
+    if prepared.workspace_id != ws {
+        return Err(blocked(
+            "STALE_PLAN",
+            "this confirmation belongs to another workspace",
+            Vec::new(),
+        ));
+    }
+    let p = plan(c, ws, prepared.spec.clone(), false)?;
+    let rep = report(&p, confirm.to_string(), Some(prepared.id.clone()));
+    // attributed to whoever authorized it, as recorded
+    let who: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM principals WHERE id = ?1)",
+            [&prepared.by],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    let by = if who { prepared.by.as_str() } else { by };
+    apply(
+        c,
+        ws,
+        &prepared.id,
+        &p,
+        by,
+        prepared.at_us,
+        cfg,
+        faults,
+        Some(&report_json(&rep)),
+    )
+    .map_err(|e| pending(&prepared.id, &e))?;
+    Ok(rep)
 }
 
 /// Re-apply one ledger entry to a vault restored from an older backup.
@@ -356,7 +545,7 @@ pub(crate) fn replay(
     cfg: SearchConfig,
 ) -> Result<(), StoreError> {
     let p = plan(c, ws, spec, false)?;
-    apply(c, ws, id, &p, by, at_us, cfg, &Faults::default())
+    apply(c, ws, id, &p, by, at_us, cfg, &Faults::default(), None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -369,13 +558,14 @@ fn apply(
     now_us: i64,
     cfg: SearchConfig,
     faults: &Faults,
+    report: Option<&str>,
 ) -> Result<(), StoreError> {
     let spec = &p.spec;
     let exec = |sql: &str, v: &[&dyn rusqlite::ToSql]| c.execute(sql, v).map_err(map_write);
     let ledger = serde_json::to_string(spec).map_err(|e| StoreError::Internal(e.to_string()))?;
     exec(
-        "INSERT INTO redactions VALUES (?1, ?2, ?3, ?4, 'applying', ?5)",
-        &[&id, &ws, &by, &now_us, &ledger],
+        "INSERT INTO redactions(id, workspace_id, redacted_by, at_us, state, spec_json, report_json) VALUES (?1, ?2, ?3, ?4, 'applying', ?5, ?6)",
+        &[&id, &ws, &by, &now_us, &ledger, &report],
     )?;
     for (kind, set) in [
         ("memory", spec.memories.iter().collect::<Vec<_>>()),
@@ -547,8 +737,10 @@ fn apply(
     }
     faults.hit(Fault::BeforeRedactionCommit)?;
     exec(
-        "UPDATE redactions SET state = 'applied' WHERE id = ?1",
-        &[&id],
+        // the derived data (vectors, jobs, the index and the segment-purge obligation) went in
+        // this very transaction: it is complete when the row is
+        "UPDATE redactions SET state = 'applied', derived_cleaned_at_us = ?2 WHERE id = ?1",
+        &[&id, &now_us],
     )?;
     Ok(())
 }

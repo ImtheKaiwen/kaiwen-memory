@@ -1055,3 +1055,57 @@ fn an_interrupted_migration_10_leaves_schema_9_and_can_be_repeated() {
     assert_eq!(version(d.path()), migrate::latest());
     assert_eq!(number(d.path(), INDEX_TABLES), 4);
 }
+
+#[test]
+fn a_schema_13_vault_with_redactions_gains_the_audit_columns_and_is_completed_at_start() {
+    let (d, token, ids) = m1_vault();
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    upgrade_schema(&VaultPaths::new(d.path()), &mut conn, &MIGRATIONS[..13]).unwrap();
+    // a redaction as migration 7 .. 13 recorded it: five columns, no audit
+    let ws = ids["workspace"].as_str().unwrap().to_string();
+    let by: String = conn
+        .query_row("SELECT id FROM principals LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    let memory = ids["decision"].as_str().unwrap().to_string();
+    let spec = serde_json::json!({"sessions": [], "conversations": [], "memories": [memory],
+        "events": [], "checkpoints": [], "tags": []})
+    .to_string();
+    conn.execute(
+        "INSERT INTO redactions VALUES ('red_00000000000000000000000000000001', ?1, ?2, 5, 'applying', ?3)",
+        rusqlite::params![ws, by, spec],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE redactions SET state = 'applied' WHERE id = 'red_00000000000000000000000000000001'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(version(d.path()), 13);
+    let (store, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+    drop(svc);
+    store.close();
+    assert_eq!(version(d.path()), migrate::latest());
+    assert_eq!(migrate::latest(), 14);
+    // the record itself is untouched; the audit is completed by the start
+    assert_eq!(
+        number(
+            d.path(),
+            "SELECT COUNT(*) FROM redactions WHERE at_us = 5 AND state = 'applied' AND report_json IS NULL"
+        ),
+        1
+    );
+    assert_eq!(
+        number(
+            d.path(),
+            "SELECT COUNT(*) FROM redactions WHERE derived_cleaned_at_us IS NOT NULL AND ledger_marked_at_us IS NOT NULL"
+        ),
+        1
+    );
+    assert!(d.path().join("purge-ledger.jsonl").is_file());
+    assert_eq!(
+        number(d.path(), "SELECT COUNT(*) FROM pragma_foreign_key_check"),
+        0
+    );
+}
