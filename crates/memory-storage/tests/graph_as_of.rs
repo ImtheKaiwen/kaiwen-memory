@@ -311,3 +311,102 @@ fn the_as_of_query_uses_the_relation_indexes_and_needs_no_sort() {
         }
     }
 }
+
+#[test]
+fn validity_is_the_validity_of_that_commit_and_exposes_no_reason() {
+    use memory_core::MemoryPatch;
+    use memory_core::validity::Validity;
+    let f = fx();
+    let support = f.memory("support");
+    let dependent = f.memory("dependent");
+    // a revision-bound dependency: a semantic change of the support flags the dependent
+    let (_, before_flag) = {
+        let w = f
+            .svc
+            .add_relation(
+                &f.owner,
+                &f.ws,
+                RelationInput {
+                    kind: RelationKind::DependsOn,
+                    src: dependent.clone(),
+                    dst: support.clone(),
+                    track: Track::Revision,
+                },
+                None,
+            )
+            .unwrap();
+        (w.value.id, f.head())
+    };
+    f.svc
+        .update_memory(
+            &f.owner,
+            &f.ws,
+            &support,
+            MemoryPatch {
+                expected_revision: 1,
+                content: Some("changed zzsecretbody2".into()),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let flagged = f.head();
+    f.svc
+        .revalidate_memory(&f.owner, &f.ws, &dependent, 1, None, None)
+        .unwrap();
+    let after_revalidation = f.head();
+    let at = |seq: u64| {
+        let v = f.graph(&dependent, &seq.to_string()).unwrap();
+        v.nodes
+            .iter()
+            .find(|n| n.id == dependent)
+            .map(|n| n.validity)
+            .unwrap()
+    };
+    assert_eq!(at(before_flag), Validity::Current, "before the change");
+    assert_eq!(
+        at(flagged),
+        Validity::NeedsReview,
+        "at the commit that flagged it"
+    );
+    assert_eq!(
+        at(after_revalidation),
+        Validity::Current,
+        "after the revalidation"
+    );
+    // the support is seen from the dependent's graph too, and stays current throughout
+    let v = f.graph(&dependent, "head").unwrap();
+    assert!(v.nodes.iter().all(|n| n.validity == Validity::Current));
+    // nothing but the kind: no reason, trigger or path text in the serialized view
+    let text = serde_json::to_string(&f.graph(&dependent, &flagged.to_string()).unwrap()).unwrap();
+    for leak in [
+        "support_changed",
+        "trigger",
+        "path",
+        "reason",
+        "zzsecretbody",
+    ] {
+        assert!(!text.contains(leak), "{leak}: {text}");
+    }
+}
+
+#[test]
+fn the_validity_as_of_query_uses_its_index() {
+    let f = fx();
+    let conn = rusqlite::Connection::open(f._dir.path().join("vault.db")).unwrap();
+    let mut st = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT DISTINCT kind FROM validity_marks
+             WHERE workspace_id = ?1 AND memory_id = ?2 AND created_commit_seq <= ?3
+               AND (cleared_commit_seq IS NULL OR cleared_commit_seq > ?3)",
+        )
+        .unwrap();
+    let plan: Vec<String> = st
+        .query_map(rusqlite::params!["w", "m", 1i64], |r| r.get::<_, String>(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let all = plan.join(" | ");
+    assert!(all.contains("idx_marks_asof"), "{all}");
+    assert!(!all.contains("SCAN validity_marks"), "{all}");
+}

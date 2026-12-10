@@ -1378,6 +1378,14 @@ impl Store for SqliteStore {
     ) -> Result<Option<u64>, StoreError> {
         versioning::memory_rev_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
     }
+    fn memory_validity_as_of(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+        seq: u64,
+    ) -> Result<memory_core::validity::Validity, StoreError> {
+        versioning::validity_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+    }
     fn relations_as_of(
         &self,
         workspace_id: &str,

@@ -14,6 +14,9 @@ impl AsOfGraph for StoreGraph<'_> {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         self.store.memory_rev_as_of(self.ws, id, self.seq)
     }
+    fn validity_as_of(&self, id: &str) -> Result<Validity, StoreError> {
+        self.store.memory_validity_as_of(self.ws, id, self.seq)
+    }
     fn edges_as_of(
         &self,
         id: &str,

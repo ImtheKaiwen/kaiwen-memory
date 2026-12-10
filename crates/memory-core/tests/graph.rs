@@ -25,6 +25,9 @@ impl AsOfGraph for Fake {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         Ok(self.memories.get(id).filter(|c| **c <= self.at).map(|_| 1))
     }
+    fn validity_as_of(&self, _id: &str) -> Result<memory_core::validity::Validity, StoreError> {
+        Ok(memory_core::validity::Validity::Current)
+    }
     fn edges_as_of(
         &self,
         id: &str,
@@ -303,7 +306,7 @@ fn only_structure_is_ever_serialized() {
         let k: std::collections::BTreeSet<_> = n.as_object().unwrap().keys().cloned().collect();
         assert_eq!(
             k,
-            ["depth", "id", "rev"]
+            ["depth", "id", "rev", "validity"]
                 .map(String::from)
                 .into_iter()
                 .collect()
