@@ -77,6 +77,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "redaction_completion",
         include_str!("../migrations/0014_redaction_completion.sql"),
     ),
+    (
+        15,
+        "relation_asof_indexes",
+        include_str!("../migrations/0015_relation_asof_indexes.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -349,6 +354,7 @@ mod tests {
             "9dcfa29f43e844e09e95fb742174563ce7f77685156662f91f14f808495b8c39",
             "c3ecec4eb58d468bf6dae1ba190fa143474d10ea9b5eee3c5b3f0b3fad28920e",
             "a727b177823123c2a0287eb78ccd77ff2971fb9cd29aecba786a1b735e9d798a",
+            "3a4071aea3fe581984c783dcd0c3526dc14b4fe5433b8e301b4eb2948b45ec21",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

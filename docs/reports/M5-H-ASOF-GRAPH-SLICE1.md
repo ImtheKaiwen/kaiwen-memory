@@ -26,7 +26,7 @@
 
 Fixed: the cap counts eligible rows only; the scan stops once the edge budget is full and a cut is reported; already-known nodes are not re-queried and an edge is checked against the seen set before its endpoint's revision is read; repeated `kinds` are refused; a real-vault test (140 relations, two pages) exercises the SQL keyset.
 
-**Blocker before ANY exposure (CLI, REST, MCP, UI): index.** Every relation index is partial (`removed_commit_seq IS NULL`), so the as-of query is a workspace scan with a temporary sort per page (confirmed with `EXPLAIN QUERY PLAN`); a deep traversal on a large vault is expensive, and hidden rows add to the cost. A migration adding non-partial `(workspace_id, src_memory_id, kind, id)` and `(workspace_id, dst_memory_id, kind, id)` indexes, a two-index merge for `Both`, and a plan test are required first. Also open: per-edge revision look-ups (N+1) remain for first-seen neighbours; the `kinds` list is formatted into the SQL (values come only from the static enum strings, no injection, but each distinct combination is a separate cached statement).
+**Index (addressed in migration 15, see the section at the end; kept here as the review's finding).** Every relation index is partial (`removed_commit_seq IS NULL`), so the as-of query is a workspace scan with a temporary sort per page (confirmed with `EXPLAIN QUERY PLAN`); a deep traversal on a large vault is expensive, and hidden rows add to the cost. A migration adding non-partial `(workspace_id, src_memory_id, kind, id)` and `(workspace_id, dst_memory_id, kind, id)` indexes, a two-index merge for `Both`, and a plan test are required first. Also open: per-edge revision look-ups (N+1) remain for first-seen neighbours; the `kinds` list is formatted into the SQL (values come only from the static enum strings, no injection, but each distinct combination is a separate cached statement).
 
 ## Not done
 
@@ -35,3 +35,11 @@ Fixed: the cap counts eligible rows only; the scan stops once the edge budget is
 3. **Index.** `relations_as_of` filters on `(src or dst)` and the commit columns; the existing partial indexes cover active relations only, so a large graph needs a covering index (a migration) before this is used on big vaults.
 4. **Identity-level versus revision-bound dependencies** are returned as stored (`bound_rev`); historical dependency *state* (validity at commit N) is not computed. Validity as of N, dependency closure, graph expansion in retrieval, graph eligibility inside ranking, branch awareness and the ablation experiment are later slices.
 5. Memory-level time (`valid_from`/`valid_to` of a record) is not interpreted here; the query is by commit, which is what history guarantees.
+
+## Index migration (migration 15, 2026-12-10)
+
+`0015_relation_asof_indexes.sql` adds two non-partial indexes, `(workspace_id, src_memory_id, kind, id)` and `(workspace_id, dst_memory_id, kind, id)`. The as-of query was rewritten to one index-ordered scan per direction; `both` merges the two with `UNION ALL ... ORDER BY kind, id LIMIT`. A relation cannot join a memory to itself (CHECK), so no row repeats.
+
+Verified: `EXPLAIN QUERY PLAN` for out, in and both, with and without a kinds list, uses `idx_relations_asof_*`, does not scan `relations` and needs no temporary sort (`the_as_of_query_uses_the_relation_indexes_and_needs_no_sort`); a schema-14 vault gains exactly the two indexes and keeps its relations and passes the foreign-key check (`a_schema_14_vault_gains_the_as_of_relation_indexes_and_keeps_its_data`); the checksum of the migration is pinned. The earlier traversal tests still pass unchanged (same rows, same order).
+
+Still open: per-edge `MAX(rev)` look-ups for first-seen neighbours; the kinds list is formatted into the SQL (static enum strings only); a migration is a schema change and needs maintainer review before any release; the migration adds one index entry per relation and direction, not measured on a large vault.

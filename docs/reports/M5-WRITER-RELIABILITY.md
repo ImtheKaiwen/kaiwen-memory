@@ -185,3 +185,27 @@ Run 4 is reserved. The next diagnostic step that fits the allowed measurements i
 ### Mitigation of the test's contention (2026-12-10, not a fix of the finding)
 
 Since the stall now fails most Windows PR runs, `m5a1_isolation` lets one test at a time build and use its fixtures (a process-wide, re-entrant gate in `Vault::new`/`drop`). This follows from run 4 (the same writes take about 7 s alone and about 70 s beside other fixtures) and costs nothing in total time (the binary takes about 42 s locally). It removes the concurrent-fixture load that run 4 associated with the slowdown; it does **not** explain the 10 s stall, does **not** say anything about a single production vault with one writer, and does **not** close the finding. If a stall still occurs with this gate, that is new evidence of a single-vault stall and must be treated as a production blocker. No production code, timeout or durability setting changed.
+### Diagnostic run 4 of 4: scope and measurements, fixed before the run (2026-12-10)
+
+Note on the ordinal: the "write #N" in the failure line counts the timed fixture writes **of one vault**, not of the binary; the failures at #904 and #905 are therefore the same position in the same test (`eligibility_precedes_the_pinned_limit`, whose three kinds of write cycle `create_memory`, `set_sharing`, `add_relation`), which makes a position or size effect more plausible than pure chance, but it is still not shown.
+
+Change (test support only, no production code): `Vault::timed` prints a `DIAG` line for every fixture write slower than 0.5 s and one every 100 writes, with the step, the vault age, the number of active fixtures and the size of `vault.db`, `-wal` and `-shm`. The workflow input `alone` runs, after one build: `eligibility_precedes_the_pinned_limit` alone four times, then the whole binary at default parallelism twice, each with its log kept and the `DIAG`, `Timeout:`, `test result` lines printed.
+
+Comparison to be made afterwards: (a) whether a stall occurs alone (no concurrent fixtures) at the same ordinal; (b) the WAL size and the previous slow writes at the ordinal of a stall; (c) whether slow writes cluster at a WAL size boundary. Reading rules: a stall alone points away from cross-test contention; no stall alone and a stall in parallel points to contention; no stall anywhere means run 4 is inconclusive, and the finding stays open. A passing rerun is never reported as a cause.
+
+### Diagnostic run 4 of 4: results (run 48596885115, 2026-12-10). The experiment budget is now used up.
+
+| Mode | Outcome | Time | Slow writes (over 0.5 s) |
+|---|---|---|---|
+| `eligibility_precedes_the_pinned_limit` alone, 4 repetitions | 4 of 4 passed | 9.9, 15.8, 10.2, 10.6 s | **none**; about 5 ms per write at the 800th write, 3 ms at the 900th |
+| whole binary, default parallelism, 2 repetitions | 2 of 2 passed (no stall this time) | 91 s and 93 s | from write ~180 on, a slow write about every 40 writes; 0.5 s early, 1.0 to 1.7 s from write ~450 to ~1190, with 3 to 7 fixtures active |
+
+Reading by the rules fixed before the run:
+
+- (a) The test alone never stalled and never slowed down: the same 810 writes take about 7 s alone and about 70 s in parallel, a tenfold increase in the same vault with the same files. A stall alone did not occur, which points away from a pure position or size effect inside one vault.
+- (b) The write ordinal alone does not explain it: the slow writes in the parallel mode occur at no fixed ordinal, and the write counter around 905 showed nothing special (write 902 took 1.0 s, 900 took 0.013 s).
+- (c) The WAL size stays near 4.2 MB (the auto-checkpoint size) throughout, and the main file grows steadily; no slow write coincides with a size boundary that the data could single out.
+- The slowdown grows with the time the binary has been running and with the number of fixtures active at once (4 logical CPUs, one disk); the 10 s stall of other runs would be the far tail of that.
+- The 10 s stall did **not** occur in run 4's two parallel repetitions, so run 4 neither reproduced nor ruled it out.
+
+**Conclusion (what is and is not established).** Established: the commit slowdown on `windows-latest` is a cross-fixture effect; one vault alone is fast; several vaults in one process on one disk slow each other by an order of magnitude and occasionally past the 10 s acknowledgement wait. Not established: which resource they contend for (disk flush, the operating system's file-system work, antivirus scanning of the temporary directory, CPU), and whether a single production vault with a single writer can see the same stall. The root cause is **unknown**. The finding stays **open** and is a production blocker only if a single-vault single-writer stall is ever shown; until then it is a **test-infrastructure reliability problem with an unproven production relevance**. No production timeout, SQLite durability setting or operating-system setting was changed and none is proposed here. Possible next steps (not taken, they need either a maintainer decision or a different budget): run this binary's heavy fixtures with limited concurrency on Windows in CI (a mitigation that would hide, not explain, the contention); measure on a different runner type; capture per-process disk counters. A passing rerun is never recorded as a fix.

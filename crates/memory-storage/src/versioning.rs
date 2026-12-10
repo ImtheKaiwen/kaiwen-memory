@@ -520,6 +520,41 @@ pub fn memory_rev_as_of(
     Ok(v.map(|v| v as u64))
 }
 
+/// The query of [`relations_as_of`] (exposed for the plan test only).
+#[doc(hidden)]
+pub fn relations_as_of_sql(scan: &memory_core::graph::EdgeScan) -> String {
+    use memory_core::graph::GraphDirection::{Both, In, Out};
+    let kinds = if scan.kinds.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = scan
+            .kinds
+            .iter()
+            .map(|k| format!("'{}'", k.as_str()))
+            .collect();
+        format!(" AND kind IN ({})", list.join(","))
+    };
+    // one index-ordered scan per direction; `both` merges two of them (a relation cannot join a
+    // memory to itself, so no row appears twice)
+    let half = |touching: &str| {
+        format!(
+            "SELECT id, kind, src_memory_id, dst_memory_id, bound_rev FROM relations
+             WHERE workspace_id = ?1 AND {touching} = ?2{kinds}
+               AND created_commit_seq <= ?3 AND (removed_commit_seq IS NULL OR removed_commit_seq > ?3)
+               AND (kind > ?5 OR (kind = ?5 AND id > ?6))"
+        )
+    };
+    match scan.direction {
+        Out => format!("{} ORDER BY kind, id LIMIT ?4", half("src_memory_id")),
+        In => format!("{} ORDER BY kind, id LIMIT ?4", half("dst_memory_id")),
+        Both => format!(
+            "{} UNION ALL {} ORDER BY 2, 1 LIMIT ?4",
+            half("src_memory_id"),
+            half("dst_memory_id")
+        ),
+    }
+}
+
 /// Relations touching a memory that existed at a commit sequence: created at or before it and not
 /// removed at or before it. Stable `(kind, id)` order.
 pub fn relations_as_of(
@@ -531,32 +566,10 @@ pub fn relations_as_of(
     after: memory_core::graph::After,
     limit: usize,
 ) -> Result<Vec<memory_core::graph::AsOfEdge>, StoreError> {
-    use memory_core::graph::GraphDirection::{Both, In, Out};
     // direction, kinds and the keyset position are conditions of the query: they are applied
     // BEFORE the row limit, so a page can never be filled with rows the caller does not want
-    let touching = match scan.direction {
-        Out => "src_memory_id = ?2",
-        In => "dst_memory_id = ?2",
-        Both => "(src_memory_id = ?2 OR dst_memory_id = ?2)",
-    };
-    let kinds = if scan.kinds.is_empty() {
-        String::new()
-    } else {
-        let list: Vec<String> = scan
-            .kinds
-            .iter()
-            .map(|k| format!("'{}'", k.as_str()))
-            .collect();
-        format!(" AND kind IN ({})", list.join(","))
-    };
     let (ak, ai) = after.unwrap_or(("", ""));
-    let sql = format!(
-        "SELECT id, kind, src_memory_id, dst_memory_id, bound_rev FROM relations
-         WHERE workspace_id = ?1 AND {touching}{kinds}
-           AND created_commit_seq <= ?3 AND (removed_commit_seq IS NULL OR removed_commit_seq > ?3)
-           AND (kind > ?5 OR (kind = ?5 AND id > ?6))
-         ORDER BY kind, id LIMIT ?4"
-    );
+    let sql = relations_as_of_sql(scan);
     let mut st = c.prepare_cached(&sql).map_err(db_err)?;
     let rows = st
         .query_map(params![ws, id, seq as i64, limit as i64, ak, ai], |r| {

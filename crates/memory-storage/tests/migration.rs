@@ -1087,7 +1087,7 @@ fn a_schema_13_vault_with_redactions_gains_the_audit_columns_and_is_completed_at
     drop(svc);
     store.close();
     assert_eq!(version(d.path()), migrate::latest());
-    assert_eq!(migrate::latest(), 14);
+    assert_eq!(migrate::latest(), 15);
     // the record itself is untouched; the audit is completed by the start
     assert_eq!(
         number(
@@ -1104,6 +1104,45 @@ fn a_schema_13_vault_with_redactions_gains_the_audit_columns_and_is_completed_at
         1
     );
     assert!(d.path().join("purge-ledger.jsonl").is_file());
+    assert_eq!(
+        number(d.path(), "SELECT COUNT(*) FROM pragma_foreign_key_check"),
+        0
+    );
+}
+
+#[test]
+fn a_schema_14_vault_gains_the_as_of_relation_indexes_and_keeps_its_data() {
+    let (d, token, _ids) = m1_vault();
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    upgrade_schema(&VaultPaths::new(d.path()), &mut conn, &MIGRATIONS[..14]).unwrap();
+    let relations: i64 = conn
+        .query_row("SELECT COUNT(*) FROM relations", [], |r| r.get(0))
+        .unwrap();
+    drop(conn);
+    assert_eq!(version(d.path()), 14);
+    assert_eq!(
+        number(
+            d.path(),
+            "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'idx_relations_asof_%'"
+        ),
+        0
+    );
+    let (store, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+    drop(svc);
+    store.close();
+    assert_eq!(version(d.path()), migrate::latest());
+    assert_eq!(
+        number(
+            d.path(),
+            "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'idx_relations_asof_%'"
+        ),
+        2
+    );
+    assert_eq!(
+        number(d.path(), "SELECT COUNT(*) FROM relations"),
+        relations
+    );
     assert_eq!(
         number(d.path(), "SELECT COUNT(*) FROM pragma_foreign_key_check"),
         0
