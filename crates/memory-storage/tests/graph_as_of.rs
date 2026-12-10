@@ -319,6 +319,130 @@ fn the_as_of_query_uses_the_relation_indexes_and_needs_no_sort() {
     }
 }
 
+/// An agent that may read the workspace but whose destination is restricted.
+fn restricted_agent(f: &Fx) -> Principal {
+    use memory_core::{Grant, PrincipalKind};
+    let c = f
+        .svc
+        .create_principal(&f.owner, "reader", PrincipalKind::Agent, false)
+        .unwrap();
+    let g = Grant {
+        read: true,
+        write: false,
+        verify: false,
+        admin: false,
+    };
+    f.svc
+        .set_grant(&f.owner, &f.ws, &c.principal.id, g)
+        .unwrap();
+    // bound to a trusted provider: it may read `trusted_agents` records, never `local_only` ones
+    f.svc
+        .set_provider(&f.owner, &f.ws, "vendor-a", "trusted")
+        .unwrap();
+    f.svc
+        .set_binding(&f.owner, &f.ws, &c.principal.id, "vendor-a")
+        .unwrap();
+    f.svc.authenticate(&c.token).unwrap()
+}
+
+fn share(f: &Fx, id: &str, p: memory_core::event::Privacy) {
+    f.svc.set_sharing(&f.owner, &f.ws, id, p).unwrap();
+}
+
+#[test]
+fn a_restricted_agent_sees_neither_hidden_nodes_nor_hidden_triggers_nor_hidden_commits() {
+    use memory_core::event::Privacy;
+    use memory_core::validity::Validity;
+    let f = fx();
+    let visible = f.memory("visible");
+    let other = f.memory("other visible");
+    let hidden = f.memory("hidden");
+    share(&f, &visible, Privacy::TrustedAgents);
+    share(&f, &other, Privacy::TrustedAgents);
+    share(&f, &hidden, Privacy::LocalOnly);
+    let agent = restricted_agent(&f);
+    let q = GraphQuery::default();
+    // a visible edge, a hidden edge, and a hidden record that disputes the visible one
+    let (_, c_vis) = f.relate(RelationKind::RelatedTo, &visible, &other);
+    let (_, c_hid_rel) = f.relate(RelationKind::RelatedTo, &visible, &hidden);
+    let (contradiction, c_contra) = f.relate(RelationKind::Contradicts, &hidden, &visible);
+    // a commit the agent MAY see, made while the hidden dispute is active
+    let third = f.memory("third visible");
+    share(&f, &third, Privacy::TrustedAgents);
+    let (_, c_vis2) = f.relate(RelationKind::RelatedTo, &visible, &third);
+    f.svc
+        .remove_relation(&f.owner, &f.ws, &contradiction, None)
+        .unwrap();
+    let after_removal = f.head();
+
+    // the owner sees the dispute at the commit it was created; the agent never does
+    let owner_view = f
+        .svc
+        .graph_as_of(&f.owner, &f.ws, &visible, &c_contra.to_string(), &q)
+        .unwrap();
+    assert_eq!(owner_view.nodes[0].validity, Validity::Disputed);
+    let at_head = f
+        .svc
+        .graph_as_of(&agent, &f.ws, &visible, "head", &q)
+        .unwrap();
+    assert_eq!(
+        at_head.nodes.len(),
+        3,
+        "the seed and the two visible neighbours"
+    );
+    assert!(at_head.nodes.iter().all(|n| n.id != hidden));
+    assert!(
+        at_head
+            .nodes
+            .iter()
+            .all(|n| n.validity == Validity::Current)
+    );
+    let text = serde_json::to_string(&at_head).unwrap();
+    assert!(
+        !text.contains(&hidden) && !text.contains(&contradiction),
+        "{text}"
+    );
+
+    // naming a commit that touched a hidden record is the same NotFound as an unknown one
+    for hidden_commit in [c_hid_rel, c_contra, after_removal] {
+        let r = f
+            .svc
+            .graph_as_of(&agent, &f.ws, &visible, &hidden_commit.to_string(), &q);
+        assert!(
+            matches!(r, Err(memory_core::ServiceError::NotFound)),
+            "{hidden_commit}: {r:?}"
+        );
+    }
+    let unknown = f.svc.graph_as_of(&agent, &f.ws, &visible, "999999", &q);
+    assert!(matches!(unknown, Err(memory_core::ServiceError::NotFound)));
+    // a commit the agent may see is answered
+    let ok = f
+        .svc
+        .graph_as_of(&agent, &f.ws, &visible, &c_vis.to_string(), &q)
+        .unwrap();
+    assert!(ok.nodes.iter().all(|n| n.id != hidden));
+    // while the hidden dispute is active, the owner sees `disputed`, the agent does not
+    let owner_then = f
+        .svc
+        .graph_as_of(&f.owner, &f.ws, &visible, &c_vis2.to_string(), &q)
+        .unwrap();
+    assert_eq!(owner_then.nodes[0].validity, Validity::Disputed);
+    let agent_then = f
+        .svc
+        .graph_as_of(&agent, &f.ws, &visible, &c_vis2.to_string(), &q)
+        .unwrap();
+    assert!(
+        agent_then
+            .nodes
+            .iter()
+            .all(|n| n.validity == Validity::Current),
+        "{agent_then:?}"
+    );
+    // the hidden seed is NotFound, as an unknown seed is
+    let r = f.svc.graph_as_of(&agent, &f.ws, &hidden, "head", &q);
+    assert!(matches!(r, Err(memory_core::ServiceError::NotFound)));
+}
+
 #[test]
 fn validity_is_the_validity_of_that_commit_and_exposes_no_reason() {
     use memory_core::MemoryPatch;

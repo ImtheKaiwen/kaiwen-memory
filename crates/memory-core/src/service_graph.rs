@@ -53,6 +53,17 @@ impl<S: Store> MemoryService<S> {
             .resolve_commit(ws, as_of)
             .map_err(map)?
             .ok_or(E::NotFound)?;
+        // A restricted caller may name only commits it may see: otherwise commit numbers could be
+        // probed to find where hidden records changed. `head` is the present state, not a probe.
+        if !vis.unrestricted() && as_of != "head" {
+            let disclosed = match self.store.get_commit(ws, seq).map_err(map)? {
+                Some(c) => self.commit_visible(&vis, &c)?,
+                None => false,
+            };
+            if !disclosed {
+                return Err(E::NotFound);
+            }
+        }
         let g = StoreGraph {
             store: &*self.store as &dyn Store,
             ws,
