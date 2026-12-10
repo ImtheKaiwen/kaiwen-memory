@@ -19,14 +19,15 @@ struct Fake {
     memories: BTreeMap<&'static str, u64>, // id -> first commit
     rels: Vec<Rel>,
     at: u64,
+    marks: BTreeMap<&'static str, Vec<memory_core::graph::AsOfMark>>,
 }
 
 impl AsOfGraph for Fake {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         Ok(self.memories.get(id).filter(|c| **c <= self.at).map(|_| 1))
     }
-    fn validity_as_of(&self, _id: &str) -> Result<memory_core::validity::Validity, StoreError> {
-        Ok(memory_core::validity::Validity::Current)
+    fn marks_as_of(&self, id: &str) -> Result<Vec<memory_core::graph::AsOfMark>, StoreError> {
+        Ok(self.marks.get(id).cloned().unwrap_or_default())
     }
     fn edges_as_of(
         &self,
@@ -77,6 +78,7 @@ fn graph(ids: &[&'static str], rels: Vec<Rel>, at: u64) -> Fake {
         memories: ids.iter().map(|i| (*i, 1)).collect(),
         rels,
         at,
+        marks: BTreeMap::new(),
     }
 }
 
@@ -451,4 +453,68 @@ fn duplicate_kinds_are_refused() {
         ..Default::default()
     };
     assert!(q.validate().is_err());
+}
+
+#[test]
+fn a_hidden_mark_trigger_cannot_change_what_a_visible_node_shows() {
+    use memory_core::graph::AsOfMark;
+    use memory_core::validity::Validity;
+    let mut g = graph(&["a", "h"], vec![], 1);
+    g.marks.insert(
+        "a",
+        vec![
+            // disputed by a hidden record: must not show
+            AsOfMark {
+                kind: Validity::Disputed,
+                trigger: Some("h".into()),
+                path: vec![],
+            },
+            // needs review because of a visible one: shows
+            AsOfMark {
+                kind: Validity::NeedsReview,
+                trigger: Some("a".into()),
+                path: vec![],
+            },
+        ],
+    );
+    let v = run(&g, "a", &GraphQuery::default(), &["h"]);
+    assert_eq!(v.nodes[0].validity, Validity::NeedsReview);
+    // a path through a hidden record hides the mark too
+    g.marks.insert(
+        "a",
+        vec![AsOfMark {
+            kind: Validity::Superseded,
+            trigger: Some("a".into()),
+            path: vec!["a".into(), "h".into()],
+        }],
+    );
+    assert_eq!(
+        run(&g, "a", &GraphQuery::default(), &["h"]).nodes[0].validity,
+        Validity::Current
+    );
+    // unrestricted: strongest wins
+    g.marks.insert(
+        "a",
+        vec![
+            AsOfMark {
+                kind: Validity::NeedsReview,
+                trigger: None,
+                path: vec![],
+            },
+            AsOfMark {
+                kind: Validity::Superseded,
+                trigger: Some("h".into()),
+                path: vec![],
+            },
+            AsOfMark {
+                kind: Validity::Disputed,
+                trigger: None,
+                path: vec![],
+            },
+        ],
+    );
+    assert_eq!(
+        run(&g, "a", &GraphQuery::default(), &[]).nodes[0].validity,
+        Validity::Superseded
+    );
 }

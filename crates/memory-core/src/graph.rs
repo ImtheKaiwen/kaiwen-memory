@@ -76,6 +76,37 @@ impl GraphQuery {
     }
 }
 
+/// A validity mark that was active at the queried commit. Never the reason text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AsOfMark {
+    pub kind: Validity,
+    /// The memory whose change or relation caused the mark.
+    pub trigger: Option<String>,
+    /// The propagation path (memory ids).
+    pub path: Vec<String>,
+}
+
+/// The validity a reader may be shown: only marks whose trigger AND path the reader may see are
+/// counted, so a record the reader cannot see cannot change what a visible one shows (a hidden
+/// record that contradicts, supersedes or is depended on leaves no trace). The strongest counted
+/// mark wins: superseded > disputed > needs_review > current.
+pub fn visible_validity(marks: &[AsOfMark], sees: &dyn Fn(&str) -> bool) -> Validity {
+    let counted = |k: Validity| {
+        marks.iter().any(|m| {
+            m.kind == k && m.trigger.as_deref().is_none_or(sees) && m.path.iter().all(|p| sees(p))
+        })
+    };
+    if counted(Validity::Superseded) {
+        Validity::Superseded
+    } else if counted(Validity::Disputed) {
+        Validity::Disputed
+    } else if counted(Validity::NeedsReview) {
+        Validity::NeedsReview
+    } else {
+        Validity::Current
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AsOfEdge {
     pub relation_id: String,
@@ -148,8 +179,8 @@ pub const HARD_MAX_NODE_RELATIONS: usize = 20_000;
 pub trait AsOfGraph {
     /// Revision of `id` as of the commit, or `None` if it did not exist then.
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError>;
-    /// Effective validity of `id` as of the commit. Only called for nodes the caller may see.
-    fn validity_as_of(&self, id: &str) -> Result<Validity, StoreError>;
+    /// The marks active on `id` as of the commit. Only called for nodes the caller may see.
+    fn marks_as_of(&self, id: &str) -> Result<Vec<AsOfMark>, StoreError>;
     /// The next page (at most `limit`) of the relations touching `id` that existed at the commit
     /// and match `scan`, strictly after `after`, in `(kind, relation id)` order.
     fn edges_as_of(
@@ -175,7 +206,7 @@ pub fn traverse(
         id: seed.to_string(),
         depth: 0,
         rev: seed_rev,
-        validity: g.validity_as_of(seed)?,
+        validity: visible_validity(&g.marks_as_of(seed)?, sees),
     }];
     let mut known: BTreeSet<String> = BTreeSet::from([seed.to_string()]);
     let mut edges: Vec<AsOfEdge> = Vec::new();
@@ -244,7 +275,7 @@ pub fn traverse(
                         id: other.clone(),
                         depth: depth + 1,
                         rev,
-                        validity: g.validity_as_of(other)?,
+                        validity: visible_validity(&g.marks_as_of(other)?, sees),
                     });
                     queue.push_back((other.clone(), depth + 1));
                 }
