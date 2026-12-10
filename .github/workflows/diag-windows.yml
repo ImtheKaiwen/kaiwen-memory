@@ -43,6 +43,8 @@ jobs:
           foreach ($mode in @('serial','parallel','serial','parallel')) {
             $a = @('test','-p','memory-storage','--test','m5a1_isolation','--locked','--','--nocapture')
             if ($mode -eq 'serial') { $a += '--test-threads=1' }
-            $t = Measure-Command { & cargo @a 2>&1 | ForEach-Object { $_ } | Select-String -Pattern 'Timeout:|test result|FAILED|panicked' | ForEach-Object { Write-Output ("[$mode] " + $_.Line) } }
+            $log = "isolation-$mode-$([guid]::NewGuid().ToString('N')).log"
+            $t = Measure-Command { & cargo @a *> $log }
+            Get-Content $log | Select-String -Pattern 'Timeout:|test result|FAILED|panicked' | ForEach-Object { Write-Output ("[$mode] " + $_.Line) }
             Write-Output ("ISOLATION mode=$mode seconds=" + [math]::Round($t.TotalSeconds,1))
           }
