@@ -1,0 +1,203 @@
+//! M5-H first slice: bounded, as-of traversal of the typed relation graph (ADR-0021 relations,
+//! DEPENDENCY-ENGINE). Pure: the graph and the visibility rule are given, so every contract here is
+//! testable without a database.
+//!
+//! Contracts:
+//! - **As-of**: a relation exists at commit `N` iff `created_commit_seq <= N` and it was not
+//!   removed at or before `N`; a memory exists at `N` iff it has a revision at or before `N`.
+//!   The result describes the graph as it was, never as it is.
+//! - **Structure only**: nodes are identifiers, depth and the revision number as of `N`; edges are
+//!   relation identifiers, kinds and endpoints. No title, content, evidence or note is returned, so
+//!   a historical query cannot bring back content that was redacted or revised away.
+//! - **Current authorization applies**: a node the caller cannot see now is neither returned nor
+//!   expanded, and its edges are dropped *before* any budget is counted, so a hidden record cannot
+//!   change what a visible one reaches, its order, or whether the result is truncated.
+//! - **Bounded**: depth, node and edge budgets are hard-capped; cycles are cut by a visited set; a
+//!   cut is reported (`truncated`), never silent. Order is deterministic.
+
+use crate::store::StoreError;
+use crate::validity::RelationKind;
+use serde::Serialize;
+use std::collections::{BTreeSet, VecDeque};
+
+pub const HARD_MAX_DEPTH: u32 = 8;
+pub const HARD_MAX_NODES: usize = 200;
+pub const HARD_MAX_EDGES: usize = 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphDirection {
+    /// Follow `src -> dst` (what the seed needs).
+    Out,
+    /// Follow `dst -> src` (what rests on the seed).
+    In,
+    Both,
+}
+
+#[derive(Clone, Debug)]
+pub struct GraphQuery {
+    pub direction: GraphDirection,
+    /// Empty = every kind.
+    pub kinds: Vec<RelationKind>,
+    pub max_depth: u32,
+    pub max_nodes: usize,
+    pub max_edges: usize,
+}
+
+impl Default for GraphQuery {
+    fn default() -> Self {
+        Self {
+            direction: GraphDirection::Both,
+            kinds: Vec::new(),
+            max_depth: 2,
+            max_nodes: 50,
+            max_edges: 200,
+        }
+    }
+}
+
+impl GraphQuery {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.max_depth == 0 || self.max_depth > HARD_MAX_DEPTH {
+            return Err(format!("max_depth must be 1 to {HARD_MAX_DEPTH}"));
+        }
+        if self.max_nodes == 0 || self.max_nodes > HARD_MAX_NODES {
+            return Err(format!("max_nodes must be 1 to {HARD_MAX_NODES}"));
+        }
+        if self.max_edges == 0 || self.max_edges > HARD_MAX_EDGES {
+            return Err(format!("max_edges must be 1 to {HARD_MAX_EDGES}"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AsOfEdge {
+    pub relation_id: String,
+    pub kind: RelationKind,
+    pub src: String,
+    pub dst: String,
+    pub bound_rev: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GraphNode {
+    pub id: String,
+    pub depth: u32,
+    /// Revision of the memory as of the query commit.
+    pub rev: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GraphView {
+    pub as_of_seq: u64,
+    pub seed: String,
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<AsOfEdge>,
+    /// Why the result is not the whole reachable graph, if it is not.
+    pub truncated: Option<&'static str>,
+}
+
+impl AsOfEdge {
+    fn order_key(&self) -> (&'static str, &str) {
+        (self.kind.as_str(), &self.relation_id)
+    }
+}
+
+impl Ord for AsOfEdge {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order_key().cmp(&other.order_key())
+    }
+}
+
+impl PartialOrd for AsOfEdge {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The graph as it was at one commit. Implemented by the store; faked in tests.
+pub trait AsOfGraph {
+    /// Revision of `id` as of the commit, or `None` if it did not exist then.
+    fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError>;
+    /// Relations touching `id` that existed at the commit, at most `limit`, in a stable order.
+    fn edges_as_of(&self, id: &str, limit: usize) -> Result<Vec<AsOfEdge>, StoreError>;
+}
+
+/// Breadth-first, deterministic, bounded. `seed` must already be visible and existing; the caller
+/// checks that (a refusal that does not reveal which of the two failed).
+pub fn traverse(
+    g: &dyn AsOfGraph,
+    as_of_seq: u64,
+    seed: &str,
+    seed_rev: u64,
+    q: &GraphQuery,
+    sees: &dyn Fn(&str) -> bool,
+) -> Result<GraphView, StoreError> {
+    let mut nodes = vec![GraphNode {
+        id: seed.to_string(),
+        depth: 0,
+        rev: seed_rev,
+    }];
+    let mut known: BTreeSet<String> = BTreeSet::from([seed.to_string()]);
+    let mut edges: Vec<AsOfEdge> = Vec::new();
+    let mut seen_edges: BTreeSet<String> = BTreeSet::new();
+    let mut queue: VecDeque<(String, u32)> = VecDeque::from([(seed.to_string(), 0)]);
+    let mut truncated = None;
+    while let Some((id, depth)) = queue.pop_front() {
+        let mut touching = g.edges_as_of(&id, q.max_edges + 1)?;
+        touching.sort();
+        for e in touching {
+            if !q.kinds.is_empty() && !q.kinds.contains(&e.kind) {
+                continue;
+            }
+            let other = if e.src == id { &e.dst } else { &e.src };
+            let along = match q.direction {
+                GraphDirection::Out => e.src == id,
+                GraphDirection::In => e.dst == id,
+                GraphDirection::Both => true,
+            };
+            // eligibility first: nothing below may depend on a record the caller cannot see
+            if !along || !sees(other) {
+                continue;
+            }
+            let Some(rev) = g.rev_as_of(other)? else {
+                continue; // the neighbour did not exist yet at that commit
+            };
+            if seen_edges.contains(&e.relation_id) {
+                continue;
+            }
+            if !known.contains(other) {
+                if depth + 1 > q.max_depth {
+                    truncated.get_or_insert("max_depth");
+                    continue;
+                }
+                if nodes.len() >= q.max_nodes {
+                    truncated.get_or_insert("max_nodes");
+                    continue;
+                }
+                known.insert(other.clone());
+                nodes.push(GraphNode {
+                    id: other.clone(),
+                    depth: depth + 1,
+                    rev,
+                });
+                queue.push_back((other.clone(), depth + 1));
+            }
+            if edges.len() >= q.max_edges {
+                truncated.get_or_insert("max_edges");
+                continue;
+            }
+            seen_edges.insert(e.relation_id.clone());
+            edges.push(e);
+        }
+    }
+    edges.sort();
+    Ok(GraphView {
+        as_of_seq,
+        seed: seed.to_string(),
+        nodes,
+        edges,
+        truncated,
+    })
+}

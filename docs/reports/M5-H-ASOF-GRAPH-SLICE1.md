@@ -1,0 +1,24 @@
+# M5-H slice 1: bounded as-of relation graph (service level)
+
+> **Status:** implemented 2026-12-10, independent review pending; internal service API only (no CLI, REST, MCP or UI exposure). Requirements: R-21 (temporal queries, historical retrieval), R-22 (graph evaluation, later). Not production-ready.
+
+## What exists
+
+`MemoryService::graph_as_of(principal, workspace, seed, as_of, GraphQuery) -> GraphView`; `memory_core::graph` (pure traversal, tested without a database); store methods `memory_rev_as_of` and `relations_as_of`.
+
+- **As-of semantics.** `as_of` is `head`, a commit sequence, a commit id or a tag (existing `resolve_commit`). A relation exists at commit N iff `created_commit_seq <= N` and `removed_commit_seq` is null or `> N`. A memory exists at N iff it has a revision with `commit_seq <= N`; the node carries that revision number.
+- **Structure only.** Nodes: `id, depth, rev`. Edges: `relation_id, kind, src, dst, bound_rev`. No title, content, evidence, note or timestamp is returned, so a historical query cannot restore content that was redacted or revised away (test: redacted content absent, and the result is identical before and after redaction because redaction keeps identities and relations).
+- **Current authorization applies.** The service uses the caller's present visibility. A node the caller cannot see is neither returned nor expanded and its edges are dropped **before** any budget is counted; the pure test compares the view with and without hidden neighbours (including a path that exists only through a hidden record) for four budget settings and requires identical results. An invisible, unknown or not-yet-existing seed is one and the same `NotFound`.
+- **Bounded.** Hard caps: depth 8, nodes 200, edges 1000 (defaults 2/50/200); cycles are cut by a visited set; a cut is reported in `truncated` (`max_depth`, `max_nodes`, `max_edges`). Order is deterministic (BFS, edges ordered by `(kind, relation id)`, independent of the order the store returns them).
+
+## Tests
+
+`crates/memory-core/tests/graph.rs` (7, synthetic graph): cycle, direction and kind filters, as-of creation and removal, budgets and validation, hidden-record interference, determinism, only structure serialized. `crates/memory-storage/tests/graph_as_of.rs` (3, real vault): history through adds and removals, not-yet-existing seed, redaction. Mutation checks: dropping the visibility test fails the interference test; ignoring `removed_commit_seq` fails the history test.
+
+## Not done
+
+1. **No exposure.** Nothing in the CLI, daemon routes, MCP or SDKs; no authorization surface beyond the service's.
+2. **Real restricted principal untested.** The visibility rule is exercised through the predicate in the pure test; a test with an agent principal whose labels limit its destination against a real vault is still to be added.
+3. **Index.** `relations_as_of` filters on `(src or dst)` and the commit columns; the existing partial indexes cover active relations only, so a large graph needs a covering index (a migration) before this is used on big vaults.
+4. **Identity-level versus revision-bound dependencies** are returned as stored (`bound_rev`); historical dependency *state* (validity at commit N) is not computed. Validity as of N, dependency closure, graph expansion in retrieval, graph eligibility inside ranking, branch awareness and the ablation experiment are later slices.
+5. Memory-level time (`valid_from`/`valid_to` of a record) is not interpreted here; the query is by commit, which is what history guarantees.

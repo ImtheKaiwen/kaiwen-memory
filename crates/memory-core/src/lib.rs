@@ -11,6 +11,7 @@ pub mod error;
 pub mod event;
 pub mod extract;
 pub mod fusion;
+pub mod graph;
 pub mod ids;
 pub mod inbox;
 pub mod index;

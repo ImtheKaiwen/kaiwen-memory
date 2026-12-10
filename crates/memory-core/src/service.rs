@@ -1463,6 +1463,9 @@ mod dense;
 #[path = "service_fusion.rs"]
 mod fusion_search;
 
+#[path = "service_graph.rs"]
+mod graph_read;
+
 #[path = "service_m2.rs"]
 mod m2;
 
