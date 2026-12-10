@@ -540,3 +540,54 @@ fn the_validity_as_of_query_uses_its_index() {
     assert!(all.contains("idx_marks_asof"), "{all}");
     assert!(!all.contains("SCAN validity_marks"), "{all}");
 }
+
+/// The dependency closure of a record as of a commit is a bounded, directed, kind-filtered
+/// as-of query; no separate machinery. It is structure only and NEVER decides whether a record is
+/// usable (that is the canonical dependency validity, which this view does not replace).
+#[test]
+fn a_dependency_closure_as_of_a_commit_ignores_later_dependencies_and_is_never_silently_cut() {
+    let f = fx();
+    let [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(|t| f.memory(t));
+    f.relate(RelationKind::DependsOn, &a, &b);
+    f.relate(RelationKind::DependsOn, &b, &c);
+    let (a_e, _) = f.relate(RelationKind::DependsOn, &a, &e);
+    f.relate(RelationKind::RelatedTo, &a, &d); // not a dependency
+    let n = f.head();
+    f.relate(RelationKind::DependsOn, &c, &d); // a later dependency
+    f.svc.remove_relation(&f.owner, &f.ws, &a_e, None).unwrap(); // a later removal
+    let closure = |at: &str, max_nodes: usize| {
+        f.svc
+            .graph_as_of(
+                &f.owner,
+                &f.ws,
+                &a,
+                at,
+                &GraphQuery {
+                    direction: GraphDirection::Out,
+                    kinds: vec![RelationKind::DependsOn],
+                    max_depth: 8,
+                    max_nodes,
+                    max_edges: 100,
+                },
+            )
+            .unwrap()
+    };
+    let ids = |v: &memory_core::graph::GraphView| {
+        let mut x: Vec<String> = v.nodes.iter().map(|n| n.id.clone()).collect();
+        x.sort();
+        x
+    };
+    let mut then = vec![a.clone(), b.clone(), c.clone(), e.clone()];
+    then.sort();
+    assert_eq!(ids(&closure(&n.to_string(), 50)), then);
+    let mut now = vec![a.clone(), b.clone(), c.clone(), d.clone()];
+    now.sort();
+    assert_eq!(ids(&closure("head", 50)), now);
+    // a closure that does not fit says so
+    let cut = closure(&n.to_string(), 2);
+    assert_eq!(cut.nodes.len(), 2);
+    assert!(
+        cut.truncated.is_some(),
+        "an incomplete closure must be flagged"
+    );
+}
