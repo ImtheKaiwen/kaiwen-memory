@@ -10,6 +10,15 @@
 //! Every number in [`Thresholds::default`] is a **provisional, uncalibrated** placeholder that has
 //! not been benchmarked on any machine; calibrating them is an open maintainer decision.
 //! Unknown (`None`) probe values are treated as unavailable, never as "enough".
+//!
+//! A [`Recommendation`] is a **point-in-time advisory** computed from the CURRENT available RAM and
+//! disk, so it can drop when the machine is busy. A caller must never re-apply it automatically
+//! (that would change the model under pressure); only the user applies a profile. `fallback` is the
+//! only pressure response, and it never leaves the chosen space. Budgets are derived from the
+//! available RAM (a quarter), so a model that needs more than that is served lexically
+//! (`RAM_BUDGET_TOO_SMALL`) even on the profile that RAM qualified; the thresholds do not yet
+//! account for model sizes. A machine whose only known backend is a GPU is recommended Lite: a
+//! CPU backend for the chosen space is required (`NO_CPU_BACKEND_KNOWN`).
 
 use serde::{Deserialize, Serialize};
 
@@ -43,8 +52,10 @@ pub struct Probes {
 /// What the user chose and may override by hand. Every field is optional.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
-    /// An explicit profile: always honoured as the *wish*; a missing capability still degrades
-    /// the channel with a visible notice, it never silently substitutes another model.
+    /// An explicit profile: always honoured. A shortfall is only REPORTED as a reason
+    /// (`EXPLICIT_PROFILE_ABOVE_CAPABILITY`, plus any capability reason such as disk or RAM); the
+    /// caller must still ask [`fallback`] whether the channel can run. The disk guard does not
+    /// lower an explicit profile.
     pub profile: Option<Profile>,
     pub max_threads: Option<u32>,
     pub max_ram_mb: Option<u64>,
@@ -128,7 +139,11 @@ pub fn recommend(p: &Probes, s: &Settings, t: &Thresholds) -> Recommendation {
                 profile = Profile::Ultra;
             }
         } else {
-            reasons.push("BELOW_PERFORMANCE");
+            reasons.push(if threads.is_none() {
+                "THREADS_UNKNOWN"
+            } else {
+                "BELOW_PERFORMANCE"
+            });
         }
     }
     if have(p.disk_free_mb, t.min_disk_headroom_mb) {
@@ -174,7 +189,7 @@ pub fn recommend(p: &Probes, s: &Settings, t: &Thresholds) -> Recommendation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Pace {
     Run,
@@ -194,7 +209,7 @@ pub fn schedule(p: &Probes, s: &Settings, t: &Thresholds) -> Schedule {
     let mut reasons: Reasons = Vec::new();
     let mut pace = Pace::Run;
     let mut worse = |to: Pace, why: &'static str, pace: &mut Pace| {
-        if to as u8 > *pace as u8 {
+        if to > *pace {
             *pace = to;
         }
         reasons.push(why);
@@ -247,10 +262,12 @@ pub fn fallback(
     let mut reasons: Reasons = Vec::new();
     let gpu_ok = prefer_gpu && p.gpu_backend == Some(true) && gpu_reproduces_space == Some(true);
     if prefer_gpu && !gpu_ok {
-        reasons.push(if gpu_reproduces_space == Some(true) {
+        reasons.push(if p.gpu_backend != Some(true) {
             "GPU_UNAVAILABLE"
-        } else {
+        } else if gpu_reproduces_space == Some(false) {
             "GPU_DOES_NOT_REPRODUCE_SPACE"
+        } else {
+            "GPU_REPRODUCTION_NOT_MEASURED"
         });
     }
     if gpu_ok {

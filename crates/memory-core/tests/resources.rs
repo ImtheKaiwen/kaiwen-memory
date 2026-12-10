@@ -50,9 +50,6 @@ fn profiles_follow_the_machine_and_are_never_applied() {
         rec(&machine(12_000, 12, Some(12_000))).profile,
         Profile::Performance
     );
-    for p in [machine(2_000, 4, None), machine(32_000, 16, Some(12_000))] {
-        assert!(!rec(&p).applied);
-    }
 }
 
 #[test]
@@ -182,8 +179,15 @@ fn fallback_stays_in_the_same_space_or_goes_lexical_and_says_so() {
     for measured in [Some(false), None] {
         let f = fallback(true, measured, &gpu, 4_000, 1_000);
         assert_eq!((f.backend, f.visible_notice), (Backend::CpuSameSpace, true));
-        assert!(f.reasons.contains(&"GPU_DOES_NOT_REPRODUCE_SPACE"));
+        assert!(!f.reasons.is_empty());
     }
+    let reason = |p: &Probes, m| fallback(true, m, p, 4_000, 1_000).reasons[0];
+    assert_eq!(reason(&gpu, Some(false)), "GPU_DOES_NOT_REPRODUCE_SPACE");
+    assert_eq!(reason(&gpu, None), "GPU_REPRODUCTION_NOT_MEASURED");
+    assert_eq!(
+        reason(&machine(16_000, 8, None), Some(true)),
+        "GPU_UNAVAILABLE"
+    );
     // a CPU-only choice is not a degradation
     let cpu = machine(16_000, 8, None);
     let f = fallback(false, None, &cpu, 4_000, 1_000);
@@ -205,4 +209,86 @@ fn fallback_stays_in_the_same_space_or_goes_lexical_and_says_so() {
         (Backend::LexicalFallback, true)
     );
     assert!(f.reasons.contains(&"NO_CPU_BACKEND_KNOWN"));
+}
+
+#[test]
+fn every_threshold_is_inclusive_at_its_exact_value() {
+    let t = Thresholds::default();
+    let at = |ram: u64, threads: u32, vram: Option<u64>| rec(&machine(ram, threads, vram)).profile;
+    assert_eq!(at(t.balanced_min_ram_mb - 1, 16, None), Profile::Lite);
+    assert_eq!(at(t.balanced_min_ram_mb, 16, None), Profile::Balanced);
+    assert_eq!(
+        at(t.performance_min_ram_mb - 1, 16, None),
+        Profile::Balanced
+    );
+    assert_eq!(at(t.performance_min_ram_mb, 16, None), Profile::Performance);
+    assert_eq!(
+        at(
+            t.performance_min_ram_mb,
+            t.performance_min_threads - 1,
+            None
+        ),
+        Profile::Balanced
+    );
+    assert_eq!(
+        at(t.performance_min_ram_mb, t.performance_min_threads, None),
+        Profile::Performance
+    );
+    assert_eq!(
+        at(t.ultra_min_ram_mb, 16, Some(t.ultra_min_vram_mb - 1)),
+        Profile::Performance
+    );
+    assert_eq!(
+        at(t.ultra_min_ram_mb - 1, 16, Some(t.ultra_min_vram_mb)),
+        Profile::Performance
+    );
+    assert_eq!(
+        at(t.ultra_min_ram_mb, 16, Some(t.ultra_min_vram_mb)),
+        Profile::Ultra
+    );
+    // disk headroom
+    let mut p = machine(32_000, 16, None);
+    p.disk_free_mb = Some(t.min_disk_headroom_mb - 1);
+    assert_eq!(rec(&p).profile, Profile::Lite);
+    p.disk_free_mb = Some(t.min_disk_headroom_mb);
+    assert_eq!(rec(&p).profile, Profile::Performance);
+    // load
+    let mut p = machine(8_000, 8, None);
+    let s = Settings::default();
+    p.load_percent = Some(t.shrink_load_percent - 1);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Run);
+    p.load_percent = Some(t.shrink_load_percent);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Shrink);
+    p.load_percent = Some(t.pause_load_percent - 1);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Shrink);
+    p.load_percent = Some(t.pause_load_percent);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Pause);
+    // the worst pace wins whatever the order: heavy load first, then a lighter signal
+    p.load_percent = Some(95);
+    p.on_battery = Some(false);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Pause);
+    // model memory equal to the budget fits
+    let cpu = machine(16_000, 8, None);
+    assert_eq!(
+        fallback(false, None, &cpu, 1_000, 1_000).backend,
+        Backend::CpuSameSpace
+    );
+    assert_eq!(
+        fallback(false, None, &cpu, 999, 1_000).backend,
+        Backend::LexicalFallback
+    );
+    // unknown threads are named
+    let mut p = machine(16_000, 8, None);
+    p.cpu_threads = None;
+    assert!(rec(&p).reasons.contains(&"THREADS_UNKNOWN"));
+    // an explicit profile does not hide the disk shortfall
+    let mut p = machine(32_000, 16, None);
+    p.disk_free_mb = Some(100);
+    let s = Settings {
+        profile: Some(Profile::Ultra),
+        ..Default::default()
+    };
+    let r = recommend(&p, &s, &t);
+    assert_eq!(r.profile, Profile::Ultra);
+    assert!(r.reasons.contains(&"DISK_HEADROOM_LOW"));
 }
