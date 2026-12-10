@@ -4,6 +4,23 @@
 
 **Stage:** M0 closed; M1 accepted; M2 and M3 conditionally accepted; **M4 closed, accepted with conditions** on 2026-12-06 ([decision](docs/reports/M4-FINAL-ASSESSMENT.md#closure-decision-maintainer-2026-12-06)). **Release:** none; not production-ready. The repository is public under Apache-2.0; M4 was merged into `main` on 2026-12-06 (PR #1, merge commit `b26540c`, head `6888c31`); no release. **M5:** [M5-A](docs/reports/M5-A-EVALUATION-BASELINE.md) `READY_FOR_REVIEW`, not merged (Ubuntu CI failed on a pre-existing test race); [M5-A1 retrieval isolation](docs/reports/M5-A1-RETRIEVAL-ISOLATION.md) implemented on a draft PR, not merged: ranking and candidate limits now see only records the caller may receive (**migration 9**). M5-B merged. Review warnings have a reserved budget allowance. Open: timing side channel; same-batch identifier ties; commit p95 about 30 % higher at 100 000.
 
+## Status summary, 2026-12-10 (reconciliation; history below is unchanged)
+
+Words are used strictly: **Proposed** (a design awaiting maintainer review), **Accepted** (the maintainer accepted it), **Implemented** (code exists), **Merged** (on `main`), **Production-ready** (nothing in this repository is).
+
+| Area | Status |
+| --- | --- |
+| ADR-0052 A (atomic label) | Accepted; implemented; merged (PR #21) |
+| ADR-0052 C-1 protected restore, C-2 redaction durability | Accepted as direction; implemented; merged (PR #23, #24); experimental |
+| ADR-0052 B retry identity | Accepted as direction; first two slices implemented and merged (PR #27, #33, #37); **not closed** |
+| ADR-0053 restore lineage and ledger anchoring | **Proposed** (design only, PR #40); not implemented |
+| M5-G resource manager (ADR-0037) | ADR Proposed; slices 1 and 2 implemented; slice 1 merged, slice 2 in PR #41; thresholds uncalibrated |
+| M5-H temporal graph | slice 1 and the index migration implemented and merged; later slices (historical validity, dependency closure, expansion, ablation) not started |
+| M5-F3 abstention | contract only; provisional engineering targets recorded in the maintainer decisions; no rule, no production strategy |
+| M6, M7 | not started; direction recorded, no packages or toolchains acquired |
+| Windows writer timeout | **open, cause unknown**; four diagnostic runs used (reports); test fixtures of `m5a1_isolation` now run one at a time as a mitigation of the test's contention, not a fix |
+| Release | none; not production-ready |
+
 ## M5 status
 
 **M5-E: CLOSED WITH CONDITIONS** (maintainer, 2026-12-08). E1 to E3: exact retrieval optimizations completed. A2/A3: bounded optimization completed. E4: evaluated, FP32 retained. E5: E5 Small and Granite validated ([report](docs/reports/M5-E5-GRANITE.md), [ADR-0049](docs/adr/0049-own-modernbert-encoder.md) Accepted with conditions; ModernBERT inputs limited to 512 tokens). ONNX, E5 Base and Qwen3: deferred (the two models until the independent v2 evaluation shows a gap that justifies them). Production model selection: **pending the independent v2 evaluation**. Lexical and compilation Q5: **NOT MET**. Q6: **NOT DEMONSTRATED**. Dense latency: preliminary successful controlled measurements, not certification. All unresolved durability, authorization, writer-timeout, purge and platform reliability findings stay open, as does the end-to-end query deadline. Next: M5-F, an internal experimental fusion foundation (no adapter, no default change).
@@ -16,9 +33,9 @@ Reliability slice and F3 preparation (2026-12-08, not merged): [investigation](d
 
 **M5-F2: CLOSED** (maintainer, 2026-12-08): ADR-0051 accepted as an experimental rule, not a production ranking decision. Plain RRF, evidence-aware RRF, exact lexical and exact dense retrieval with both models are preserved. A general hybrid advantage over dense retrieval is not demonstrated; abstention and context noise are unresolved. `evidence_share`, RRF weights and candidate depth are not tuned again on dev-v1.
 
-M5-H slice 1 (service level, not production): bounded as-of relation graph, structure only ([report](docs/reports/M5-H-ASOF-GRAPH-SLICE1.md)); no exposure, no retrieval integration, no historical validity yet.
-M5-G first slice (not production): deterministic resource-manager decisions in `memory_core::resources` ([report](docs/reports/M5-G-RESOURCE-MANAGER.md)); no probing, no integration, thresholds uncalibrated.
-Redaction durability (ADR-0052 part C-2, merged in PR #24, `0089a2b`; independent review findings fixed): [report](docs/reports/M5-REDACTION-DURABILITY-C2.md). Schema 14. Part B: first slice (caller-chosen `operation_id`) in [this report](docs/reports/M5-MCP-OPERATION-IDENTITY-B.md); journal and pending-operation recovery not implemented.
+M5-H slice 1 (merged in PR #29, `6eacfa4`; service level, not production): bounded as-of relation graph, structure only ([report](docs/reports/M5-H-ASOF-GRAPH-SLICE1.md)); migration 15 adds the as-of relation indexes (PR #38); no exposure, no retrieval integration, no historical validity or dependency closure yet.
+M5-G (not production; ADR-0037 Proposed): deterministic resource-manager decisions in `memory_core::resources` (merged, PR #28) and, in slice 2 (PR #41), standard-library probes (CPU threads everywhere, RAM and load on Linux only; disk, GPU, battery and SIMD unknown), a model-fit check that needs a measured runtime memory, and the read-only `resources` command ([report](docs/reports/M5-G-RESOURCE-MANAGER.md)); no indexer integration, thresholds uncalibrated.
+Redaction durability (ADR-0052 part C-2, merged in PR #24, `0089a2b`; independent review findings fixed): [report](docs/reports/M5-REDACTION-DURABILITY-C2.md). Schema 14. Part B: slice 1 (caller-chosen `operation_id`, [report](docs/reports/M5-MCP-OPERATION-IDENTITY-B.md)) and slice 2 (durable adapter journal, read-only `consent operations`, real-daemon end-to-end test, [report](docs/reports/M5-OPERATION-JOURNAL-B2.md)); **Part B is not closed** (batch retry and interrupted-send recovery against the daemon, daemon-side consent-generation scope, checkpoint idempotency and a recovery verb remain).
 
 Protected restoration (ADR-0052 part C-1, merged in PR #23, `9dec27f`): [report](docs/reports/M5-PROTECTED-RESTORE-C1.md). The live vault is the required freshness reference; ledger `/2` is an append-only hash chain; receipts are historical only; C-2 (redaction durability) follows in a separate PR; B is not implemented.
 
