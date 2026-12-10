@@ -503,37 +503,45 @@ pub fn list_tags(c: &Connection, ws: &str) -> Result<Vec<Tag>, StoreError> {
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
-/// The effective validity of a memory as of a commit sequence: the strongest mark that existed
-/// then (created at or before it, not cleared at or before it). Superseded beats disputed beats
-/// needs_review. Only the kind is read: never the reason, trigger or path.
-pub fn validity_as_of(
+/// The query of [`marks_as_of`] (exposed for the plan test only).
+#[doc(hidden)]
+pub const MARKS_AS_OF_SQL: &str = "SELECT kind, trigger_memory_id, path_json FROM validity_marks
+     WHERE workspace_id = ?1 AND memory_id = ?2 AND created_commit_seq <= ?3
+       AND (cleared_commit_seq IS NULL OR cleared_commit_seq > ?3)
+     ORDER BY created_commit_seq, id";
+
+/// The marks that were active on a memory as of a commit sequence (created at or before it, not
+/// cleared at or before it): their kind, the memory that triggered them and the path of the
+/// propagation. NOT the reason. The caller decides which of them the reader may count, because a
+/// mark whose trigger or path is hidden must not influence what a visible memory shows.
+pub fn marks_as_of(
     c: &Connection,
     ws: &str,
     id: &str,
     seq: u64,
-) -> Result<crate::Validity, StoreError> {
-    let mut st = c
-        .prepare_cached(
-            "SELECT DISTINCT kind FROM validity_marks
-             WHERE workspace_id = ?1 AND memory_id = ?2 AND created_commit_seq <= ?3
-               AND (cleared_commit_seq IS NULL OR cleared_commit_seq > ?3)",
-        )
+) -> Result<Vec<memory_core::graph::AsOfMark>, StoreError> {
+    let mut st = c.prepare_cached(MARKS_AS_OF_SQL).map_err(db_err)?;
+    let rows = st
+        .query_map(params![ws, id, seq as i64], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
         .map_err(db_err)?;
-    let kinds: Vec<String> = st
-        .query_map(params![ws, id, seq as i64], |r| r.get(0))
-        .map_err(db_err)?
-        .collect::<Result<_, _>>()
-        .map_err(db_err)?;
-    let has = |k: &str| kinds.iter().any(|x| x == k);
-    Ok(if has("superseded") {
-        crate::Validity::Superseded
-    } else if has("disputed") {
-        crate::Validity::Disputed
-    } else if has("needs_review") {
-        crate::Validity::NeedsReview
-    } else {
-        crate::Validity::Current
-    })
+    let mut out = Vec::new();
+    for row in rows {
+        let (kind, trigger, path) = row.map_err(db_err)?;
+        out.push(memory_core::graph::AsOfMark {
+            kind: Validity::parse(&kind)
+                .ok_or_else(|| StoreError::Internal("unknown validity mark kind".into()))?,
+            trigger,
+            path: serde_json::from_str(&path)
+                .map_err(|e| StoreError::Internal(format!("unreadable mark path: {e}")))?,
+        });
+    }
+    Ok(out)
 }
 
 /// Revision of a memory as of a commit sequence; `None` if it had no revision yet.

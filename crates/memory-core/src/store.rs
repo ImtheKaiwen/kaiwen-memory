@@ -389,14 +389,13 @@ pub trait Store:
         memory_id: &str,
         seq: u64,
     ) -> Result<Option<u64>, StoreError>;
-    /// Effective validity of a memory as of a commit sequence (only the kind of the strongest
-    /// mark that existed then).
-    fn memory_validity_as_of(
+    /// The marks active on a memory as of a commit sequence (kind, trigger, path; no reason).
+    fn memory_marks_as_of(
         &self,
         workspace_id: &str,
         memory_id: &str,
         seq: u64,
-    ) -> Result<Validity, StoreError>;
+    ) -> Result<Vec<crate::graph::AsOfMark>, StoreError>;
     /// One page of the relations touching a memory that existed at a commit sequence and match
     /// the scan's kinds and direction (applied BEFORE the limit), strictly after `after`, in
     /// `(kind, id)` order.

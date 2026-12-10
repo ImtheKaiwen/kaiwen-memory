@@ -49,7 +49,7 @@ pub use vault::{
     refuse_interrupted_restore,
 };
 #[doc(hidden)]
-pub use versioning::relations_as_of_sql;
+pub use versioning::{MARKS_AS_OF_SQL, relations_as_of_sql};
 pub use write::{Fault, Faults};
 
 use crate::migrate::db_err;
@@ -1378,13 +1378,13 @@ impl Store for SqliteStore {
     ) -> Result<Option<u64>, StoreError> {
         versioning::memory_rev_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
     }
-    fn memory_validity_as_of(
+    fn memory_marks_as_of(
         &self,
         workspace_id: &str,
         memory_id: &str,
         seq: u64,
-    ) -> Result<memory_core::validity::Validity, StoreError> {
-        versioning::validity_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+    ) -> Result<Vec<memory_core::graph::AsOfMark>, StoreError> {
+        versioning::marks_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
     }
     fn relations_as_of(
         &self,

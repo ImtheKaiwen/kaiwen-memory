@@ -300,6 +300,13 @@ fn the_as_of_query_uses_the_relation_indexes_and_needs_no_sort() {
                 all.contains("idx_relations_asof"),
                 "{direction:?} {kinds:?}: {all}"
             );
+            if format!("{direction:?}") == "Both" {
+                assert!(
+                    all.contains("idx_relations_asof_src")
+                        && all.contains("idx_relations_asof_dst"),
+                    "both halves must use an index: {all}"
+                );
+            }
             assert!(
                 !all.contains("SCAN relations"),
                 "{direction:?} {kinds:?}: {all}"
@@ -395,11 +402,10 @@ fn the_validity_as_of_query_uses_its_index() {
     let f = fx();
     let conn = rusqlite::Connection::open(f._dir.path().join("vault.db")).unwrap();
     let mut st = conn
-        .prepare(
-            "EXPLAIN QUERY PLAN SELECT DISTINCT kind FROM validity_marks
-             WHERE workspace_id = ?1 AND memory_id = ?2 AND created_commit_seq <= ?3
-               AND (cleared_commit_seq IS NULL OR cleared_commit_seq > ?3)",
-        )
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            memory_storage::MARKS_AS_OF_SQL
+        ))
         .unwrap();
     let plan: Vec<String> = st
         .query_map(rusqlite::params!["w", "m", 1i64], |r| r.get::<_, String>(3))
