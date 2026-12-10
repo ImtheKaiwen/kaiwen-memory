@@ -533,7 +533,8 @@ pub(crate) fn write_ledger(dir: &Path, ledger: &Ledger) -> Result<Durability, St
 
 /// `purge-ledger.lock`: one writer at a time across threads and processes, held from before the
 /// database is read, so an older snapshot cannot replace a newer one. Lock order: daemon
-/// ownership, then this, then the database write lock (never taken here).
+/// ownership, then the database write lock, then this (a redaction takes it inside its writer
+/// transaction, bounded). No holder of this lock ever waits for the database write lock.
 pub fn lock(dir: &Path) -> Result<File, StoreError> {
     let f = std::fs::OpenOptions::new()
         .read(true)
@@ -731,14 +732,18 @@ fn dir_of(c: &Connection) -> Result<PathBuf, StoreError> {
 /// completed, by this call chain, by a repeat of the same confirmation, or at start-up.
 pub fn prepare(c: &Connection, red: &Redaction) -> Result<Durability, StoreError> {
     let dir = dir_of(c)?;
-    let paths = VaultPaths::new(&dir);
-    let lock = lock_bounded(&dir)?;
-    let mut r = refresh_locked(c, &paths, &lock)?;
-    if r.ledger.obligations()?.contains_key(&red.id) {
-        return Ok(r.written.unwrap_or(Durability::FileAndDirectorySynced));
+    let _lock = lock_bounded(&dir)?;
+    // Only append. `c` is the writer's transaction: its rows are NOT committed yet, so the ledger
+    // must not be brought up to them here (an earlier redaction of the same group would be
+    // finalized before it is durable). Rows are recorded by the refresh after the commit.
+    let vault_id = meta_get(c, "vault_id")?.unwrap_or_default();
+    let mut ledger =
+        read_file(&ledger_path(&dir), &vault_id)?.unwrap_or_else(|| Ledger::new(&vault_id));
+    if ledger.obligations()?.contains_key(&red.id) {
+        return Ok(Durability::FileAndDirectorySynced);
     }
-    r.ledger.append(Body::Prepared(red.clone()));
-    write_ledger(&dir, &r.ledger)
+    ledger.append(Body::Prepared(red.clone()));
+    write_ledger(&dir, &ledger)
 }
 
 /// The prepared-but-unsettled obligation with this id, if the ledger holds one.

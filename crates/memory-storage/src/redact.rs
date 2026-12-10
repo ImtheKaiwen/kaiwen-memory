@@ -55,6 +55,17 @@ struct Plan {
     unidentified: Set,
 }
 
+/// The plan of an obligation that was ALREADY authorized and recorded (a ledger entry, a
+/// `prepared` record): its effects, but exactly the recorded scope. Re-expanding the spec (the
+/// sessions of a conversation, the events of a session) could add records the owner never
+/// confirmed, and the row's spec would then differ from the ledger's for good. Targets that no
+/// longer exist are skipped.
+fn plan_recorded(c: &Connection, ws: &str, spec: RedactionSpec) -> Result<Plan, StoreError> {
+    let mut p = plan(c, ws, spec.clone(), false)?;
+    p.spec = spec;
+    Ok(p)
+}
+
 fn plan(
     c: &Connection,
     ws: &str,
@@ -385,7 +396,11 @@ fn stored_report(
         return Ok(Some(RedactionReport {
             dry_run: false,
             redaction_id: Some(id.to_string()),
-            token: v["token"].as_str().unwrap_or(token).to_string(),
+            token: v["token"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .unwrap_or(token)
+                .to_string(),
             sessions: strings(&v, "sessions"),
             events: v["events"].as_u64().unwrap_or(0),
             checkpoints: v["checkpoints"].as_u64().unwrap_or(0),
@@ -508,7 +523,7 @@ pub(crate) fn complete_prepared(
             Vec::new(),
         ));
     }
-    let p = plan(c, ws, prepared.spec.clone(), false)?;
+    let p = plan_recorded(c, ws, prepared.spec.clone())?;
     let rep = report(&p, confirm.to_string(), Some(prepared.id.clone()));
     // attributed to whoever authorized it, as recorded
     let who: bool = c
@@ -544,7 +559,7 @@ pub(crate) fn replay(
     at_us: i64,
     cfg: SearchConfig,
 ) -> Result<(), StoreError> {
-    let p = plan(c, ws, spec, false)?;
+    let p = plan_recorded(c, ws, spec)?;
     apply(c, ws, id, &p, by, at_us, cfg, &Faults::default(), None)
 }
 

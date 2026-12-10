@@ -92,7 +92,25 @@ pub(crate) fn exec_group(
         let r = (|| {
             let sp = tx.savepoint().map_err(map_write)?;
             let out = exec_one(&sp, cmd, cfg, faults)?; // Err => savepoint dropped => rolled back
-            sp.commit().map_err(map_write)?;
+            if let Err(e) = sp.commit() {
+                // a redaction past its point of no return is pending, whatever fails after it
+                return Err(match &out {
+                    WriteOutcome::M3(memory_core::inbox::M3Outcome::Redacted(rep))
+                        if rep.redaction_id.is_some() =>
+                    {
+                        blocked(
+                            "REDACTION_PENDING",
+                            &format!(
+                                "redaction {} was authorized and recorded durably, but completing it failed ({}). It is NOT rolled back: repeat the same confirmation, or restart; do not treat it as not redacted",
+                                rep.redaction_id.as_deref().unwrap_or(""),
+                                map_write(e)
+                            ),
+                            rep.redaction_id.iter().cloned().collect(),
+                        )
+                    }
+                    _ => map_write(e),
+                });
+            }
             Ok(out)
         })();
         results.push(r);

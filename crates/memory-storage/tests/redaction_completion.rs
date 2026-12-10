@@ -711,3 +711,53 @@ fn a_redaction_waiting_for_the_ledger_lock_times_out_with_nothing_durable() {
         .unwrap();
     assert_eq!(recorded(&v.db()).len(), 1);
 }
+
+#[test]
+fn recording_an_obligation_never_finalizes_an_uncommitted_row_of_the_same_group() {
+    // two redactions in one writer group: the second one's `prepare` runs on the writer's own
+    // uncommitted transaction, which already holds the first one's row. If the group commit then
+    // fails, the first must still be an unsettled obligation, not a finalized one.
+    let mut v = vault();
+    let (a, b) = (v.remember("zzgroupa"), v.remember("zzgroupb"));
+    let c = rusqlite::Connection::open(v.db()).unwrap();
+    c.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let by: String = c
+        .query_row("SELECT id FROM principals LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    let red = |id: &str, m: &str| memory_storage::ledger::Redaction {
+        id: id.into(),
+        workspace_id: v.ws.clone(),
+        by: by.clone(),
+        at_us: 7,
+        spec: memory_core::inbox::RedactionSpec {
+            memories: vec![m.into()],
+            ..Default::default()
+        },
+    };
+    let (ra, rb) = (
+        red("red_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &a),
+        red("red_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", &b),
+    );
+    memory_storage::ledger::prepare(&c, &ra).unwrap();
+    // A's row is in the transaction, not committed
+    c.execute(
+        "INSERT INTO redactions(id, workspace_id, redacted_by, at_us, state, spec_json) VALUES (?1,?2,?3,7,'applying','{}')",
+        rusqlite::params![ra.id, v.ws, by],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE redactions SET state = 'applied' WHERE id = ?1",
+        [&ra.id],
+    )
+    .unwrap();
+    memory_storage::ledger::prepare(&c, &rb).unwrap();
+    c.execute_batch("ROLLBACK").unwrap(); // the group commit "failed"
+    let l = ledger_of(v.dir.path());
+    let pending: Vec<String> = l.unfinalized().into_keys().collect();
+    assert_eq!(
+        pending,
+        [ra.id.clone(), rb.id.clone()],
+        "both stay authorized"
+    );
+    assert!(!l.settled().contains(&ra.id), "A was never finalized");
+}
