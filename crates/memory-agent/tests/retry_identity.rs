@@ -127,6 +127,57 @@ impl Case {
         .unwrap();
     }
 
+    fn announce_as(&self, tool: &str, args: &Value, call_id: &str, token: &str, session: &str) {
+        let scope = Scope {
+            workspace_id: "ws_synthetic",
+            project_id: None,
+            principal_id: "pr_synthetic",
+        };
+        claim(
+            &self.layout,
+            scope,
+            session,
+            token,
+            tool,
+            args,
+            Some(call_id),
+        )
+        .unwrap();
+    }
+
+    fn generation(&self) -> String {
+        self.token.split_once(':').unwrap().1.to_string()
+    }
+
+    fn journal_scope<'a>(&'a self, generation: &'a str) -> memory_agent::journal::Scope<'a> {
+        memory_agent::journal::Scope {
+            workspace_id: "ws_synthetic",
+            principal_id: "pr_synthetic",
+            session_id: "ses_synthetic",
+            generation,
+        }
+    }
+
+    fn call_retained(&self, tool: &str, args: &Value, call_id: &str, days: u64) -> Value {
+        let api = Api {
+            layout: self.layout.clone(),
+            timeout: Duration::from_secs(10),
+            daemon_alive: |_| true,
+        };
+        let server = mcp::Server::new(api, self.root.clone(), "pr_synthetic".into())
+            .with_retention_days(days);
+        let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": tool, "arguments": args, "_meta": {"claudecode/toolUseId": call_id}}});
+        let mut out = Vec::new();
+        mcp::serve(
+            server,
+            Cursor::new(format!("{msg}\n").into_bytes()),
+            &mut out,
+        )
+        .unwrap();
+        serde_json::from_str(String::from_utf8(out).unwrap().lines().next().unwrap()).unwrap()
+    }
+
     /// One `tools/call` in a fresh server process (a restart between calls changes nothing the
     /// adapter could remember, so every call here is also a "new process").
     fn call(&self, tool: &str, args: &Value, call_id: &str) -> Value {
@@ -402,4 +453,300 @@ fn a_retry_never_bypasses_authorization() {
         1,
         "a revoked conversation never reaches the daemon again, whatever the identity"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// ADR-0052 B, journal: durable identity records, scope, generation, corruption, expiry.
+
+fn remember(op: &str) -> Value {
+    json!({"title": "decision", "content": "zzsecretcontent", "operation_id": op})
+}
+
+fn send(c: &Case, args: &Value, id: &str) -> Value {
+    c.announce("memory_remember", args, id);
+    c.call("memory_remember", args, id)
+}
+
+#[test]
+fn the_journal_records_the_identity_and_the_outcome_without_content() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503); // unknown outcome
+    let _ = send(&c, &remember("op-j1"), "toolu_journal001");
+    let gen_ = c.generation();
+    let p = memory_agent::journal::pending(&c.layout, c.journal_scope(&gen_)).unwrap();
+    assert_eq!(p.len(), 1, "an unknown outcome stays pending");
+    assert_eq!(p[0].tool, "memory_remember");
+    // a retry of the same request is allowed and reaches the daemon again under the same key
+    let _ = send(&c, &remember("op-j1"), "toolu_journal002");
+    let sent = writes(&seen, "/memories");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].key, sent[1].key);
+    // the file holds identities and digests only
+    let file = std::fs::read_dir(c.layout.data_dir.join("integrations/journal"))
+        .unwrap()
+        .flatten()
+        .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+        .find(|f| f.file_name() == "operations.json")
+        .unwrap();
+    let text = std::fs::read_to_string(file.path()).unwrap();
+    for forbidden in ["op-j1", "zzsecretcontent", "decision", "synthetic-token"] {
+        assert!(
+            !text.contains(forbidden),
+            "journal leaks {forbidden}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_finished_operation_is_no_longer_pending() {
+    let c = case();
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-j2"), "toolu_journal003");
+    let gen_ = c.generation();
+    assert!(
+        memory_agent::journal::pending(&c.layout, c.journal_scope(&gen_))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_same_id_with_another_request_is_refused_before_sending() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-j3"), "toolu_journal004");
+    let other = json!({"title": "other", "content": "zzother", "operation_id": "op-j3"});
+    let out = send(&c, &other, "toolu_journal005");
+    assert!(out.to_string().contains("OPERATION_ID_CONFLICT"), "{out}");
+    assert_eq!(writes(&seen, "/memories").len(), 1);
+    // the order of keys in the arguments does not change the request
+    let reordered =
+        json!({"operation_id": "op-j3", "content": "zzsecretcontent", "title": "decision"});
+    let _ = send(&c, &reordered, "toolu_journal006");
+    assert_eq!(
+        writes(&seen, "/memories").len(),
+        2,
+        "same request, reordered keys"
+    );
+}
+
+#[test]
+fn an_id_from_an_earlier_authorization_never_becomes_a_new_write() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-j4"), "toolu_journal007");
+    memory_agent::consent::revoke(&c.layout, &c.code).unwrap();
+    let code = memory_agent::consent::note_pending(&c.layout, "ws_synthetic", "conversation");
+    let again = memory_agent::consent::allow(&c.layout, &code, true, true).unwrap();
+    assert_ne!(again.token().split_once(':').unwrap().1, c.generation());
+    let args = remember("op-j4");
+    c.announce_as(
+        "memory_remember",
+        &args,
+        "toolu_journal008",
+        &again.token(),
+        "ses_synthetic",
+    );
+    let out = c.call("memory_remember", &args, "toolu_journal008");
+    assert!(
+        out.to_string()
+            .contains("OPERATION_ID_EARLIER_AUTHORIZATION"),
+        "{out}"
+    );
+    assert_eq!(
+        writes(&seen, "/memories").len(),
+        1,
+        "nothing was sent under the new generation"
+    );
+    // the old pending operation is not listed under the new authorization
+    let new_gen = again.token().split_once(':').unwrap().1.to_string();
+    assert!(
+        memory_agent::journal::pending(&c.layout, c.journal_scope(&new_gen))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_id_used_in_another_conversation_is_refused() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-j5"), "toolu_journal009");
+    let args = remember("op-j5");
+    c.announce_as(
+        "memory_remember",
+        &args,
+        "toolu_journal010",
+        &c.token,
+        "ses_other",
+    );
+    let out = c.call("memory_remember", &args, "toolu_journal010");
+    assert!(
+        out.to_string().contains("OPERATION_ID_OTHER_CONVERSATION"),
+        "{out}"
+    );
+    assert_eq!(writes(&seen, "/memories").len(), 1);
+}
+
+#[test]
+fn a_corrupt_journal_refuses_named_operations_and_nothing_else() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-j6"), "toolu_journal011");
+    let dir = c.layout.data_dir.join("integrations/journal");
+    let file = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+        .find(|f| f.file_name() == "operations.json")
+        .unwrap()
+        .path();
+    std::fs::write(&file, b"{ not json").unwrap();
+    let out = send(&c, &remember("op-j6"), "toolu_journal012");
+    assert!(
+        out.to_string().contains("OPERATION_JOURNAL_UNAVAILABLE"),
+        "{out}"
+    );
+    assert_eq!(writes(&seen, "/memories").len(), 1, "nothing was sent");
+    // the file is not repaired or replaced behind the user's back
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
+    // a write that names no operation id does not depend on the journal
+    let plain = json!({"title": "t", "content": "c"});
+    let _ = send(&c, &plain, "toolu_journal013");
+    assert_eq!(writes(&seen, "/memories").len(), 2);
+}
+
+#[test]
+fn an_expired_record_keeps_refusing_the_id() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let args = remember("op-j7");
+    c.announce("memory_remember", &args, "toolu_journal014");
+    let first = c.call_retained("memory_remember", &args, "toolu_journal014", 0);
+    assert!(
+        first.to_string().contains("TIMEOUT")
+            || first["error"].is_object()
+            || first["result"].is_object()
+    );
+    assert_eq!(writes(&seen, "/memories").len(), 1);
+    std::thread::sleep(Duration::from_millis(5));
+    c.announce("memory_remember", &args, "toolu_journal015");
+    let out = c.call_retained("memory_remember", &args, "toolu_journal015", 0);
+    assert!(out.to_string().contains("OPERATION_ID_EXPIRED"), "{out}");
+    assert_eq!(
+        writes(&seen, "/memories").len(),
+        1,
+        "an expired identity is never a fresh write"
+    );
+    // it stays refused on every later attempt, and in any conversation
+    c.announce_as(
+        "memory_remember",
+        &args,
+        "toolu_journal016",
+        &c.token,
+        "ses_other",
+    );
+    let out = c.call_retained("memory_remember", &args, "toolu_journal016", 30);
+    assert!(out.to_string().contains("OPERATION_ID_EXPIRED"), "{out}");
+    assert_eq!(writes(&seen, "/memories").len(), 1);
+}
+
+#[test]
+fn concurrent_attempts_leave_one_consistent_record() {
+    let c = case();
+    let key = mcp::operation_key("memory_remember", "ses_synthetic", "op-j8");
+    let fam = memory_agent::journal::family("memory_remember", "op-j8");
+    let gen_ = c.generation();
+    let layout = c.layout.clone();
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let (layout, key, fam, gen_) = (layout.clone(), key.clone(), fam.clone(), gen_.clone());
+            std::thread::spawn(move || {
+                memory_agent::journal::begin(
+                    &layout,
+                    memory_agent::journal::Scope {
+                        workspace_id: "ws_synthetic",
+                        principal_id: "pr_synthetic",
+                        session_id: "ses_synthetic",
+                        generation: &gen_,
+                    },
+                    &key,
+                    &fam,
+                    "memory_remember",
+                    "digest",
+                    memory_core::time::now_us(),
+                    30,
+                )
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles
+        .into_iter()
+        .map(|h| h.join().unwrap().unwrap())
+        .collect();
+    use memory_agent::journal::Began;
+    assert_eq!(
+        results.iter().filter(|r| **r == Began::Fresh).count(),
+        1,
+        "{results:?}"
+    );
+    assert_eq!(
+        memory_agent::journal::pending(&c.layout, c.journal_scope(&gen_))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn the_pending_view_is_limited_to_the_asking_scope() {
+    let c = case();
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-j9"), "toolu_journal017");
+    let gen_ = c.generation();
+    let mine = c.journal_scope(&gen_);
+    assert_eq!(
+        memory_agent::journal::pending(&c.layout, mine)
+            .unwrap()
+            .len(),
+        1
+    );
+    for other in [
+        memory_agent::journal::Scope {
+            workspace_id: "ws_other",
+            ..mine
+        },
+        memory_agent::journal::Scope {
+            principal_id: "pr_other",
+            ..mine
+        },
+        memory_agent::journal::Scope {
+            session_id: "ses_other",
+            ..mine
+        },
+        memory_agent::journal::Scope {
+            generation: "other-generation",
+            ..mine
+        },
+    ] {
+        assert!(
+            memory_agent::journal::pending(&c.layout, other)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn the_owner_can_inspect_operations_read_only() {
+    let c = case();
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-j10"), "toolu_journal018");
+    let v = memory_agent::journal::inspect(&c.layout).unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].state, memory_agent::journal::State::Pending);
+    let text = serde_json::to_string(&v).unwrap();
+    assert!(!text.contains("op-j10") && !text.contains("zzsecretcontent"));
+    // inspecting changes nothing
+    assert_eq!(memory_agent::journal::inspect(&c.layout).unwrap(), v);
 }

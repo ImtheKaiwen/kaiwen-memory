@@ -579,7 +579,7 @@ pub fn block_purged(ctx: &Ctx, session_id: &str) -> R {
 
 /// The owner decides which client sessions are captured. This needs no daemon and no token.
 pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "consent list claude-code|codex | consent allow claude-code|codex SESSION [--read-only|--capture-only] | consent revoke claude-code|codex SESSION";
+    const U: &str = "consent list claude-code|codex | consent operations claude-code|codex | consent allow claude-code|codex SESSION [--read-only|--capture-only] | consent revoke claude-code|codex SESSION";
     let p = parse(a, &spec(&[("read-only", false), ("capture-only", false)]))?;
     let action = p.positional.first().cloned().unwrap_or_default();
     let client = client_kind(p.positional.get(1), U)?;
@@ -603,6 +603,28 @@ pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
                     "
 ",
                 )
+            });
+        }
+        ("operations", None) => {
+            // read only: lists the write identities this client has started; recovery is a new
+            // request by the authorized caller, never a replay from here
+            let ops = match memory_agent::journal::inspect(&layout) {
+                Ok(o) => o,
+                Err(e) => return fail(format!("the operation journal is not readable: {e}")),
+            };
+            ctx.print(&json!({"operations": ops}), || {
+                ops.iter()
+                    .map(|o| {
+                        format!(
+                            "{:?}  {}  {}  session {}",
+                            o.state,
+                            o.tool,
+                            &o.key[..o.key.len().min(14)],
+                            o.session_id
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
             });
         }
         ("allow" | "revoke", Some(which)) => {

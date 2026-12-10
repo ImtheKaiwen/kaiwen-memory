@@ -7,6 +7,7 @@ pub mod binding;
 pub mod consent;
 pub mod hooks;
 pub mod install;
+pub mod journal;
 pub mod mcp;
 pub mod spool;
 pub mod transcript;

@@ -207,6 +207,8 @@ pub struct Server {
     op_key: Option<String>,
     /// The validated `operation_id` of the call being handled, before the conversation is known.
     op_id: Option<String>,
+    /// Journal retention in days (provisional default, configurable).
+    retention_days: u64,
 }
 
 /// The idempotency key of one logical write. It depends only on the tool, the authorized
@@ -253,7 +255,14 @@ impl Server {
             held: None,
             op_key: None,
             op_id: None,
+            retention_days: crate::journal::DEFAULT_RETENTION_DAYS,
         }
+    }
+
+    /// Override the journal retention (days). Bounded by the journal.
+    pub fn with_retention_days(mut self, days: u64) -> Self {
+        self.retention_days = days;
+        self
     }
 
     fn get(&self, path: &str) -> Result<Value, ApiError> {
@@ -269,8 +278,22 @@ impl Server {
             .clone()
             .unwrap_or_else(|| format!("mcp-{}", unique_id()));
         let hinted = self.op_key.is_some();
-        self.api
-            .call(method, &path, Some(&body), Some(&key))
+        let outcome = self.api.call(method, &path, Some(&body), Some(&key));
+        if hinted {
+            // 2xx: done. A definitive refusal (4xx): refused. Anything else is an unknown outcome
+            // and the entry stays pending.
+            let state = match &outcome {
+                Ok(_) => Some(crate::journal::State::Done),
+                Err(ApiError::Refused { status, .. }) if (400..500).contains(status) => {
+                    Some(crate::journal::State::Refused)
+                }
+                Err(_) => None,
+            };
+            if let Some(state) = state {
+                crate::journal::finish(&self.api.layout, &key, state, memory_core::time::now_us());
+            }
+        }
+        outcome
             .map_err(|e| match e {
                 ApiError::Refused {
                     status,
@@ -348,7 +371,39 @@ impl Server {
         }
         // scoped by the conversation the call is bound to
         if let Some(op) = self.op_id.take() {
-            self.op_key = Some(operation_key(name, &self.session()?, &op));
+            let session = self.session()?;
+            let key = operation_key(name, &session, &op);
+            // recorded durably BEFORE anything is sent; a refusal here sends nothing
+            let generation = self
+                .bound
+                .as_ref()
+                .and_then(|b| b.1.split_once(':'))
+                .map_or("", |(_, g)| g);
+            let mut payload = a.clone();
+            payload.remove("operation_id");
+            let scope = crate::journal::Scope {
+                workspace_id: &self.root.workspace_id,
+                principal_id: &self.principal_id,
+                session_id: &session,
+                generation,
+            };
+            crate::journal::begin(
+                &self.api.layout,
+                scope,
+                &key,
+                &crate::journal::family(name, &op),
+                name,
+                &crate::journal::canonical_digest(&Value::Object(payload)),
+                memory_core::time::now_us(),
+                self.retention_days,
+            )
+            .map_err(|r| ApiError::Refused {
+                status: 409,
+                code: r.code().into(),
+                message: r.message(),
+                body: Value::Null,
+            })?;
+            self.op_key = Some(key);
         }
         match name {
             "memory_recall" => {
