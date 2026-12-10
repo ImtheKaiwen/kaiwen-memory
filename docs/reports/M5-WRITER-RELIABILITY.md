@@ -117,3 +117,27 @@ Hypotheses, by fit (inferred, **none observed**): a disk synchronization or I/O 
 Done in response (test-only, no production timeout, durability or SQLite setting changed): the fixture now records the latency of every write and, on a failure, reports the failing step, its duration, the vault's age, the p50/p99/max of the earlier writes, the number of fixtures alive in the binary and the CPU count. The next occurrence therefore carries the evidence that separates "everything was slow" from "one commit stalled".
 
 Proposed, **not run** (each needs repeated CI jobs on a throwaway branch): (A) a commit-latency probe with `wal_hook`, to see whether stalls land on checkpoint boundaries; (B) the same binary with `--test-threads=1` versus the default, repeated, plus a raw `FlushFileBuffers` loop on the runner's temporary drive. A passing rerun does not close this finding.
+
+## Windows commit stall: bounded diagnostic plan (2026-12-10, fixed BEFORE any run)
+
+Maintainer authorization (2026-12-10): small, controlled experiments on existing synthetic fixtures; **at most four dedicated Windows diagnostic CI runs** (standard PR CI is not counted and is not used to provoke the failure); no production timeout increase, no weakening of `synchronous`/WAL/durability, no antivirus or OS settings changes, no new dependency, unsafe integration or paid runner. The hypothesis percentages above are **not measured probabilities** and are not used as a technical conclusion.
+
+**Question.** Where does the time go when a commit takes about 10 s: the disk flush, a checkpoint inside the commit, contention between parallel writers, or interference from file creation and deletion?
+
+**Instrument.** `crates/memory-storage/tests/diag_commit_latency.rs` (`#[ignore]`, diagnostic only) and the manually triggered workflow `diag-windows.yml` (Windows, read-only permissions). One run executes, in this order, on the runner's temporary drive with the product's pragmas (`WAL`, `synchronous=FULL`, `secure_delete=ON`), 1,500 commits of 5 x 1 KiB rows each per loop:
+
+| Variant | What differs | What it separates |
+|---|---|---|
+| v0 | no SQLite: 4 KiB write + `sync_all` | the disk flush alone |
+| v1 | one writer, product pragmas | SQLite commit on this disk |
+| v2 | four writers at once, four directories | contention between parallel test threads |
+| v3 | as v1 with `wal_autocheckpoint=0` on the probe's own scratch database (observation only) | commits that pay for a checkpoint |
+| v4 | as v1 while another thread creates and deletes small files | cleanup and file-system churn |
+
+**Measured per variant:** n, p50, p90, p99, max, number of commits over 1 s and over 5 s, number of growths of the database file seen (in WAL mode only a checkpoint writes it, so a growth marks a checkpoint boundary), and the latency of those commits. (The first draft counted WAL shrinks; the WAL file is reused rather than truncated, so that detector never fired locally and was replaced before any CI run.) The runner facts (CPU, memory, drives) are printed first.
+
+**Comparison method.** Within one run, v1 against v0 (is a slow commit a slow flush?), v2 and v4 against v1 (does contention or churn move the tail?), v3 against v1 (do the slow commits sit on checkpoint boundaries?). Across runs, the same variant's tail (p99, max, over1s, over5s) is compared to judge run-to-run variance. A cause is only named if a variant reproduces a commit of seconds that the others do not, and the same holds in a second run. A passing run with no tail proves nothing.
+
+**Run budget:** 0 of 4 used (a run is counted when the workflow starts). Planned: run 1 (all variants), run 2 (repeat), run 3 only to resolve an ambiguity found in 1 and 2, run 4 reserved. If nothing is established, the finding stays an open production blocker.
+
+**Not run yet, and why:** serial versus parallel execution of the real `m5a1_isolation` binary is not part of the probe workflow (it adds about 3 minutes per variant and the probe's v2 models the parallel case); it remains available as a later run only if the probe is ambiguous.
