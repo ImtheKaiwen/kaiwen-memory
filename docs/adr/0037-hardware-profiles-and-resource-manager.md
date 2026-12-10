@@ -1,6 +1,6 @@
 # ADR-0037: Hardware profiles and resource manager
 
-- Status: Proposed. Not implemented.
+- Status: Proposed. First slice implemented (pure decision functions, simulated hardware; see [report](../reports/M5-G-RESOURCE-MANAGER.md)); probing, scheduling integration and calibration are not.
 - Date: 2026-12-04
 - Context document: [M5 architecture](../M5-ARCHITECTURE.md)
 

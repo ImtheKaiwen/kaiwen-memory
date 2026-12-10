@@ -16,6 +16,7 @@ pub mod inbox;
 pub mod index;
 pub mod model;
 pub mod redact;
+pub mod resources;
 pub mod review;
 pub mod search;
 pub mod service;

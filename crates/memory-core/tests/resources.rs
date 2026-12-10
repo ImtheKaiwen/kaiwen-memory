@@ -1,0 +1,208 @@
+//! M5-G first slice: simulated-hardware tests of the deterministic resource manager (ADR-0037).
+//! The machines below are synthetic; no threshold here is calibrated evidence.
+
+use memory_core::resources::*;
+
+fn machine(ram: u64, threads: u32, vram: Option<u64>) -> Probes {
+    Probes {
+        cpu_threads: Some(threads),
+        simd: Some(true),
+        ram_available_mb: Some(ram),
+        disk_free_mb: Some(100_000),
+        gpu_vram_mb: vram,
+        cpu_backend: Some(true),
+        gpu_backend: vram.map(|_| true),
+        load_percent: Some(10),
+        on_battery: Some(false),
+    }
+}
+
+fn rec(p: &Probes) -> Recommendation {
+    recommend(p, &Settings::default(), &Thresholds::default())
+}
+
+#[test]
+fn the_same_probes_always_give_the_same_decision_and_reasons() {
+    let p = machine(12_000, 12, None);
+    let first = rec(&p);
+    for _ in 0..50 {
+        assert_eq!(rec(&p), first);
+    }
+    // and as the decision log would carry it
+    let json = serde_json::to_string(&first).unwrap();
+    assert_eq!(json, serde_json::to_string(&rec(&p)).unwrap());
+}
+
+#[test]
+fn profiles_follow_the_machine_and_are_never_applied() {
+    assert_eq!(rec(&machine(2_000, 4, None)).profile, Profile::Lite);
+    assert_eq!(rec(&machine(6_000, 4, None)).profile, Profile::Balanced);
+    assert_eq!(
+        rec(&machine(12_000, 12, None)).profile,
+        Profile::Performance
+    );
+    assert_eq!(
+        rec(&machine(32_000, 16, Some(12_000))).profile,
+        Profile::Ultra
+    );
+    // a GPU alone is not enough for Ultra without the RAM
+    assert_eq!(
+        rec(&machine(12_000, 12, Some(12_000))).profile,
+        Profile::Performance
+    );
+    for p in [machine(2_000, 4, None), machine(32_000, 16, Some(12_000))] {
+        assert!(!rec(&p).applied);
+    }
+}
+
+#[test]
+fn unknown_is_unavailable_never_enough() {
+    let mut p = machine(32_000, 16, Some(12_000));
+    p.ram_available_mb = None;
+    let r = rec(&p);
+    assert_eq!(r.profile, Profile::Lite);
+    assert!(r.reasons.contains(&"RAM_UNKNOWN"));
+    let mut p = machine(32_000, 16, None);
+    p.cpu_backend = None;
+    assert_eq!(rec(&p).profile, Profile::Lite);
+    let mut p = machine(32_000, 16, None);
+    p.disk_free_mb = None;
+    let r = rec(&p);
+    assert_eq!(r.profile, Profile::Lite);
+    assert!(r.reasons.contains(&"DISK_UNKNOWN"));
+    let mut p = machine(32_000, 16, None);
+    p.disk_free_mb = Some(100);
+    assert!(rec(&p).reasons.contains(&"DISK_HEADROOM_LOW"));
+    assert_eq!(rec(&Probes::default()).profile, Profile::Lite);
+}
+
+#[test]
+fn more_resources_never_lower_the_recommendation() {
+    let mut last = Profile::Lite;
+    for ram in (0..40_000).step_by(500) {
+        let now = rec(&machine(ram, 16, Some(12_000))).profile;
+        assert!(now >= last, "ram {ram}: {now:?} < {last:?}");
+        last = now;
+    }
+    let mut last = Profile::Lite;
+    for threads in 1..=32 {
+        let now = rec(&machine(12_000, threads, None)).profile;
+        assert!(now >= last);
+        last = now;
+    }
+}
+
+#[test]
+fn a_hand_set_profile_is_honoured_and_the_shortfall_stays_visible() {
+    let p = machine(2_000, 4, None);
+    let s = Settings {
+        profile: Some(Profile::Ultra),
+        ..Default::default()
+    };
+    let r = recommend(&p, &s, &Thresholds::default());
+    assert_eq!(r.profile, Profile::Ultra);
+    assert!(r.reasons.contains(&"EXPLICIT_PROFILE"));
+    assert!(r.reasons.contains(&"EXPLICIT_PROFILE_ABOVE_CAPABILITY"));
+    // a lower explicit choice is also honoured
+    let s = Settings {
+        profile: Some(Profile::Lite),
+        ..Default::default()
+    };
+    assert_eq!(
+        recommend(
+            &machine(32_000, 16, Some(12_000)),
+            &s,
+            &Thresholds::default()
+        )
+        .profile,
+        Profile::Lite
+    );
+}
+
+#[test]
+fn budgets_respect_the_users_limits_and_keep_the_machine_usable() {
+    let p = machine(16_000, 16, None);
+    let r = rec(&p);
+    assert_eq!(r.budgets.threads, 8, "half the threads by default");
+    assert_eq!(r.budgets.ram_mb, 4_000);
+    let s = Settings {
+        max_threads: Some(2),
+        max_ram_mb: Some(512),
+        ..Default::default()
+    };
+    let r = recommend(&p, &s, &Thresholds::default());
+    assert_eq!((r.budgets.threads, r.budgets.ram_mb), (2, 512));
+    // zero or unknown threads still give one
+    let r = rec(&Probes::default());
+    assert_eq!((r.budgets.threads, r.budgets.ram_mb), (1, 0));
+    let s = Settings {
+        max_threads: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(recommend(&p, &s, &Thresholds::default()).budgets.threads, 1);
+}
+
+#[test]
+fn indexing_slows_or_pauses_and_never_speeds_up() {
+    let t = Thresholds::default();
+    let s = Settings::default();
+    let mut p = machine(8_000, 8, None);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Run);
+    p.load_percent = Some(75);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Shrink);
+    p.load_percent = Some(95);
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Pause);
+    p.load_percent = None;
+    let r = schedule(&p, &s, &t);
+    assert_eq!(r.pace, Pace::Shrink, "unknown load is not idle");
+    assert!(r.reasons.contains(&"LOAD_UNKNOWN"));
+    // battery pauses unless allowed; the worst pace wins, every reason is kept
+    p.load_percent = Some(75);
+    p.on_battery = Some(true);
+    let r = schedule(&p, &s, &t);
+    assert_eq!(r.pace, Pace::Pause);
+    assert_eq!(r.reasons, ["ON_BATTERY", "LOAD_ELEVATED"]);
+    let allow = Settings {
+        allow_on_battery: true,
+        ..Default::default()
+    };
+    assert_eq!(schedule(&p, &allow, &t).pace, Pace::Shrink);
+    // a platform that does not report battery state does not pause
+    p.on_battery = None;
+    assert_eq!(schedule(&p, &s, &t).pace, Pace::Shrink);
+}
+
+#[test]
+fn fallback_stays_in_the_same_space_or_goes_lexical_and_says_so() {
+    let gpu = machine(16_000, 8, Some(12_000));
+    // the GPU reproduces the space: no notice
+    let f = fallback(true, Some(true), &gpu, 4_000, 1_000);
+    assert_eq!((f.backend, f.visible_notice), (Backend::Preferred, false));
+    // the GPU does not reproduce it, or it was never measured: CPU in the same space, with notice
+    for measured in [Some(false), None] {
+        let f = fallback(true, measured, &gpu, 4_000, 1_000);
+        assert_eq!((f.backend, f.visible_notice), (Backend::CpuSameSpace, true));
+        assert!(f.reasons.contains(&"GPU_DOES_NOT_REPRODUCE_SPACE"));
+    }
+    // a CPU-only choice is not a degradation
+    let cpu = machine(16_000, 8, None);
+    let f = fallback(false, None, &cpu, 4_000, 1_000);
+    assert_eq!(
+        (f.backend, f.visible_notice),
+        (Backend::CpuSameSpace, false)
+    );
+    // not enough memory budget for the model: lexical with a notice, never a smaller model
+    let f = fallback(false, None, &cpu, 500, 1_000);
+    assert_eq!(
+        (f.backend, f.visible_notice),
+        (Backend::LexicalFallback, true)
+    );
+    assert!(f.reasons.contains(&"RAM_BUDGET_TOO_SMALL"));
+    // no backend known at all
+    let f = fallback(false, None, &Probes::default(), 10_000, 1_000);
+    assert_eq!(
+        (f.backend, f.visible_notice),
+        (Backend::LexicalFallback, true)
+    );
+    assert!(f.reasons.contains(&"NO_CPU_BACKEND_KNOWN"));
+}
