@@ -16,6 +16,9 @@ impl AsOfGraph for StoreGraph<'_> {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         self.store.memory_rev_as_of(self.ws, id, self.seq)
     }
+    fn archived_as_of(&self, id: &str) -> Result<bool, StoreError> {
+        self.store.memory_archived_as_of(self.ws, id, self.seq)
+    }
     fn marks_as_of(&self, id: &str) -> Result<Vec<AsOfMark>, StoreError> {
         self.store.memory_marks_as_of(self.ws, id, self.seq)
     }

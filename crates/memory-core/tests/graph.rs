@@ -26,6 +26,9 @@ impl AsOfGraph for Fake {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         Ok(self.memories.get(id).filter(|c| **c <= self.at).map(|_| 1))
     }
+    fn archived_as_of(&self, _id: &str) -> Result<bool, StoreError> {
+        Ok(false)
+    }
     fn marks_as_of(&self, id: &str) -> Result<Vec<memory_core::graph::AsOfMark>, StoreError> {
         Ok(self.marks.get(id).cloned().unwrap_or_default())
     }
@@ -308,7 +311,7 @@ fn only_structure_is_ever_serialized() {
         let k: std::collections::BTreeSet<_> = n.as_object().unwrap().keys().cloned().collect();
         assert_eq!(
             k,
-            ["depth", "id", "rev", "validity"]
+            ["archived", "depth", "id", "rev", "validity"]
                 .map(String::from)
                 .into_iter()
                 .collect()

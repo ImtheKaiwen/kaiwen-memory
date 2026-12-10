@@ -591,3 +591,63 @@ fn a_dependency_closure_as_of_a_commit_ignores_later_dependencies_and_is_never_s
         "an incomplete closure must be flagged"
     );
 }
+
+#[test]
+fn archive_and_revert_history_is_answered_per_commit() {
+    let f = fx();
+    let a = f.memory("a");
+    let b = f.memory("b");
+    f.relate(RelationKind::RelatedTo, &a, &b);
+    let at = |id: &str, seq: u64| {
+        let v = f
+            .svc
+            .graph_as_of(
+                &f.owner,
+                &f.ws,
+                &a,
+                &seq.to_string(),
+                &GraphQuery::default(),
+            )
+            .unwrap();
+        v.nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| (n.rev, n.archived))
+    };
+    let live = f.head();
+    let archived = f
+        .svc
+        .archive_memory(&f.owner, &f.ws, &b, 1, None, None)
+        .unwrap();
+    let archived_at = archived.commit.as_ref().unwrap().seq;
+    // reverting to revision 1 is a new revision that is active again
+    f.svc
+        .revert_memory(&f.owner, &f.ws, &b, 1, 2, true, None, None, None)
+        .unwrap();
+    let reverted_at = f.head();
+    assert_eq!(at(&b, live), Some((1, false)));
+    assert_eq!(
+        at(&b, archived_at),
+        Some((2, true)),
+        "archived at its own commit"
+    );
+    assert_eq!(
+        at(&b, reverted_at),
+        Some((3, false)),
+        "active again after the revert"
+    );
+    // the answer for an earlier commit does not change when later ones are made
+    assert_eq!(at(&b, live), Some((1, false)));
+    // the seed itself
+    let seed = f
+        .svc
+        .graph_as_of(
+            &f.owner,
+            &f.ws,
+            &a,
+            &live.to_string(),
+            &GraphQuery::default(),
+        )
+        .unwrap();
+    assert!(!seed.nodes[0].archived);
+}
