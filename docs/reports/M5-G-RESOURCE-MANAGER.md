@@ -31,3 +31,11 @@
 3. **Thresholds are provisional placeholders, not calibrated and not benchmarked** (`Thresholds::default`). Calibrating them, and the "typical target" column of the profile table, is an open **maintainer decision**.
 4. The opt-in local microbenchmark of the architecture is not implemented.
 5. Battery state and GPU backends are inputs only; their reproduction-of-space check (`gpu_reproduces_space`) has no producer yet.
+
+## Slice 2: probes from the standard library and model fit (2026-12-10)
+
+- `memory_daemon::probes::read()` reports what the standard library alone can: CPU threads everywhere; available RAM and the load average from `/proc` on Linux. **Free disk space, GPU memory, battery state and SIMD support stay unknown** (no `unsafe`, no child process, no new dependency): they need a reviewed platform integration or an approved dependency. On Windows today only the CPU thread count is known, so a recommendation there is `Lite` with reasons that say why. Unknown is never "enough".
+- `resources::model_fit(budgets, probes, package_mb, runtime_ram_mb, thresholds)` takes the model package size and its **measured** runtime memory: unmeasured memory, unknown package size, memory above the budget, a package larger than the disk headroom, and unknown disk all report a reason and are never "fits".
+- `kaiwen-memory resources [--model-package-mb N] [--model-ram-mb N]` prints probes, recommendation, indexing pace and model fit. Read only, advice only, nothing applied, nothing downloaded, no vault touched.
+- Tests: parsers (including garbage), unknown stays unknown, model fit cases, the CLI command.
+- Still not done: disk, GPU, battery and SIMD probes; scheduling integration with the indexer; lazy load and idle unload; the pressure behaviour wired to a real backend; calibration of the thresholds (provisional); ADR-0037 stays Proposed.

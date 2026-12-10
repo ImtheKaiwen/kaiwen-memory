@@ -295,3 +295,38 @@ pub fn fallback(
         reasons,
     }
 }
+
+/// Whether a chosen model fits the budgets: its package on disk and its MEASURED runtime memory.
+/// `None` means not measured, which is never read as "fits". Advice only; it selects nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModelFit {
+    pub fits: bool,
+    pub reasons: Reasons,
+}
+
+pub fn model_fit(
+    budgets: &Budgets,
+    p: &Probes,
+    package_mb: Option<u64>,
+    runtime_ram_mb: Option<u64>,
+    t: &Thresholds,
+) -> ModelFit {
+    let mut reasons: Reasons = Vec::new();
+    match runtime_ram_mb {
+        None => reasons.push("MODEL_RAM_NOT_MEASURED"),
+        Some(r) if r > budgets.ram_mb => reasons.push("MODEL_RAM_EXCEEDS_BUDGET"),
+        _ => {}
+    }
+    match (package_mb, p.disk_free_mb) {
+        (None, _) => reasons.push("MODEL_PACKAGE_SIZE_UNKNOWN"),
+        (_, None) => reasons.push("DISK_UNKNOWN"),
+        (Some(pkg), Some(free)) if free < pkg.saturating_add(t.min_disk_headroom_mb) => {
+            reasons.push("MODEL_PACKAGE_EXCEEDS_DISK")
+        }
+        _ => {}
+    }
+    ModelFit {
+        fits: reasons.is_empty(),
+        reasons,
+    }
+}

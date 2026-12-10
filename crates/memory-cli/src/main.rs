@@ -570,6 +570,54 @@ fn cmd_doctor(ctx: &Ctx, a: &[String]) -> R {
     }
 }
 
+/// Advice only (ADR-0037, proposed): what this machine reports, the profile and budgets it would
+/// support, the indexing pace right now, and whether a named model would fit. Nothing is applied
+/// or downloaded; unknown values are reported as unknown and never count as enough.
+fn cmd_resources(ctx: &Ctx, a: &[String]) -> R {
+    use memory_core::resources::{Settings, Thresholds, model_fit, recommend, schedule};
+    let p = parse(
+        a,
+        &spec(&[("model-package-mb", true), ("model-ram-mb", true)]),
+    )?;
+    p.exactly(0, "no positional arguments")?;
+    let num = |name: &str| -> R<Option<u64>> {
+        p.get(name)
+            .map(|v| {
+                v.parse::<u64>()
+                    .map_err(|_| err1(format!("--{name} must be a whole number of megabytes")))
+            })
+            .transpose()
+    };
+    let (package, runtime) = (num("model-package-mb")?, num("model-ram-mb")?);
+    let mut probes = memory_daemon::probes::read();
+    // no inference backend is probed here: without one the recommendation is Lite and says so
+    probes.cpu_backend = None;
+    let (settings, thresholds) = (Settings::default(), Thresholds::default());
+    let rec = recommend(&probes, &settings, &thresholds);
+    let pace = schedule(&probes, &settings, &thresholds);
+    let fit = (package.is_some() || runtime.is_some())
+        .then(|| model_fit(&rec.budgets, &probes, package, runtime, &thresholds));
+    ctx.print(
+        &json!({
+            "advice_only": true,
+            "thresholds": "provisional and uncalibrated",
+            "probes": probes,
+            "recommendation": rec,
+            "indexing": pace,
+            "model_fit": fit,
+        }),
+        || {
+            format!(
+                "Advice only, nothing was changed. Profile {:?} (reasons: {}). Indexing: {:?}.",
+                rec.profile,
+                rec.reasons.join(", "),
+                pace.pace
+            )
+        },
+    );
+    Ok(())
+}
+
 fn exclusive(ctx: &Ctx) -> R<std::fs::File> {
     acquire_daemon_lock(&ctx.paths())
         .map_err(|_| err1("the vault is in use by the daemon: run `kaiwen-memory stop` first"))
@@ -1261,7 +1309,7 @@ fn usage() -> &'static str {
 Usage: kaiwen-memory <command> [options]
 
 Setup:      init [--normalization none|turkic|turkic_ascii] [--prefix-len N]
-Daemon:     start [--port N] | stop | status | doctor | serve (foreground)
+Daemon:     start [--port N] | stop | status | doctor | resources [--model-package-mb N] [--model-ram-mb N] | serve (foreground)
 Admin:      principal create <name> --kind user|agent [--admin] [--token-out FILE]
             grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]
             session purge <id> --workspace W [--conversation REF,..] --dry-run | --confirm <token>
@@ -1354,6 +1402,7 @@ fn run() -> R {
         "stop" => cmd_stop(&ctx, rest),
         "status" => cmd_status(&ctx, rest),
         "doctor" => cmd_doctor(&ctx, rest),
+        "resources" => cmd_resources(&ctx, rest),
         "reindex" => cmd_reindex(&ctx, rest),
         "backup" => cmd_backup(&ctx, rest),
         "restore" => cmd_restore(&ctx, rest),
