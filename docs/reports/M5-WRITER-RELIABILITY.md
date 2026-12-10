@@ -97,3 +97,23 @@ under concurrent failures it may describe another caller's timeout, and a later 
 - **Unknown:** the root cause; whether the commit eventually succeeded is not recorded.
 
 No timeout was raised, durability was not changed, no job was rerun to provoke it. `last_timeout()` remains a store-wide snapshot, not a per-request trace; here only one fixture call failed.
+
+## Windows CI commit stall: evidence analysis, 2026-12-10 (OPEN — no root cause established)
+
+Symptom: intermittent `Timeout` in `rust (windows-latest)`, test binary `m5a1_isolation` (fixture builders), `TimeoutReport { origin: AckWait, waited ≈ 10.0 s, taken_after: 22–38 µs, writer_phase: Commit, phase_for ≈ 9.99 s, writer_background: false, reply_was_ready: false }`. The writer took the job at once; it stalled inside `tx.commit()` (the probe's `Commit` phase spans the WAL write, the `synchronous = FULL` fsync **and** SQLite's automatic WAL checkpoint; the existing data cannot separate them).
+
+| Run | Commit | Outcome | Binary time |
+| --- | --- | --- | --- |
+| main | 6dcaba1 | pass | 98.8 s |
+| PR #22 | 3983d78 | pass | 77.7 s |
+| main | 8299263 (docs only), attempt 1 / 2 | FAIL create_memory / add_relation | 138.9 s / 133.8 s |
+| PR #23 | 3a9fddc / 3a14797 | pass | 117.5 s / (pass) |
+| main | 9dec27f | FAIL set_sharing (+ `eligibility_precedes…`) | — |
+
+Observations (not causes): the failing binaries are the slowest ones; the test does ≈ 1,215 sequential `synchronous = FULL` commits (60–100 ms each even when it passes; ≈ 34 s on the maintainer's machine, 3× that on the runner); `journal_mode = WAL`, `synchronous = FULL`, `secure_delete = ON`, default `wal_autocheckpoint`; a SQLite busy wait would end at 5 s with `SqliteBusy`, not run 10 s as `AckWait`; nothing issues `wal_checkpoint(TRUNCATE)` on those vaults; tests use separate temporary directories, so in-process lock contention is very unlikely. No CPU, disk or memory data of the runner is logged.
+
+Hypotheses, by fit (inferred, **none observed**): a disk synchronization or I/O stall inside COMMIT (~50 %), runner pressure or OS scheduling (~25 %), real-time scanning of the temporary files (~15 %), checkpoint I/O inside COMMIT (~10 %, a sub-case of the first), in-process contention (< 5 %).
+
+Done in response (test-only, no production timeout, durability or SQLite setting changed): the fixture now records the latency of every write and, on a failure, reports the failing step, its duration, the vault's age, the p50/p99/max of the earlier writes, the number of fixtures alive in the binary and the CPU count. The next occurrence therefore carries the evidence that separates "everything was slow" from "one commit stalled".
+
+Proposed, **not run** (each needs repeated CI jobs on a throwaway branch): (A) a commit-latency probe with `wal_hook`, to see whether stalls land on checkpoint boundaries; (B) the same binary with `--test-threads=1` versus the default, repeated, plus a raw `FlushFileBuffers` loop on the runner's temporary drive. A passing rerun does not close this finding.

@@ -34,7 +34,15 @@ enum Reason {
     UnavailableSupport,
 }
 
+/// Fixtures alive in this test binary right now: the tests run in parallel on one disk, and a
+/// stalled commit is only interpretable next to how many others were building a vault.
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 struct Vault {
+    /// Latency of every fixture write so far (step, seconds): evidence for the intermittent
+    /// Windows commit stall (open finding, no cause established; see M5-WRITER-RELIABILITY.md).
+    latency: std::sync::Mutex<Vec<(&'static str, f64)>>,
+    started: std::time::Instant,
     store: Arc<SqliteStore>,
     _dir: TempDir,
     svc: MemoryService<SqliteStore>,
@@ -46,7 +54,50 @@ struct Vault {
     elsewhere: String,
 }
 
+impl Drop for Vault {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl Vault {
+    /// Runs one fixture write, records its latency, and on failure names what the evidence says.
+    fn timed<T, E: std::fmt::Debug>(
+        &self,
+        step: &'static str,
+        f: impl FnOnce() -> Result<T, E>,
+    ) -> T {
+        let t = std::time::Instant::now();
+        let r = f();
+        let took = t.elapsed().as_secs_f64();
+        let mut l = self.latency.lock().unwrap_or_else(|e| e.into_inner());
+        l.push((step, took));
+        match r {
+            Ok(v) => v,
+            Err(e) => {
+                let mut sorted: Vec<f64> = l[..l.len() - 1].iter().map(|x| x.1).collect();
+                sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let q = |p: f64| {
+                    sorted
+                        .get(((sorted.len() as f64 - 1.0) * p).round().max(0.0) as usize)
+                        .copied()
+                        .unwrap_or(0.0)
+                };
+                panic!(
+                    "{e:?}: fixture: {step}: {:?} | evidence: failed after {took:.3}s as write #{}, vault age {:.1}s, earlier writes p50 {:.4}s p99 {:.4}s max {:.4}s, fixtures active in this binary: {}, cpus: {:?}",
+                    self.store.last_timeout(),
+                    l.len(),
+                    self.started.elapsed().as_secs_f64(),
+                    q(0.5),
+                    q(0.99),
+                    q(1.0),
+                    ACTIVE.load(std::sync::atomic::Ordering::SeqCst),
+                    std::thread::available_parallelism().map(|n| n.get()),
+                )
+            }
+        }
+    }
+
     fn new(expansion: &str) -> Vault {
         let mut cfg = VaultConfig::default();
         cfg.search.expansion = expansion.into();
@@ -84,7 +135,10 @@ impl Vault {
         svc.set_binding(&owner, &ws, &made.principal.id, "external")
             .unwrap();
         let agent = svc.authenticate(&made.token).unwrap();
+        ACTIVE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Vault {
+            latency: std::sync::Mutex::new(Vec::new()),
+            started: std::time::Instant::now(),
             store,
             _dir: dir,
             svc,
@@ -101,17 +155,17 @@ impl Vault {
         // the messages name the failing step: a bare `Timeout` was the only evidence of the
         // intermittent Windows CI failure (see docs/reports/M5-D-EXACT-DENSE-RETRIEVAL.md)
         // a `Timeout` has three origins: the store says which one, and what the writer was doing
-        let why = |step: &str| format!("fixture: {step}: {:?}", self.store.last_timeout());
         let id = self
-            .svc
-            .create_memory(&self.owner, ws, new, None)
-            .unwrap_or_else(|e| panic!("{e:?}: {}", why("create_memory")))
+            .timed("create_memory", || {
+                self.svc.create_memory(&self.owner, ws, new, None)
+            })
             .value
             .id;
         if share {
-            self.svc
-                .set_sharing(&self.owner, ws, &id, Privacy::Shareable)
-                .unwrap_or_else(|e| panic!("{e:?}: {}", why("set_sharing")));
+            self.timed("set_sharing", || {
+                self.svc
+                    .set_sharing(&self.owner, ws, &id, Privacy::Shareable)
+            });
         }
         id
     }
@@ -127,14 +181,9 @@ impl Vault {
             dst: dst.into(),
             track: memory_core::Track::Revision,
         };
-        self.svc
-            .add_relation(&self.owner, &self.ws, input, None)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "fixture: add_relation: {e:?}: {:?}",
-                    self.store.last_timeout()
-                )
-            });
+        self.timed("add_relation", || {
+            self.svc.add_relation(&self.owner, &self.ws, input, None)
+        });
     }
 
     fn revision(&self, id: &str) -> u64 {
