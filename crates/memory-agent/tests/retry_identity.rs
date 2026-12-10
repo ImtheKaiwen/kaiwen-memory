@@ -1,4 +1,6 @@
-//! CHARACTERISATION OF AN EXISTING DEFECT (finding B), not desired permanent behaviour. Design evidence for the atomic write and retry contract: what idempotency key the
+//! The first four tests CHARACTERISE the behaviour WITHOUT an `operation_id` (finding B; still the
+//! behaviour when none is given: no implicit retry or deduplication). The tests after them cover the
+//! caller-chosen `operation_id` contract (ADR-0052 B). Design evidence for the atomic write and retry contract: what idempotency key the
 //! MCP adapter gives a write, and what a retry of the same logical write looks like to the daemon.
 //! A fake loopback daemon records `Idempotency-Key` and the body of every request, so the scenarios
 //! are deterministic. Synthetic data only. These tests CHARACTERISE the current behaviour; they do
@@ -81,6 +83,7 @@ struct Case {
     layout: Layout,
     root: Root,
     token: String,
+    code: String,
 }
 
 fn case() -> Case {
@@ -101,6 +104,7 @@ fn case() -> Case {
         layout,
         root,
         token,
+        code,
     }
 }
 
@@ -229,4 +233,173 @@ fn the_key_is_neither_scoped_nor_derived_from_anything_the_caller_can_repeat() {
             .all(|s| s.key.as_deref().is_some_and(|k| k.starts_with("mcp-")))
     );
     assert_ne!(sent[0].key, sent[1].key);
+}
+
+// ---------------------------------------------------------------------------------------------
+// ADR-0052 B: a caller-chosen operation_id is the identity of one logical write.
+
+#[test]
+fn the_same_operation_id_gives_the_same_key_across_call_ids_and_processes() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503); // unknown outcome
+    let args = json!({"title": "decision", "content": "use codec X", "operation_id": "op-1"});
+    for id in ["toolu_first0001", "toolu_second002"] {
+        c.announce("memory_remember", &args, id);
+        let _ = c.call("memory_remember", &args, id); // a fresh server each time
+    }
+    let sent = writes(&seen, "/memories");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].key, sent[1].key, "one logical write, one key");
+    assert_eq!(sent[0].body, sent[1].body, "and the same payload");
+    assert!(
+        sent[0].key.as_deref().unwrap().starts_with("mcpop-"),
+        "{:?}",
+        sent[0].key
+    );
+    // the operation id is a header-level identity, never stored content
+    assert!(!sent[0].body.to_string().contains("op-1"));
+    assert_eq!(
+        sent[0].key,
+        Some(mcp::operation_key(
+            "memory_remember",
+            "ses_synthetic",
+            "op-1"
+        ))
+    );
+}
+
+#[test]
+fn another_operation_id_or_another_tool_is_another_write() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let one = json!({"title": "t", "content": "c", "operation_id": "op-a"});
+    let two = json!({"title": "t", "content": "c", "operation_id": "op-b"});
+    let none = json!({"title": "t", "content": "c"});
+    for (i, a) in [&one, &two, &none, &none].into_iter().enumerate() {
+        let id = format!("toolu_distinct{i:02}");
+        c.announce("memory_remember", a, &id);
+        let _ = c.call("memory_remember", a, &id);
+    }
+    let keys: Vec<_> = writes(&seen, "/memories")
+        .iter()
+        .map(|s| s.key.clone().unwrap())
+        .collect();
+    assert_eq!(keys.len(), 4);
+    let unique: std::collections::BTreeSet<_> = keys.iter().collect();
+    assert_eq!(
+        unique.len(),
+        4,
+        "no silent deduplication without a named identity: {keys:?}"
+    );
+    assert_ne!(
+        mcp::operation_key("memory_remember", "ses_synthetic", "op-a"),
+        mcp::operation_key("memory_link", "ses_synthetic", "op-a")
+    );
+    assert_ne!(
+        mcp::operation_key("memory_remember", "ses_synthetic", "op-a"),
+        mcp::operation_key("memory_remember", "ses_other", "op-a"),
+        "the same id in another conversation is another write"
+    );
+}
+
+#[test]
+fn an_invalid_operation_id_is_refused_before_anything_is_sent() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let bad = [
+        json!(""),
+        json!("x".repeat(65)),
+        json!("has space"),
+        json!("slash/../x"),
+        json!(
+            "new
+line"
+        ),
+        json!(7),
+        json!(null),
+    ];
+    for (i, op) in bad.into_iter().enumerate() {
+        let args = json!({"title": "t", "content": "c", "operation_id": op});
+        let id = format!("toolu_invalid{i:02}");
+        c.announce("memory_remember", &args, &id);
+        let out = c.call("memory_remember", &args, &id);
+        assert!(
+            out.to_string().contains("INVALID_ARGUMENT") || out["error"].is_object(),
+            "{op:?}: {out}"
+        );
+    }
+    assert!(writes(&seen, "/memories").is_empty());
+}
+
+#[test]
+fn operation_id_is_accepted_only_where_something_is_written() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    // a read tool does not take it (unknown argument)
+    let read = json!({"query": "x", "operation_id": "op-r"});
+    c.announce("memory_recall", &read, "toolu_read00001");
+    let out = c.call("memory_recall", &read, "toolu_read00001");
+    assert!(out["error"].is_object(), "{out}");
+    // checkpoints have no daemon-side idempotency, so they do not take one at all
+    for (action, id) in [("latest", "toolu_latest0001"), ("save", "toolu_save000001")] {
+        let a = json!({"action": action, "operation_id": "op-l"});
+        c.announce("memory_checkpoint", &a, id);
+        let out = c.call("memory_checkpoint", &a, id);
+        assert!(out["error"].is_object(), "{action}: {out}");
+    }
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "nothing reached the daemon"
+    );
+}
+
+#[test]
+fn a_batch_uses_the_operation_identity_for_its_event() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let args =
+        json!({"items": [{"key": "a", "title": "t", "content": "c"}], "operation_id": "batch-1"});
+    for id in ["toolu_batch1001", "toolu_batch1002"] {
+        c.announce("memory_batch", &args, id);
+        let _ = c.call("memory_batch", &args, id);
+    }
+    let sent = writes(&seen, "/events");
+    assert_eq!(sent.len(), 2);
+    let key = |s: &Seen| s.body["events"][0]["idempotency_key"].clone();
+    assert_eq!(
+        key(&sent[0]),
+        key(&sent[1]),
+        "the event is deduplicated by the daemon"
+    );
+    assert_eq!(sent[0].key, sent[1].key);
+    assert!(!sent[0].body.to_string().contains("batch-1"));
+}
+
+#[test]
+fn a_retry_never_bypasses_authorization() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let args = json!({"title": "t", "content": "c", "operation_id": "op-auth"});
+    c.announce("memory_remember", &args, "toolu_auth000001");
+    let _ = c.call("memory_remember", &args, "toolu_auth000001");
+    assert_eq!(writes(&seen, "/memories").len(), 1);
+    // redelivery of the consumed call id: refused, not replayed
+    let again = c.call("memory_remember", &args, "toolu_auth000001");
+    assert!(
+        again.to_string().contains("CAPTURE_NOT_AUTHORIZED"),
+        "{again}"
+    );
+    // a retry with a fresh call id is bound again, then the conversation is revoked
+    c.announce("memory_remember", &args, "toolu_auth000002");
+    memory_agent::consent::revoke(&c.layout, &c.code).unwrap();
+    let after = c.call("memory_remember", &args, "toolu_auth000002");
+    assert!(
+        after.to_string().contains("CAPTURE_NOT_AUTHORIZED"),
+        "{after}"
+    );
+    assert_eq!(
+        writes(&seen, "/memories").len(),
+        1,
+        "a revoked conversation never reaches the daemon again, whatever the identity"
+    );
 }

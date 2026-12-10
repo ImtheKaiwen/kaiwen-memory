@@ -32,6 +32,7 @@ pub fn tools() -> Vec<Value> {
     let n = json!({"type": "integer", "minimum": 0});
     let list = json!({"type": "array", "items": {"type": "string"}, "maxItems": 20});
     let kind = json!({"type": "string", "enum": ["observation", "proposal", "note", "reference"]});
+    let op = json!({"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._:-]+$", "description": "Optional. One id for ONE intended write, chosen by you before the first attempt. If the outcome is unknown (timeout, lost response, restart), repeat the call with the SAME operation_id and the SAME arguments: it is applied at most once and the stored result is returned. A different operation_id is a new, separate write. Never reuse an id for a different write."});
     let reference = schema(
         &["memory_id", "revision"],
         json!({"memory_id": s, "revision": n}),
@@ -59,7 +60,7 @@ pub fn tools() -> Vec<Value> {
             "Record a new unverified memory (observation, proposal, note or reference). It does not become a verified decision.",
             schema(
                 &["title", "content"],
-                json!({"title": s, "content": s, "kind": kind}),
+                json!({"title": s, "content": s, "kind": kind, "operation_id": op}),
             ),
         ),
         tool(
@@ -67,7 +68,7 @@ pub fn tools() -> Vec<Value> {
             "Change a record you read. expected_revision is the revision you read; on CONFLICT reread, do not retry blindly.",
             schema(
                 &["memory_id", "expected_revision"],
-                json!({"memory_id": s, "expected_revision": n, "title": s, "content": s, "impact_token": s}),
+                json!({"memory_id": s, "expected_revision": n, "title": s, "content": s, "impact_token": s, "operation_id": op}),
             ),
         ),
         tool(
@@ -75,7 +76,7 @@ pub fn tools() -> Vec<Value> {
             "Relate two records: 'src KIND dst'.",
             schema(
                 &["kind", "src", "dst"],
-                json!({"kind": {"type": "string", "enum": ["related_to", "depends_on", "derived_from", "supports", "contradicts", "supersedes"]}, "src": s, "dst": s}),
+                json!({"kind": {"type": "string", "enum": ["related_to", "depends_on", "derived_from", "supports", "contradicts", "supersedes"]}, "src": s, "dst": s, "operation_id": op}),
             ),
         ),
         tool(
@@ -104,7 +105,7 @@ pub fn tools() -> Vec<Value> {
             "Submit up to 20 related records that are committed together or not at all. Returns once durably ACCEPTED; the commit follows shortly. depends_on takes earlier keys or memory ids.",
             schema(
                 &["items"],
-                json!({"items": {"type": "array", "minItems": 1, "maxItems": 20, "items": item}}),
+                json!({"items": {"type": "array", "minItems": 1, "maxItems": 20, "items": item}, "operation_id": op}),
             ),
         ),
         tool(
@@ -202,6 +203,44 @@ pub struct Server {
     bound: Option<(String, String)>,
     /// Authorization lock of the call whose response is not yet written.
     held: Option<std::fs::File>,
+    /// Idempotency key of the call being handled, derived from a caller-chosen `operation_id`.
+    op_key: Option<String>,
+    /// The validated `operation_id` of the call being handled, before the conversation is known.
+    op_id: Option<String>,
+}
+
+/// The idempotency key of one logical write. It depends only on the tool, the authorized
+/// conversation (its session) and the caller's `operation_id`, never on a transport request id, a
+/// native tool-call id or the process, so a retry after a lost response or a restart presents the
+/// same key, while the same id in another conversation is another write. The daemon scopes the
+/// key by workspace and authenticated principal and answers a different payload under it with
+/// `IDEMPOTENCY_MISMATCH`.
+pub fn operation_key(tool: &str, session_id: &str, operation_id: &str) -> String {
+    let text = format!(
+        "kaiwen-mcp-operation/2
+{tool}
+{session_id}
+{operation_id}"
+    );
+    let h = memory_core::ids::sha256_hex(text.as_bytes());
+    format!("mcpop-{}", &h[..32])
+}
+
+fn operation_id(args: &Map<String, Value>) -> Result<Option<&str>, ApiError> {
+    match args.get("operation_id") {
+        None => Ok(None),
+        Some(v) => v
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 64
+                    && s.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-')
+                    })
+            })
+            .map(Some)
+            .ok_or_else(|| invalid("operation_id is not a valid identifier".into())),
+    }
 }
 
 impl Server {
@@ -212,6 +251,8 @@ impl Server {
             principal_id,
             bound: None,
             held: None,
+            op_key: None,
+            op_id: None,
         }
     }
 
@@ -222,8 +263,30 @@ impl Server {
 
     fn send(&self, method: &str, path: &str, body: Value) -> Result<Value, ApiError> {
         let path = format!("/v1/workspaces/{}{path}", self.root.workspace_id);
-        let key = format!("mcp-{}", unique_id());
-        self.api.call(method, &path, Some(&body), Some(&key))
+        // no operation_id: a fresh key, so nothing is ever retried or deduplicated implicitly
+        let key = self
+            .op_key
+            .clone()
+            .unwrap_or_else(|| format!("mcp-{}", unique_id()));
+        let hinted = self.op_key.is_some();
+        self.api
+            .call(method, &path, Some(&body), Some(&key))
+            .map_err(|e| match e {
+                ApiError::Refused {
+                    status,
+                    code,
+                    message,
+                    body,
+                } if hinted && code == "IDEMPOTENCY_MISMATCH" => ApiError::Refused {
+                    status,
+                    code,
+                    message: format!(
+                        "{message}. This operation_id was already used for a different write: choose a new operation_id for a different write, or repeat the original arguments"
+                    ),
+                    body,
+                },
+                other => other,
+            })
     }
 
     fn session(&self) -> Result<String, ApiError> {
@@ -240,6 +303,15 @@ impl Server {
             .map_or(String::new(), |p| format!("&project_id={p}"));
         let save = name == "memory_checkpoint" && a.get("action") != Some(&json!("latest"));
         let writes = save || WRITES.contains(&name);
+        // validated before anything is sent; only a write that stores something may carry one
+        self.op_key = None;
+        self.op_id = None;
+        if let Some(op) = operation_id(a)? {
+            if !writes {
+                return Err(invalid("operation_id applies to writes only".into()));
+            }
+            self.op_id = Some(op.to_string());
+        }
         let access = if writes {
             Access::Capture
         } else {
@@ -273,6 +345,10 @@ impl Server {
             } else {
                 no_read_access()
             });
+        }
+        // scoped by the conversation the call is bound to
+        if let Some(op) = self.op_id.take() {
+            self.op_key = Some(operation_key(name, &self.session()?, &op));
         }
         match name {
             "memory_recall" => {
@@ -353,7 +429,10 @@ impl Server {
             "memory_batch" => {
                 let event = json!({
                     "protocol": "kaiwen.event/0.1",
-                    "idempotency_key": format!("mcp-{}", unique_id()),
+                    "idempotency_key": self
+                        .op_key
+                        .clone()
+                        .unwrap_or_else(|| format!("mcp-{}", unique_id())),
                     "event_type": "ASSISTANT_MESSAGE_CAPTURED",
                     "session_id": self.session()?,
                     "project_id": project,
@@ -417,6 +496,7 @@ impl Server {
     /// The response to one message, or `None` for notifications and responses.
     pub fn handle(&mut self, msg: &Value) -> Option<Value> {
         self.held = None;
+        self.op_key = None;
         let Some(method) = msg["method"].as_str() else {
             return (msg.get("result").is_none() && msg.get("error").is_none())
                 .then(|| error(Value::Null, -32600, "invalid request"));
