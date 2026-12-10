@@ -41,7 +41,7 @@ evidence: [ev-user-decision]
 
 v0.1: commit, log, show, diff (structured fields and links), blame (author/evidence by revision), tag (authorized immutable ref), revert (new inverse commit with preconditions and impact analysis). Revert never restores erased data, bypasses policy, or overwrites later conflicting edits. Diff/impact preview is non-mutating and revalidated on commit. No force reset/push exposed to agents.
 
-v0.2: branch references, branch-specific projection and index visibility, as-of queries, merge base and three-way merge. Branches inherit only data authorized in their scope; experimental data is not visible in main by default. Historical queries apply current privacy constraints and report gaps due to erase. Reuse immutable revisions instead of copying entire vaults. Benchmark historical snapshots and branch projection cost.
+v0.2 (design: [ADR-0054](adr/0054-branches-and-three-way-merge.md), Proposed): branch references, branch-specific projection and index visibility, as-of queries, merge base and three-way merge. Branches inherit only data authorized in their scope; experimental data is not visible in main by default. Historical queries apply current privacy constraints and report gaps due to erase. Reuse immutable revisions instead of copying entire vaults. Benchmark historical snapshots and branch projection cost.
 
 ## Three-way merge policy (later)
 
