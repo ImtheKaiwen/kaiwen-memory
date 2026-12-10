@@ -141,3 +141,19 @@ Maintainer authorization (2026-12-10): small, controlled experiments on existing
 **Run budget:** 0 of 4 used (a run is counted when the workflow starts). Planned: run 1 (all variants), run 2 (repeat), run 3 only to resolve an ambiguity found in 1 and 2, run 4 reserved. If nothing is established, the finding stays an open production blocker.
 
 **Not run yet, and why:** serial versus parallel execution of the real `m5a1_isolation` binary is not part of the probe workflow (it adds about 3 minutes per variant and the probe's v2 models the parallel case); it remains available as a later run only if the probe is ambiguous.
+
+### Diagnostic run 1 of 4 (2026-12-10, run 48566642685, GitHub-hosted `windows-latest`, AMD EPYC 9V45, 4 logical CPUs, 16 GB)
+
+**No stall was reproduced; no cause is established.** Per variant (n = 1,500 commits; seconds):
+
+| Variant | p50 | p99 | max | over 1 s | checkpoint commits seen, max latency of one |
+|---|---|---|---|---|---|
+| v0 raw write + flush | 0.0042 | 0.171 | 0.508 | 0 | - |
+| v1 SQLite, one writer | 0.0050 | 0.039 | 0.158 | 0 | 6, 0.085 |
+| v2 SQLite, four writers (each of 4) | 0.0294 | 0.07 | 0.40 to 0.42 | 0 | 6, 0.18 to 0.25 |
+| v3 no automatic checkpoint (probe only) | 0.0043 | 0.011 | 0.043 | 0 | 0 |
+| v4 SQLite + file churn (798 directories cycled) | 0.0069 | 0.056 | 0.364 | 0 | 6, 0.115 |
+
+Readings that the data supports (not causes): four parallel writers raised the median about six-fold and the maximum to 0.4 s but produced no commit over 1 s; a commit that pays for a checkpoint was 2 to 3 times slower than the maximum of the rest only in v2; the raw disk flush alone reached 0.5 s once. The failing test binary shows a p99 of about 1.1 s and maxima of 1.6 s before the 10 s stall (PR #24, PR #31: writes 905 and 818), a heavier tail than this probe produced, so **the probe is too light to reproduce the condition** (one small table, no indexes or full-text, no writer thread, no concurrent readers, no concurrent fixtures). What the probe does show is that a 10 s commit is not what the disk, a checkpoint, four parallel writers or file churn produce on this runner type in 1,500 commits each.
+
+Next, run 2 (planned, budget 2 of 4): the real `m5a1_isolation` binary, two times serial (`--test-threads=1`) and two times with default parallelism in the same run, with the existing evidence line. One run gives a handful of samples, so it can show that the stall appears in one mode and not the other only if it appears at all; it cannot prove its absence.
