@@ -267,3 +267,47 @@ fn the_keyset_continues_across_pages_in_the_real_store() {
         "no row lost or repeated at the page boundary"
     );
 }
+
+#[test]
+fn the_as_of_query_uses_the_relation_indexes_and_needs_no_sort() {
+    use memory_core::graph::EdgeScan;
+    let f = fx();
+    let conn = rusqlite::Connection::open(f._dir.path().join("vault.db")).unwrap();
+    for direction in [
+        GraphDirection::Out,
+        GraphDirection::In,
+        GraphDirection::Both,
+    ] {
+        for kinds in [
+            vec![],
+            vec![RelationKind::Supports, RelationKind::DependsOn],
+        ] {
+            let scan = EdgeScan {
+                direction,
+                kinds: &kinds,
+            };
+            let sql = memory_storage::relations_as_of_sql(&scan);
+            let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let plan: Vec<String> = st
+                .query_map(rusqlite::params!["w", "m", 1i64, 10i64, "", ""], |r| {
+                    r.get::<_, String>(3)
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            let all = plan.join(" | ");
+            assert!(
+                all.contains("idx_relations_asof"),
+                "{direction:?} {kinds:?}: {all}"
+            );
+            assert!(
+                !all.contains("SCAN relations"),
+                "{direction:?} {kinds:?}: {all}"
+            );
+            assert!(
+                !all.contains("TEMP B-TREE"),
+                "{direction:?} {kinds:?}: {all}"
+            );
+        }
+    }
+}
