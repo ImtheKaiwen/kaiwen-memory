@@ -36,9 +36,12 @@ Fixed: floor of one day retention; a vanished journal fails closed; tombstones c
 
 ## Not done (Part B stays open)
 
-- an end-to-end test against the REAL local daemon (this slice uses the fake daemon of the retry tests);
-- batch retry and interruption recovery against the real daemon;
+- batch retry, an interrupted (killed) send and unknown outcome after a real transport loss against the real daemon (the real-daemon test below covers the repeated request, restart, conflict, identical content under different ids, other conversation, re-authorization, damaged and vanished journal, with the real MCP server and the real binary; it needs no model);
 - daemon-side consent-generation scope for the key (only the adapter checks it);
 - the canonical checkpoint idempotency slice;
 - an `operations` recovery verb beyond read-only inspection;
 - a tombstone for ids older than the journal capacity, and journal size/privacy review by a maintainer.
+
+## End-to-end (real daemon, 2026-12-10)
+
+`crates/memory-cli/tests/m4_e2e.rs::operation_ids_hold_end_to_end_against_the_real_daemon`: the real `kaiwen-memory` binary, a real local daemon, a synthetic vault, the real MCP server driven by the official Rust client and hand-written hook payloads (no live client, no model). It shows: an identical retry stores one memory; a daemon restart between attempts does not make the retry a new write; the same id with another payload is refused before sending; identical content under two ids is two writes; another conversation and a new authorization cannot reuse the id; `consent operations` shows no content or ids; a damaged journal stops operation-id writes only (it is not repaired) and a vanished one fails closed, and restoring the file restores the identities.
