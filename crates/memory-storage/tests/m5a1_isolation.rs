@@ -38,6 +38,36 @@ enum Reason {
 /// stalled commit is only interpretable next to how many others were building a vault.
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// One fixture builds and queries at a time. Diagnostic run 4 (docs/reports/M5-WRITER-RELIABILITY.md)
+/// showed that the same 810 fixture writes take about 7 s alone and about 70 s when several
+/// fixtures share the Windows runner's disk, with occasional 10 s acknowledgement stalls. This is a
+/// mitigation of the TEST's contention, not an explanation of the stall and not a statement about
+/// a single production vault; the finding stays open. The test binary is no slower overall (the
+/// serial and the parallel run both take 60 to 110 s).
+/// Re-entrant for the test that already holds it: (thread of the holder, vaults it holds).
+static GATE: (
+    std::sync::Mutex<(Option<std::thread::ThreadId>, usize)>,
+    std::sync::Condvar,
+) = (std::sync::Mutex::new((None, 0)), std::sync::Condvar::new());
+
+fn enter_gate() {
+    let me = std::thread::current().id();
+    let mut g = GATE.0.lock().unwrap_or_else(|e| e.into_inner());
+    while g.1 > 0 && g.0 != Some(me) {
+        g = GATE.1.wait(g).unwrap_or_else(|e| e.into_inner());
+    }
+    *g = (Some(me), g.1 + 1);
+}
+
+fn leave_gate() {
+    let mut g = GATE.0.lock().unwrap_or_else(|e| e.into_inner());
+    g.1 = g.1.saturating_sub(1);
+    if g.1 == 0 {
+        g.0 = None;
+        GATE.1.notify_all();
+    }
+}
+
 struct Vault {
     /// Latency of every fixture write so far (step, seconds): evidence for the intermittent
     /// Windows commit stall (open finding, no cause established; see M5-WRITER-RELIABILITY.md).
@@ -56,6 +86,7 @@ struct Vault {
 
 impl Drop for Vault {
     fn drop(&mut self) {
+        leave_gate();
         ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -99,6 +130,7 @@ impl Vault {
     }
 
     fn new(expansion: &str) -> Vault {
+        enter_gate();
         let mut cfg = VaultConfig::default();
         cfg.search.expansion = expansion.into();
         let dir = TempDir::new().unwrap();
