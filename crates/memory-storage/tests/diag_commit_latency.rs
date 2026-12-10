@@ -28,14 +28,15 @@ fn open(dir: &Path, autocheckpoint: Option<i64>) -> Connection {
 
 struct Run {
     lat: Vec<Duration>,
-    boundary: Vec<usize>, // iterations after which the WAL file shrank (a checkpoint happened)
+    boundary: Vec<usize>, // iterations after which the database file grew (a checkpoint wrote pages)
 }
 
 fn sqlite_loop(dir: &Path, autocheckpoint: Option<i64>) -> Run {
     let c = open(dir, autocheckpoint);
-    let wal = dir.join("probe.db-wal");
+    let db = dir.join("probe.db");
     let blob = vec![7u8; 1024];
-    let (mut lat, mut boundary, mut last) = (Vec::new(), Vec::new(), 0u64);
+    let (mut lat, mut boundary) = (Vec::new(), Vec::new());
+    let mut last = std::fs::metadata(&db).map_or(0, |m| m.len());
     for i in 0..N {
         let t = Instant::now();
         c.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -44,8 +45,9 @@ fn sqlite_loop(dir: &Path, autocheckpoint: Option<i64>) -> Run {
         }
         c.execute_batch("COMMIT").unwrap();
         lat.push(t.elapsed());
-        let size = std::fs::metadata(&wal).map_or(0, |m| m.len());
-        if size < last {
+        // in WAL mode the database file is only written by a checkpoint
+        let size = std::fs::metadata(&db).map_or(0, |m| m.len());
+        if size > last {
             boundary.push(i);
         }
         last = size;

@@ -134,7 +134,7 @@ Maintainer authorization (2026-12-10): small, controlled experiments on existing
 | v3 | as v1 with `wal_autocheckpoint=0` on the probe's own scratch database (observation only) | commits that pay for a checkpoint |
 | v4 | as v1 while another thread creates and deletes small files | cleanup and file-system churn |
 
-**Measured per variant:** n, p50, p90, p99, max, number of commits over 1 s and over 5 s, number of WAL shrinks seen (a checkpoint boundary), and the latency of the commits right after a shrink. The runner facts (CPU, memory, drives) are printed first.
+**Measured per variant:** n, p50, p90, p99, max, number of commits over 1 s and over 5 s, number of growths of the database file seen (in WAL mode only a checkpoint writes it, so a growth marks a checkpoint boundary), and the latency of those commits. (The first draft counted WAL shrinks; the WAL file is reused rather than truncated, so that detector never fired locally and was replaced before any CI run.) The runner facts (CPU, memory, drives) are printed first.
 
 **Comparison method.** Within one run, v1 against v0 (is a slow commit a slow flush?), v2 and v4 against v1 (does contention or churn move the tail?), v3 against v1 (do the slow commits sit on checkpoint boundaries?). Across runs, the same variant's tail (p99, max, over1s, over5s) is compared to judge run-to-run variance. A cause is only named if a variant reproduces a commit of seconds that the others do not, and the same holds in a second run. A passing run with no tail proves nothing.
 
