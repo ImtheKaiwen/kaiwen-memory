@@ -16,7 +16,7 @@ Reliability slice and F3 preparation (2026-12-08, not merged): [investigation](d
 
 **M5-F2: CLOSED** (maintainer, 2026-12-08): ADR-0051 accepted as an experimental rule, not a production ranking decision. Plain RRF, evidence-aware RRF, exact lexical and exact dense retrieval with both models are preserved. A general hybrid advantage over dense retrieval is not demonstrated; abstention and context noise are unresolved. `evidence_share`, RRF weights and candidate depth are not tuned again on dev-v1.
 
-Redaction durability (ADR-0052 part C-2, merged in PR #24, `0089a2b`; independent review findings fixed): [report](docs/reports/M5-REDACTION-DURABILITY-C2.md). Schema 14. Part B not implemented.
+Redaction durability (ADR-0052 part C-2, merged in PR #24, `0089a2b`; independent review findings fixed): [report](docs/reports/M5-REDACTION-DURABILITY-C2.md). Schema 14. Part B: first slice (caller-chosen `operation_id`) in [this report](docs/reports/M5-MCP-OPERATION-IDENTITY-B.md); journal and pending-operation recovery not implemented.
 
 Protected restoration (ADR-0052 part C-1, merged in PR #23, `9dec27f`): [report](docs/reports/M5-PROTECTED-RESTORE-C1.md). The live vault is the required freshness reference; ledger `/2` is an append-only hash chain; receipts are historical only; C-2 (redaction durability) follows in a separate PR; B is not implemented.
 
