@@ -1,0 +1,31 @@
+name: diag-windows
+
+# DIAGNOSTIC ONLY: manual trigger, Windows, read-only permissions. Measures commit latency in
+# controlled variants (docs/reports/M5-WRITER-RELIABILITY.md). Not part of the regular CI.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Runner facts
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors | Format-List
+          Get-CimInstance Win32_OperatingSystem | Select-Object FreePhysicalMemory,TotalVisibleMemorySize | Format-List
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name,Used,Free
+          Write-Output "TEMP=$env:TEMP"
+      - name: Commit latency probe
+        run: cargo test -p memory-storage --test diag_commit_latency --locked -- --ignored --nocapture --test-threads=1
