@@ -34,6 +34,9 @@ impl AsOfGraph for StoreGraph<'_> {
     }
 }
 
+/// How many of the newest commits are examined to find the last one a restricted caller may see.
+const VISIBLE_COMMIT_SCAN: usize = 2_000;
+
 impl<S: Store> MemoryService<S> {
     /// The relation graph around `seed` as it was at `as_of` (`head`, a sequence number, a commit
     /// id or a tag). An unknown, invisible or not-yet-existing seed is one and the same
@@ -75,6 +78,42 @@ impl<S: Store> MemoryService<S> {
         let Some(seed_rev) = g.rev_as_of(seed).map_err(map)? else {
             return Err(E::NotFound);
         };
-        traverse(&g, seq, seed, seed_rev, query, &|id| vis.sees(id)).map_err(map)
+        let mut view = traverse(&g, seq, seed, seed_rev, query, &|id| vis.sees(id)).map_err(map)?;
+        if !vis.unrestricted() {
+            // the real sequence number counts commits, hidden ones included: a restricted caller
+            // is told the last commit it may see at or before the queried state (0: none within
+            // the scan bound), never a number it could use to count hidden commits
+            view.as_of_seq = self.last_visible_commit(ws, &vis, seq)?;
+        }
+        Ok(view)
+    }
+
+    /// The newest commit at or before `seq` that `vis` may see; 0 if there is none among the
+    /// newest [`VISIBLE_COMMIT_SCAN`] commits.
+    fn last_visible_commit(
+        &self,
+        ws: &str,
+        vis: &crate::service::disclosure::Visibility<'_>,
+        seq: u64,
+    ) -> Result<u64, E> {
+        let mut before = seq.checked_add(1);
+        let mut scanned = 0;
+        while scanned < VISIBLE_COMMIT_SCAN {
+            let page = self
+                .store
+                .list_commits(ws, None, before, 100)
+                .map_err(map)?;
+            if page.is_empty() {
+                return Ok(0);
+            }
+            scanned += page.len();
+            for c in &page {
+                if self.commit_visible(vis, c)? {
+                    return Ok(c.commit.seq);
+                }
+            }
+            before = page.last().map(|c| c.commit.seq);
+        }
+        Ok(0)
     }
 }
