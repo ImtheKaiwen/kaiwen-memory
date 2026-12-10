@@ -1,6 +1,7 @@
 //! Kaiwen Memory core: domain model, validation and authorization rules, the application service
 //! and the storage port. This crate has no SQLite, HTTP or CLI dependency.
 
+pub mod abstention;
 pub mod capture;
 pub mod consolidate;
 pub mod context;
