@@ -122,10 +122,9 @@ impl Vault {
                     }
                 } else if let (Some(n), Ok(m)) =
                     (p.file_name().and_then(|n| n.to_str()), e.metadata())
+                    && (n.contains(".db") || n.contains("wal") || n.contains("shm"))
                 {
-                    if n.contains(".db") || n.contains("wal") || n.contains("shm") {
-                        out.push(format!("{n}={}", m.len()));
-                    }
+                    out.push(format!("{n}={}", m.len()));
                 }
             }
         }
