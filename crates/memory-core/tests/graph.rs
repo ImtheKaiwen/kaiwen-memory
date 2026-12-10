@@ -300,12 +300,24 @@ fn only_structure_is_ever_serialized() {
             .collect()
     );
     for n in json["nodes"].as_array().unwrap() {
-        let k: Vec<_> = n.as_object().unwrap().keys().collect();
-        assert_eq!(k, ["depth", "id", "rev"]);
+        let k: std::collections::BTreeSet<_> = n.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(
+            k,
+            ["depth", "id", "rev"]
+                .map(String::from)
+                .into_iter()
+                .collect()
+        );
     }
     for e in json["edges"].as_array().unwrap() {
-        let k: Vec<_> = e.as_object().unwrap().keys().collect();
-        assert_eq!(k, ["bound_rev", "dst", "kind", "relation_id", "src"]);
+        let k: std::collections::BTreeSet<_> = e.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(
+            k,
+            ["bound_rev", "dst", "kind", "relation_id", "src"]
+                .map(String::from)
+                .into_iter()
+                .collect()
+        );
     }
 }
 
