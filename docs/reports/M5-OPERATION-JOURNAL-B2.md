@@ -36,7 +36,7 @@ Fixed: floor of one day retention; a vanished journal fails closed; tombstones c
 
 ## Not done (Part B stays open)
 
-- batch retry, an interrupted (killed) send and unknown outcome after a real transport loss against the real daemon (the real-daemon test below covers the repeated request, restart, conflict, identical content under different ids, other conversation, re-authorization, damaged and vanished journal, with the real MCP server and the real binary; it needs no model);
+- (covered since 2026-12-10, see the next section: lost response, batch retry, daemon down at the first attempt) a killed adapter process in mid-send; (the real-daemon test below covers the repeated request, restart, conflict, identical content under different ids, other conversation, re-authorization, damaged and vanished journal, with the real MCP server and the real binary; it needs no model);
 - daemon-side consent-generation scope for the key (only the adapter checks it);
 - the canonical checkpoint idempotency slice;
 - an `operations` recovery verb beyond read-only inspection;
@@ -45,3 +45,13 @@ Fixed: floor of one day retention; a vanished journal fails closed; tombstones c
 ## End-to-end (real daemon, 2026-12-10)
 
 `crates/memory-cli/tests/m4_e2e.rs::operation_ids_hold_end_to_end_against_the_real_daemon`: the real `kaiwen-memory` binary, a real local daemon, a synthetic vault, the real MCP server driven by the official Rust client and hand-written hook payloads (no live client, no model). It shows: an identical retry stores one memory; a daemon restart between attempts does not make the retry a new write; the same id with another payload is refused before sending; identical content under two ids is two writes; another conversation and a new authorization cannot reuse the id; `consent operations` shows no content or ids; a damaged journal stops operation-id writes only (it is not repaired) and a vanished one fails closed, and restoring the file restores the identities.
+
+## Unknown outcome, batch retry and interrupted dispatch (real daemon, 2026-12-10)
+
+`a_lost_response_a_retried_batch_and_a_down_daemon_never_double_write` puts a forwarding proxy (test only, loopback) between the real MCP server and the real daemon. It lets the daemon handle a request and then closes the connection without answering:
+
+1. `memory_remember` with an `operation_id`: the caller gets an error, the daemon DID store the memory, the journal lists one pending operation; the same request again is answered and **not** stored again; the operation is no longer pending.
+2. `memory_batch` (two candidates) with a lost answer, retried: one captured event; the same id with a different batch is refused before sending (`OPERATION_ID_CONFLICT`).
+3. The daemon is stopped at the first attempt: the call fails, nothing reached the daemon, the operation is pending; after the daemon starts the retry stores it once.
+
+Not covered: the adapter process killed in the middle of a send (the journal entry is written before the send, so the retry finds it pending; not simulated end to end), daemon-side consent-generation scope (needs a stored generation on the daemon's idempotency record: a schema change and a design decision, to be proposed as an ADR amendment), checkpoint idempotency, an authorized recovery verb.

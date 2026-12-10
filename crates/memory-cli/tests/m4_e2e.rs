@@ -1691,3 +1691,258 @@ fn operation_ids_hold_end_to_end_against_the_real_daemon() {
     assert!(!h.0, "{}", h.1);
     assert_eq!(stored("MARK-I"), 1);
 }
+
+/// A forwarding proxy in front of the real daemon that can drop the RESPONSE of a request after the
+/// daemon has handled it: the core of the unknown-outcome case. Loopback only, test only.
+struct LossyProxy {
+    address: String,
+    target: std::sync::Arc<std::sync::Mutex<String>>,
+    drop_next: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Only a request whose first line contains this text loses its response.
+    drop_when: std::sync::Arc<std::sync::Mutex<String>>,
+}
+
+fn read_http(s: &mut std::net::TcpStream) -> Vec<u8> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+            let len = head
+                .lines()
+                .find_map(|l| {
+                    l.strip_prefix("content-length:")
+                        .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            if buf.len() >= end + 4 + len {
+                return buf;
+            }
+        }
+        match s.read(&mut chunk) {
+            Ok(0) | Err(_) => return buf,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+}
+
+impl LossyProxy {
+    fn start(real: &str) -> LossyProxy {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let target = std::sync::Arc::new(std::sync::Mutex::new(real.to_string()));
+        let drop_next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let drop_when = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let (t, d, w) = (target.clone(), drop_next.clone(), drop_when.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut client) = stream else { continue };
+                let (t, d, w) = (t.clone(), d.clone(), w.clone());
+                // one thread per connection, and no read waits forever: a probe that connects and
+                // says nothing must not stall everything behind it
+                std::thread::spawn(move || {
+                    let timeout = Some(std::time::Duration::from_secs(5));
+                    let _ = client.set_read_timeout(timeout);
+                    let request = read_http(&mut client);
+                    if request.is_empty() {
+                        return;
+                    }
+                    let upstream = t.lock().unwrap().clone();
+                    let Ok(mut daemon) = std::net::TcpStream::connect(&upstream) else {
+                        return; // the client sees a closed connection: nothing was handled
+                    };
+                    let _ = daemon.set_read_timeout(timeout);
+                    // the daemon refuses a Host header that is not its own address
+                    let request = {
+                        let text = String::from_utf8_lossy(&request).to_string();
+                        let rewritten: Vec<String> = text
+                            .split("\r\n")
+                            .map(|l| {
+                                if l.to_ascii_lowercase().starts_with("host:") {
+                                    format!("Host: {upstream}")
+                                } else {
+                                    l.to_string()
+                                }
+                            })
+                            .collect();
+                        rewritten.join("\r\n").into_bytes()
+                    };
+                    if daemon.write_all(&request).is_err() {
+                        return;
+                    }
+                    let response = read_http(&mut daemon);
+                    let first_line = String::from_utf8_lossy(&request)
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                    let wanted = w.lock().unwrap().clone();
+                    let lose = first_line.contains(&wanted)
+                        && d.try_update(
+                            std::sync::atomic::Ordering::SeqCst,
+                            std::sync::atomic::Ordering::SeqCst,
+                            |n| n.checked_sub(1),
+                        )
+                        .is_ok();
+                    if !lose {
+                        let _ = client.write_all(&response);
+                    }
+                });
+            }
+        });
+        LossyProxy {
+            address,
+            target,
+            drop_next,
+            drop_when,
+        }
+    }
+    fn lose_next_response(&self, path_contains: &str) {
+        *self.drop_when.lock().unwrap() = path_contains.to_string();
+        self.drop_next.store(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The unknown-outcome and interrupted-dispatch cases of ADR-0052 B, against the real daemon:
+/// the daemon handles a request and the answer is lost; a batch is retried; the daemon is down
+/// when the first attempt is made and up for the retry. The retry is never a second write.
+#[test]
+fn a_lost_response_a_retried_batch_and_a_down_daemon_never_double_write() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    assert_eq!(v.connect("claude-code", &project, &flags).code, 0);
+    v.allow("claude-code", "c", &project);
+    let runtime = v.dir().join("runtime.json");
+    let real_address = |p: &std::path::Path| {
+        serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()["address"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let proxy = LossyProxy::start(&real_address(&runtime));
+    let point_at_proxy = |proxy: &LossyProxy| {
+        let mut r: Value =
+            serde_json::from_str(&std::fs::read_to_string(&runtime).unwrap()).unwrap();
+        *proxy.target.lock().unwrap() = real_address(&runtime);
+        r["address"] = json!(proxy.address);
+        std::fs::write(&runtime, r.to_string()).unwrap();
+    };
+    point_at_proxy(&proxy);
+    // whatever happens, the daemon must stay reachable at its own address for the clean-up
+    struct Restore(std::path::PathBuf, std::sync::Arc<std::sync::Mutex<String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Ok(t) = std::fs::read_to_string(&self.0)
+                && let Ok(mut r) = serde_json::from_str::<Value>(&t)
+            {
+                r["address"] = json!(self.1.lock().unwrap().clone());
+                let _ = std::fs::write(&self.0, r.to_string());
+            }
+        }
+    }
+    let _restore = Restore(runtime.clone(), proxy.target.clone());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let attempt = |name: &'static str, args: Value, id: &str| {
+        rt.block_on(async {
+            let m = mcp(&v, "claude-code", &project).await;
+            announce(&v, "claude-code", &project, "c", name, &args, id);
+            let r = tool_as(&m, name, args, Some(id)).await;
+            m.cancel().await.unwrap();
+            r
+        })
+    };
+    let stored = |marker: &str| {
+        v.w(&["list", "--limit", "200"])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["content"].as_str().is_some_and(|c| c.contains(marker)))
+            .count()
+    };
+    let pending = || {
+        v.ok(&["consent", "operations", "claude-code"])["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["state"] == json!("pending"))
+            .count()
+    };
+    let one = |marker: &str, op: &str| json!({"title": "synthetic decision", "content": format!("content {marker}"), "operation_id": op});
+
+    // 1. the daemon stores the memory and the answer is lost: an unknown outcome, journaled
+    proxy.lose_next_response("/memories");
+    let lost = attempt(
+        "memory_remember",
+        one("MARK-LOST", "op-lost"),
+        "toolu-e2e-lost-01",
+    );
+    assert!(
+        lost.0,
+        "the lost response must be an error to the caller: {}",
+        lost.1
+    );
+    assert_eq!(stored("MARK-LOST"), 1, "the daemon did store it");
+    assert_eq!(pending(), 1, "and the journal knows the outcome is unknown");
+    // the authorized caller repeats the same request: answered, not stored again
+    let again = attempt(
+        "memory_remember",
+        one("MARK-LOST", "op-lost"),
+        "toolu-e2e-lost-02",
+    );
+    assert!(!again.0, "{}", again.1);
+    assert_eq!(
+        stored("MARK-LOST"),
+        1,
+        "a retry after a lost answer is not a second write"
+    );
+    assert_eq!(pending(), 0);
+
+    // 2. a batch whose answer is lost, then retried
+    let events_before = v.count("ASSISTANT_MESSAGE_CAPTURED");
+    let batch = json!({"items": [{"key": "a", "title": "t1", "content": "BATCH-A"},
+        {"key": "b", "title": "t2", "content": "BATCH-B"}], "operation_id": "op-batch"});
+    proxy.lose_next_response("/events");
+    let first = attempt("memory_batch", batch.clone(), "toolu-e2e-batch-01");
+    assert!(first.0, "{}", first.1);
+    assert_eq!(v.count("ASSISTANT_MESSAGE_CAPTURED"), events_before + 1);
+    let second = attempt("memory_batch", batch.clone(), "toolu-e2e-batch-02");
+    assert!(!second.0, "{}", second.1);
+    assert_eq!(
+        v.count("ASSISTANT_MESSAGE_CAPTURED"),
+        events_before + 1,
+        "a retried batch is one event"
+    );
+    // the same id with a different batch is refused before sending
+    let other = json!({"items": [{"key": "a", "title": "t1", "content": "BATCH-OTHER"}], "operation_id": "op-batch"});
+    let refused = attempt("memory_batch", other, "toolu-e2e-batch-03");
+    assert!(
+        refused.0 && refused.1.contains("OPERATION_ID_CONFLICT"),
+        "{}",
+        refused.1
+    );
+    assert_eq!(v.count("ASSISTANT_MESSAGE_CAPTURED"), events_before + 1);
+
+    // 3. the daemon is down at the first attempt (interrupted dispatch), up for the retry
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    let down = attempt(
+        "memory_remember",
+        one("MARK-DOWN", "op-down"),
+        "toolu-e2e-down-01",
+    );
+    assert!(down.0, "{}", down.1);
+    assert_eq!(pending(), 1);
+    v.start();
+    point_at_proxy(&proxy);
+    assert_eq!(stored("MARK-DOWN"), 0, "nothing reached the daemon");
+    let up = attempt(
+        "memory_remember",
+        one("MARK-DOWN", "op-down"),
+        "toolu-e2e-down-02",
+    );
+    assert!(!up.0, "{}", up.1);
+    assert_eq!(stored("MARK-DOWN"), 1);
+    assert_eq!(pending(), 0);
+}
