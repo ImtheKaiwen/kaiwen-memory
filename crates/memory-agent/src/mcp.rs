@@ -92,7 +92,7 @@ pub fn tools() -> Vec<Value> {
             "action=save stores resumable progress; action=latest returns the most recent checkpoint prepared for you.",
             schema(
                 &["action"],
-                json!({"action": {"type": "string", "enum": ["save", "latest"]}, "task": s, "completed": list, "remaining": list, "blockers": list, "next_action": s, "decisions": {"type": "array", "maxItems": 20, "items": reference}, "operation_id": op}),
+                json!({"action": {"type": "string", "enum": ["save", "latest"]}, "task": s, "completed": list, "remaining": list, "blockers": list, "next_action": s, "decisions": {"type": "array", "maxItems": 20, "items": reference}}),
             ),
         ),
         tool(
@@ -205,22 +205,24 @@ pub struct Server {
     held: Option<std::fs::File>,
     /// Idempotency key of the call being handled, derived from a caller-chosen `operation_id`.
     op_key: Option<String>,
+    /// The validated `operation_id` of the call being handled, before the conversation is known.
+    op_id: Option<String>,
 }
 
-/// The idempotency key of one logical write. It depends only on the tool and the caller's
-/// `operation_id`, never on a transport request id, a native tool-call id or the process, so a
-/// retry after a lost response or a restart presents the same key. The daemon scopes the key by
-/// workspace and authenticated principal and answers a different payload under it with
+/// The idempotency key of one logical write. It depends only on the tool, the authorized
+/// conversation (its session) and the caller's `operation_id`, never on a transport request id, a
+/// native tool-call id or the process, so a retry after a lost response or a restart presents the
+/// same key, while the same id in another conversation is another write. The daemon scopes the
+/// key by workspace and authenticated principal and answers a different payload under it with
 /// `IDEMPOTENCY_MISMATCH`.
-pub fn operation_key(tool: &str, operation_id: &str) -> String {
-    let h = memory_core::ids::sha256_hex(
-        format!(
-            "kaiwen-mcp-operation/1
+pub fn operation_key(tool: &str, session_id: &str, operation_id: &str) -> String {
+    let text = format!(
+        "kaiwen-mcp-operation/2
 {tool}
+{session_id}
 {operation_id}"
-        )
-        .as_bytes(),
     );
+    let h = memory_core::ids::sha256_hex(text.as_bytes());
     format!("mcpop-{}", &h[..32])
 }
 
@@ -250,6 +252,7 @@ impl Server {
             bound: None,
             held: None,
             op_key: None,
+            op_id: None,
         }
     }
 
@@ -265,7 +268,25 @@ impl Server {
             .op_key
             .clone()
             .unwrap_or_else(|| format!("mcp-{}", unique_id()));
-        self.api.call(method, &path, Some(&body), Some(&key))
+        let hinted = self.op_key.is_some();
+        self.api
+            .call(method, &path, Some(&body), Some(&key))
+            .map_err(|e| match e {
+                ApiError::Refused {
+                    status,
+                    code,
+                    message,
+                    body,
+                } if hinted && code == "IDEMPOTENCY_MISMATCH" => ApiError::Refused {
+                    status,
+                    code,
+                    message: format!(
+                        "{message}. This operation_id was already used for a different write: choose a new operation_id for a different write, or repeat the original arguments"
+                    ),
+                    body,
+                },
+                other => other,
+            })
     }
 
     fn session(&self) -> Result<String, ApiError> {
@@ -284,11 +305,12 @@ impl Server {
         let writes = save || WRITES.contains(&name);
         // validated before anything is sent; only a write that stores something may carry one
         self.op_key = None;
+        self.op_id = None;
         if let Some(op) = operation_id(a)? {
-            if !writes || name == "memory_context" {
+            if !writes {
                 return Err(invalid("operation_id applies to writes only".into()));
             }
-            self.op_key = Some(operation_key(name, op));
+            self.op_id = Some(op.to_string());
         }
         let access = if writes {
             Access::Capture
@@ -323,6 +345,10 @@ impl Server {
             } else {
                 no_read_access()
             });
+        }
+        // scoped by the conversation the call is bound to
+        if let Some(op) = self.op_id.take() {
+            self.op_key = Some(operation_key(name, &self.session()?, &op));
         }
         match name {
             "memory_recall" => {

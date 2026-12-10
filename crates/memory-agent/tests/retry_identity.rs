@@ -260,7 +260,11 @@ fn the_same_operation_id_gives_the_same_key_across_call_ids_and_processes() {
     assert!(!sent[0].body.to_string().contains("op-1"));
     assert_eq!(
         sent[0].key,
-        Some(mcp::operation_key("memory_remember", "op-1"))
+        Some(mcp::operation_key(
+            "memory_remember",
+            "ses_synthetic",
+            "op-1"
+        ))
     );
 }
 
@@ -288,8 +292,13 @@ fn another_operation_id_or_another_tool_is_another_write() {
         "no silent deduplication without a named identity: {keys:?}"
     );
     assert_ne!(
-        mcp::operation_key("memory_remember", "op-a"),
-        mcp::operation_key("memory_link", "op-a")
+        mcp::operation_key("memory_remember", "ses_synthetic", "op-a"),
+        mcp::operation_key("memory_link", "ses_synthetic", "op-a")
+    );
+    assert_ne!(
+        mcp::operation_key("memory_remember", "ses_synthetic", "op-a"),
+        mcp::operation_key("memory_remember", "ses_other", "op-a"),
+        "the same id in another conversation is another write"
     );
 }
 
@@ -331,15 +340,13 @@ fn operation_id_is_accepted_only_where_something_is_written() {
     c.announce("memory_recall", &read, "toolu_read00001");
     let out = c.call("memory_recall", &read, "toolu_read00001");
     assert!(out["error"].is_object(), "{out}");
-    // a checkpoint read is not a write
-    let latest = json!({"action": "latest", "operation_id": "op-l"});
-    c.announce("memory_checkpoint", &latest, "toolu_latest0001");
-    let out = c.call("memory_checkpoint", &latest, "toolu_latest0001");
-    assert!(
-        out.to_string()
-            .contains("operation_id applies to writes only"),
-        "{out}"
-    );
+    // checkpoints have no daemon-side idempotency, so they do not take one at all
+    for (action, id) in [("latest", "toolu_latest0001"), ("save", "toolu_save000001")] {
+        let a = json!({"action": action, "operation_id": "op-l"});
+        c.announce("memory_checkpoint", &a, id);
+        let out = c.call("memory_checkpoint", &a, id);
+        assert!(out["error"].is_object(), "{action}: {out}");
+    }
     assert!(
         seen.lock().unwrap().is_empty(),
         "nothing reached the daemon"
