@@ -1521,3 +1521,150 @@ fn write_tools_are_refused_without_write_permission_and_store_nothing() {
         m.cancel().await.unwrap();
     });
 }
+
+/// ADR-0052 Part B: a synthetic adapter (the real MCP server through the official client), the
+/// real binary and a real local daemon. No live model. Covers a repeated request, a restart of
+/// the daemon between attempts, the same id with another payload, identical content under
+/// different ids, a new authorization, another conversation, a damaged journal and a vanished one.
+#[test]
+fn operation_ids_hold_end_to_end_against_the_real_daemon() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    assert_eq!(v.connect("claude-code", &project, &flags).code, 0);
+    v.allow("claude-code", "c", &project);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stored = |marker: &str| {
+        v.w(&["list", "--limit", "200"])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["content"].as_str().is_some_and(|c| c.contains(marker)))
+            .count()
+    };
+    let attempt = |native: &str, args: Value, id: &str| {
+        rt.block_on(async {
+            let m = mcp(&v, "claude-code", &project).await;
+            announce(
+                &v,
+                "claude-code",
+                &project,
+                native,
+                "memory_remember",
+                &args,
+                id,
+            );
+            let r = tool_as(&m, "memory_remember", args, Some(id)).await;
+            m.cancel().await.unwrap();
+            r
+        })
+    };
+    let req = |marker: &str, op: &str| json!({"title": "synthetic decision", "content": format!("content {marker}"), "operation_id": op});
+
+    // 1. a request and its identical retry: one stored event, both answered
+    let a = attempt("c", req("MARK-A", "op-e2e-1"), "toolu-e2e-call-1");
+    assert!(!a.0, "{}", a.1);
+    let a2 = attempt("c", req("MARK-A", "op-e2e-1"), "toolu-e2e-call-2");
+    assert!(!a2.0, "{}", a2.1);
+    assert_eq!(
+        stored("MARK-A"),
+        1,
+        "the retry must not store a second time"
+    );
+
+    // 2. the daemon restarts between attempts: still one
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    v.start();
+    let a3 = attempt("c", req("MARK-A", "op-e2e-1"), "toolu-e2e-call-3");
+    assert!(!a3.0, "{}", a3.1);
+    assert_eq!(
+        stored("MARK-A"),
+        1,
+        "a restart must not make the retry a new write"
+    );
+
+    // 3. the same id with another payload is refused before anything is sent
+    let b = attempt("c", req("MARK-B", "op-e2e-1"), "toolu-e2e-call-4");
+    assert!(b.0 && b.1.contains("OPERATION_ID_CONFLICT"), "{}", b.1);
+    assert_eq!(stored("MARK-B"), 0);
+
+    // 4. identical content under two different ids is two logical writes
+    let c1 = attempt("c", req("MARK-C", "op-e2e-c1"), "toolu-e2e-call-5");
+    let c2 = attempt("c", req("MARK-C", "op-e2e-c2"), "toolu-e2e-call-6");
+    assert!(!c1.0 && !c2.0, "{} {}", c1.1, c2.1);
+    assert_eq!(stored("MARK-C"), 2, "different ids are different writes");
+
+    // 5. another conversation may not reuse the id
+    v.allow("claude-code", "d", &project);
+    let d = attempt("d", req("MARK-A", "op-e2e-1"), "toolu-e2e-call-7");
+    assert!(
+        d.0 && d.1.contains("OPERATION_ID_OTHER_CONVERSATION"),
+        "{}",
+        d.1
+    );
+    assert_eq!(stored("MARK-A"), 1);
+
+    // 6. revoke and allow again: the old id never becomes a new write
+    v.ok(&["consent", "revoke", "claude-code", "c"]);
+    v.allow("claude-code", "c", &project);
+    let e = attempt("c", req("MARK-A", "op-e2e-1"), "toolu-e2e-call-8");
+    assert!(
+        e.0 && e.1.contains("OPERATION_ID_EARLIER_AUTHORIZATION"),
+        "{}",
+        e.1
+    );
+    assert_eq!(stored("MARK-A"), 1);
+
+    // 7. the owner can see the operations, without content or ids
+    let listed = v.ok(&["consent", "operations", "claude-code"]);
+    let text = listed.to_string();
+    assert!(
+        !text.contains("op-e2e-1") && !text.contains("MARK-"),
+        "{text}"
+    );
+    assert!(
+        listed["operations"].as_array().unwrap().len() >= 3,
+        "{text}"
+    );
+
+    // 8. a damaged journal stops operation-id writes and nothing else; it is not repaired
+    let journal = v
+        .dir()
+        .join("integrations/journal/claude-code/operations.json");
+    let good = std::fs::read(&journal).unwrap();
+    std::fs::write(&journal, b"{ damaged").unwrap();
+    let f = attempt("c", req("MARK-F", "op-e2e-f"), "toolu-e2e-call-9");
+    assert!(
+        f.0 && f.1.contains("OPERATION_JOURNAL_UNAVAILABLE"),
+        "{}",
+        f.1
+    );
+    assert_eq!(stored("MARK-F"), 0);
+    assert_eq!(std::fs::read(&journal).unwrap(), b"{ damaged");
+    let plain = attempt(
+        "c",
+        json!({"title": "synthetic", "content": "content MARK-G"}),
+        "toolu-e2e-call-10",
+    );
+    assert!(
+        !plain.0,
+        "a write without an operation_id is independent: {}",
+        plain.1
+    );
+    assert_eq!(stored("MARK-G"), 1);
+
+    // 9. a vanished journal is not an empty one
+    std::fs::remove_file(&journal).unwrap();
+    let g = attempt("c", req("MARK-H", "op-e2e-h"), "toolu-e2e-call-11");
+    assert!(
+        g.0 && g.1.contains("OPERATION_JOURNAL_UNAVAILABLE"),
+        "{}",
+        g.1
+    );
+    assert_eq!(stored("MARK-H"), 0);
+    // restoring the journal restores the identities
+    std::fs::write(&journal, good).unwrap();
+    let h = attempt("c", req("MARK-I", "op-e2e-i"), "toolu-e2e-call-12");
+    assert!(!h.0, "{}", h.1);
+    assert_eq!(stored("MARK-I"), 1);
+}
