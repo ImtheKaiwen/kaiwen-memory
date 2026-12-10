@@ -55,3 +55,7 @@ Fixed: floor of one day retention; a vanished journal fails closed; tombstones c
 3. The daemon is stopped at the first attempt: the call fails, nothing reached the daemon, the operation is pending; after the daemon starts the retry stores it once.
 
 Not covered: the adapter process killed in the middle of a send (the journal entry is written before the send, so the retry finds it pending; not simulated end to end), daemon-side consent-generation scope (needs a stored generation on the daemon's idempotency record: a schema change and a design decision, to be proposed as an ADR amendment), checkpoint idempotency, an authorized recovery verb.
+
+### Checkpoint save (2026-12-11)
+
+`memory_checkpoint` takes no `operation_id`. The daemon identifies a checkpoint by its content, so repeating a save whose answer was lost returns the same checkpoint (`created: false`); the lost-response test above has a fourth step for this against the real daemon. A checkpoint is therefore not journaled by the adapter, and the journal never lists one as pending. If a later change makes two saves with the same content distinct (for example a timestamp in the body), this assumption and the test must be revisited.
