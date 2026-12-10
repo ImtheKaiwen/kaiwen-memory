@@ -48,6 +48,8 @@ pub use vault::{
     Protection, RESTORE_MARKER, RestoreRequest, ledger_status, ledger_upgrade,
     refuse_interrupted_restore,
 };
+#[doc(hidden)]
+pub use versioning::relations_as_of_sql;
 pub use write::{Fault, Faults};
 
 use crate::migrate::db_err;
