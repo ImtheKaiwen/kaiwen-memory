@@ -1,0 +1,567 @@
+//! P1: the experimental hybrid path of the Context Compiler, against the real store and service.
+//! Synthetic text and the deterministic fake embedder (no linguistic meaning): these tests are
+//! about eligibility, one snapshot, mandatory and dependency handling, provenance, fallback,
+//! delta compatibility and replay, not about retrieval quality.
+
+mod dense_common;
+use dense_common::*;
+
+use memory_core::abstention::KeepAll;
+use memory_core::context::{DeliveryState, PackKind, Profile};
+use memory_core::dense::{FakeQueryEmbedder, QueryEmbedder};
+use memory_core::event::Privacy;
+use memory_core::index::{EmbedError, SpaceSpec};
+use memory_core::model::*;
+use memory_core::validity::RelationKind;
+use memory_core::{
+    CompileInput, Compiled, DenseOnly, FusionOptions, FusionRule, HybridCompile, NewMemory,
+    OnIncompleteIndex,
+};
+use std::time::Duration;
+
+fn input(v: &Vault, p: &Principal, query: &str) -> CompileInput {
+    let s = v
+        .svc
+        .create_session(p, &v.ws, Some(&v.project), "synthetic-client")
+        .unwrap();
+    CompileInput {
+        session_id: s.id,
+        query: Some(query.into()),
+        project_id: Some(v.project.clone()),
+        profile: Profile::Task,
+        budget_tokens: None,
+        max_bytes: None,
+        destination: None,
+        include_historical: false,
+        base_context_id: None,
+    }
+}
+
+fn hybrid<'a>(e: &'a dyn QueryEmbedder, dense_only: DenseOnly) -> HybridCompile<'a> {
+    HybridCompile {
+        embedder: e,
+        options: FusionOptions {
+            identifier_protection: false,
+            ..Default::default()
+        },
+        dense_only,
+        qualification: &KeepAll,
+    }
+}
+
+fn run(v: &Vault, p: &Principal, query: &str, h: &HybridCompile) -> Compiled {
+    v.svc
+        .compile_context_hybrid(p, &v.ws, input(v, p, query), h)
+        .unwrap()
+}
+
+fn ids(c: &Compiled) -> Vec<String> {
+    c.receipt
+        .items
+        .iter()
+        .map(|i| i.memory_id.clone())
+        .collect()
+}
+
+const RECORDS: &[(&str, &str)] = &[
+    ("r0", "lantern harbour compass"),
+    ("r1", "lantern harbour"),
+    ("r2", "the compass was repaired last spring"),
+    ("r3", "kettle and tea"),
+    ("r4", "harbour wall"),
+    ("r5", "an unrelated note about ledgers"),
+];
+
+fn filled() -> Vault {
+    let v = Vault::new();
+    for (t, b) in RECORDS {
+        v.add(t, b);
+    }
+    v.index();
+    v
+}
+
+#[test]
+fn the_lexical_compiler_is_unchanged_and_carries_no_retrieval_block() {
+    let v = filled();
+    let c = v
+        .svc
+        .compile_context(&v.owner, &v.ws, input(&v, &v.owner, QUERY))
+        .unwrap();
+    assert!(c.receipt.retrieval.is_none());
+    assert!(c.receipt.items.iter().all(|i| i.provenance.is_none()));
+}
+
+#[test]
+fn a_hybrid_compilation_delivers_fused_candidates_and_records_provenance_not_scores() {
+    let v = filled();
+    let c = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    let block = c.receipt.retrieval.clone().expect("a retrieval block");
+    assert_eq!(block.strategy, "fused");
+    assert_eq!(block.rule, "plain-1");
+    assert_eq!(block.dense, "used");
+    assert_eq!(block.dense_complete, Some(true));
+    assert_eq!(block.abstained, Some(false));
+    assert_eq!(block.used_space.as_deref(), Some(v.space_id().as_str()));
+    assert!(!c.receipt.items.is_empty());
+    for i in &c.receipt.items {
+        let p = i.provenance.expect("an optional record carries its ranks");
+        assert!(p.lexical_rank.is_some() && p.lexical_counted, "{i:?}");
+    }
+    // no query text, score or vector is stored anywhere in the receipt
+    let json = serde_json::to_string(&c.receipt).unwrap();
+    assert!(!json.contains(QUERY) && !json.contains("score"), "{json}");
+    // the dense-only record (a nearest neighbour with no lexical match) is not delivered
+    assert!(!c.text.contains("kettle and tea"), "{}", c.text);
+    // the receipt can be read back with the same block
+    let back = v
+        .svc
+        .inspect_receipt(&v.owner, &v.ws, &c.receipt.id)
+        .unwrap();
+    assert_eq!(back.receipt.retrieval, c.receipt.retrieval);
+    assert!(back.receipt.items.iter().all(|i| i.provenance.is_some()));
+}
+
+#[test]
+fn a_dense_only_candidate_enters_only_when_the_synthetic_strategy_says_so() {
+    let v = filled();
+    let excluded = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    let included = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Include));
+    assert!(!excluded.text.contains("kettle and tea"));
+    assert!(
+        included.text.contains("kettle and tea"),
+        "{}",
+        included.text
+    );
+    let dense_only: Vec<_> = included
+        .receipt
+        .items
+        .iter()
+        .filter(|i| i.provenance.is_some_and(|p| p.lexical_rank.is_none()))
+        .collect();
+    assert!(!dense_only.is_empty());
+}
+
+#[test]
+fn hidden_records_change_no_ranking_selection_budget_or_abstention() {
+    // two vaults with identical visible records; one also holds many hidden (local_only) records
+    // that match the query better than anything visible
+    let plain = filled();
+    let with_hidden = filled();
+    for i in 0..8 {
+        with_hidden.add_to(
+            &with_hidden.ws,
+            Some(&with_hidden.project.clone()),
+            &format!("hidden {i}"),
+            "lantern harbour compass lantern harbour compass",
+            false,
+        );
+    }
+    with_hidden.index();
+    let a = run(
+        &plain,
+        &plain.agent,
+        QUERY,
+        &hybrid(&plain.query, DenseOnly::Include),
+    );
+    let b = run(
+        &with_hidden,
+        &with_hidden.agent,
+        QUERY,
+        &hybrid(&with_hidden.query, DenseOnly::Include),
+    );
+    let shape = |c: &Compiled, v: &Vault| {
+        let mut out = c.receipt.items.clone();
+        // ids differ between vaults; compare by title order and provenance
+        out.iter_mut().for_each(|i| {
+            i.memory_id = v
+                .svc
+                .get_memory(&v.owner, &v.ws, &i.memory_id)
+                .unwrap()
+                .body
+                .title;
+            i.label.clear();
+        });
+        (
+            out,
+            c.receipt.retrieval.clone(),
+            c.receipt.complete,
+            c.text.len(),
+        )
+    };
+    let (sa, sb) = (shape(&a, &plain), shape(&b, &with_hidden));
+    assert_eq!(sa.0, sb.0, "items, order and provenance");
+    assert_eq!(sa.1, sb.1, "the retrieval block, including abstention");
+    assert_eq!(sa.2, sb.2);
+    assert!(!b.text.contains("hidden"), "{}", b.text);
+    // the receipt's exclusions never name a hidden record
+    assert!(b.receipt.exclusions.iter().all(|e| {
+        with_hidden
+            .svc
+            .get_memory(&with_hidden.owner, &with_hidden.ws, &e.memory_id)
+            .map(|m| !m.body.title.starts_with("hidden"))
+            .unwrap_or(true)
+    }));
+}
+
+#[test]
+fn mandatory_and_dependency_records_do_not_depend_on_retrieval() {
+    let v = filled();
+    let pinned = v
+        .svc
+        .create_memory(
+            &v.owner,
+            &v.ws,
+            NewMemory {
+                project_id: Some(v.project.clone()),
+                title: "pinned rule".into(),
+                content: "zzqx wholly unrelated to the query".into(),
+                pinned: Some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &pinned, Privacy::Shareable)
+        .unwrap();
+    let support = v.add("support", "qqzz base fact nobody asked about");
+    let top = v.add("topic", "lantern harbour compass depends on a base");
+    v.relate(RelationKind::DependsOn, &top, &support);
+    v.index();
+    let c = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    let by = |id: &str| c.receipt.items.iter().find(|i| i.memory_id == id).cloned();
+    let m = by(&pinned).expect("pinned is delivered whatever the query");
+    assert!(m.mandatory && m.provenance.is_none());
+    let s = by(&support).expect("a support comes with the record that needs it");
+    assert!(s.reason.starts_with("dependency_of:") && s.provenance.is_none());
+    assert!(by(&top).unwrap().provenance.is_some());
+    // a query that nothing matches abstains, and the mandatory record is still there
+    let none = run(
+        &v,
+        &v.owner,
+        "zzzzzz",
+        &hybrid(&v.query, DenseOnly::Exclude),
+    );
+    let block = none.receipt.retrieval.clone().unwrap();
+    assert_eq!(block.abstained, Some(true));
+    assert_eq!(ids(&none), vec![pinned.clone()], "{:?}", none.receipt.items);
+    assert!(none.receipt.items[0].mandatory);
+}
+
+struct Failing(FakeQueryEmbedder);
+impl QueryEmbedder for Failing {
+    fn space(&self) -> &SpaceSpec {
+        self.0.space()
+    }
+    fn embed_query(&self, _: &str, _: Duration) -> Result<Vec<f32>, EmbedError> {
+        Err(EmbedError {
+            code: "inference_busy",
+            retryable: true,
+        })
+    }
+}
+
+#[test]
+fn an_unavailable_dense_channel_gives_the_lexical_package_and_says_so() {
+    let v = filled();
+    let lexical = v
+        .svc
+        .compile_context(&v.owner, &v.ws, input(&v, &v.owner, QUERY))
+        .unwrap();
+    let failing = Failing(FakeQueryEmbedder(v.embedder.clone()));
+    let c = run(&v, &v.owner, QUERY, &hybrid(&failing, DenseOnly::Exclude));
+    let b = c.receipt.retrieval.clone().unwrap();
+    assert_eq!(
+        (b.dense.as_str(), b.fallback_reason.as_deref()),
+        ("unavailable", Some("inference_busy"))
+    );
+    assert_eq!(b.dense_complete, Some(false));
+    assert_eq!(
+        ids(&c),
+        ids(&lexical),
+        "the lexical order, not an abstention"
+    );
+    assert!(c.receipt.items.iter().all(|i| i.provenance.is_none()));
+    // an incomplete index is refused the same way under the default policy
+    let id = v.add("late", "lantern late arrival");
+    let _ = id; // not indexed: the dense channel is incomplete
+    let late = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    let lb = late.receipt.retrieval.unwrap();
+    assert_eq!(lb.dense, "incomplete_refused");
+    assert_eq!(
+        lb.fallback_reason.as_deref(),
+        Some("dense_index_incomplete")
+    );
+}
+
+#[test]
+fn a_changed_retrieval_gives_a_full_package_with_retrieval_changed() {
+    let v = filled();
+    let s = v
+        .svc
+        .create_session(&v.owner, &v.ws, Some(&v.project), "synthetic-client")
+        .unwrap();
+    let mk = |base: Option<String>| CompileInput {
+        session_id: s.id.clone(),
+        base_context_id: base,
+        ..input_for(&v, &s.id)
+    };
+    let fused = hybrid(&v.query, DenseOnly::Exclude);
+    let base = v
+        .svc
+        .compile_context_hybrid(&v.owner, &v.ws, mk(None), &fused)
+        .unwrap();
+    for state in [DeliveryState::Dispatched, DeliveryState::Confirmed] {
+        v.svc
+            .report_delivery(&v.owner, &v.ws, &base.receipt.id, state)
+            .unwrap();
+    }
+    // the same retrieval: a delta
+    let same = v
+        .svc
+        .compile_context_hybrid(&v.owner, &v.ws, mk(Some(base.receipt.id.clone())), &fused)
+        .unwrap();
+    assert_eq!(
+        same.receipt.kind,
+        PackKind::Delta,
+        "{:?}",
+        same.receipt.fallback_reason
+    );
+    // the lexical compiler, a channel that failed, another rule: each a full package
+    let lexical = v
+        .svc
+        .compile_context(&v.owner, &v.ws, mk(Some(base.receipt.id.clone())))
+        .unwrap();
+    assert_eq!(lexical.receipt.kind, PackKind::Full);
+    assert_eq!(
+        lexical.receipt.fallback_reason.as_deref(),
+        Some("retrieval_changed")
+    );
+    let failing = Failing(FakeQueryEmbedder(v.embedder.clone()));
+    let down = v
+        .svc
+        .compile_context_hybrid(
+            &v.owner,
+            &v.ws,
+            mk(Some(base.receipt.id.clone())),
+            &hybrid(&failing, DenseOnly::Exclude),
+        )
+        .unwrap();
+    assert_eq!(
+        down.receipt.fallback_reason.as_deref(),
+        Some("retrieval_changed")
+    );
+    let evidence = HybridCompile {
+        options: FusionOptions {
+            rule: FusionRule::LexicalEvidence,
+            on_incomplete: OnIncompleteIndex::LexicalOnly,
+            identifier_protection: false,
+            ..Default::default()
+        },
+        ..hybrid(&v.query, DenseOnly::Exclude)
+    };
+    let other = v
+        .svc
+        .compile_context_hybrid(
+            &v.owner,
+            &v.ws,
+            mk(Some(base.receipt.id.clone())),
+            &evidence,
+        )
+        .unwrap();
+    assert_eq!(
+        other.receipt.fallback_reason.as_deref(),
+        Some("retrieval_changed")
+    );
+}
+
+fn input_for(v: &Vault, session: &str) -> CompileInput {
+    CompileInput {
+        session_id: session.into(),
+        query: Some(QUERY.into()),
+        project_id: Some(v.project.clone()),
+        profile: Profile::Task,
+        budget_tokens: None,
+        max_bytes: None,
+        destination: None,
+        include_historical: false,
+        base_context_id: None,
+    }
+}
+
+#[test]
+fn replay_never_embeds_searches_or_ranks_and_narrowing_withholds_provenance() {
+    let v = filled();
+    let c = run(&v, &v.agent, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    // replay takes no embedder at all: it renders the recorded items
+    let replay = v
+        .svc
+        .replay_context(&v.agent, &v.ws, &c.receipt.id)
+        .unwrap();
+    assert_eq!(replay.fidelity, "exact");
+    assert_eq!(replay.text, c.text);
+    // unchanged permissions: provenance is shown
+    let same = v
+        .svc
+        .inspect_receipt(&v.agent, &v.ws, &c.receipt.id)
+        .unwrap();
+    assert!(same.receipt.items.iter().all(|i| i.provenance.is_some()));
+    assert!(same.receipt.retrieval.as_ref().unwrap().abstained.is_some());
+    // a delivered record is withdrawn: every rank, `abstained` and `dense_complete` go with it
+    let first = c.receipt.items[0].memory_id.clone();
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &first, Privacy::LocalOnly)
+        .unwrap();
+    let narrowed = v
+        .svc
+        .inspect_receipt(&v.agent, &v.ws, &c.receipt.id)
+        .unwrap();
+    assert!(narrowed.redacted);
+    assert!(
+        narrowed
+            .receipt
+            .items
+            .iter()
+            .all(|i| i.provenance.is_none())
+    );
+    let b = narrowed.receipt.retrieval.unwrap();
+    assert_eq!((b.abstained, b.dense_complete), (None, None));
+    assert!(b.withheld.is_some());
+}
+
+#[test]
+fn a_commit_between_the_candidate_read_and_the_snapshot_is_never_mixed() {
+    let v = filled();
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let path = v.dir.path().join("vault.db");
+    let (seen, ws) = (calls.clone(), v.ws.clone());
+    // hybrid_search runs the hook twice, the compiler's snapshot once: move the head after the
+    // candidates were read
+    v.store.read_hook().set(Some(Box::new(move || {
+        if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute(
+                "UPDATE workspaces SET commit_head = commit_head + 1 WHERE id = ?1",
+                [&ws],
+            )
+            .unwrap();
+        }
+    })));
+    let c = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    v.store.read_hook().set(None);
+    // the candidates were read again against the new head: the receipt names that head
+    let head = v.sql_scalar(&format!(
+        "SELECT commit_head FROM workspaces WHERE id = '{}'",
+        v.ws
+    ));
+    assert!(
+        calls.load(std::sync::atomic::Ordering::SeqCst) > 3,
+        "a retry happened"
+    );
+    assert_eq!(c.receipt.head_seq as i64, head);
+}
+
+#[test]
+fn a_match_with_an_undeliverable_support_is_not_a_candidate_and_is_reported_like_the_lexical_compiler()
+ {
+    let v = filled();
+    let a = v.add(
+        "needs a hidden base",
+        "lantern harbour compass depends on it",
+    );
+    let hidden_base = v.add_to(
+        &v.ws,
+        Some(&v.project.clone()),
+        "hidden base",
+        "unrelated zzyy",
+        false,
+    );
+    v.relate(RelationKind::DependsOn, &a, &hidden_base);
+    v.index();
+    let lexical = v
+        .svc
+        .compile_context(&v.agent, &v.ws, input(&v, &v.agent, QUERY))
+        .unwrap();
+    let fused = run(&v, &v.agent, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    assert!(!ids(&fused).contains(&a), "compile eligibility removes it");
+    assert!(
+        fused
+            .receipt
+            .exclusions
+            .iter()
+            .any(|e| e.memory_id == a && e.reason == "required_support_unavailable"),
+        "{:?}",
+        fused.receipt.exclusions
+    );
+    assert_eq!(fused.receipt.exclusions, lexical.receipt.exclusions);
+    assert!(!fused.receipt.complete && !lexical.receipt.complete);
+}
+
+#[test]
+fn a_delta_needs_the_same_dense_only_and_identifier_parameters() {
+    let v = filled();
+    let s = v
+        .svc
+        .create_session(&v.owner, &v.ws, Some(&v.project), "synthetic-client")
+        .unwrap();
+    let mk = |base: Option<String>| CompileInput {
+        base_context_id: base,
+        ..input_for(&v, &s.id)
+    };
+    let base = v
+        .svc
+        .compile_context_hybrid(
+            &v.owner,
+            &v.ws,
+            mk(None),
+            &hybrid(&v.query, DenseOnly::Exclude),
+        )
+        .unwrap();
+    for state in [DeliveryState::Dispatched, DeliveryState::Confirmed] {
+        v.svc
+            .report_delivery(&v.owner, &v.ws, &base.receipt.id, state)
+            .unwrap();
+    }
+    let with = |dense_only, identifiers| HybridCompile {
+        options: FusionOptions {
+            identifier_protection: identifiers,
+            ..Default::default()
+        },
+        ..hybrid(&v.query, dense_only)
+    };
+    for changed in [
+        with(DenseOnly::Include, false),
+        with(DenseOnly::Exclude, true),
+    ] {
+        let c = v
+            .svc
+            .compile_context_hybrid(&v.owner, &v.ws, mk(Some(base.receipt.id.clone())), &changed)
+            .unwrap();
+        assert_eq!(
+            c.receipt.fallback_reason.as_deref(),
+            Some("retrieval_changed")
+        );
+    }
+}
+
+#[test]
+fn archiving_a_delivered_record_withholds_provenance_like_a_permission_change() {
+    let v = filled();
+    let c = run(&v, &v.agent, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    let first = c.receipt.items[0].memory_id.clone();
+    let rev = v.revision(&first);
+    v.svc
+        .archive_memory(&v.owner, &v.ws, &first, rev, None, None)
+        .unwrap();
+    let view = v
+        .svc
+        .inspect_receipt(&v.agent, &v.ws, &c.receipt.id)
+        .unwrap();
+    assert!(view.receipt.items.iter().all(|i| i.provenance.is_none()));
+    let b = view.receipt.retrieval.unwrap();
+    assert_eq!(b.withheld.as_deref(), Some("provenance_withheld"));
+    assert_eq!((b.abstained, b.dense_complete), (None, None));
+}

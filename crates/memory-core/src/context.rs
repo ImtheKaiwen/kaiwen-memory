@@ -13,12 +13,79 @@ use crate::validity::{RelationKind, Validity};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-pub const COMPILER_VERSION: &str = "dacc-5";
+pub const COMPILER_VERSION: &str = "dacc-6";
 pub const POLICY_VERSION: &str = "firewall-1";
 pub const ESTIMATOR: &str = "estimate:utf8-bytes/4";
 pub const HARD_MAX_BYTES: usize = 64 * 1024;
 pub const DEFAULT_MAX_BYTES: usize = 16 * 1024;
 const MAX_CLOSURE: usize = 100;
+
+/// Where an optional record came from in a fused retrieval. Ranks only: never a score, a vector or
+/// a text. Absent for mandatory records and dependency supports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provenance {
+    pub lexical_rank: Option<usize>,
+    pub dense_rank: Option<usize>,
+    /// The lexical rank contributed to the order.
+    pub lexical_counted: bool,
+    /// Placed first by the identifier rule.
+    pub protected: bool,
+}
+
+/// The retrieval candidates of a compilation, already restricted to what the destination may
+/// receive and already qualified, best first. When present, they REPLACE the query text matching
+/// of the snapshot: the compiler ranks exactly these optional records.
+#[derive(Clone, Debug, Default)]
+pub struct FusedCandidates {
+    pub order: Vec<(String, Provenance)>,
+}
+
+/// What a compilation records about its retrieval (absent for the lexical compiler). The query
+/// text, vectors and scores are never stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetrievalBlock {
+    /// `fused` (the only experimental strategy).
+    pub strategy: String,
+    /// `plain-1` or `evidence-1`.
+    pub rule: String,
+    pub requested_space: String,
+    /// Absent when the dense channel was not used.
+    pub used_space: Option<String>,
+    pub k: u32,
+    pub depth: usize,
+    /// Evidence share threshold in thousandths (`evidence-1`); absent for plain RRF.
+    pub evidence_share_milli: Option<u32>,
+    /// Identifier protection was on.
+    pub identifier_protection: bool,
+    /// A candidate only the dense channel found could enter (a synthetic strategy).
+    pub dense_only_included: bool,
+    /// `used`.
+    pub lexical: String,
+    /// `used`, `unavailable` or `incomplete_refused`.
+    pub dense: String,
+    /// A stable code: why the answer is a lexical fallback.
+    pub fallback_reason: Option<String>,
+    /// `None` once withheld (see `withheld`).
+    pub dense_complete: Option<bool>,
+    pub abstained: Option<bool>,
+    /// Name and version of the rejection rule applied to optional candidates.
+    pub qualification: String,
+    /// Set when permissions narrowed since the compilation: ranks, `abstained` and
+    /// `dense_complete` were removed from this view.
+    pub withheld: Option<String>,
+}
+
+impl RetrievalBlock {
+    /// What a delta must agree on: everything except the outcome of this query (`abstained`) and
+    /// the withheld marker.
+    pub fn delta_key(&self) -> RetrievalBlock {
+        RetrievalBlock {
+            abstained: None,
+            withheld: None,
+            ..self.clone()
+        }
+    }
+}
 const MAX_EXCLUSIONS: usize = 100;
 
 macro_rules! text_enum {
@@ -149,6 +216,8 @@ pub struct Snapshot {
     pub withheld_matches: BTreeSet<String>,
     /// An undeliverable pinned record is not even listed: the package is incomplete.
     pub unreported_pinned: bool,
+    /// Fused retrieval candidates (experimental). `None`: the lexical compiler.
+    pub fused: Option<FusedCandidates>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -181,6 +250,10 @@ pub struct Item {
     /// Set when dependents of this record await review, or that could not be established.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<DependencyReview>,
+    /// Fused retrieval only: where this optional record ranked. Withheld from a reader whose
+    /// permissions narrowed (see `RetrievalBlock::withheld`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,6 +530,16 @@ fn class(r: &MemoryRecord, p: &Priorities) -> u8 {
 /// of their class. Whether a term is covered is judged only on records this destination may
 /// receive: a withheld record must not change what is selected.
 fn relevance(spec: &CompileSpec, snap: &Snapshot) -> HashMap<String, f64> {
+    if let Some(f) = &snap.fused {
+        // the fused order, best first, as strictly decreasing numbers: only the order is used
+        let n = f.order.len() as f64;
+        return f
+            .order
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (id.clone(), n - i as f64))
+            .collect();
+    }
     let mut scores = snap.scores.clone();
     let deliverable = |id: &String| {
         snap.records.get(id).is_some_and(|r| {
@@ -675,6 +758,13 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
                     .map(|d| d.iter().map(|s| s.to_string()).collect())
                     .unwrap_or_default(),
                 review: warning_of(snap, g),
+                provenance: if g == id && class != 0 {
+                    snap.fused
+                        .as_ref()
+                        .and_then(|f| f.order.iter().find(|(x, _)| x == id).map(|(_, p)| *p))
+                } else {
+                    None
+                },
             });
         }
     }
@@ -852,4 +942,7 @@ pub struct Receipt {
     /// Set for handoff receipts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_id: Option<String>,
+    /// Set by the experimental fused compilation only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieval: Option<RetrievalBlock>,
 }

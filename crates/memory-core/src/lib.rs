@@ -40,7 +40,8 @@ pub use service::{
 };
 pub use service::{DenseChannel, DenseFallback, DenseOptions, DenseSearchResult};
 pub use service::{
-    FusedHit, FusedSearchResult, FusionChannel, FusionOptions, FusionRule, OnIncompleteIndex,
+    DenseOnly, FusedHit, FusedSearchResult, FusionChannel, FusionOptions, FusionRule,
+    HybridCompile, OnIncompleteIndex,
 };
 pub use store::{
     BackupInfo, CommitOp, CommitOutcome, CommitRequest, ImpactResult, ListQuery, MemoryChange,
