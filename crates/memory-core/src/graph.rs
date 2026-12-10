@@ -67,6 +67,11 @@ impl GraphQuery {
         if self.max_edges == 0 || self.max_edges > HARD_MAX_EDGES {
             return Err(format!("max_edges must be 1 to {HARD_MAX_EDGES}"));
         }
+        let distinct: std::collections::BTreeSet<&str> =
+            self.kinds.iter().map(|k| k.as_str()).collect();
+        if distinct.len() != self.kinds.len() {
+            return Err("kinds must not repeat".into());
+        }
         Ok(())
     }
 }
@@ -129,9 +134,10 @@ pub struct EdgeScan<'a> {
 /// Keyset position of a scan: `(kind, relation id)` of the last row already seen.
 pub type After<'a> = Option<(&'a str, &'a str)>;
 
-/// Rows a scan reads per page, and the most rows one node may have (all rows of the filtered
-/// kind/direction, whoever may see them). A node beyond the cap is refused, never silently cut:
-/// a cut would let hidden relations decide what a visible one reaches.
+/// Rows a scan reads per page, and the most ELIGIBLE (visible, existing) matching rows one node may
+/// have. A node beyond the cap is refused, never silently cut: a cut would let the order of the
+/// rows decide what is reached. Hidden rows are not counted, so they can never make a call fail
+/// (they still cost time: see the report).
 pub const SCAN_PAGE: usize = 128;
 pub const HARD_MAX_NODE_RELATIONS: usize = 20_000;
 
@@ -171,6 +177,10 @@ pub fn traverse(
     let mut queue: VecDeque<(String, u32)> = VecDeque::from([(seed.to_string(), 0)]);
     let mut truncated = None;
     'nodes: while let Some((id, depth)) = queue.pop_front() {
+        // nothing can be added once the edge budget is full and a cut is already reported
+        if edges.len() >= q.max_edges && truncated.is_some() {
+            break;
+        }
         let scan = EdgeScan {
             direction: q.direction,
             kinds: &q.kinds,
@@ -184,12 +194,6 @@ pub fn traverse(
                 after.as_ref().map(|(k, i)| (k.as_str(), i.as_str())),
                 SCAN_PAGE,
             )?;
-            read += page.len();
-            if read > HARD_MAX_NODE_RELATIONS {
-                return Err(StoreError::Invalid(
-                    "a record has too many relations to traverse".into(),
-                ));
-            }
             let last = page.len() < SCAN_PAGE;
             for e in page {
                 after = Some((e.kind.as_str().to_string(), e.relation_id.clone()));
@@ -198,12 +202,23 @@ pub fn traverse(
                 if !sees(other) {
                     continue;
                 }
-                let Some(rev) = g.rev_as_of(other)? else {
-                    continue; // the neighbour did not exist yet at that commit
-                };
+                // the cap counts ELIGIBLE rows only: hidden relations can never make a call fail
+                read += 1;
+                if read > HARD_MAX_NODE_RELATIONS {
+                    return Err(StoreError::Invalid(
+                        "a record has too many visible relations to traverse".into(),
+                    ));
+                }
                 if seen_edges.contains(&e.relation_id) {
                     continue;
                 }
+                let Some(rev) = (if known.contains(other) {
+                    Some(0) // already admitted, so it exists; the revision is not needed again
+                } else {
+                    g.rev_as_of(other)?
+                }) else {
+                    continue; // the neighbour did not exist yet at that commit
+                };
                 // the edge budget is checked BEFORE a node is admitted: no orphan nodes
                 if edges.len() >= q.max_edges {
                     truncated.get_or_insert("max_edges");

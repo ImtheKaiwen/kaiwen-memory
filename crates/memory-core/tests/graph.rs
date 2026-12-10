@@ -433,6 +433,19 @@ fn a_node_with_more_relations_than_the_cap_is_refused_not_cut() {
         })
         .collect();
     let g = graph(&ids_all, rels, 1);
-    let r = traverse(&g, 1, "a", 1, &GraphQuery::default(), &|_| false);
+    let r = traverse(&g, 1, "a", 1, &GraphQuery::default(), &|_| true);
     assert!(matches!(r, Err(StoreError::Invalid(_))), "{r:?}");
+    // the same rows, all hidden: no error, an empty view (hidden rows cannot fail a call)
+    let r = traverse(&g, 1, "a", 1, &GraphQuery::default(), &|id| id == "a").unwrap();
+    assert_eq!(r.nodes.len(), 1);
+    assert_eq!(r.truncated, None)
+}
+
+#[test]
+fn duplicate_kinds_are_refused() {
+    let q = GraphQuery {
+        kinds: vec![Supports, Supports],
+        ..Default::default()
+    };
+    assert!(q.validate().is_err());
 }

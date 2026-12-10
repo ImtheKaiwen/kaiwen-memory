@@ -225,3 +225,45 @@ fn filters_and_paging_reach_a_relation_behind_more_rows_than_a_page() {
     assert_eq!(v.edges.len(), 5);
     assert_eq!(v.truncated, Some("max_edges"));
 }
+
+#[test]
+fn the_keyset_continues_across_pages_in_the_real_store() {
+    // 140 visible `supports` relations: the scan needs a second page (128 + 12), so the SQL
+    // keyset `after` position is used for real
+    let f = fx();
+    let a = f.memory("a");
+    let mut expected = vec![a.clone()];
+    let mut relation_ids = Vec::new();
+    for i in 0..140 {
+        let m = f.memory(&format!("n{i}"));
+        let (r, _) = f.relate(RelationKind::Supports, &a, &m);
+        expected.push(m);
+        relation_ids.push(r);
+    }
+    let v = f
+        .svc
+        .graph_as_of(
+            &f.owner,
+            &f.ws,
+            &a,
+            "head",
+            &GraphQuery {
+                direction: GraphDirection::Out,
+                max_nodes: 200,
+                max_edges: 200,
+                max_depth: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(v.nodes.len(), 141);
+    assert_eq!(v.edges.len(), 140);
+    assert_eq!(v.truncated, None);
+    let mut got: Vec<_> = v.edges.iter().map(|e| e.relation_id.clone()).collect();
+    got.sort();
+    relation_ids.sort();
+    assert_eq!(
+        got, relation_ids,
+        "no row lost or repeated at the page boundary"
+    );
+}
