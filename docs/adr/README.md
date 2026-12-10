@@ -59,3 +59,4 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0051](0051-lexical-evidence-rule.md) | A lexical evidence rule for experimental rank fusion (M5-F) | Accepted as experimental rule (2026-12-08) |
 | [0052](0052-atomic-write-and-retry-contract.md) | Atomic initial sharing label, logical operation identity and redaction completion (design) | Accepted as direction; A authorized, C and B not yet (2026-12-09) |
 | [0053](0053-restore-lineage-and-ledger-anchoring.md) | Restore lineage identity and ledger-head anchoring outside the ledger and the database (design) | Proposed (2026-12-10) |
+| [0054](0054-branches-and-three-way-merge.md) | Branches as overlays, snapshots and three-way merge (design) | Proposed (2026-12-11) |
