@@ -28,7 +28,12 @@ use std::path::PathBuf;
 pub const FORMAT: &str = "kaiwen.operation-journal/1";
 /// Provisional default (maintainer, 2026-12-10); configurable per server.
 pub const DEFAULT_RETENTION_DAYS: u64 = 30;
+/// Live (not yet expired) entries.
 pub const MAX_ENTRIES: usize = 5_000;
+/// Tombstones (compact: key, family and generation). Beyond this a new identity is refused.
+pub const MAX_TOMBSTONES: usize = 20_000;
+/// A shorter retention would expire an entry before a genuine retry can arrive.
+pub const MIN_RETENTION_DAYS: u64 = 1;
 const DAY_US: i64 = 86_400_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +43,8 @@ pub enum State {
     Pending,
     /// The daemon accepted it (or replayed it).
     Done,
-    /// The daemon refused it definitively; the id cannot be reused for another write.
+    /// The daemon refused it with a status that a retry cannot change; the id cannot be reused for
+    /// another write.
     Refused,
     /// Past the retention: only the identity remains.
     Expired,
@@ -92,6 +98,12 @@ impl Refusal {
             Refusal::Unavailable(_) => "OPERATION_JOURNAL_UNAVAILABLE",
         }
     }
+    pub fn status(&self) -> u16 {
+        match self {
+            Refusal::Unavailable(_) => 503,
+            _ => 409,
+        }
+    }
     pub fn message(&self) -> String {
         match self {
             Refusal::EarlierAuthorization => "this operation_id was used under an earlier authorization of this conversation: choose a new operation_id for a new write".into(),
@@ -120,6 +132,10 @@ fn path(layout: &Layout) -> PathBuf {
         .join("operations.json")
 }
 
+fn marker(layout: &Layout) -> PathBuf {
+    path(layout).with_file_name("operations.initialized")
+}
+
 fn lock(layout: &Layout) -> std::io::Result<File> {
     let p = path(layout).with_file_name("operations.lock");
     std::fs::create_dir_all(p.parent().unwrap_or(std::path::Path::new(".")))?;
@@ -141,15 +157,24 @@ fn load(layout: &Layout) -> Result<File_, String> {
             }
             Ok(f)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(File_ {
-            format: FORMAT.into(),
-            entries: Vec::new(),
-        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // a journal that once existed and is gone is not an empty journal: every identity
+            // and tombstone would be silently forgotten
+            if marker(layout).exists() {
+                return Err("the journal file is missing although it existed before".into());
+            }
+            Ok(File_ {
+                format: FORMAT.into(),
+                entries: Vec::new(),
+            })
+        }
         Err(e) => Err(format!("unreadable: {e}")),
     }
 }
 
-/// Written and flushed before the caller is allowed to send.
+/// Written and flushed before the caller is allowed to send. On Windows the rename is not
+/// written through (no directory flush), so a power loss right after can roll back the latest
+/// entry; the daemon still catches same-conversation reuse. Documented residual.
 fn store(layout: &Layout, f: &File_) -> Result<(), String> {
     let p = path(layout);
     let dir = p.parent().unwrap_or(std::path::Path::new("."));
@@ -162,6 +187,9 @@ fn store(layout: &Layout, f: &File_) -> Result<(), String> {
         t.sync_all()?;
         drop(t);
         std::fs::rename(&tmp, &p)?;
+        if !marker(layout).exists() {
+            std::fs::write(marker(layout), b"1")?;
+        }
         #[cfg(unix)]
         std::fs::File::open(dir)?.sync_all()?;
         Ok(())
@@ -237,7 +265,7 @@ pub fn begin(
     let _lock = lock(layout).map_err(|e| Refusal::Unavailable(e.to_string()))?;
     let mut f = load(layout).map_err(Refusal::Unavailable)?;
     // expiry turns an entry into a tombstone: the identity stays, the details go
-    let limit = (retention_days.min(3650) as i64).saturating_mul(DAY_US);
+    let limit = (retention_days.clamp(MIN_RETENTION_DAYS, 3650) as i64).saturating_mul(DAY_US);
     let mut changed = false;
     for e in &mut f.entries {
         if e.state != State::Expired && now_us.saturating_sub(e.updated_us) > limit {
@@ -274,7 +302,18 @@ pub fn begin(
         } else {
             Refusal::OtherConversation
         })
-    } else if f.entries.len() >= MAX_ENTRIES {
+    } else if f
+        .entries
+        .iter()
+        .filter(|e| e.state != State::Expired)
+        .count()
+        >= MAX_ENTRIES
+        || f.entries
+            .iter()
+            .filter(|e| e.state == State::Expired)
+            .count()
+            >= MAX_TOMBSTONES
+    {
         Err(Refusal::Unavailable("the journal is full".into()))
     } else {
         f.entries.push(Entry {
@@ -306,6 +345,7 @@ pub fn finish(layout: &Layout, key: &str, state: State, now_us: i64) {
     let Ok(mut f) = load(layout) else { return };
     if let Some(e) = f.entries.iter_mut().find(|e| e.key == key)
         && e.state != State::Expired
+        && e.state != State::Done
     {
         e.state = state;
         e.updated_us = now_us;

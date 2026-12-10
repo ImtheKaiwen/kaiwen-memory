@@ -284,7 +284,9 @@ impl Server {
             // and the entry stays pending.
             let state = match &outcome {
                 Ok(_) => Some(crate::journal::State::Done),
-                Err(ApiError::Refused { status, .. }) if (400..500).contains(status) => {
+                Err(ApiError::Refused { status, .. })
+                    if (400..500).contains(status) && ![408, 409, 425, 429].contains(status) =>
+                {
                     Some(crate::journal::State::Refused)
                 }
                 Err(_) => None,
@@ -398,7 +400,7 @@ impl Server {
                 self.retention_days,
             )
             .map_err(|r| ApiError::Refused {
-                status: 409,
+                status: r.status(),
                 code: r.code().into(),
                 message: r.message(),
                 body: Value::Null,

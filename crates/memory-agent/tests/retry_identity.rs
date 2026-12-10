@@ -158,26 +158,6 @@ impl Case {
         }
     }
 
-    fn call_retained(&self, tool: &str, args: &Value, call_id: &str, days: u64) -> Value {
-        let api = Api {
-            layout: self.layout.clone(),
-            timeout: Duration::from_secs(10),
-            daemon_alive: |_| true,
-        };
-        let server = mcp::Server::new(api, self.root.clone(), "pr_synthetic".into())
-            .with_retention_days(days);
-        let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": tool, "arguments": args, "_meta": {"claudecode/toolUseId": call_id}}});
-        let mut out = Vec::new();
-        mcp::serve(
-            server,
-            Cursor::new(format!("{msg}\n").into_bytes()),
-            &mut out,
-        )
-        .unwrap();
-        serde_json::from_str(String::from_utf8(out).unwrap().lines().next().unwrap()).unwrap()
-    }
-
     /// One `tools/call` in a fresh server process (a restart between calls changes nothing the
     /// adapter could remember, so every call here is also a "new process").
     fn call(&self, tool: &str, args: &Value, call_id: &str) -> Value {
@@ -618,37 +598,115 @@ fn a_corrupt_journal_refuses_named_operations_and_nothing_else() {
 
 #[test]
 fn an_expired_record_keeps_refusing_the_id() {
+    use memory_agent::journal::{Refusal, Scope, begin};
     let c = case();
-    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
-    let args = remember("op-j7");
-    c.announce("memory_remember", &args, "toolu_journal014");
-    let first = c.call_retained("memory_remember", &args, "toolu_journal014", 0);
+    let gen_ = c.generation();
+    let key = mcp::operation_key("memory_remember", "ses_synthetic", "op-j7");
+    let fam = memory_agent::journal::family("memory_remember", "op-j7");
+    let scope = |session: &'static str| Scope {
+        workspace_id: "ws_synthetic",
+        principal_id: "pr_synthetic",
+        session_id: session,
+        generation: &gen_,
+    };
+    let day = 86_400_000_000i64;
+    let t0 = 1_000 * day;
+    begin(
+        &c.layout,
+        scope("ses_synthetic"),
+        &key,
+        &fam,
+        "memory_remember",
+        "d",
+        t0,
+        30,
+    )
+    .unwrap();
+    // a retry inside the retention is still the same identity
     assert!(
-        first.to_string().contains("TIMEOUT")
-            || first["error"].is_object()
-            || first["result"].is_object()
+        begin(
+            &c.layout,
+            scope("ses_synthetic"),
+            &key,
+            &fam,
+            "memory_remember",
+            "d",
+            t0 + 29 * day,
+            30
+        )
+        .is_ok()
     );
-    assert_eq!(writes(&seen, "/memories").len(), 1);
-    std::thread::sleep(Duration::from_millis(5));
-    c.announce("memory_remember", &args, "toolu_journal015");
-    let out = c.call_retained("memory_remember", &args, "toolu_journal015", 0);
-    assert!(out.to_string().contains("OPERATION_ID_EXPIRED"), "{out}");
+    // past the retention it is a tombstone: never a fresh write, in any conversation
+    for (session, at) in [
+        ("ses_synthetic", t0 + 31 * day),
+        ("ses_other", t0 + 32 * day),
+        ("ses_synthetic", t0 + 400 * day),
+    ] {
+        let r = begin(
+            &c.layout,
+            scope(session),
+            &key,
+            &fam,
+            "memory_remember",
+            "d",
+            at,
+            30,
+        );
+        assert_eq!(r, Err(Refusal::Expired), "{session}");
+    }
+    // a retention of 0 is raised to the floor: an entry is not expired a moment after it is made
+    let key2 = mcp::operation_key("memory_remember", "ses_synthetic", "op-j7b");
+    let fam2 = memory_agent::journal::family("memory_remember", "op-j7b");
+    begin(
+        &c.layout,
+        scope("ses_synthetic"),
+        &key2,
+        &fam2,
+        "memory_remember",
+        "d",
+        t0,
+        0,
+    )
+    .unwrap();
+    assert!(
+        begin(
+            &c.layout,
+            scope("ses_synthetic"),
+            &key2,
+            &fam2,
+            "memory_remember",
+            "d",
+            t0 + 1_000_000,
+            0
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_vanished_journal_is_not_an_empty_one_and_done_is_never_downgraded() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-j11"), "toolu_journal019");
+    let dir = c.layout.data_dir.join("integrations/journal");
+    let file = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+        .find(|f| f.file_name() == "operations.json")
+        .unwrap()
+        .path();
+    std::fs::remove_file(&file).unwrap();
+    let out = send(&c, &remember("op-j11"), "toolu_journal020");
+    assert!(
+        out.to_string().contains("OPERATION_JOURNAL_UNAVAILABLE"),
+        "{out}"
+    );
     assert_eq!(
         writes(&seen, "/memories").len(),
         1,
-        "an expired identity is never a fresh write"
+        "nothing was sent after the journal vanished"
     );
-    // it stays refused on every later attempt, and in any conversation
-    c.announce_as(
-        "memory_remember",
-        &args,
-        "toolu_journal016",
-        &c.token,
-        "ses_other",
-    );
-    let out = c.call_retained("memory_remember", &args, "toolu_journal016", 30);
-    assert!(out.to_string().contains("OPERATION_ID_EXPIRED"), "{out}");
-    assert_eq!(writes(&seen, "/memories").len(), 1);
 }
 
 #[test]
