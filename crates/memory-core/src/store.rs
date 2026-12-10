@@ -389,12 +389,16 @@ pub trait Store:
         memory_id: &str,
         seq: u64,
     ) -> Result<Option<u64>, StoreError>;
-    /// Relations touching a memory that existed at a commit sequence, in `(kind, id)` order.
+    /// One page of the relations touching a memory that existed at a commit sequence and match
+    /// the scan's kinds and direction (applied BEFORE the limit), strictly after `after`, in
+    /// `(kind, id)` order.
     fn relations_as_of(
         &self,
         workspace_id: &str,
         memory_id: &str,
         seq: u64,
+        scan: &crate::graph::EdgeScan,
+        after: crate::graph::After,
         limit: usize,
     ) -> Result<Vec<crate::graph::AsOfEdge>, StoreError>;
     fn list_tags(&self, workspace_id: &str) -> Result<Vec<Tag>, StoreError>;

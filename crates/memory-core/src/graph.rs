@@ -94,7 +94,9 @@ pub struct GraphView {
     pub seed: String,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<AsOfEdge>,
-    /// Why the result is not the whole reachable graph, if it is not.
+    /// Why the result is not the whole reachable graph, if it is not: the FIRST cut met in
+    /// traversal order (`max_depth`, `max_nodes` or `max_edges`). Only eligible records ever
+    /// cause a cut.
     pub truncated: Option<&'static str>,
 }
 
@@ -116,12 +118,36 @@ impl PartialOrd for AsOfEdge {
     }
 }
 
+/// Which relations of a node a scan is interested in. Applied by the store, BEFORE any row limit.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeScan<'a> {
+    pub direction: GraphDirection,
+    /// Empty = every kind.
+    pub kinds: &'a [RelationKind],
+}
+
+/// Keyset position of a scan: `(kind, relation id)` of the last row already seen.
+pub type After<'a> = Option<(&'a str, &'a str)>;
+
+/// Rows a scan reads per page, and the most rows one node may have (all rows of the filtered
+/// kind/direction, whoever may see them). A node beyond the cap is refused, never silently cut:
+/// a cut would let hidden relations decide what a visible one reaches.
+pub const SCAN_PAGE: usize = 128;
+pub const HARD_MAX_NODE_RELATIONS: usize = 20_000;
+
 /// The graph as it was at one commit. Implemented by the store; faked in tests.
 pub trait AsOfGraph {
     /// Revision of `id` as of the commit, or `None` if it did not exist then.
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError>;
-    /// Relations touching `id` that existed at the commit, at most `limit`, in a stable order.
-    fn edges_as_of(&self, id: &str, limit: usize) -> Result<Vec<AsOfEdge>, StoreError>;
+    /// The next page (at most `limit`) of the relations touching `id` that existed at the commit
+    /// and match `scan`, strictly after `after`, in `(kind, relation id)` order.
+    fn edges_as_of(
+        &self,
+        id: &str,
+        scan: &EdgeScan,
+        after: After,
+        limit: usize,
+    ) -> Result<Vec<AsOfEdge>, StoreError>;
 }
 
 /// Breadth-first, deterministic, bounded. `seed` must already be visible and existing; the caller
@@ -144,52 +170,68 @@ pub fn traverse(
     let mut seen_edges: BTreeSet<String> = BTreeSet::new();
     let mut queue: VecDeque<(String, u32)> = VecDeque::from([(seed.to_string(), 0)]);
     let mut truncated = None;
-    while let Some((id, depth)) = queue.pop_front() {
-        let mut touching = g.edges_as_of(&id, q.max_edges + 1)?;
-        touching.sort();
-        for e in touching {
-            if !q.kinds.is_empty() && !q.kinds.contains(&e.kind) {
-                continue;
+    'nodes: while let Some((id, depth)) = queue.pop_front() {
+        let scan = EdgeScan {
+            direction: q.direction,
+            kinds: &q.kinds,
+        };
+        let mut after: Option<(String, String)> = None;
+        let mut read = 0usize;
+        loop {
+            let page = g.edges_as_of(
+                &id,
+                &scan,
+                after.as_ref().map(|(k, i)| (k.as_str(), i.as_str())),
+                SCAN_PAGE,
+            )?;
+            read += page.len();
+            if read > HARD_MAX_NODE_RELATIONS {
+                return Err(StoreError::Invalid(
+                    "a record has too many relations to traverse".into(),
+                ));
             }
-            let other = if e.src == id { &e.dst } else { &e.src };
-            let along = match q.direction {
-                GraphDirection::Out => e.src == id,
-                GraphDirection::In => e.dst == id,
-                GraphDirection::Both => true,
-            };
-            // eligibility first: nothing below may depend on a record the caller cannot see
-            if !along || !sees(other) {
-                continue;
-            }
-            let Some(rev) = g.rev_as_of(other)? else {
-                continue; // the neighbour did not exist yet at that commit
-            };
-            if seen_edges.contains(&e.relation_id) {
-                continue;
-            }
-            if !known.contains(other) {
-                if depth + 1 > q.max_depth {
-                    truncated.get_or_insert("max_depth");
+            let last = page.len() < SCAN_PAGE;
+            for e in page {
+                after = Some((e.kind.as_str().to_string(), e.relation_id.clone()));
+                let other = if e.src == id { &e.dst } else { &e.src };
+                // eligibility first: nothing below may depend on a record the caller cannot see
+                if !sees(other) {
                     continue;
                 }
-                if nodes.len() >= q.max_nodes {
-                    truncated.get_or_insert("max_nodes");
+                let Some(rev) = g.rev_as_of(other)? else {
+                    continue; // the neighbour did not exist yet at that commit
+                };
+                if seen_edges.contains(&e.relation_id) {
                     continue;
                 }
-                known.insert(other.clone());
-                nodes.push(GraphNode {
-                    id: other.clone(),
-                    depth: depth + 1,
-                    rev,
-                });
-                queue.push_back((other.clone(), depth + 1));
+                // the edge budget is checked BEFORE a node is admitted: no orphan nodes
+                if edges.len() >= q.max_edges {
+                    truncated.get_or_insert("max_edges");
+                    continue 'nodes;
+                }
+                if !known.contains(other) {
+                    if depth + 1 > q.max_depth {
+                        truncated.get_or_insert("max_depth");
+                        continue;
+                    }
+                    if nodes.len() >= q.max_nodes {
+                        truncated.get_or_insert("max_nodes");
+                        continue;
+                    }
+                    known.insert(other.clone());
+                    nodes.push(GraphNode {
+                        id: other.clone(),
+                        depth: depth + 1,
+                        rev,
+                    });
+                    queue.push_back((other.clone(), depth + 1));
+                }
+                seen_edges.insert(e.relation_id.clone());
+                edges.push(e);
             }
-            if edges.len() >= q.max_edges {
-                truncated.get_or_insert("max_edges");
-                continue;
+            if last {
+                break;
             }
-            seen_edges.insert(e.relation_id.clone());
-            edges.push(e);
         }
     }
     edges.sort();

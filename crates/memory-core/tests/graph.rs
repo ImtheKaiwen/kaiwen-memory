@@ -25,11 +25,22 @@ impl AsOfGraph for Fake {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         Ok(self.memories.get(id).filter(|c| **c <= self.at).map(|_| 1))
     }
-    fn edges_as_of(&self, id: &str, limit: usize) -> Result<Vec<AsOfEdge>, StoreError> {
+    fn edges_as_of(
+        &self,
+        id: &str,
+        scan: &EdgeScan,
+        after: After,
+        limit: usize,
+    ) -> Result<Vec<AsOfEdge>, StoreError> {
         let mut v: Vec<AsOfEdge> = self
             .rels
             .iter()
-            .filter(|r| r.src == id || r.dst == id)
+            .filter(|r| match scan.direction {
+                GraphDirection::Out => r.src == id,
+                GraphDirection::In => r.dst == id,
+                GraphDirection::Both => r.src == id || r.dst == id,
+            })
+            .filter(|r| scan.kinds.is_empty() || scan.kinds.contains(&r.kind))
             .filter(|r| r.created <= self.at && r.removed.is_none_or(|x| x > self.at))
             .map(|r| AsOfEdge {
                 relation_id: r.id.into(),
@@ -40,6 +51,8 @@ impl AsOfGraph for Fake {
             })
             .collect();
         v.sort();
+        // keyset position and page size are applied AFTER the filters, like the real store
+        v.retain(|e| after.is_none_or(|(k, i)| (e.kind.as_str(), e.relation_id.as_str()) > (k, i)));
         v.truncate(limit);
         Ok(v)
     }
@@ -219,7 +232,7 @@ fn a_hidden_record_changes_nothing_a_visible_one_reaches() {
         ],
         1,
     );
-    let mut with = graph(
+    let with = graph(
         &["a", "b", "c", "h1", "h2", "h3", "h4"],
         vec![
             rel("r0", DependsOn, "a", "h1"),
@@ -232,7 +245,6 @@ fn a_hidden_record_changes_nothing_a_visible_one_reaches() {
         ],
         1,
     );
-    with.at = 1;
     let hidden = ["h1", "h2", "h3", "h4"];
     for q in [
         GraphQuery::default(),
@@ -291,4 +303,124 @@ fn only_structure_is_ever_serialized() {
         let k: Vec<_> = n.as_object().unwrap().keys().collect();
         assert_eq!(k, ["depth", "id", "rev"]);
     }
+    for e in json["edges"].as_array().unwrap() {
+        let k: Vec<_> = e.as_object().unwrap().keys().collect();
+        assert_eq!(k, ["bound_rev", "dst", "kind", "relation_id", "src"]);
+    }
+}
+
+fn hidden_names(n: usize) -> Vec<&'static str> {
+    (0..n)
+        .map(|i| &*Box::leak(format!("h{i:05}").into_boxed_str()))
+        .collect()
+}
+
+fn many_hidden_before_one_visible(n: usize) -> (Fake, Fake, Vec<&'static str>) {
+    // `contradicts` sorts before `supports`: every hidden row precedes the one visible edge
+    let hidden = hidden_names(n);
+    let mut ids = vec!["a", "b"];
+    ids.extend(hidden.iter().copied());
+    let mut rels = vec![rel("z1", Supports, "a", "b")];
+    for (i, h) in hidden.iter().enumerate() {
+        let id: &'static str = Box::leak(format!("r{i:05}").into_boxed_str());
+        rels.push(rel(id, Contradicts, "a", h));
+    }
+    (
+        graph(&ids, rels, 1),
+        graph(&["a", "b"], vec![rel("z1", Supports, "a", "b")], 1),
+        hidden,
+    )
+}
+
+#[test]
+fn hundreds_of_hidden_neighbours_cannot_push_a_visible_edge_out_of_the_result() {
+    // more hidden rows than any page or edge budget: the visible edge must still be found and
+    // the view must equal the one of a vault that never had the hidden records
+    let (with, without, hidden) = many_hidden_before_one_visible(400);
+    for q in [
+        GraphQuery::default(),
+        GraphQuery {
+            max_edges: 1,
+            ..Default::default()
+        },
+        GraphQuery {
+            max_nodes: 2,
+            ..Default::default()
+        },
+    ] {
+        let got = run(&with, "a", &q, &hidden);
+        assert_eq!(got, run(&without, "a", &q, &[]), "{q:?}");
+        assert_eq!(ids(&got), ["a", "b"]);
+        assert_eq!(got.truncated, None);
+    }
+}
+
+#[test]
+fn filters_apply_before_the_row_limit() {
+    // 300 edges of another kind, and 300 incoming edges, sort before the one that is wanted
+    let (with, _, _) = many_hidden_before_one_visible(300);
+    let q = GraphQuery {
+        kinds: vec![Supports],
+        ..Default::default()
+    };
+    assert_eq!(ids(&run(&with, "a", &q, &[])), ["a", "b"]);
+    let names = hidden_names(300);
+    let mut rels = vec![rel("z1", DependsOn, "a", "b")];
+    for (i, h) in names.iter().enumerate() {
+        let id: &'static str = Box::leak(format!("q{i:05}").into_boxed_str());
+        rels.push(rel(id, Contradicts, h, "a"));
+    }
+    let mut all = vec!["a", "b"];
+    all.extend(names.iter().copied());
+    let g = graph(&all, rels, 1);
+    let q = GraphQuery {
+        direction: GraphDirection::Out,
+        ..Default::default()
+    };
+    let v = run(&g, "a", &q, &[]);
+    assert_eq!(ids(&v), ["a", "b"]);
+    assert_eq!(v.truncated, None, "an incoming edge is not an outgoing one");
+}
+
+#[test]
+fn the_edge_budget_is_checked_before_a_node_is_admitted() {
+    let g = graph(
+        &["a", "b", "c"],
+        vec![
+            rel("r1", DependsOn, "a", "b"),
+            rel("r2", DependsOn, "b", "c"),
+        ],
+        1,
+    );
+    let q = GraphQuery {
+        max_edges: 1,
+        ..Default::default()
+    };
+    let v = run(&g, "a", &q, &[]);
+    assert_eq!(
+        ids(&v),
+        ["a", "b"],
+        "no node without the edge that reaches it"
+    );
+    assert_eq!(v.edges.len(), 1);
+    assert_eq!(v.truncated, Some("max_edges"));
+}
+
+#[test]
+fn a_node_with_more_relations_than_the_cap_is_refused_not_cut() {
+    let n = HARD_MAX_NODE_RELATIONS + 1;
+    let hidden = hidden_names(n);
+    let mut ids_all = vec!["a"];
+    ids_all.extend(hidden.iter().copied());
+    let rels = hidden
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let id: &'static str = Box::leak(format!("w{i:06}").into_boxed_str());
+            rel(id, RelatedTo, "a", h)
+        })
+        .collect();
+    let g = graph(&ids_all, rels, 1);
+    let r = traverse(&g, 1, "a", 1, &GraphQuery::default(), &|_| false);
+    assert!(matches!(r, Err(StoreError::Invalid(_))), "{r:?}");
 }

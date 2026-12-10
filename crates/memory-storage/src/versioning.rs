@@ -527,18 +527,39 @@ pub fn relations_as_of(
     ws: &str,
     id: &str,
     seq: u64,
+    scan: &memory_core::graph::EdgeScan,
+    after: memory_core::graph::After,
     limit: usize,
 ) -> Result<Vec<memory_core::graph::AsOfEdge>, StoreError> {
-    let mut st = c
-        .prepare_cached(
-            "SELECT id, kind, src_memory_id, dst_memory_id, bound_rev FROM relations
-             WHERE workspace_id = ?1 AND (src_memory_id = ?2 OR dst_memory_id = ?2)
-               AND created_commit_seq <= ?3 AND (removed_commit_seq IS NULL OR removed_commit_seq > ?3)
-             ORDER BY kind, id LIMIT ?4",
-        )
-        .map_err(db_err)?;
+    use memory_core::graph::GraphDirection::{Both, In, Out};
+    // direction, kinds and the keyset position are conditions of the query: they are applied
+    // BEFORE the row limit, so a page can never be filled with rows the caller does not want
+    let touching = match scan.direction {
+        Out => "src_memory_id = ?2",
+        In => "dst_memory_id = ?2",
+        Both => "(src_memory_id = ?2 OR dst_memory_id = ?2)",
+    };
+    let kinds = if scan.kinds.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = scan
+            .kinds
+            .iter()
+            .map(|k| format!("'{}'", k.as_str()))
+            .collect();
+        format!(" AND kind IN ({})", list.join(","))
+    };
+    let (ak, ai) = after.unwrap_or(("", ""));
+    let sql = format!(
+        "SELECT id, kind, src_memory_id, dst_memory_id, bound_rev FROM relations
+         WHERE workspace_id = ?1 AND {touching}{kinds}
+           AND created_commit_seq <= ?3 AND (removed_commit_seq IS NULL OR removed_commit_seq > ?3)
+           AND (kind > ?5 OR (kind = ?5 AND id > ?6))
+         ORDER BY kind, id LIMIT ?4"
+    );
+    let mut st = c.prepare_cached(&sql).map_err(db_err)?;
     let rows = st
-        .query_map(params![ws, id, seq as i64, limit as i64], |r| {
+        .query_map(params![ws, id, seq as i64, limit as i64, ak, ai], |r| {
             let kind: String = r.get(1)?;
             Ok(memory_core::graph::AsOfEdge {
                 relation_id: r.get(0)?,

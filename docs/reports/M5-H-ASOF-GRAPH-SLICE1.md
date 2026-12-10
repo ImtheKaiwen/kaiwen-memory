@@ -15,6 +15,13 @@
 
 `crates/memory-core/tests/graph.rs` (7, synthetic graph): cycle, direction and kind filters, as-of creation and removal, budgets and validation, hidden-record interference, determinism, only structure serialized. `crates/memory-storage/tests/graph_as_of.rs` (3, real vault): history through adds and removals, not-yet-existing seed, redaction. Mutation checks: dropping the visibility test fails the interference test; ignoring `removed_commit_seq` fails the history test.
 
+## Independent review (read-only, Opus, 2026-12-10) and what it changed
+
+- **Critical, fixed.** The first version limited each node's rows (`LIMIT max_edges+1`) before the kind, direction and visibility filters, so hidden or unwanted relations that sorted first could push a visible edge out of the result silently (and, for a restricted caller, reveal by its presence that hidden neighbours exist). Now the kind and direction filters and the keyset position are conditions of the query, the scan reads pages of 128 until the node's rows are exhausted, and visibility is applied row by row. A node with more than 20,000 matching relations is **refused** (an error), not cut, because a cut would let hidden relations decide what a visible one reaches; the refusal depends on raw row counts, not on who may see them. Tests: 400 hidden rows sorting before one visible edge give exactly the view of a vault without them; filters apply before the row limit; the same in a real vault with 140 rows.
+- **Important, fixed.** The edge budget is checked before a node is admitted (no orphan nodes). `truncated` is documented as the first cut met.
+- **Not changed, disclosed:** each store call takes its own reader, so the traversal is not one read snapshot like `impact`; structural columns at commits <= N are immutable (only a later removal is added), so the as-of result is stable, but it is a departure from the pattern; `relations_as_of` has no covering index for removed rows (a migration), so a large graph costs a scan per node; archived memories are returned as existing nodes (as `list_relations` does); comparing different `as_of` values reveals the commit at which a relation between two visible records appeared (as `list_relations` already does); `resolve_commit` accepts any commit of the workspace.
+- Two tests are only regression guards (a redaction does not change the structure; no content field exists) and say so; a test with a real restricted principal against a vault is still missing.
+
 ## Not done
 
 1. **No exposure.** Nothing in the CLI, daemon routes, MCP or SDKs; no authorization surface beyond the service's.

@@ -2,7 +2,7 @@
 //! historical query; only structure is returned (see [`crate::graph`]).
 
 use super::*;
-use crate::graph::{AsOfEdge, AsOfGraph, GraphQuery, GraphView, traverse};
+use crate::graph::{After, AsOfEdge, AsOfGraph, EdgeScan, GraphQuery, GraphView, traverse};
 
 struct StoreGraph<'a> {
     store: &'a dyn Store,
@@ -14,8 +14,15 @@ impl AsOfGraph for StoreGraph<'_> {
     fn rev_as_of(&self, id: &str) -> Result<Option<u64>, StoreError> {
         self.store.memory_rev_as_of(self.ws, id, self.seq)
     }
-    fn edges_as_of(&self, id: &str, limit: usize) -> Result<Vec<AsOfEdge>, StoreError> {
-        self.store.relations_as_of(self.ws, id, self.seq, limit)
+    fn edges_as_of(
+        &self,
+        id: &str,
+        scan: &EdgeScan,
+        after: After,
+        limit: usize,
+    ) -> Result<Vec<AsOfEdge>, StoreError> {
+        self.store
+            .relations_as_of(self.ws, id, self.seq, scan, after, limit)
     }
 }
 

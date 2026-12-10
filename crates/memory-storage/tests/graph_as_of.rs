@@ -184,3 +184,44 @@ fn a_historical_query_never_brings_redacted_content_back() {
     // structure is exactly what the redaction keeps: identities and relations stay
     assert_eq!(before, after);
 }
+
+#[test]
+fn filters_and_paging_reach_a_relation_behind_more_rows_than_a_page() {
+    // 140 `contradicts` relations sort before the single `supports` one: more than a scan page
+    // (128) and more rows than the default edge budget has room for if they were counted
+    let f = fx();
+    let a = f.memory("a");
+    let wanted = f.memory("wanted");
+    f.relate(RelationKind::Supports, &a, &wanted);
+    for i in 0..140 {
+        let m = f.memory(&format!("m{i}"));
+        f.relate(RelationKind::Contradicts, &a, &m);
+    }
+    let q = GraphQuery {
+        kinds: vec![RelationKind::Supports],
+        max_edges: 5,
+        ..Default::default()
+    };
+    let v = f.svc.graph_as_of(&f.owner, &f.ws, &a, "head", &q).unwrap();
+    assert_eq!(
+        v.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(),
+        [a.clone(), wanted.clone()]
+    );
+    assert_eq!(v.truncated, None);
+    // without a kind filter the same graph is cut by the edge budget and says so
+    let v = f
+        .svc
+        .graph_as_of(
+            &f.owner,
+            &f.ws,
+            &a,
+            "head",
+            &GraphQuery {
+                max_edges: 5,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(v.edges.len(), 5);
+    assert_eq!(v.truncated, Some("max_edges"));
+}
