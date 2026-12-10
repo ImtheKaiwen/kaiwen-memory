@@ -292,3 +292,51 @@ fn every_threshold_is_inclusive_at_its_exact_value() {
     assert_eq!(r.profile, Profile::Ultra);
     assert!(r.reasons.contains(&"DISK_HEADROOM_LOW"));
 }
+
+#[test]
+fn a_model_fits_only_when_its_size_and_measured_memory_are_known_and_within_budget() {
+    use memory_core::resources::{Thresholds, model_fit, recommend};
+    let t = Thresholds::default();
+    let probes = Probes {
+        cpu_threads: Some(8),
+        ram_available_mb: Some(16_000),
+        disk_free_mb: Some(50_000),
+        cpu_backend: Some(true),
+        ..Default::default()
+    };
+    let rec = recommend(&probes, &Settings::default(), &t);
+    let ok = model_fit(&rec.budgets, &probes, Some(700), Some(1_200), &t);
+    assert!(ok.fits, "{:?}", ok.reasons);
+    // unmeasured memory and unknown package size are never "fits"
+    assert!(!model_fit(&rec.budgets, &probes, Some(700), None, &t).fits);
+    assert!(!model_fit(&rec.budgets, &probes, None, Some(1_200), &t).fits);
+    // measured memory above the budget (a quarter of the available RAM)
+    let big = model_fit(
+        &rec.budgets,
+        &probes,
+        Some(700),
+        Some(rec.budgets.ram_mb + 1),
+        &t,
+    );
+    assert_eq!(big.reasons, vec!["MODEL_RAM_EXCEEDS_BUDGET"]);
+    // package larger than the disk headroom
+    let tight = Probes {
+        disk_free_mb: Some(800),
+        ..probes.clone()
+    };
+    assert!(
+        model_fit(&rec.budgets, &tight, Some(700), Some(1_200), &t)
+            .reasons
+            .contains(&"MODEL_PACKAGE_EXCEEDS_DISK")
+    );
+    // unknown disk is not enough either
+    let none = Probes {
+        disk_free_mb: None,
+        ..probes
+    };
+    assert!(
+        model_fit(&rec.budgets, &none, Some(700), Some(1_200), &t)
+            .reasons
+            .contains(&"DISK_UNKNOWN")
+    );
+}

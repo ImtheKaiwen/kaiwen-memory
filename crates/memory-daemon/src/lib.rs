@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 use transport::{HttpRequest, ReadError, TransportLimits, read_request, write_response};
 
 pub mod client;
+pub mod probes;
 pub mod transport;
 
 /// Test hook that adjusts storage options before the store opens.
