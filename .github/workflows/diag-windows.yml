@@ -4,6 +4,11 @@ name: diag-windows
 # controlled variants (docs/reports/M5-WRITER-RELIABILITY.md). Not part of the regular CI.
 on:
   workflow_dispatch:
+    inputs:
+      isolation:
+        description: "Also run the real m5a1_isolation binary: serial x2, then default parallelism x2"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,3 +34,15 @@ jobs:
           Write-Output "TEMP=$env:TEMP"
       - name: Commit latency probe
         run: cargo test -p memory-storage --test diag_commit_latency --locked -- --ignored --nocapture --test-threads=1
+      - name: m5a1_isolation, serial then parallel (run 2 of the plan)
+        if: ${{ inputs.isolation }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          cargo test -p memory-storage --test m5a1_isolation --locked --no-run
+          foreach ($mode in @('serial','parallel','serial','parallel')) {
+            $a = @('test','-p','memory-storage','--test','m5a1_isolation','--locked','--','--nocapture')
+            if ($mode -eq 'serial') { $a += '--test-threads=1' }
+            $t = Measure-Command { & cargo @a 2>&1 | ForEach-Object { $_ } | Select-String -Pattern 'Timeout:|test result|FAILED|panicked' | ForEach-Object { Write-Output ("[$mode] " + $_.Line) } }
+            Write-Output ("ISOLATION mode=$mode seconds=" + [math]::Round($t.TotalSeconds,1))
+          }
