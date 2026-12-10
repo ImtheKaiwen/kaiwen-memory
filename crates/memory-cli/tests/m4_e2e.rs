@@ -1543,6 +1543,8 @@ fn the_resources_command_is_advice_only_and_reports_unknowns_as_unknown() {
     assert_ne!(bad.code, 0);
     // no vault was created or touched
     assert!(std::fs::read_dir(tmp.path()).unwrap().next().is_none());
+}
+
 /// ADR-0052 Part B: a synthetic adapter (the real MCP server through the official client), the
 /// real binary and a real local daemon. No live model. Covers a repeated request, a restart of
 /// the daemon between attempts, the same id with another payload, identical content under
