@@ -522,8 +522,28 @@ impl Default for WorkerConfig {
     }
 }
 
+/// Decides, before EVERY batch, how fast the indexing worker may run (M5-G). It only ever slows or
+/// pauses the worker; it never speeds it up beyond its configuration, and it never changes the
+/// embedding space. Canonical writes do not consult it and never wait for inference.
+pub trait Governor: Send + Sync {
+    fn pace(&self) -> crate::resources::Schedule;
+}
+
+/// The smallest batch of a worker whose governor says `Shrink`: a quarter of the configured one.
+pub fn shrunk_batch(batch: usize) -> usize {
+    (batch / 4).max(1)
+}
+
+/// The least pause between batches while shrunk (microseconds).
+pub const SHRUNK_PAUSE_US: u64 = 100_000;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
+    /// The governor said `Pause` for the last batch: nothing was claimed and every job stays
+    /// queued. Not an error and not a failure of any job.
+    pub paused: bool,
+    /// The last batch ran at the shrunk size.
+    pub shrunk: bool,
     pub claimed: usize,
     pub stored: usize,
     pub obsolete: usize,
@@ -538,6 +558,7 @@ pub struct IndexWorker<S: IndexStore, E: Embedder> {
     embedder: std::sync::Arc<E>,
     name: String,
     config: WorkerConfig,
+    governor: Option<std::sync::Arc<dyn Governor>>,
 }
 
 impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
@@ -552,22 +573,40 @@ impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
             embedder,
             name: name.into(),
             config,
+            governor: None,
         }
+    }
+
+    /// Consult `governor` before every batch (M5-G resource pressure).
+    pub fn with_governor(mut self, governor: std::sync::Arc<dyn Governor>) -> Self {
+        self.governor = Some(governor);
+        self
     }
 
     /// Claim and run one batch.
     pub fn run_once(&self) -> Result<Progress, StoreError> {
+        use crate::resources::Pace;
+        let pace = self.governor.as_ref().map_or(Pace::Run, |g| g.pace().pace);
+        if pace == Pace::Pause {
+            // nothing is claimed, so no lease is taken and no job is touched
+            return Ok(Progress {
+                paused: true,
+                ..Progress::default()
+            });
+        }
+        let batch = if pace == Pace::Shrink {
+            shrunk_batch(self.config.batch)
+        } else {
+            self.config.batch
+        };
         let space = self.embedder.space();
         let now = crate::time::now_us();
-        let jobs = self.store.claim_jobs(
-            &space.id(),
-            &self.name,
-            now,
-            self.config.lease_us,
-            self.config.batch,
-        )?;
+        let jobs =
+            self.store
+                .claim_jobs(&space.id(), &self.name, now, self.config.lease_us, batch)?;
         let mut progress = Progress {
             claimed: jobs.len(),
+            shrunk: pace == Pace::Shrink,
             ..Progress::default()
         };
         let mut done: Vec<(IndexJob, Vec<Vec<f32>>)> = Vec::with_capacity(jobs.len());
@@ -609,6 +648,12 @@ impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
         let mut total = Progress::default();
         loop {
             let p = self.run_once()?;
+            total.paused = p.paused;
+            total.shrunk = p.shrunk;
+            if p.paused {
+                // the work stays queued; the caller decides when to ask again
+                return Ok(total);
+            }
             total.claimed += p.claimed;
             total.stored += p.stored;
             total.obsolete += p.obsolete;
@@ -617,8 +662,13 @@ impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
             if p.claimed == 0 {
                 return Ok(total);
             }
-            if self.config.pause_us > 0 {
-                std::thread::sleep(std::time::Duration::from_micros(self.config.pause_us));
+            let pause = if p.shrunk {
+                self.config.pause_us.max(SHRUNK_PAUSE_US)
+            } else {
+                self.config.pause_us
+            };
+            if pause > 0 {
+                std::thread::sleep(std::time::Duration::from_micros(pause));
             }
         }
     }
