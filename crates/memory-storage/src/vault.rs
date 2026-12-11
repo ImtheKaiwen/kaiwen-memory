@@ -1566,7 +1566,7 @@ pub fn digest_of(s: &str) -> String {
 
 /// Every table whose rows a backup must preserve. Tables that do not exist yet (older schema
 /// versions) are skipped.
-const COUNTED_TABLES: [&str; 21] = [
+const COUNTED_TABLES: [&str; 23] = [
     "principals",
     "workspaces",
     "grants",
@@ -1588,6 +1588,8 @@ const COUNTED_TABLES: [&str; 21] = [
     "checkpoints",
     "sharing_policy",
     "context_receipts",
+    "branches",
+    "branch_grants",
 ];
 
 fn table_counts(conn: &Connection) -> Result<Vec<(String, i64)>, StoreError> {

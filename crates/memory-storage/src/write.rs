@@ -292,6 +292,7 @@ fn exec_one(
         WriteCommand::Commit(m) => exec_commit(c, m, cfg, faults),
         WriteCommand::M3(m) => crate::inbox::exec(c, m, cfg, faults),
         WriteCommand::Index(m) => crate::index::exec(c, m, faults),
+        WriteCommand::Branch(m) => crate::branch::exec(c, m),
     }
 }
 

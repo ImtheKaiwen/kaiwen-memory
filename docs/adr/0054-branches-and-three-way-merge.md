@@ -72,3 +72,7 @@ Branch creation, identity, base snapshot and isolation of every read surface fir
 ## Still open
 
 None of these blocks the foundation: how a rebase of a branch onto a newer base is requested and recorded; the exact shape of the permanent merge-parent record (a side table keyed by the main commit); the quota of open branches per workspace.
+
+## Implementation status (2026-12-11)
+
+Slice 1 of the foundation is implemented (the ADR itself stays Proposed; implementing a Proposed design does not accept it): migration 17 (`branches`, `branch_grants`: identity, immutable base taken from the workspace head inside the writer transaction, forward-only state, never deleted, names unique per creator so creation cannot reveal another principal's private branch), `memory_core::branch`, `MemoryService::{create_branch, list_branches, get_branch, grant_branch, revoke_branch, branch_grants, abandon_branch}` (private by default, creator/granted/workspace-admin visibility, current workspace read access required, owner-controlled grants, hidden = unknown `NotFound`). Tests: `crates/memory-storage/tests/m5i_branches.rs`. **Not implemented:** branch records and commits (overlay writes), the snapshot resolver and its isolation across every read surface and derived index, merge preview/apply, conflicts, cherry-pick, bisect, any REST/CLI/MCP surface, redaction purge over overlay rows (nothing to purge yet: the tables hold identities only).

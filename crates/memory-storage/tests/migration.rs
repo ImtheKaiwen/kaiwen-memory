@@ -1087,7 +1087,7 @@ fn a_schema_13_vault_with_redactions_gains_the_audit_columns_and_is_completed_at
     drop(svc);
     store.close();
     assert_eq!(version(d.path()), migrate::latest());
-    assert_eq!(migrate::latest(), 16);
+    assert_eq!(migrate::latest(), 17);
     // the record itself is untouched; the audit is completed by the start
     assert_eq!(
         number(
