@@ -53,6 +53,38 @@ pub fn read() -> Probes {
     }
 }
 
+/// The indexing governor of this machine: asks the probes at EVERY batch (a pace decision is never
+/// cached) and applies [`memory_core::resources::schedule`]. A load it cannot read is unknown and
+/// shrinks the work (`LOAD_UNKNOWN`), never speeds it up.
+pub struct ResourceGovernor {
+    settings: memory_core::resources::Settings,
+    thresholds: memory_core::resources::Thresholds,
+    probe: Box<dyn Fn() -> Probes + Send + Sync>,
+}
+
+impl ResourceGovernor {
+    pub fn system(settings: memory_core::resources::Settings) -> Self {
+        Self::with_probe(settings, Box::new(read))
+    }
+
+    pub fn with_probe(
+        settings: memory_core::resources::Settings,
+        probe: Box<dyn Fn() -> Probes + Send + Sync>,
+    ) -> Self {
+        Self {
+            settings,
+            thresholds: memory_core::resources::Thresholds::default(),
+            probe,
+        }
+    }
+}
+
+impl memory_core::index::Governor for ResourceGovernor {
+    fn pace(&self) -> memory_core::resources::Schedule {
+        memory_core::resources::schedule(&(self.probe)(), &self.settings, &self.thresholds)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +104,44 @@ mod tests {
         assert_eq!(parse_loadavg_percent("-1 1 1", 4), None);
         assert_eq!(parse_loadavg_percent("1 1 1", 0), None);
         assert_eq!(parse_loadavg_percent("", 4), None);
+    }
+
+    #[test]
+    fn the_governor_follows_the_probes_at_every_call_and_never_speeds_up() {
+        use memory_core::index::Governor;
+        use memory_core::resources::Pace;
+        use std::sync::{Arc, Mutex};
+        let load = Arc::new(Mutex::new(None::<u32>));
+        let probe = {
+            let load = load.clone();
+            Box::new(move || Probes {
+                load_percent: *load.lock().unwrap(),
+                on_battery: Some(false),
+                ..Probes::default()
+            })
+        };
+        let g = ResourceGovernor::with_probe(Default::default(), probe);
+        // an unknown load is never "enough": the work shrinks
+        assert_eq!(g.pace().pace, Pace::Shrink);
+        for (l, want) in [
+            (10, Pace::Run),
+            (75, Pace::Shrink),
+            (95, Pace::Pause),
+            (10, Pace::Run),
+        ] {
+            *load.lock().unwrap() = Some(l);
+            assert_eq!(g.pace().pace, want, "load {l}");
+        }
+        // on battery without permission: paused whatever the load
+        let g = ResourceGovernor::with_probe(
+            Default::default(),
+            Box::new(|| Probes {
+                load_percent: Some(1),
+                on_battery: Some(true),
+                ..Probes::default()
+            }),
+        );
+        assert_eq!(g.pace().pace, Pace::Pause);
     }
 
     #[test]
