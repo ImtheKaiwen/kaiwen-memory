@@ -553,7 +553,7 @@ pub struct Progress {
 
 /// Runs the jobs of one space. Embedding happens between claim and completion, outside every
 /// store call: the writer is never held while a model runs.
-pub struct IndexWorker<S: IndexStore, E: Embedder> {
+pub struct IndexWorker<S: IndexStore, E: Embedder + ?Sized> {
     store: std::sync::Arc<S>,
     embedder: std::sync::Arc<E>,
     name: String,
@@ -561,7 +561,7 @@ pub struct IndexWorker<S: IndexStore, E: Embedder> {
     governor: Option<std::sync::Arc<dyn Governor>>,
 }
 
-impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
+impl<S: IndexStore, E: Embedder + ?Sized> IndexWorker<S, E> {
     pub fn new(
         store: std::sync::Arc<S>,
         embedder: std::sync::Arc<E>,
@@ -599,6 +599,14 @@ impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
         } else {
             self.config.batch
         };
+        let mut progress = self.run_batch(batch)?;
+        progress.shrunk = pace == Pace::Shrink;
+        Ok(progress)
+    }
+
+    /// Claim and run ONE batch of at most `batch` jobs, without consulting any governor: the
+    /// caller owns the pacing (the scheduler of [`crate::index_scheduler`] does).
+    pub fn run_batch(&self, batch: usize) -> Result<Progress, StoreError> {
         let space = self.embedder.space();
         let now = crate::time::now_us();
         let jobs =
@@ -606,7 +614,6 @@ impl<S: IndexStore, E: Embedder> IndexWorker<S, E> {
                 .claim_jobs(&space.id(), &self.name, now, self.config.lease_us, batch)?;
         let mut progress = Progress {
             claimed: jobs.len(),
-            shrunk: pace == Pace::Shrink,
             ..Progress::default()
         };
         let mut done: Vec<(IndexJob, Vec<Vec<f32>>)> = Vec::with_capacity(jobs.len());

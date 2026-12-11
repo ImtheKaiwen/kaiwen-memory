@@ -81,6 +81,20 @@ pub struct DaemonOptions {
     pub log_stderr: bool,
     /// Test hook adjusting storage options (queue sizes, artificial delays).
     pub tweak_store: Option<StoreTweak>,
+    /// The background indexing worker. `None` (the default) starts no worker at all: it runs only
+    /// when a caller explicitly supplies an embedder source.
+    pub index: Option<IndexOptions>,
+}
+
+/// An explicitly enabled background indexing worker (M5-G): which embedding space it serves,
+/// where its model comes from (loaded lazily) and how it is paced.
+pub struct IndexOptions {
+    pub source: Arc<dyn memory_core::index_scheduler::EmbedderSource>,
+    pub config: memory_core::index_scheduler::SchedulerConfig,
+    /// Where machine facts come from. `None` = the standard-library probes of this crate, which
+    /// cannot read free disk space: the model-fit check then reports `DISK_UNKNOWN` and the
+    /// worker stays in lexical fallback until the owner supplies a measured value here.
+    pub probe: Option<Arc<dyn Fn() -> memory_core::resources::Probes + Send + Sync>>,
 }
 
 impl DaemonOptions {
@@ -90,6 +104,7 @@ impl DaemonOptions {
             port: None,
             log_stderr: false,
             tweak_store: None,
+            index: None,
         }
     }
 }
@@ -214,6 +229,7 @@ pub struct Daemon {
     store: Arc<SqliteStore>,
     accept: Option<JoinHandle<()>>,
     processor: Option<JoinHandle<()>>,
+    scheduler: Option<memory_core::index_scheduler::IndexScheduler>,
     lock: Option<File>,
     paths: VaultPaths,
 }
@@ -324,7 +340,31 @@ impl Daemon {
                 )
             }
         };
+        // the indexing worker is opt-in; the daemon's own read of the workspace ids is internal
+        let scheduler = opts.index.map(|o| {
+            let st = store.clone();
+            let system = memory_core::Principal {
+                id: "daemon-index-worker".into(),
+                name: "daemon-index-worker".into(),
+                kind: memory_core::PrincipalKind::User,
+                is_admin: true,
+            };
+            let ids: memory_core::index_scheduler::Workspaces = Arc::new(move || {
+                use memory_core::Store;
+                st.list_workspaces(&system)
+                    .map(|w| w.into_iter().map(|w| w.id).collect())
+                    .unwrap_or_default()
+            });
+            memory_core::index_scheduler::IndexScheduler::start(
+                store.clone(),
+                o.source,
+                ids,
+                o.probe.unwrap_or_else(|| Arc::new(probes::read)),
+                o.config,
+            )
+        });
         Ok(Daemon {
+            scheduler,
             processor,
             addr,
             shared,
@@ -337,6 +377,22 @@ impl Daemon {
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// The state of the background indexing worker, if one was explicitly enabled.
+    pub fn index_status(&self) -> Option<memory_core::index_scheduler::SchedulerStatus> {
+        self.scheduler.as_ref().map(|s| s.status())
+    }
+
+    /// Pause or resume the indexing worker (no effect when none is enabled).
+    pub fn pause_indexing(&self, paused: bool) {
+        if let Some(s) = &self.scheduler {
+            if paused {
+                s.pause();
+            } else {
+                s.resume();
+            }
+        }
     }
 
     pub fn requests_served(&self) -> u64 {
@@ -368,6 +424,10 @@ impl Daemon {
         }
         if let Some(t) = self.processor.take() {
             let _ = t.join();
+        }
+        // the indexing worker finishes its batch and is joined BEFORE the store closes
+        if let Some(s) = self.scheduler.take() {
+            let _ = s.shutdown();
         }
         self.store.close();
         let _ = std::fs::remove_file(self.paths.runtime());

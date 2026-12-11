@@ -16,6 +16,7 @@ pub mod graph;
 pub mod ids;
 pub mod inbox;
 pub mod index;
+pub mod index_scheduler;
 pub mod model;
 pub mod redact;
 pub mod resources;
