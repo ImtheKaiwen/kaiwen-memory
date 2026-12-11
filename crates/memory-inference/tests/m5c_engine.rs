@@ -842,3 +842,111 @@ fn a_file_replaced_after_verification_is_never_loaded() {
     fs::write(d.path().join("config.json"), b).unwrap();
     assert!(load_verified(d.path()).is_err());
 }
+
+// ---------------------------------------------------------------- the scheduler's real source
+
+#[test]
+fn the_scheduler_drives_the_local_engine_lazily_and_releases_its_weights_when_idle() {
+    use memory_core::index_scheduler::{IndexScheduler, SchedulerConfig};
+    use memory_core::resources::Probes;
+    use memory_inference::source::LocalEmbedderSource;
+    use std::time::Instant;
+    let d = TempDir::new().unwrap();
+    write_package(d.path(), &Spec::default());
+    let src = Arc::new(
+        LocalEmbedderSource::open(
+            d.path(),
+            vec![Box::new(ReferenceFactory)],
+            DevicePolicy::default(),
+            Some(64),
+        )
+        .unwrap(),
+    );
+    // constructing the source loaded the model once to read its space, then released it
+    assert!(!src.engine().is_loaded());
+    let engine = src.engine().clone();
+    let v = memory_vault(&engine);
+    let probes = || Probes {
+        cpu_threads: Some(8),
+        ram_available_mb: Some(16_384),
+        disk_free_mb: Some(100_000),
+        load_percent: Some(5),
+        on_battery: Some(false),
+        ..Probes::default()
+    };
+    let (store, ws) = (v.0.clone(), v.1.clone());
+    let s = IndexScheduler::start(
+        store.clone(),
+        src.clone(),
+        Arc::new({
+            let ws = ws.clone();
+            move || vec![ws.clone()]
+        }),
+        Arc::new(probes),
+        SchedulerConfig {
+            poll: Duration::from_millis(20),
+            idle_unload: Duration::from_millis(100),
+            ..SchedulerConfig::default()
+        },
+    );
+    let t = Instant::now();
+    while s.status().stored < 3 {
+        assert!(t.elapsed() < Duration::from_secs(20), "{:?}", s.status());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // no work left: the weights are freed, and the scheduler said so
+    while src.engine().is_loaded() {
+        assert!(t.elapsed() < Duration::from_secs(20), "never unloaded");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let end = s.shutdown();
+    assert!(end.unloads >= 1 && end.loads >= 1, "{end:?}");
+    assert_eq!(end.space_id, Embedder::space(&*engine).id());
+    let pending: u64 = store
+        .space_statuses(&ws)
+        .unwrap()
+        .iter()
+        .map(|x| x.pending)
+        .sum();
+    assert_eq!(pending, 0);
+}
+
+/// A vault with three records and the engine's space created (building).
+fn memory_vault(e: &Arc<LocalEmbedder>) -> (Arc<memory_storage::SqliteStore>, String, TempDir) {
+    use memory_core::{Limits, MemoryService, NewMemory};
+    use memory_storage::{InitOptions, SqliteStore, StoreOptions, VaultConfig, init_vault};
+    let dir = TempDir::new().unwrap();
+    let cfg = VaultConfig::default();
+    let init = init_vault(
+        dir.path(),
+        &InitOptions {
+            config: cfg.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let store = Arc::new(SqliteStore::open(StoreOptions::new(dir.path(), &cfg).unwrap()).unwrap());
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
+    let owner = svc.authenticate(&init.owner_token).unwrap();
+    let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
+    for i in 0..3 {
+        svc.create_memory(
+            &owner,
+            &ws,
+            NewMemory {
+                title: format!("cat {i}"),
+                content: "the cat runs".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    }
+    svc.index_create_space(&owner, &ws, Embedder::space(&**e))
+        .unwrap();
+    (store, ws, dir)
+}

@@ -15,6 +15,7 @@ pub mod manifest;
 pub mod modernbert;
 pub mod package;
 pub mod pooling;
+pub mod source;
 pub mod tokenizer;
 
 use std::fmt;
