@@ -366,6 +366,7 @@ mod tests {
             "a727b177823123c2a0287eb78ccd77ff2971fb9cd29aecba786a1b735e9d798a",
             "3a4071aea3fe581984c783dcd0c3526dc14b4fe5433b8e301b4eb2948b45ec21",
             "4f8c934cca6ee64c8ab37b471dbe2aec1206fd533c005bfad7931031e70ba979",
+            "4cc1f38504c99b3bbd746ed4b74c40ae102feaa52642ff85c9cfca1ebabdae2b",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {
