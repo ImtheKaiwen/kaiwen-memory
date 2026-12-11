@@ -565,3 +565,76 @@ fn archiving_a_delivered_record_withholds_provenance_like_a_permission_change() 
     assert_eq!(b.withheld.as_deref(), Some("provenance_withheld"));
     assert_eq!((b.abstained, b.dense_complete), (None, None));
 }
+
+#[test]
+fn a_dacc_5_receipt_still_replays_exactly_an_unknown_version_does_not_and_a_baseline_is_incompatible()
+ {
+    let v = filled();
+    let sess = v
+        .svc
+        .create_session(&v.owner, &v.ws, Some(&v.project), "synthetic-client")
+        .unwrap();
+    let c = v
+        .svc
+        .compile_context(&v.owner, &v.ws, input_for(&v, &sess.id))
+        .unwrap();
+    let set = |from: &str, to: &str| {
+        let conn = rusqlite::Connection::open(v.dir.path().join("vault.db")).unwrap();
+        // a receipt written by an older compiler cannot be produced any other way: the trigger is
+        // dropped on this synthetic test database only
+        conn.execute("DROP TRIGGER IF EXISTS receipts_body_immutable", [])
+            .unwrap();
+        let n = conn
+            .execute(
+                "UPDATE context_receipts SET receipt_json = replace(receipt_json, ?1, ?2) WHERE id = ?3",
+                [
+                    format!("\"compiler_version\":\"{from}\""),
+                    format!("\"compiler_version\":\"{to}\""),
+                    c.receipt.id.clone(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(n, 1, "the receipt json carries its compiler version");
+    };
+    // a receipt written by the previous compiler: same text, no retrieval block, no provenance
+    set("dacc-6", "dacc-5");
+    let r = v
+        .svc
+        .replay_context(&v.owner, &v.ws, &c.receipt.id)
+        .unwrap();
+    assert_eq!(r.fidelity, "exact", "{:?}", r.reasons);
+    assert_eq!(r.text, c.text);
+    // current authorization still applies to it: a stranger cannot replay it
+    let agent = v.agent.clone();
+    assert!(
+        v.svc
+            .replay_context(&agent, &v.ws, &c.receipt.id)
+            .map_or(true, |x| x.text.is_empty()
+                || x.fidelity != "exact"
+                || x.text != c.text)
+    );
+    // an unknown compiler version stays unavailable
+    set("dacc-5", "dacc-4");
+    let r = v
+        .svc
+        .replay_context(&v.owner, &v.ws, &c.receipt.id)
+        .unwrap();
+    assert_eq!(r.fidelity, "unavailable");
+    assert!(r.text.is_empty());
+    // a dacc-5 receipt as the BASELINE of a new compile: a full package, reason compiler_changed
+    set("dacc-4", "dacc-5");
+    v.svc
+        .report_delivery(&v.owner, &v.ws, &c.receipt.id, DeliveryState::Dispatched)
+        .unwrap();
+    v.svc
+        .report_delivery(&v.owner, &v.ws, &c.receipt.id, DeliveryState::Confirmed)
+        .unwrap();
+    let mut next = input_for(&v, &sess.id);
+    next.base_context_id = Some(c.receipt.id.clone());
+    let n = v.svc.compile_context(&v.owner, &v.ws, next).unwrap();
+    assert_eq!(n.receipt.kind, PackKind::Full);
+    assert_eq!(
+        n.receipt.fallback_reason.as_deref(),
+        Some("compiler_changed")
+    );
+}
