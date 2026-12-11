@@ -13,6 +13,7 @@ use tempfile::TempDir;
 
 struct Fx {
     _dir: TempDir,
+    store: Arc<SqliteStore>,
     svc: MemoryService<SqliteStore>,
     owner: Principal,
     ws: String,
@@ -30,11 +31,16 @@ fn fx() -> Fx {
     )
     .unwrap();
     let store = Arc::new(SqliteStore::open(StoreOptions::new(dir.path(), &cfg).unwrap()).unwrap());
-    let svc = MemoryService::new(store, Limits::default(), cfg.search_config().unwrap());
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
     let owner = svc.authenticate(&init.owner_token).unwrap();
     let ws = svc.create_workspace(&owner, "synthetic").unwrap().id;
     Fx {
         _dir: dir,
+        store,
         svc,
         owner,
         ws,
@@ -697,4 +703,45 @@ fn a_restricted_head_answer_never_exposes_the_real_commit_count() {
     share(&f, &third, Privacy::TrustedAgents);
     f.relate(RelationKind::RelatedTo, &visible, &third);
     assert!(seq(&agent) > last_visible);
+}
+
+#[test]
+fn a_sharing_policy_change_during_a_traversal_never_yields_a_mixed_answer() {
+    use memory_core::event::Privacy;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let f = fx();
+    let a = f.memory("a");
+    let b = f.memory("b");
+    share(&f, &a, Privacy::TrustedAgents);
+    share(&f, &b, Privacy::TrustedAgents);
+    f.relate(RelationKind::RelatedTo, &a, &b);
+    let agent = restricted_agent(&f);
+    let q = GraphQuery::default();
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    f.store.read_hook().set(Some(Box::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    })));
+    f.svc.graph_as_of(&agent, &f.ws, &a, "head", &q).unwrap();
+    let baseline = calls.swap(0, Ordering::SeqCst);
+    // the sharing policy gains a revision after the first read of the next query
+    let path = f._dir.path().join("vault.db");
+    let (seen, ws, owner) = (calls.clone(), f.ws.clone(), f.owner.id.clone());
+    f.store.read_hook().set(Some(Box::new(move || {
+        if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute(
+                "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us) SELECT ?1, MAX(rev) + 1, 'provider', 'unrelated', 'trusted', ?2, 1 FROM sharing_policy WHERE workspace_id = ?1",
+                [&ws, &owner],
+            )
+            .unwrap();
+        }
+    })));
+    let view = f.svc.graph_as_of(&agent, &f.ws, &a, "head", &q).unwrap();
+    f.store.read_hook().set(None);
+    assert!(
+        calls.load(Ordering::SeqCst) > baseline,
+        "the traversal was recomputed under the new revision"
+    );
+    assert_eq!(view.nodes.len(), 2);
 }

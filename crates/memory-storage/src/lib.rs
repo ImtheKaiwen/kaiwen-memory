@@ -1432,6 +1432,7 @@ impl Store for SqliteStore {
         after: memory_core::graph::After,
         limit: usize,
     ) -> Result<Vec<memory_core::graph::AsOfEdge>, StoreError> {
+        self.read_hook.run();
         versioning::relations_as_of(
             self.readers.get()?.conn(),
             workspace_id,
