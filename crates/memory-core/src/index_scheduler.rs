@@ -36,6 +36,9 @@ pub trait EmbedderSource: Send + Sync {
     fn space(&self) -> SpaceSpec;
     fn plan(&self) -> LoadPlan;
     fn load(&self) -> Result<Arc<dyn Embedder>, &'static str>;
+    /// The scheduler no longer needs the model: free what it holds (idle unload, shutdown). The
+    /// next `load` must work again. The default holds nothing.
+    fn release(&self) {}
 }
 
 #[derive(Clone, Debug)]
@@ -297,6 +300,7 @@ fn run<S: IndexStore>(
         if pending == 0 {
             if loaded.is_some() && last_work.elapsed() >= cfg.idle_unload {
                 loaded = None;
+                source.release();
                 shared.lock().status.unloads += 1;
             }
             shared.set(SchedulerState::Idle, Vec::new(), loaded.is_some());
@@ -392,7 +396,9 @@ fn run<S: IndexStore>(
             }
         }
     }
-    drop(loaded);
+    if loaded.take().is_some() {
+        source.release();
+    }
     let mut g = shared.lock();
     g.status.state = SchedulerState::Stopped;
     g.status.loaded = false;
