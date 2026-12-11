@@ -16,7 +16,8 @@ retrieval {
   channels        { lexical: "used", dense: "used" | "unavailable" | "incomplete_refused" }
   fallback_reason stable code (no_active_space, space_mismatch, dense_index_incomplete, inference code)
   dense_complete  every eligible record had a usable vector
-  abstained       no optional candidate qualified
+  abstained       full retrieval only: no optional candidate left (mandatory and dependency
+                  records never count); absent under partial retrieval and for every fallback
 }
 items[].provenance { lexical_rank?, dense_rank?, lexical_counted, protected }   // absent: mandatory or dependency
 ```
