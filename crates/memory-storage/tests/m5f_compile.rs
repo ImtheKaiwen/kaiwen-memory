@@ -825,3 +825,198 @@ fn a_fallback_is_never_reported_as_an_abstention() {
         assert_eq!(b.abstained, None);
     }
 }
+
+// ------------------------------------------------- WP-01: known gaps
+
+/// A record made historical (needs review) by an edit of the record it depends on.
+fn with_historical() -> (Vault, String) {
+    let v = Vault::new();
+    v.add("kettle", "kettle and tea");
+    let decision = v.add("decision", "the codec is X");
+    let dependent = v.add("dependent", "lantern harbour compass relies on the codec");
+    v.relate(RelationKind::DependsOn, &dependent, &decision);
+    v.index();
+    v.revise(&decision, "the codec is Y");
+    v.index();
+    (v, dependent)
+}
+
+#[test]
+fn detailed_historical_compilation_and_its_delta_behave_like_the_lexical_compiler() {
+    let (v, dependent) = with_historical();
+    let s = v
+        .svc
+        .create_session(&v.owner, &v.ws, Some(&v.project), "synthetic-client")
+        .unwrap();
+    let mk = |profile: Profile, historical: bool, base: Option<String>| CompileInput {
+        profile,
+        include_historical: historical,
+        base_context_id: base,
+        ..input_for(&v, &s.id)
+    };
+    let fused = hybrid(&v.query, DenseOnly::Exclude);
+    // Task: a historical record is never delivered by either compiler
+    let task = v
+        .svc
+        .compile_context_hybrid(&v.owner, &v.ws, mk(Profile::Task, false, None), &fused)
+        .unwrap();
+    assert!(!ids(&task).contains(&dependent));
+    // Detailed with history: both compilers deliver it, labelled, from the same eligibility
+    let lexical = v
+        .svc
+        .compile_context(&v.owner, &v.ws, mk(Profile::Detailed, true, None))
+        .unwrap();
+    let hyb = v
+        .svc
+        .compile_context_hybrid(&v.owner, &v.ws, mk(Profile::Detailed, true, None), &fused)
+        .unwrap();
+    for c in [&lexical, &hyb] {
+        assert!(ids(c).contains(&dependent), "{:?}", ids(c));
+        let line = c
+            .text
+            .lines()
+            .find(|l| l.contains(&format!("[{dependent}@")))
+            .unwrap();
+        assert!(line.contains("HISTORICAL"), "{line}");
+    }
+    let item = hyb
+        .receipt
+        .items
+        .iter()
+        .find(|i| i.memory_id == dependent)
+        .unwrap();
+    assert!(
+        item.provenance.is_some(),
+        "a historical match is an optional candidate"
+    );
+    // Detailed without history: neither delivers it
+    let no_hist = v
+        .svc
+        .compile_context_hybrid(&v.owner, &v.ws, mk(Profile::Detailed, false, None), &fused)
+        .unwrap();
+    assert!(!ids(&no_hist).contains(&dependent));
+    // a confirmed historical base gives a delta that does not report the historical record again
+    for base in [&lexical, &hyb] {
+        for state in [DeliveryState::Dispatched, DeliveryState::Confirmed] {
+            v.svc
+                .report_delivery(&v.owner, &v.ws, &base.receipt.id, state)
+                .unwrap();
+        }
+    }
+    let lex_delta = v
+        .svc
+        .compile_context(
+            &v.owner,
+            &v.ws,
+            mk(Profile::Detailed, true, Some(lexical.receipt.id.clone())),
+        )
+        .unwrap();
+    let hyb_delta = v
+        .svc
+        .compile_context_hybrid(
+            &v.owner,
+            &v.ws,
+            mk(Profile::Detailed, true, Some(hyb.receipt.id.clone())),
+            &fused,
+        )
+        .unwrap();
+    for d in [&lex_delta, &hyb_delta] {
+        assert_eq!(
+            d.receipt.kind,
+            PackKind::Delta,
+            "{:?}",
+            d.receipt.fallback_reason
+        );
+        let delta = d.receipt.delta.as_ref().unwrap();
+        assert!(!delta.changed(&dependent), "{delta:?}");
+    }
+    // a base without history compared with a request with history: a full package
+    let other_shape = v
+        .svc
+        .compile_context_hybrid(
+            &v.owner,
+            &v.ws,
+            mk(Profile::Task, true, Some(hyb.receipt.id.clone())),
+            &fused,
+        )
+        .unwrap();
+    assert_eq!(other_shape.receipt.kind, PackKind::Full);
+}
+
+#[test]
+fn partial_and_full_dense_states_are_different_retrievals_for_a_delta() {
+    let v = filled();
+    let s = v
+        .svc
+        .create_session(&v.owner, &v.ws, Some(&v.project), "synthetic-client")
+        .unwrap();
+    let mk = |base: Option<String>| CompileInput {
+        base_context_id: base,
+        ..input_for(&v, &s.id)
+    };
+    let fuse_partial = HybridCompile {
+        options: FusionOptions {
+            identifier_protection: false,
+            on_incomplete: OnIncompleteIndex::Fuse,
+            ..Default::default()
+        },
+        ..hybrid(&v.query, DenseOnly::Exclude)
+    };
+    let full = v
+        .svc
+        .compile_context_hybrid(&v.owner, &v.ws, mk(None), &fuse_partial)
+        .unwrap();
+    assert_eq!(
+        full.receipt.retrieval.as_ref().unwrap().dense_complete,
+        Some(true)
+    );
+    for state in [DeliveryState::Dispatched, DeliveryState::Confirmed] {
+        v.svc
+            .report_delivery(&v.owner, &v.ws, &full.receipt.id, state)
+            .unwrap();
+    }
+    // the index becomes partial: a full package, never a delta that reads as changed knowledge
+    v.add("late", "kettle written late");
+    let partial = v
+        .svc
+        .compile_context_hybrid(
+            &v.owner,
+            &v.ws,
+            mk(Some(full.receipt.id.clone())),
+            &fuse_partial,
+        )
+        .unwrap();
+    assert_eq!(
+        partial.receipt.retrieval.as_ref().unwrap().dense_complete,
+        Some(false)
+    );
+    assert_eq!(partial.receipt.kind, PackKind::Full);
+    assert_eq!(
+        partial.receipt.fallback_reason.as_deref(),
+        Some("retrieval_changed")
+    );
+    // back to full from a confirmed partial base: again a full package
+    for state in [DeliveryState::Dispatched, DeliveryState::Confirmed] {
+        v.svc
+            .report_delivery(&v.owner, &v.ws, &partial.receipt.id, state)
+            .unwrap();
+    }
+    v.index();
+    let again = v
+        .svc
+        .compile_context_hybrid(
+            &v.owner,
+            &v.ws,
+            mk(Some(partial.receipt.id.clone())),
+            &fuse_partial,
+        )
+        .unwrap();
+    assert_eq!(
+        again.receipt.retrieval.as_ref().unwrap().dense_complete,
+        Some(true)
+    );
+    assert_eq!(
+        again.receipt.fallback_reason.as_deref(),
+        Some("retrieval_changed")
+    );
+}
