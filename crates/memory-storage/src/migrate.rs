@@ -87,6 +87,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "validity_marks_asof_index",
         include_str!("../migrations/0016_validity_marks_asof_index.sql"),
     ),
+    (
+        17,
+        "branches",
+        include_str!("../migrations/0017_branches.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {

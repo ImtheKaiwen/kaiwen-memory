@@ -1457,6 +1457,9 @@ impl<S: Store> MemoryService<S> {
 #[path = "service_disclosure.rs"]
 mod disclosure;
 
+#[path = "service_branch.rs"]
+mod branch_svc;
+
 #[path = "service_dense.rs"]
 mod dense;
 

@@ -241,6 +241,7 @@ pub enum WriteCommand {
     /// Events, sessions, checkpoints, policy and receipts (M3).
     M3(Box<crate::inbox::M3Command>),
     Index(Box<crate::index::IndexCommand>),
+    Branch(crate::branch::BranchCommand),
 }
 
 impl WriteCommand {
@@ -255,6 +256,12 @@ impl WriteCommand {
             WriteCommand::Commit(c) => Some(&c.workspace_id),
             WriteCommand::M3(m) => m.workspace_hint(),
             WriteCommand::Index(i) => i.workspace_hint(),
+            WriteCommand::Branch(b) => Some(match b {
+                crate::branch::BranchCommand::Create { workspace_id, .. }
+                | crate::branch::BranchCommand::Grant { workspace_id, .. }
+                | crate::branch::BranchCommand::Revoke { workspace_id, .. }
+                | crate::branch::BranchCommand::Abandon { workspace_id, .. } => workspace_id,
+            }),
             _ => None,
         }
     }
@@ -266,6 +273,7 @@ impl WriteCommand {
 pub enum WriteOutcome {
     M3(crate::inbox::M3Outcome),
     Index(crate::index::IndexOutcome),
+    Branch(crate::branch::BranchOutcome),
     Workspace(Workspace),
     Project(Project),
     Principal(Principal),
@@ -356,6 +364,19 @@ pub trait Store:
         before_seq: Option<u64>,
         limit: usize,
     ) -> Result<Vec<CommitSummary>, StoreError>;
+    /// Every branch of a workspace, any state. The service filters by who may see them.
+    fn list_branches(&self, workspace_id: &str) -> Result<Vec<crate::branch::Branch>, StoreError>;
+    fn get_branch(
+        &self,
+        workspace_id: &str,
+        branch_id: &str,
+    ) -> Result<Option<crate::branch::Branch>, StoreError>;
+    /// Principals the owner granted the branch to (not its creator, not workspace admins).
+    fn branch_grantees(
+        &self,
+        workspace_id: &str,
+        branch_id: &str,
+    ) -> Result<Vec<String>, StoreError>;
     fn get_commit(&self, workspace_id: &str, seq: u64)
     -> Result<Option<CommitSummary>, StoreError>;
     /// `head`, a sequence number, a commit id or a tag name -> commit sequence number.

@@ -8,6 +8,7 @@
 //! * All SQL lives in this crate; callers speak only the `Store` port.
 
 pub mod acl;
+mod branch;
 pub mod config;
 mod dense;
 mod eligibility;
@@ -1318,6 +1319,26 @@ impl Store for SqliteStore {
         Ok((hits, revision))
     }
 
+    fn list_branches(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<memory_core::branch::Branch>, StoreError> {
+        branch::list(self.readers.get()?.conn(), workspace_id)
+    }
+    fn get_branch(
+        &self,
+        workspace_id: &str,
+        branch_id: &str,
+    ) -> Result<Option<memory_core::branch::Branch>, StoreError> {
+        branch::get(self.readers.get()?.conn(), workspace_id, branch_id)
+    }
+    fn branch_grantees(
+        &self,
+        workspace_id: &str,
+        branch_id: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        branch::grantees(self.readers.get()?.conn(), workspace_id, branch_id)
+    }
     fn list_commits(
         &self,
         workspace_id: &str,
