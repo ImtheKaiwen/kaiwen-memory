@@ -14,6 +14,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const COMPILER_VERSION: &str = "dacc-6";
+/// Receipts of these compiler versions are still REPLAYED. Replay rebuilds the text from immutable
+/// revisions with the renderer, never with the compiler, the model, the embedding space or the
+/// retrieval strategy, and it checks the recorded text hash (a mismatch is reported as partial).
+/// dacc-6 only added optional receipt fields, so a dacc-5 receipt reads and replays unchanged.
+/// A BASELINE of another compiler version stays incompatible for deltas (`compiler_changed`).
+pub const REPLAYABLE_COMPILERS: &[&str] = &["dacc-5", COMPILER_VERSION];
 pub const POLICY_VERSION: &str = "firewall-1";
 pub const ESTIMATOR: &str = "estimate:utf8-bytes/4";
 pub const HARD_MAX_BYTES: usize = 64 * 1024;
