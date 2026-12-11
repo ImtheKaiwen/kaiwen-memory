@@ -57,6 +57,6 @@ The licence recommendation is in the M0-A report (needs a maintainer decision; n
 | [0049](0049-own-modernbert-encoder.md) | A bounded ModernBERT encoder of our own (M5-E5) | Accepted with conditions (2026-12-08) |
 | [0050](0050-experimental-rank-fusion.md) | Experimental reciprocal rank fusion of exact lexical and dense search (M5-F) | Accepted as experimental reference (2026-12-08) |
 | [0051](0051-lexical-evidence-rule.md) | A lexical evidence rule for experimental rank fusion (M5-F) | Accepted as experimental rule (2026-12-08) |
-| [0052](0052-atomic-write-and-retry-contract.md) | Atomic initial sharing label, logical operation identity and redaction completion (design) | Accepted as direction; A authorized, C and B not yet (2026-12-09) |
+| [0052](0052-atomic-write-and-retry-contract.md) | Atomic initial sharing label, logical operation identity and redaction completion (design) | Accepted as direction; A authorized, C and B not yet (2026-12-09) |
 | [0053](0053-restore-lineage-and-ledger-anchoring.md) | Restore lineage identity and ledger-head anchoring outside the ledger and the database (design) | Proposed (2026-12-10) |
-| [0054](0054-branches-and-three-way-merge.md) | Branches as overlays, snapshots and three-way merge (design) | Proposed (2026-12-11) |
+| [0054](0054-branches-and-three-way-merge.md) | Branches as overlays, snapshots and three-way merge (design; maintainer directions recorded) | Proposed (2026-12-11) |
