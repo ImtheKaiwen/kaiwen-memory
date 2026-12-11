@@ -17,6 +17,7 @@ Words are used strictly: **Proposed** (a design awaiting maintainer review), **A
 | M5-G resource manager (ADR-0037) | ADR Proposed; slices 1 and 2 implemented and merged (PR #41); thresholds uncalibrated |
 | M5-H temporal graph | slice 1, the index migrations (15, 16), historical validity (caller-visible, marks filtered by visibility), restricted-caller commit visibility and dependency closure as of a commit implemented and merged (PRs #29, #38, #44, #46, #47); not exposed through any adapter; not used by retrieval; archive/revert history, expansion into retrieval, ablation and branch awareness not started |
 | M5-F3 abstention | contract only; provisional engineering targets recorded in the maintainer decisions; no rule, no production strategy |
+| M5-F hybrid compile | internal experimental path implemented ([report](docs/reports/M5-F-HYBRID-COMPILE.md)): fused retrieval in the compiler's snapshot, receipts with provenance, replay without inference; not exposed through any adapter; no real model, threshold or quality claim |
 | M6, M7 | not started; direction recorded, no packages or toolchains acquired |
 | Windows writer timeout | **open, cause unknown**; four diagnostic runs used (reports); test fixtures of `m5a1_isolation` now run one at a time as a mitigation of the test's contention, not a fix |
 | Release | none; not production-ready |

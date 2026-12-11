@@ -222,6 +222,9 @@ pub struct HybridRead {
     /// Per lexical hit: the share of the query's IDF it matches, over the eligible records only.
     pub shares: Vec<f64>,
     pub dense: DenseRead,
+    /// The workspace commit head of the read transaction, so a caller that also takes another
+    /// snapshot can tell whether the two describe the same state.
+    pub head_seq: u64,
 }
 
 /// Embeds a search query into one embedding space. Implemented by the local inference engine.

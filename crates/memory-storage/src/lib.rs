@@ -799,12 +799,20 @@ impl memory_core::index::IndexStore for SqliteStore {
             Some(&rt),
         )?;
         let revision = inbox::policy_revision(&tx, workspace_id)?;
+        let head_seq: i64 = tx
+            .query_row(
+                "SELECT commit_head FROM workspaces WHERE id = ?1",
+                [workspace_id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
         drop(tx);
         Ok((
             memory_core::dense::HybridRead {
                 lexical,
                 shares,
                 dense: found,
+                head_seq: head_seq as u64,
             },
             revision,
         ))

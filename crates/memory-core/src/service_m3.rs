@@ -2364,6 +2364,7 @@ impl<S: Store> MemoryService<S> {
                     mandatory: false,
                     supports: Vec::new(),
                     review: None,
+                    provenance: None,
                 });
                 lines.push(render_line(
                     &m.id,
@@ -2421,6 +2422,7 @@ impl<S: Store> MemoryService<S> {
                     delta: None,
                     created_at_us: now_us(),
                     checkpoint_id: Some(c.id.clone()),
+                    retrieval: None,
                 };
                 let id = receipt.id.clone();
                 self.m3(M3Command::SaveReceipt(
@@ -2447,6 +2449,29 @@ impl<S: Store> MemoryService<S> {
         p: &Principal,
         ws: &str,
         input: CompileInput,
+    ) -> Result<Compiled, E> {
+        self.compile_inner(p, ws, input, None)
+    }
+
+    /// Experimental and internal (no adapter offers it): the same compilation, with the optional
+    /// candidates of a task or detailed query chosen by fused lexical and dense retrieval read in
+    /// the compiler's own snapshot. Lexical stays the default of [`Self::compile_context`].
+    pub fn compile_context_hybrid(
+        &self,
+        p: &Principal,
+        ws: &str,
+        input: CompileInput,
+        hybrid: &crate::service::fusion_search::HybridCompile<'_>,
+    ) -> Result<Compiled, E> {
+        self.compile_inner(p, ws, input, Some(hybrid))
+    }
+
+    fn compile_inner(
+        &self,
+        p: &Principal,
+        ws: &str,
+        input: CompileInput,
+        hybrid: Option<&crate::service::fusion_search::HybridCompile<'_>>,
     ) -> Result<Compiled, E> {
         if input.profile == Profile::Handoff {
             return Err(E::invalid("profile", "unknown profile"));
@@ -2530,12 +2555,66 @@ impl<S: Store> MemoryService<S> {
                 .map(|b| b.items.iter().map(|i| i.memory_id.clone()).collect())
                 .unwrap_or_default(),
         };
+        // the query vector is taken ONCE, before any read: inference never runs inside a loop that
+        // holds a read, and a retry reuses it
+        let fused_mode = hybrid.zip(searched);
+        let vector = fused_mode.map(|(h, q)| {
+            let space = h.embedder.space();
+            h.embedder
+                .embed_query(q, h.options.query_deadline)
+                .map_err(|e| e.code)
+                .and_then(|v| {
+                    crate::dense::QueryVector::new(v, space.dimension).map_err(|e| e.code())
+                })
+        });
+        let mut retrieval: Option<RetrievalBlock> = None;
+        let mut fused_tries = 0;
         // Dependency warnings must describe the same commit as the records: if a commit lands
         // between the two reads, both are taken again; if that keeps happening they say "unknown".
         let mut attempt = 0;
         let (mut snap, dest) = loop {
             attempt += 1;
-            let mut snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
+            // the fused candidates and the compiler's snapshot must describe ONE state (same
+            // commit head and policy revision), under the compile eligibility: not the search one
+            let mut read_query = snap_query.clone();
+            let mut pending = None;
+            if let (Some((h, q)), Some(v)) = (fused_mode, &vector) {
+                match self.fused_attempt(ws, q, v, h, &snap_query.eligibility)? {
+                    crate::service::fusion_search::FusedAttempt::Fused(r) => {
+                        // the full-text clauses stay: they only find matches that may not be
+                        // delivered (reported as exclusions, as in the lexical compiler); the
+                        // fused order, not their scores, ranks the candidates
+                        read_query.expansions.clear();
+                        read_query
+                            .ids
+                            .extend(r.candidates.order.iter().map(|(id, _)| id.clone()));
+                        pending = Some(r);
+                    }
+                    crate::service::fusion_search::FusedAttempt::Lexical(b) => retrieval = Some(b),
+                }
+            }
+            let mut snap = self.store.context_snapshot(ws, &read_query).map_err(map)?;
+            if let Some(r) = pending {
+                if snap.head_seq != r.head_seq || snap.policy.revision != r.revision {
+                    fused_tries += 1;
+                    if fused_tries >= 3 {
+                        // writes keep landing: answer as the lexical compiler does, and say so
+                        let mut b = r.block;
+                        b.dense = "unavailable".into();
+                        b.used_space = None;
+                        b.fallback_reason = Some("workspace_changing".into());
+                        b.dense_complete = Some(false);
+                        b.abstained = Some(false);
+                        retrieval = Some(b);
+                        snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
+                    } else {
+                        continue;
+                    }
+                } else {
+                    snap.fused = Some(r.candidates);
+                    retrieval = Some(r.block);
+                }
+            }
             // a policy change between the two reads must not widen what is sent
             let current = if snap.policy.revision == policy.revision {
                 dest.clone()
@@ -2621,6 +2700,12 @@ impl<S: Store> MemoryService<S> {
                 Some("request_shape_changed")
             } else if b.compiler_version != COMPILER_VERSION || b.policy_version != POLICY_VERSION {
                 Some("compiler_changed")
+            } else if b.retrieval.as_ref().map(RetrievalBlock::delta_key)
+                != retrieval.as_ref().map(RetrievalBlock::delta_key)
+            {
+                // records dropping out because a channel, rule or space differs are not changes
+                // in what is known
+                Some("retrieval_changed")
             } else {
                 None
             };
@@ -2674,6 +2759,7 @@ impl<S: Store> MemoryService<S> {
             delta,
             created_at_us: now_us(),
             checkpoint_id: None,
+            retrieval,
         };
         self.m3(M3Command::SaveReceipt(
             Box::new(receipt.clone()),
@@ -2799,6 +2885,38 @@ impl<S: Store> MemoryService<S> {
             }
             d.invalidated.retain(|e| ok(&e.memory_id));
             redacted |= n != d.invalidated.len() + d.no_longer_selected.len();
+        }
+        // A rank counts the records that were ahead of it, so it can reveal that something now
+        // hidden was eligible then. Provenance, `abstained` and `dense_complete` are shown only to
+        // a reader whose destination and grant are those of the compilation, under the same
+        // policy revision, with every item still visible; otherwise all of them are withheld.
+        if r.retrieval.is_some() {
+            let grant_now = self.access(p, ws, Need::Read).map(grant_label).ok();
+            // an item that was archived, superseded or invalidated since has the same effect
+            let items_current = r.items.iter().all(|i| {
+                self.store
+                    .get_memory(ws, &i.memory_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|m| {
+                        m.validity == Validity::Current && m.body.status == Status::Active
+                    })
+            });
+            let unchanged = dest.as_ref() == Some(&r.destination)
+                && grant_now.as_deref() == Some(r.grant.as_str())
+                && policy.routes().revision == r.policy_revision
+                && items_current
+                && !redacted;
+            if !unchanged {
+                for i in &mut r.items {
+                    i.provenance = None;
+                }
+                if let Some(b) = &mut r.retrieval {
+                    b.abstained = None;
+                    b.dense_complete = None;
+                    b.withheld = Some("provenance_withheld".into());
+                }
+            }
         }
         Ok(ReceiptView {
             receipt: r,

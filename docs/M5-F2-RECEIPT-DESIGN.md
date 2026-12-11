@@ -1,6 +1,6 @@
 # Receipt and replay contract for fused retrieval in the Context Compiler
 
-> **Status:** proposal; **nothing here is implemented or wired**. Revised after review (space identity, sanitisation, delta). Extends [M5-F-FUSION-POLICIES](M5-F-FUSION-POLICIES.md). · **Date:** 2026-12-08
+> **Status:** implemented as an internal experimental path on 2026-12-11 (see [the report](reports/M5-F-HYBRID-COMPILE.md)); not exposed through any adapter. Revised after review (space identity, sanitisation, delta). Extends [M5-F-FUSION-POLICIES](M5-F-FUSION-POLICIES.md). · **Date:** 2026-12-08
 
 ## Receipt
 
