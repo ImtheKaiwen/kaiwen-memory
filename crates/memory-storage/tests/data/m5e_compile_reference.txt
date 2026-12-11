@@ -2,46 +2,46 @@
 kind Full fallback None complete true tokens 1065 bytes 4258 destination Local policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
+Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
 exclusions
 
 text
@@ -94,51 +94,51 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete true tokens 1188 bytes 4752 destination Local policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r17>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r13>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r9>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r5>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r1>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r17>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r13>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r9>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r5>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r1>", rev: 1, label: "preference unverified by_user", reason: "preference", mandatory: false, supports: [], review: None, provenance: None }
 exclusions
 
 text
@@ -196,67 +196,67 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete true tokens 1577 bytes 6306 destination Local policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r38>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r34>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r26>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r14>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: ["<r8>"], review: None }
-Item { memory_id: "<r5>", rev: 1, label: "preference unverified by_user", reason: "dependency_of:<r2>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r2>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: ["<r5>"], review: None }
+Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r38>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r34>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r26>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r14>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
+Item { memory_id: "<r5>", rev: 1, label: "preference unverified by_user", reason: "dependency_of:<r2>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r2>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: ["<r5>"], review: None, provenance: None }
 exclusions
 
 text
@@ -330,63 +330,63 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete true tokens 1473 bytes 5892 destination Local policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r15>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r9>", rev: 1, label: "preference unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r3>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r15>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r9>", rev: 1, label: "preference unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r3>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 exclusions
 
 text
@@ -456,77 +456,77 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete true tokens 1810 bytes 7240 destination Local policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r15>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r9>", rev: 1, label: "preference unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r3>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r87>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r81>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r75>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r69>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r63>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r57>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r51>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r45>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r39>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r33>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r27>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r21>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r89>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r85>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r83>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r79>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r77>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r73>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r71>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r67>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r65>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r61>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r59>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r55>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r53>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r49>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r47>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r43>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r41>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r37>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r35>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r31>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r29>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r25>", rev: 1, label: "preference unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r23>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r15>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r9>", rev: 1, label: "preference unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r3>", rev: 1, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 exclusions
 
 text
@@ -612,11 +612,11 @@ refused CONTEXT_BUDGET_INSUFFICIENT ["needed_tokens=1217", "needed_bytes=4866"]
 kind Full fallback None complete true tokens 186 bytes 741 destination External("cloud") policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
 exclusions
 
 text
@@ -634,11 +634,11 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete true tokens 186 bytes 741 destination External("cloud") policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
 exclusions
 
 text
@@ -656,30 +656,30 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete false tokens 649 bytes 2595 destination External("cloud") policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r38>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r34>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r26>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r14>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: ["<r8>"], review: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r38>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r34>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r26>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r14>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "project_state", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
 exclusions
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 text
@@ -716,39 +716,39 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete false tokens 857 bytes 3425 destination External("cloud") policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 exclusions
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 text
@@ -794,49 +794,49 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete false tokens 1095 bytes 4379 destination External("cloud") policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r38>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r34>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r26>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r14>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r40>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r32>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r28>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r20>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r16>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r4>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: ["<r6>"], review: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r38>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r34>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r26>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r14>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r40>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r32>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r28>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r20>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r16>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r4>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: ["<r6>"], review: None, provenance: None }
 exclusions
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 text
@@ -894,39 +894,39 @@ refused CONTEXT_BUDGET_INSUFFICIENT ["needed_tokens=226", "needed_bytes=901"]
 kind Full fallback None complete false tokens 857 bytes 3425 destination External("cloud") policy_rev 48 head 95
 delta None
 items
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 exclusions
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 text
@@ -972,37 +972,37 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Delta fallback None complete false tokens 204 bytes 813 destination External("cloud") policy_rev 48 head 98
 delta Some([[], ["\"<r11>\"", "\"<r8>\""], ["Exclusion { memory_id: \"<r6>\", reason: \"needs_review\" }"], ["\"<r46>\""], []])
 items
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 2, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 2, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: Some(DependencyReview { needs_review_count: 2, dependents: [ReviewDependent { memory_id: "<r6>", relation: DependsOn, depth: 1 }, ReviewDependent { memory_id: "<r4>", relation: DependsOn, depth: 2 }], complete: true }) }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 2, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 2, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: Some(DependencyReview { needs_review_count: 2, dependents: [ReviewDependent { memory_id: "<r6>", relation: DependsOn, depth: 1 }, ReviewDependent { memory_id: "<r4>", relation: DependsOn, depth: 2 }], complete: true }), provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 exclusions
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 Exclusion { memory_id: "<r4>", reason: "needs_review" }
@@ -1020,39 +1020,39 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 
 === base after edits: inspect
 complete false redacted false
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r0>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 1, label: "observation unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 1, label: "note unverified by_user", reason: "dependency_of:<r6>", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r6>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: ["<r8>"], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 === base after edits: replay
 exact [] ["\"<r11>\"", "\"<r6>\"", "\"<r8>\""]
@@ -1098,37 +1098,37 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback Some("sharing_policy_changed") complete false tokens 861 bytes 3444 destination External("cloud") policy_rev 49 head 98
 delta None
 items
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 2, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 2, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: Some(DependencyReview { needs_review_count: 2, dependents: [ReviewDependent { memory_id: "<r6>", relation: DependsOn, depth: 1 }, ReviewDependent { memory_id: "<r4>", relation: DependsOn, depth: 2 }], complete: true }) }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r46>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 2, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 2, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: Some(DependencyReview { needs_review_count: 2, dependents: [ReviewDependent { memory_id: "<r6>", relation: DependsOn, depth: 1 }, ReviewDependent { memory_id: "<r4>", relation: DependsOn, depth: 2 }], complete: true }), provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 exclusions
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 Exclusion { memory_id: "<r4>", reason: "needs_review" }
@@ -1173,36 +1173,36 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 
 === second after revocation: inspect
 complete false redacted true
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r11>", rev: 2, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r8>", rev: 2, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: Some(DependencyReview { needs_review_count: 2, dependents: [ReviewDependent { memory_id: "<r6>", relation: DependsOn, depth: 1 }, ReviewDependent { memory_id: "<r4>", relation: DependsOn, depth: 2 }], complete: true }) }
-Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
-Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r78>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r54>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r42>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r30>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r18>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r86>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r82>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r74>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r70>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r62>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r58>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r50>", rev: 1, label: "decision unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r84>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r72>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r60>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r48>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r36>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r24>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r12>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r11>", rev: 2, label: "observation unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r8>", rev: 2, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: Some(DependencyReview { needs_review_count: 2, dependents: [ReviewDependent { memory_id: "<r6>", relation: DependsOn, depth: 1 }, ReviewDependent { memory_id: "<r4>", relation: DependsOn, depth: 2 }], complete: true }), provenance: None }
+Item { memory_id: "<r80>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r76>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r68>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r64>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r56>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
+Item { memory_id: "<r52>", rev: 1, label: "note unverified by_user", reason: "query_match", mandatory: false, supports: [], review: None, provenance: None }
 Exclusion { memory_id: "<r2>", reason: "required_support_unavailable" }
 Exclusion { memory_id: "<r4>", reason: "needs_review" }
 Exclusion { memory_id: "<r6>", reason: "needs_review" }
@@ -1222,9 +1222,9 @@ by_agent = an agent's assertion, not a user decision. unverified = not confirmed
 kind Full fallback None complete true tokens 137 bytes 548 destination External("cloud") policy_rev 49 head 99
 delta None
 items
-Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
-Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None }
+Item { memory_id: "<r88>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r66>", rev: 1, label: "decision unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
+Item { memory_id: "<r44>", rev: 1, label: "note unverified by_user", reason: "pinned", mandatory: true, supports: [], review: None, provenance: None }
 exclusions
 
 text
