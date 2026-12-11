@@ -1020,3 +1020,116 @@ fn partial_and_full_dense_states_are_different_retrievals_for_a_delta() {
         Some("retrieval_changed")
     );
 }
+
+// ------------------------------------------------- WP-01: the dense deadline
+
+/// Takes `delay` per query, then answers like the fake embedder; counts its calls.
+struct Slow {
+    inner: FakeQueryEmbedder,
+    delay: Duration,
+    calls: std::sync::atomic::AtomicUsize,
+}
+impl QueryEmbedder for Slow {
+    fn space(&self) -> &SpaceSpec {
+        self.inner.space()
+    }
+    fn embed_query(&self, text: &str, deadline: Duration) -> Result<Vec<f32>, EmbedError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(self.delay);
+        self.inner.embed_query(text, deadline)
+    }
+}
+
+fn deadline<'a>(e: &'a dyn QueryEmbedder, d: Duration) -> HybridCompile<'a> {
+    HybridCompile {
+        options: FusionOptions {
+            identifier_protection: false,
+            query_deadline: d,
+            ..Default::default()
+        },
+        ..hybrid(e, DenseOnly::Exclude)
+    }
+}
+
+#[test]
+fn a_query_vector_that_arrives_after_the_deadline_is_discarded_for_the_lexical_package() {
+    let v = filled();
+    let slow = Slow {
+        inner: FakeQueryEmbedder(v.embedder.clone()),
+        delay: Duration::from_millis(300),
+        calls: Default::default(),
+    };
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = reads.clone();
+    v.store.read_hook().set(Some(Box::new(move || {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    })));
+    let c = run(
+        &v,
+        &v.owner,
+        QUERY,
+        &deadline(&slow, Duration::from_millis(50)),
+    );
+    let late_reads = reads.swap(0, std::sync::atomic::Ordering::SeqCst);
+    let lexical = v
+        .svc
+        .compile_context(&v.owner, &v.ws, input(&v, &v.owner, QUERY))
+        .unwrap();
+    v.store.read_hook().set(None);
+    // past the deadline no candidate read starts: exactly the reads of the lexical compiler
+    assert_eq!(late_reads, reads.load(std::sync::atomic::Ordering::SeqCst));
+    let b = c.receipt.retrieval.clone().unwrap();
+    assert_eq!(
+        b.fallback_reason.as_deref(),
+        Some("query_deadline_exceeded")
+    );
+    assert_eq!(b.dense, "unavailable");
+    assert_eq!(
+        (b.used_space, b.dense_complete, b.abstained),
+        (None, Some(false), None)
+    );
+    assert!(c.receipt.items.iter().all(|i| i.provenance.is_none()));
+    // one inference ran (synchronously, finished before the call returned) and was not retried
+    assert_eq!(slow.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        ids(&c),
+        ids(&lexical),
+        "the late answer is the lexical package"
+    );
+    // the same embedder within a generous deadline is used normally
+    let ok = run(
+        &v,
+        &v.owner,
+        QUERY,
+        &deadline(&slow, Duration::from_secs(30)),
+    );
+    let b = ok.receipt.retrieval.unwrap();
+    assert_eq!((b.dense.as_str(), b.fallback_reason), ("used", None));
+}
+
+#[test]
+fn a_candidate_read_that_finishes_after_the_deadline_is_discarded_too() {
+    let v = filled();
+    // the hybrid read runs the hook twice; slow it beyond the deadline
+    v.store.read_hook().set(Some(Box::new(|| {
+        std::thread::sleep(Duration::from_millis(150));
+    })));
+    let c = run(
+        &v,
+        &v.owner,
+        QUERY,
+        &deadline(&v.query, Duration::from_millis(100)),
+    );
+    v.store.read_hook().set(None);
+    let b = c.receipt.retrieval.unwrap();
+    assert_eq!(
+        b.fallback_reason.as_deref(),
+        Some("query_deadline_exceeded")
+    );
+    assert_eq!((b.dense.as_str(), b.abstained), ("unavailable", None));
+    assert!(c.receipt.items.iter().all(|i| i.provenance.is_none()));
+    assert!(
+        !c.receipt.items.is_empty(),
+        "the lexical package is still delivered"
+    );
+}

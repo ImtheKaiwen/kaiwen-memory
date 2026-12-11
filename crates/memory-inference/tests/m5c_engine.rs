@@ -357,6 +357,8 @@ struct Flaky {
     nan: AtomicBool,
     wrong_count: AtomicBool,
     loads: AtomicUsize,
+    /// Milliseconds each forward pass takes (0: immediate).
+    slow_ms: std::sync::atomic::AtomicU64,
 }
 
 struct FlakyFactory(Arc<Flaky>);
@@ -381,6 +383,10 @@ impl Backend for FlakyBackend {
         }
         if self.0.fail.load(Ordering::SeqCst) {
             return Err(InferenceError::Runtime("out of memory".into()));
+        }
+        let ms = self.0.slow_ms.load(Ordering::SeqCst);
+        if ms > 0 {
+            std::thread::sleep(Duration::from_millis(ms));
         }
         let mut out = self.1.forward(ids, pad)?;
         if self.0.nan.load(Ordering::SeqCst) {
@@ -949,4 +955,58 @@ fn memory_vault(e: &Arc<LocalEmbedder>) -> (Arc<memory_storage::SqliteStore>, St
     svc.index_create_space(&owner, &ws, Embedder::space(&**e))
         .unwrap();
     (store, ws, dir)
+}
+
+// ---------------------------------------------------------------- WP-01: bounded admission
+
+#[test]
+fn at_most_max_waiting_queries_wait_for_the_model_and_one_more_is_refused_at_once() {
+    use memory_inference::engine::MAX_WAITING_QUERIES;
+    let (_d, e, f) = flaky();
+    let e = Arc::new(e);
+    f.slow_ms.store(1500, Ordering::SeqCst);
+    // a background group holds the model for the length of one slow forward pass
+    let holder = {
+        let e = e.clone();
+        std::thread::spawn(move || e.embed_with(Purpose::Document, &texts(&["the cat"])))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let waiters: Vec<_> = (0..MAX_WAITING_QUERIES)
+        .map(|_| {
+            let e = e.clone();
+            std::thread::spawn(move || e.embed_query_within("the cat", Duration::from_secs(20)))
+        })
+        .collect();
+    let t = std::time::Instant::now();
+    while e.queries_waiting() < MAX_WAITING_QUERIES {
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "{}",
+            e.queries_waiting()
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // the next query is not admitted: refused at once, retryable, no thread parked
+    let t = std::time::Instant::now();
+    let refused = e
+        .embed_query_within("the cat", Duration::from_secs(20))
+        .unwrap_err();
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!((refused.code, refused.retryable), (code::BUSY, true));
+    assert_eq!(e.queries_waiting(), MAX_WAITING_QUERIES);
+    f.slow_ms.store(0, Ordering::SeqCst);
+    holder.join().unwrap().unwrap();
+    for w in waiters {
+        w.join().unwrap().unwrap();
+    }
+    // nothing is left waiting or running after every call returned
+    assert_eq!(e.queries_waiting(), 0);
+    assert!(
+        e.embed_query_within("the cat", Duration::from_secs(1))
+            .is_ok()
+    );
 }

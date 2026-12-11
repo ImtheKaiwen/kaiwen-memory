@@ -2558,15 +2558,33 @@ impl<S: Store> MemoryService<S> {
         // the query vector is taken ONCE, before any read: inference never runs inside a loop that
         // holds a read, and a retry reuses it
         let fused_mode = hybrid.zip(searched);
+        // WP-01 deadline: the dense part may be USED only if it is ready within `query_deadline`
+        // of the start of this compilation. The wait for the model gets only what is left; a
+        // vector or a candidate read that arrives later is discarded (never used, never kept)
+        // and the package is the lexical one with `query_deadline_exceeded`. An inference that
+        // already holds the model runs to its end (it is synchronous and cannot be cancelled), so
+        // the wall time can exceed the deadline by one model load plus one forward pass; no work
+        // is left running after this call returns.
+        const LATE: &str = "query_deadline_exceeded";
+        let dense_until = fused_mode.map(|(h, _)| started + h.options.query_deadline);
+        let late = || dense_until.is_some_and(|u| Instant::now() > u);
+        // (a vector that arrives late is replaced by `expired` in the loop below)
         let vector = fused_mode.map(|(h, q)| {
+            let left = dense_until.map_or(h.options.query_deadline, |u| {
+                u.saturating_duration_since(Instant::now())
+            });
+            if left.is_zero() {
+                return Err(LATE);
+            }
             let space = h.embedder.space();
             h.embedder
-                .embed_query(q, h.options.query_deadline)
+                .embed_query(q, left)
                 .map_err(|e| e.code)
                 .and_then(|v| {
                     crate::dense::QueryVector::new(v, space.dimension).map_err(|e| e.code())
                 })
         });
+        let expired: Result<crate::dense::QueryVector, &'static str> = Err(LATE);
         let mut retrieval: Option<RetrievalBlock> = None;
         let mut fused_tries = 0;
         // Dependency warnings must describe the same commit as the records: if a commit lands
@@ -2579,7 +2597,19 @@ impl<S: Store> MemoryService<S> {
             let mut read_query = snap_query.clone();
             let mut pending = None;
             if let (Some((h, q)), Some(v)) = (fused_mode, &vector) {
+                // a retry after the deadline does not read candidates again
+                let v = if late() { &expired } else { v };
                 match self.fused_attempt(ws, q, v, h, &snap_query.eligibility)? {
+                    crate::service::fusion_search::FusedAttempt::Fused(r) if late() => {
+                        // the candidate read finished after the deadline: discarded
+                        let mut b = r.block;
+                        b.dense = "unavailable".into();
+                        b.used_space = None;
+                        b.fallback_reason = Some(LATE.into());
+                        b.dense_complete = Some(false);
+                        b.abstained = None;
+                        retrieval = Some(b);
+                    }
                     crate::service::fusion_search::FusedAttempt::Fused(r) => {
                         // the full-text clauses stay: they only find matches that may not be
                         // delivered (reported as exclusions, as in the lexical compiler); the
