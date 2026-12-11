@@ -651,3 +651,50 @@ fn archive_and_revert_history_is_answered_per_commit() {
         .unwrap();
     assert!(!seed.nodes[0].archived);
 }
+
+#[test]
+fn a_restricted_head_answer_never_exposes_the_real_commit_count() {
+    use memory_core::event::Privacy;
+    let f = fx();
+    let visible = f.memory("visible");
+    let other = f.memory("other visible");
+    share(&f, &visible, Privacy::TrustedAgents);
+    share(&f, &other, Privacy::TrustedAgents);
+    f.relate(RelationKind::RelatedTo, &visible, &other);
+    let agent = restricted_agent(&f);
+    let q = GraphQuery::default();
+    let seq = |p: &Principal| {
+        f.svc
+            .graph_as_of(p, &f.ws, &visible, "head", &q)
+            .unwrap()
+            .as_of_seq
+    };
+    let last_visible = f
+        .svc
+        .log(&agent, &f.ws, None, Some(1), None)
+        .unwrap()
+        .items
+        .first()
+        .map(|c| c.commit.seq)
+        .expect("the agent sees a commit");
+    assert_eq!(seq(&agent), last_visible);
+    assert_eq!(seq(&f.owner), f.head(), "the owner sees the real head");
+    // hidden-only commits are not observable in the restricted answer
+    let h1 = f.memory("hidden one");
+    let h2 = f.memory("hidden two");
+    share(&f, &h1, Privacy::LocalOnly);
+    share(&f, &h2, Privacy::LocalOnly);
+    f.relate(RelationKind::RelatedTo, &h1, &h2);
+    assert!(f.head() > last_visible + 2);
+    assert_eq!(
+        seq(&agent),
+        last_visible,
+        "hidden commits change nothing observable"
+    );
+    assert_eq!(seq(&f.owner), f.head());
+    // a commit the agent may see moves it
+    let third = f.memory("third visible");
+    share(&f, &third, Privacy::TrustedAgents);
+    f.relate(RelationKind::RelatedTo, &visible, &third);
+    assert!(seq(&agent) > last_visible);
+}
