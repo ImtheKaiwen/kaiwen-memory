@@ -408,3 +408,88 @@ impl VaultConfig {
         std::fs::write(path, text).map_err(|e| StoreError::Internal(e.to_string()))
     }
 }
+
+#[cfg(test)]
+mod indexing_tests {
+    use super::*;
+
+    #[test]
+    fn indexing_is_off_by_default_and_validated_when_enabled() {
+        let d = VaultConfig::default();
+        assert!(!d.indexing.enabled);
+        d.validate().unwrap();
+        // an old config.json without the section reads as disabled
+        let old: VaultConfig = serde_json::from_str(r#"{"version":1}"#).unwrap();
+        assert_eq!(old.indexing, IndexingSettings::default());
+        let abs = if cfg!(windows) {
+            "C:\\models\\e5"
+        } else {
+            "/models/e5"
+        };
+        let ok = IndexingSettings {
+            enabled: true,
+            model_package: abs.into(),
+            space_id: "spc_0123456789abcdef0123456789abcdef".into(),
+            profile: Some("balanced".into()),
+            ..Default::default()
+        };
+        ok.validate().unwrap();
+        assert_eq!(
+            ok.profile().unwrap(),
+            Some(memory_core::resources::Profile::Balanced)
+        );
+        for bad in [
+            IndexingSettings {
+                model_package: String::new(),
+                ..ok.clone()
+            },
+            IndexingSettings {
+                model_package: "relative/dir".into(),
+                ..ok.clone()
+            },
+            IndexingSettings {
+                space_id: "not a space".into(),
+                ..ok.clone()
+            },
+            IndexingSettings {
+                space_id: "mem_123".into(),
+                ..ok.clone()
+            },
+            IndexingSettings {
+                batch: 0,
+                ..ok.clone()
+            },
+            IndexingSettings {
+                batch: 1000,
+                ..ok.clone()
+            },
+            IndexingSettings {
+                poll_ms: 1,
+                ..ok.clone()
+            },
+            IndexingSettings {
+                idle_unload_secs: 0,
+                ..ok.clone()
+            },
+            IndexingSettings {
+                profile: Some("turbo".into()),
+                ..ok.clone()
+            },
+            IndexingSettings {
+                measured_runtime_ram_mb: Some(0),
+                ..ok.clone()
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+        // disabled: the model fields are not required
+        IndexingSettings {
+            model_package: String::new(),
+            space_id: String::new(),
+            enabled: false,
+            ..ok
+        }
+        .validate()
+        .unwrap();
+    }
+}

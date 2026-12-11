@@ -12,6 +12,7 @@
 mod agent;
 mod args;
 mod detach;
+mod indexing;
 mod m2;
 mod m3;
 
@@ -382,6 +383,9 @@ fn cmd_serve(ctx: &Ctx, a: &[String]) -> R {
     let p = parse(a, &spec(&[("port", true)]))?;
     let mut o = DaemonOptions::new(&ctx.dir);
     o.port = p.num::<u16>("port")?;
+    // the indexing worker exists only if config.json enables it (lexical-only otherwise)
+    let cfg = VaultConfig::load(&ctx.paths().config()).map_err(err1)?;
+    o.index = indexing::daemon_setup(&ctx.dir, &cfg.indexing);
     run_foreground(o, |addr, stop| {
         eprintln!("kaiwen-memory daemon listening on http://{addr} (Ctrl+C stops it gracefully)");
         // Ctrl+C / SIGTERM request the same graceful drain as `kaiwen-memory stop`
@@ -589,7 +593,9 @@ fn cmd_resources(ctx: &Ctx, a: &[String]) -> R {
             .transpose()
     };
     let (package, runtime) = (num("model-package-mb")?, num("model-ram-mb")?);
-    let mut probes = memory_daemon::probes::read();
+    // measured with the platform probes, for the volume of this vault; unknown stays unknown
+    let vault = ctx.dir.is_dir().then(|| ctx.dir.clone());
+    let mut probes = memory_daemon::probes::Prober::new(vault, None).read();
     // no inference backend is probed here: without one the recommendation is Lite and says so
     probes.cpu_backend = None;
     let (settings, thresholds) = (Settings::default(), Thresholds::default());
@@ -1310,6 +1316,8 @@ Usage: kaiwen-memory <command> [options]
 
 Setup:      init [--normalization none|turkic|turkic_ascii] [--prefix-len N]
 Daemon:     start [--port N] | stop | status | doctor | resources [--model-package-mb N] [--model-ram-mb N] | serve (foreground)
+Indexing:   index status|pause|resume | index spaces --workspace W | index activate --workspace W --space S
+            index create-space --workspace W --package DIR   (needs a build with --features inference)
 Admin:      principal create <name> --kind user|agent [--admin] [--token-out FILE]
             grant --workspace W --principal ID [--read] [--write] [--verify] [--admin]
             session purge <id> --workspace W [--conversation REF,..] --dry-run | --confirm <token>
@@ -1403,6 +1411,7 @@ fn run() -> R {
         "status" => cmd_status(&ctx, rest),
         "doctor" => cmd_doctor(&ctx, rest),
         "resources" => cmd_resources(&ctx, rest),
+        "index" => indexing::cmd_index(&ctx, rest),
         "reindex" => cmd_reindex(&ctx, rest),
         "backup" => cmd_backup(&ctx, rest),
         "restore" => cmd_restore(&ctx, rest),
