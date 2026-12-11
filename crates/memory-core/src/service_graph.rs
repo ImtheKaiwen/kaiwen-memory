@@ -49,7 +49,29 @@ impl<S: Store> MemoryService<S> {
         as_of: &str,
         query: &GraphQuery,
     ) -> Result<GraphView, E> {
+        // The answer is computed under ONE sharing-policy revision (the visibility decision is
+        // captured once). If the policy moved while the traversal ran, the answer may mix two
+        // authorizations: it is discarded and recomputed, and after three tries the caller is
+        // told to retry rather than given a mixed answer.
+        for _ in 0..3 {
+            let (view, used) = self.graph_as_of_once(p, ws, seed, as_of, query)?;
+            if self.visibility(p, ws)?.revision() == used {
+                return Ok(view);
+            }
+        }
+        Err(E::Timeout)
+    }
+
+    fn graph_as_of_once(
+        &self,
+        p: &Principal,
+        ws: &str,
+        seed: &str,
+        as_of: &str,
+        query: &GraphQuery,
+    ) -> Result<(GraphView, Option<u64>), E> {
         let vis = self.visibility(p, ws)?;
+        let used = vis.revision();
         query.validate().map_err(|m| E::invalid("graph", &m))?;
         if !is_valid_id(seed) || !vis.sees(seed) {
             return Err(E::NotFound);
@@ -85,7 +107,7 @@ impl<S: Store> MemoryService<S> {
             // the scan bound), never a number it could use to count hidden commits
             view.as_of_seq = self.last_visible_commit(ws, &vis, seq)?;
         }
-        Ok(view)
+        Ok((view, used))
     }
 
     /// The newest commit at or before `seq` that `vis` may see; 0 if there is none among the
