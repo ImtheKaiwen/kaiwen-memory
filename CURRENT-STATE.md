@@ -14,7 +14,7 @@ Words are used strictly: **Proposed** (a design awaiting maintainer review), **A
 | ADR-0052 C-1 protected restore, C-2 redaction durability | Accepted as direction; implemented; merged (PR #23, #24); experimental |
 | ADR-0052 B retry identity | Accepted as direction; first two slices implemented and merged (PR #27, #33, #37); **not closed** |
 | ADR-0053 restore lineage and ledger anchoring | **Proposed** (design only, PR #40); not implemented |
-| M5-G resource manager (ADR-0037) | ADR Proposed; slices 1 and 2 implemented and merged (PR #41); thresholds uncalibrated |
+| M5-G resource manager (ADR-0037) | ADR Proposed; slices 1 and 2 merged (PR #41); governor (PR #55) and the opt-in daemon indexing scheduler (slice 3) implemented; no real model wired, no API surface; thresholds uncalibrated |
 | M5-H temporal graph | slice 1, the index migrations (15, 16), historical validity (caller-visible, marks filtered by visibility), restricted-caller commit visibility and dependency closure as of a commit implemented and merged (PRs #29, #38, #44, #46, #47); not exposed through any adapter; not used by retrieval; archive/revert history, expansion into retrieval, ablation and branch awareness not started |
 | M5-F3 abstention | contract only; provisional engineering targets recorded in the maintainer decisions; no rule, no production strategy |
 | M5-F hybrid compile | internal experimental path implemented ([report](docs/reports/M5-F-HYBRID-COMPILE.md)): fused retrieval in the compiler's snapshot, receipts with provenance, replay without inference; not exposed through any adapter; no real model, threshold or quality claim |
