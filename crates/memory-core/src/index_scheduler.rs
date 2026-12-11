@@ -1,12 +1,24 @@
 //! M5-G integration: the background indexing worker of a daemon. It is explicit (nothing here
 //! starts by itself), bounded (one batch at a time, paced by the resource schedule), lazy (the
 //! model is loaded only when due work exists and the machine fits it, and unloaded after an idle
-//! time) and honest (every decision has a stable reason and is visible in [`SchedulerStatus`]).
+//! time or a sustained pause) and honest (every decision has a stable reason and is visible in
+//! [`SchedulerStatus`]).
 //!
 //! What it never does: change the embedding space (a loaded model whose space differs from the
 //! source's declared space is refused), take the canonical writer while a model runs (that is the
 //! worker's own claim / embed / complete split), speed up beyond the configured batch, or treat an
 //! unknown hardware value as "enough". Canonical writes never call into this module.
+//!
+//! Lifecycle (WP-02):
+//!
+//! * the model is released between batches only, on the scheduler's own thread, so it is never
+//!   released while a batch of this scheduler needs it; a source whose engine is shared with
+//!   queries releases under the engine's own lock (see `memory_inference::source`);
+//! * a model that is held while the scheduler is idle for `idle_unload`, or paused (by the owner
+//!   or by resource pressure) or in lexical fallback for `pressure_unload`, is released; queued
+//!   jobs stay queued and leased jobs are taken over after their lease;
+//! * pacing between batches is a monotonic deadline: a wake-up, a new-work notification or a
+//!   spurious condition-variable return never shortens it; pause and shutdown still end it.
 
 use crate::StoreError;
 use crate::index::{
@@ -30,23 +42,29 @@ pub struct LoadPlan {
     pub cpu_backend: bool,
 }
 
-/// Where the embedder of ONE space comes from. Loading is lazy and may be repeated after an idle
+/// Where the embedder of ONE space comes from. Loading is lazy and may be repeated after an
 /// unload; the declared space is known without loading anything.
 pub trait EmbedderSource: Send + Sync {
     fn space(&self) -> SpaceSpec;
     fn plan(&self) -> LoadPlan;
     fn load(&self) -> Result<Arc<dyn Embedder>, &'static str>;
-    /// The scheduler no longer needs the model: free what it holds (idle unload, shutdown). The
-    /// next `load` must work again. The default holds nothing.
+    /// The scheduler no longer needs the model: free what it holds (idle unload, sustained pause,
+    /// shutdown). The next `load` must work again. The default holds nothing.
     fn release(&self) {}
+    /// Whether model weights are in memory now; `None` if the source cannot tell.
+    fn resident(&self) -> Option<bool> {
+        None
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct SchedulerConfig {
     pub worker: WorkerConfig,
-    /// How long a loaded model stays loaded without work.
+    /// How long a held model stays held without due work.
     pub idle_unload: Duration,
-    /// How long to wait before looking again when idle, paused by pressure or in fallback.
+    /// How long a held model stays held while paused (owner or pressure) or in fallback.
+    pub pressure_unload: Duration,
+    /// How long to wait before looking again when idle, paused, in fallback or after a failure.
     pub poll: Duration,
     pub settings: Settings,
     pub thresholds: Thresholds,
@@ -57,6 +75,7 @@ impl Default for SchedulerConfig {
         Self {
             worker: WorkerConfig::default(),
             idle_unload: Duration::from_secs(300),
+            pressure_unload: Duration::from_secs(60),
             poll: Duration::from_secs(5),
             settings: Settings::default(),
             thresholds: Thresholds::default(),
@@ -81,7 +100,21 @@ pub enum SchedulerState {
     LexicalFallback,
     /// The model could not be loaded, or loaded as another space.
     LoadFailed,
+    /// The queue could not be read: nothing is assumed about it; retried after `poll`.
+    StoreFailed,
     Stopped,
+}
+
+/// Where the model is, as far as this scheduler can tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Residency {
+    /// The source exists; no weights are held.
+    NotLoaded,
+    /// Weights are in memory, no batch is running.
+    Loaded,
+    /// A batch is running on the model.
+    Active,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -89,7 +122,7 @@ pub struct SchedulerStatus {
     pub state: SchedulerState,
     /// Stable machine-readable reasons of the last decision.
     pub reasons: Vec<&'static str>,
-    pub loaded: bool,
+    pub model: Residency,
     pub loads: u32,
     pub unloads: u32,
     pub batches: u64,
@@ -98,6 +131,8 @@ pub struct SchedulerStatus {
     pub obsolete: u64,
     pub failed: u64,
     pub lease_lost: u64,
+    /// Jobs due in this space at the last look (all workspaces of this vault).
+    pub pending: u64,
     /// The space this scheduler serves; it never changes.
     pub space_id: String,
 }
@@ -106,6 +141,9 @@ struct Ctl {
     paused: bool,
     stop: bool,
     wake: bool,
+    /// The scheduler holds the model (it acquired it and has not released it).
+    held: bool,
+    running: bool,
     status: SchedulerStatus,
 }
 
@@ -119,63 +157,98 @@ impl Shared {
         self.ctl.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Wait up to `d` (or until woken, paused/resumed or stopped). `None` = until woken.
-    fn wait(&self, d: Option<Duration>) {
+    /// Wait up to `d`, or until woken (new work), paused/resumed or stopped.
+    fn wait(&self, d: Duration) {
         let mut g = self.lock();
         if g.stop || g.wake {
             g.wake = false;
             return;
         }
-        match d {
-            Some(d) => {
-                let (mut g, _) = self
-                    .cv
-                    .wait_timeout(g, d)
-                    .unwrap_or_else(|e| e.into_inner());
-                g.wake = false;
+        let (mut g, _) = self
+            .cv
+            .wait_timeout(g, d)
+            .unwrap_or_else(|e| e.into_inner());
+        g.wake = false;
+    }
+
+    /// The pacing pause: return at `until` and NOT before, whatever wake-ups or spurious returns
+    /// happen; only a pause or a shutdown ends it early.
+    fn pace_until(&self, until: Instant) {
+        let mut g = self.lock();
+        loop {
+            if g.stop || g.paused {
+                return;
             }
-            None => {
-                let mut g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
-                g.wake = false;
+            let now = Instant::now();
+            if now >= until {
+                return;
             }
+            g = self
+                .cv
+                .wait_timeout(g, until - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 
-    fn set(&self, state: SchedulerState, reasons: Vec<&'static str>, loaded: bool) {
+    fn set(&self, state: SchedulerState, reasons: Vec<&'static str>) {
         let mut g = self.lock();
         g.status.state = state;
         g.status.reasons = reasons;
-        g.status.loaded = loaded;
     }
 }
 
 pub type Workspaces = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
-type Probe = Arc<dyn Fn() -> Probes + Send + Sync>;
+pub type Probe = Arc<dyn Fn() -> Probes + Send + Sync>;
 
 pub struct IndexScheduler {
     shared: Arc<Shared>,
+    source: Arc<dyn EmbedderSource>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl IndexScheduler {
-    /// Start the background worker. Only an explicit call starts it.
+    /// Start the background worker. Only an explicit call starts it. A worker thread that cannot
+    /// be created is an error: a scheduler is never reported running if it never started.
     pub fn start<S: IndexStore>(
         store: Arc<S>,
         source: Arc<dyn EmbedderSource>,
         workspaces: Workspaces,
         probe: Probe,
         config: SchedulerConfig,
-    ) -> Self {
+    ) -> std::io::Result<Self> {
+        Self::start_with(
+            store,
+            source,
+            workspaces,
+            probe,
+            config,
+            std::thread::Builder::new().name("kaiwen-index-scheduler".into()),
+        )
+    }
+
+    /// `start` with the thread builder given (a test seam for a refused thread).
+    #[doc(hidden)]
+    pub fn start_with<S: IndexStore>(
+        store: Arc<S>,
+        source: Arc<dyn EmbedderSource>,
+        workspaces: Workspaces,
+        probe: Probe,
+        config: SchedulerConfig,
+        builder: std::thread::Builder,
+    ) -> std::io::Result<Self> {
         let space_id = source.space().id();
         let shared = Arc::new(Shared {
             ctl: Mutex::new(Ctl {
                 paused: false,
                 stop: false,
                 wake: false,
+                held: false,
+                running: false,
                 status: SchedulerStatus {
                     state: SchedulerState::Idle,
-                    reasons: Vec::new(),
-                    loaded: false,
+                    reasons: vec!["STARTING"],
+                    model: Residency::NotLoaded,
                     loads: 0,
                     unloads: 0,
                     batches: 0,
@@ -184,21 +257,31 @@ impl IndexScheduler {
                     obsolete: 0,
                     failed: 0,
                     lease_lost: 0,
+                    pending: 0,
                     space_id,
                 },
             }),
             cv: Condvar::new(),
         });
-        let s = shared.clone();
-        let thread = std::thread::Builder::new()
-            .name("kaiwen-index-scheduler".into())
-            .spawn(move || run(&s, store, &*source, &workspaces, &probe, &config))
-            .ok();
-        Self { shared, thread }
+        let (s, src) = (shared.clone(), source.clone());
+        let thread = builder.spawn(move || run(&s, store, &*src, &workspaces, &probe, &config))?;
+        Ok(Self {
+            shared,
+            source,
+            thread: Some(thread),
+        })
     }
 
     pub fn status(&self) -> SchedulerStatus {
-        self.shared.lock().status.clone()
+        let g = self.shared.lock();
+        let mut s = g.status.clone();
+        let resident = self.source.resident().unwrap_or(g.held);
+        s.model = match (resident, g.running) {
+            (true, true) => Residency::Active,
+            (true, false) => Residency::Loaded,
+            (false, _) => Residency::NotLoaded,
+        };
+        s
     }
 
     /// Stop taking new batches until `resume`. The batch in flight finishes.
@@ -215,8 +298,8 @@ impl IndexScheduler {
         self.shared.cv.notify_all();
     }
 
-    /// Look for work now instead of after the poll interval (new canonical writes call this; it
-    /// never waits for the worker).
+    /// Look for work now instead of after the poll interval. It never shortens the pacing pause
+    /// between batches, and never waits for the worker.
     pub fn wake(&self) {
         self.shared.lock().wake = true;
         self.shared.cv.notify_all();
@@ -260,6 +343,29 @@ fn run<S: IndexStore>(
     let space_id = spec.id();
     let mut loaded: Option<Loaded<S>> = None;
     let mut last_work = Instant::now();
+    // since when the scheduler has been unable to run batches (paused, pressure, fallback)
+    let mut blocked_since: Option<Instant> = None;
+    let release = |loaded: &mut Option<Loaded<S>>| {
+        if loaded.take().is_some() {
+            source.release();
+            let mut g = shared.lock();
+            g.held = false;
+            g.status.unloads += 1;
+        }
+    };
+    let blocked = |loaded: &mut Option<Loaded<S>>, since: &mut Option<Instant>| {
+        let t = *since.get_or_insert_with(Instant::now);
+        if loaded.is_some() && t.elapsed() >= cfg.pressure_unload {
+            release(loaded);
+        }
+        // look again no later than the moment a held model must be released
+        let left = cfg.pressure_unload.saturating_sub(t.elapsed());
+        if loaded.is_some() {
+            cfg.poll.min(left.max(Duration::from_millis(1)))
+        } else {
+            cfg.poll
+        }
+    };
     loop {
         {
             let g = shared.lock();
@@ -268,12 +374,9 @@ fn run<S: IndexStore>(
             }
             if g.paused {
                 drop(g);
-                shared.set(
-                    SchedulerState::Paused,
-                    vec!["PAUSED_BY_OWNER"],
-                    loaded.is_some(),
-                );
-                shared.wait(None);
+                shared.set(SchedulerState::Paused, vec!["PAUSED_BY_OWNER"]);
+                let d = blocked(&mut loaded, &mut blocked_since);
+                shared.wait(d);
                 continue;
             }
         }
@@ -281,33 +384,49 @@ fn run<S: IndexStore>(
         let probes = probe();
         let sched = schedule(&probes, &cfg.settings, &cfg.thresholds);
         if sched.pace == Pace::Pause {
-            shared.set(
-                SchedulerState::PressurePaused,
-                sched.reasons,
-                loaded.is_some(),
-            );
-            shared.wait(Some(cfg.poll));
+            shared.set(SchedulerState::PressurePaused, sched.reasons);
+            let d = blocked(&mut loaded, &mut blocked_since);
+            shared.wait(d);
             continue;
         }
-        // (2) due work: a count only, no model is loaded to ask
-        let pending: u64 = workspaces()
-            .iter()
-            .filter_map(|ws| store.space_statuses(ws).ok())
-            .flatten()
-            .filter(|s| s.space_id == space_id)
-            .map(|s| s.pending)
-            .sum();
-        if pending == 0 {
-            if loaded.is_some() && last_work.elapsed() >= cfg.idle_unload {
-                loaded = None;
-                source.release();
-                shared.lock().status.unloads += 1;
+        // (2) due work: a count only, no model is loaded to ask; a failed read proves nothing
+        let mut pending: u64 = 0;
+        let mut read_failed = false;
+        for ws in workspaces().iter() {
+            match store.space_statuses(ws) {
+                Ok(list) => {
+                    pending += list
+                        .iter()
+                        .filter(|s| s.space_id == space_id)
+                        .map(|s| s.pending)
+                        .sum::<u64>();
+                }
+                Err(_) => read_failed = true,
             }
-            shared.set(SchedulerState::Idle, Vec::new(), loaded.is_some());
-            shared.wait(Some(cfg.poll));
+        }
+        if read_failed {
+            shared.set(SchedulerState::StoreFailed, vec!["STORE_ERROR"]);
+            shared.wait(cfg.poll);
             continue;
         }
-        // (3) fit and same-space backend, from measured values only
+        shared.lock().status.pending = pending;
+        if pending == 0 {
+            blocked_since = None;
+            if loaded.is_some() && last_work.elapsed() >= cfg.idle_unload {
+                release(&mut loaded);
+            }
+            shared.set(SchedulerState::Idle, Vec::new());
+            let d = if loaded.is_some() {
+                cfg.poll
+                    .min(cfg.idle_unload.saturating_sub(last_work.elapsed()))
+                    .max(Duration::from_millis(1))
+            } else {
+                cfg.poll
+            };
+            shared.wait(d);
+            continue;
+        }
+        // (3) fit and same-space backend, from measured values only, BEFORE anything is loaded
         if loaded.is_none() {
             let plan = source.plan();
             let rec = recommend(&probes, &cfg.settings, &cfg.thresholds);
@@ -330,8 +449,9 @@ fn run<S: IndexStore>(
             if !fit.fits || fb.backend == Backend::LexicalFallback {
                 let mut reasons = fit.reasons;
                 reasons.extend(fb.reasons);
-                shared.set(SchedulerState::LexicalFallback, reasons, false);
-                shared.wait(Some(cfg.poll));
+                shared.set(SchedulerState::LexicalFallback, reasons);
+                let d = blocked(&mut loaded, &mut blocked_since);
+                shared.wait(d);
                 continue;
             }
             // (4) lazy load; a model of another space is never used
@@ -340,20 +460,24 @@ fn run<S: IndexStore>(
                     loaded = Some(Loaded {
                         worker: IndexWorker::new(store.clone(), e, "scheduler", cfg.worker),
                     });
-                    shared.lock().status.loads += 1;
+                    let mut g = shared.lock();
+                    g.held = true;
+                    g.status.loads += 1;
                 }
                 Ok(_) => {
-                    shared.set(SchedulerState::LoadFailed, vec!["SPACE_MISMATCH"], false);
-                    shared.wait(Some(cfg.poll));
+                    source.release();
+                    shared.set(SchedulerState::LoadFailed, vec!["SPACE_MISMATCH"]);
+                    shared.wait(cfg.poll);
                     continue;
                 }
                 Err(code) => {
-                    shared.set(SchedulerState::LoadFailed, vec![code], false);
-                    shared.wait(Some(cfg.poll));
+                    shared.set(SchedulerState::LoadFailed, vec![code]);
+                    shared.wait(cfg.poll);
                     continue;
                 }
             }
         }
+        blocked_since = None;
         // (5) one batch at the size the schedule allows, then the pacing pause
         let Some(l) = loaded.as_ref() else { continue };
         let shrink = sched.pace == Pace::Shrink;
@@ -362,8 +486,15 @@ fn run<S: IndexStore>(
         } else {
             cfg.worker.batch
         };
-        shared.set(SchedulerState::Running, sched.reasons, true);
+        {
+            let mut g = shared.lock();
+            g.status.state = SchedulerState::Running;
+            g.status.reasons = sched.reasons;
+            g.running = true;
+        }
         let result: Result<Progress, StoreError> = l.worker.run_batch(batch);
+        let ended = Instant::now();
+        shared.lock().running = false;
         match result {
             Ok(p) => {
                 let mut g = shared.lock();
@@ -375,31 +506,29 @@ fn run<S: IndexStore>(
                 g.status.lease_lost += p.lease_lost as u64;
                 drop(g);
                 if p.claimed > 0 {
-                    last_work = Instant::now();
-                    // the same pacing guarantee as `run_until_idle`
+                    last_work = ended;
+                    // the same pacing guarantee as `run_until_idle`, as a monotonic deadline
                     let pause = if shrink {
                         cfg.worker.pause_us.max(SHRUNK_PAUSE_US)
                     } else {
                         cfg.worker.pause_us
                     };
                     if pause > 0 {
-                        shared.wait(Some(Duration::from_micros(pause)));
+                        shared.pace_until(ended + Duration::from_micros(pause));
                     }
                 } else {
                     // due work that was not claimable yet (a retry waits for its time)
-                    shared.wait(Some(cfg.poll));
+                    shared.wait(cfg.poll);
                 }
             }
             Err(_) => {
-                shared.set(SchedulerState::Idle, vec!["STORE_ERROR"], true);
-                shared.wait(Some(cfg.poll));
+                shared.set(SchedulerState::StoreFailed, vec!["STORE_ERROR"]);
+                shared.wait(cfg.poll);
             }
         }
     }
-    if loaded.take().is_some() {
-        source.release();
-    }
+    release(&mut loaded);
     let mut g = shared.lock();
     g.status.state = SchedulerState::Stopped;
-    g.status.loaded = false;
+    g.status.reasons = Vec::new();
 }

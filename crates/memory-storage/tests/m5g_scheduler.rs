@@ -6,7 +6,7 @@ use dense_common::*;
 
 use memory_core::index::{Embedder, FakeEmbedder, IndexStore, SpaceSpec, WorkerConfig};
 use memory_core::index_scheduler::{
-    EmbedderSource, IndexScheduler, LoadPlan, SchedulerConfig, SchedulerState,
+    EmbedderSource, IndexScheduler, LoadPlan, Residency, SchedulerConfig, SchedulerState,
 };
 use memory_core::resources::Probes;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -93,6 +93,7 @@ fn start(
         Arc::new(move || good_probes(*load.lock().unwrap())),
         cfg,
     )
+    .expect("the scheduler thread starts")
 }
 
 fn until(what: &str, mut f: impl FnMut() -> bool) {
@@ -132,7 +133,7 @@ fn it_loads_lazily_indexes_unloads_when_idle_and_reloads_for_new_work() {
     until("indexed", || pending(&v) == 0 && s.status().stored >= 10);
     assert_eq!(src.loads.load(Ordering::SeqCst), 1, "one lazy load");
     // nothing due: the model is released after the idle time
-    until("unloaded", || !s.status().loaded);
+    until("unloaded", || s.status().model == Residency::NotLoaded);
     assert_eq!(s.status().unloads, 1);
     assert_eq!(s.status().state, SchedulerState::Idle);
     // canonical writes never wait for it, and new work loads it again
@@ -144,7 +145,7 @@ fn it_loads_lazily_indexes_unloads_when_idle_and_reloads_for_new_work() {
     assert_eq!(src.loads.load(Ordering::SeqCst), 2);
     let end = s.shutdown();
     assert_eq!(end.state, SchedulerState::Stopped);
-    assert!(!end.loaded);
+    assert_eq!(end.model, Residency::NotLoaded);
     assert_eq!(end.space_id, v.space_id(), "the space never changed");
     assert_eq!(pending(&v), 0);
 }
@@ -262,4 +263,118 @@ fn under_a_shrink_load_batches_are_small_and_paced() {
     // configured batch 4 shrinks to 1: one job per batch
     assert!(st.batches >= 9, "{st:?}");
     s.shutdown();
+}
+
+// ------------------------------------------------------------- WP-02 findings
+
+#[test]
+fn wake_ups_never_shorten_the_pacing_pause_under_load() {
+    let v = vault(6);
+    let src = source(&v, fitting());
+    // shrink load: one job per batch and at least 100 ms between batches
+    let s = Arc::new(start(&v, src, Arc::new(Mutex::new(75)), fast()));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let spam = {
+        let (s, stop) = (s.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                s.wake();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+    until("first", || s.status().stored >= 1);
+    let t = Instant::now();
+    until("done", || s.status().stored == 6);
+    let took = t.elapsed();
+    stop.store(true, Ordering::SeqCst);
+    spam.join().unwrap();
+    // five more batches, each after a full pause, however often it was woken
+    assert!(took >= Duration::from_millis(5 * 100), "{took:?}");
+    assert!(s.status().batches >= 6);
+}
+
+#[test]
+fn a_sustained_owner_pause_or_pressure_releases_the_model_and_loses_no_job() {
+    let v = vault(3);
+    let src = source(&v, fitting());
+    let load = Arc::new(Mutex::new(5));
+    let cfg = SchedulerConfig {
+        pressure_unload: Duration::from_millis(150),
+        idle_unload: Duration::from_secs(3600),
+        ..fast()
+    };
+    let s = start(&v, src.clone(), load.clone(), cfg);
+    until("indexed", || s.status().stored == 3);
+    // idle for less than idle_unload: still held
+    assert_eq!(s.status().model, Residency::Loaded);
+    // the owner pauses: after pressure_unload the model is released, without a running batch
+    s.pause();
+    until("released while paused", || {
+        s.status().model == Residency::NotLoaded
+    });
+    assert_eq!(s.status().state, SchedulerState::Paused);
+    v.add("while paused", "lantern harbour later");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(s.status().stored, 3, "nothing runs while paused");
+    s.resume();
+    until("reloaded and indexed", || s.status().stored == 4);
+    assert_eq!(src.loads.load(Ordering::SeqCst), 2);
+    // pressure: the same release, and the queue survives
+    *load.lock().unwrap() = 97;
+    until("pressure paused", || {
+        s.status().state == SchedulerState::PressurePaused
+    });
+    until("released under pressure", || {
+        s.status().model == Residency::NotLoaded
+    });
+    v.add("under pressure", "lantern harbour pressure");
+    *load.lock().unwrap() = 5;
+    until("recovered", || s.status().stored == 5);
+    let end = s.shutdown();
+    assert!(end.unloads >= 2, "{end:?}");
+    assert_eq!(pending(&v), 0);
+}
+
+#[test]
+fn a_scheduler_whose_thread_cannot_start_is_an_error_not_a_running_worker() {
+    let v = vault(1);
+    let src = source(&v, fitting());
+    let ws = vec![v.ws.clone()];
+    // a stack size no system grants: the thread is refused
+    let r = IndexScheduler::start_with(
+        v.store.clone(),
+        src,
+        Arc::new(move || ws.clone()),
+        Arc::new(|| good_probes(5)),
+        fast(),
+        std::thread::Builder::new().stack_size(usize::MAX / 2),
+    );
+    assert!(
+        r.is_err(),
+        "a refused thread must not look like a started scheduler"
+    );
+    assert_eq!(pending(&v), 1);
+}
+
+#[test]
+fn an_unreadable_queue_is_a_store_failure_never_an_empty_queue() {
+    let v = vault(2);
+    let src = source(&v, fitting());
+    let s = start(&v, src, Arc::new(Mutex::new(97)), fast());
+    // under pressure it waits; now make the queue unreadable and lift the pressure
+    until("pressure", || {
+        s.status().state == SchedulerState::PressurePaused
+    });
+    v.sql("ALTER TABLE embedding_space_state RENAME TO embedding_space_state_hidden");
+    let s2 = start(&v, source(&v, fitting()), Arc::new(Mutex::new(5)), fast());
+    until("store failed", || {
+        s2.status().state == SchedulerState::StoreFailed
+    });
+    assert_eq!(s2.status().reasons, vec!["STORE_ERROR"]);
+    assert_eq!(s2.status().stored, 0);
+    // readable again: it recovers and indexes
+    v.sql("ALTER TABLE embedding_space_state_hidden RENAME TO embedding_space_state");
+    until("recovered", || s2.status().stored == 2);
+    drop(s);
 }

@@ -133,6 +133,106 @@ impl Default for CaptureSettings {
     }
 }
 
+/// The opt-in background indexing worker (M5-G, WP-02). Off by default: a vault without it, or a
+/// build without the inference feature, works lexically exactly as before. Nothing is downloaded
+/// and no model is chosen for the owner: `model_package` names an installed, verified package and
+/// `space_id` the embedding space created from it (`kaiwen-memory index create-space`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndexingSettings {
+    pub enabled: bool,
+    /// Absolute directory of the installed model package.
+    pub model_package: String,
+    /// The space this worker fills (`spc_...`).
+    pub space_id: String,
+    /// Runtime RAM of this model on this machine as the OWNER measured it, in MB. Unset means not
+    /// measured, which never counts as "fits": the worker then stays in lexical fallback.
+    pub measured_runtime_ram_mb: Option<u64>,
+    /// `lite`, `balanced`, `performance` or `ultra`; unset: recommended from the probes.
+    pub profile: Option<String>,
+    pub max_ram_mb: Option<u64>,
+    pub max_threads: Option<u32>,
+    pub allow_on_battery: bool,
+    /// Jobs per batch (a quarter of it under load).
+    pub batch: usize,
+    /// Pause after every non-empty batch, in milliseconds (at least 100 under load).
+    pub pause_ms: u64,
+    /// A held model is released after this long without due work.
+    pub idle_unload_secs: u64,
+    /// ... or after this long paused (owner or resource pressure) or in lexical fallback.
+    pub pressure_unload_secs: u64,
+    /// How often an idle, paused or failed worker looks again.
+    pub poll_ms: u64,
+}
+
+impl Default for IndexingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model_package: String::new(),
+            space_id: String::new(),
+            measured_runtime_ram_mb: None,
+            profile: None,
+            max_ram_mb: None,
+            max_threads: None,
+            allow_on_battery: false,
+            batch: 16,
+            pause_ms: 0,
+            idle_unload_secs: 300,
+            pressure_unload_secs: 60,
+            poll_ms: 5_000,
+        }
+    }
+}
+
+impl IndexingSettings {
+    pub fn profile(&self) -> Result<Option<memory_core::resources::Profile>, StoreError> {
+        self.profile
+            .as_deref()
+            .map(|p| {
+                serde_json::from_value(serde_json::Value::String(p.into())).map_err(|_| {
+                    StoreError::Invalid(
+                        "config: indexing.profile must be lite, balanced, performance or ultra"
+                            .into(),
+                    )
+                })
+            })
+            .transpose()
+    }
+
+    pub fn validate(&self) -> Result<(), StoreError> {
+        let bad = |m: &str| Err(StoreError::Invalid(format!("config: indexing.{m}")));
+        self.profile()?;
+        if !(1..=256).contains(&self.batch) {
+            return bad("batch must be 1-256");
+        }
+        if self.pause_ms > 60_000 {
+            return bad("pause_ms must be at most 60000");
+        }
+        if !(1..=86_400).contains(&self.idle_unload_secs)
+            || !(1..=86_400).contains(&self.pressure_unload_secs)
+        {
+            return bad("idle_unload_secs and pressure_unload_secs must be 1-86400");
+        }
+        if !(50..=60_000).contains(&self.poll_ms) {
+            return bad("poll_ms must be 50-60000");
+        }
+        if self.measured_runtime_ram_mb == Some(0) || self.max_ram_mb == Some(0) {
+            return bad("memory sizes must be positive");
+        }
+        if self.enabled {
+            if self.model_package.is_empty() || !Path::new(&self.model_package).is_absolute() {
+                return bad("model_package must be an absolute directory when enabled");
+            }
+            if !memory_core::ids::is_valid_id(&self.space_id) || !self.space_id.starts_with("spc_")
+            {
+                return bad("space_id must name a space (spc_...) when enabled");
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VaultConfig {
@@ -142,6 +242,7 @@ pub struct VaultConfig {
     pub events: EventSettings,
     pub capture: CaptureSettings,
     pub quotas: memory_core::event::Quotas,
+    pub indexing: IndexingSettings,
 }
 
 impl Default for VaultConfig {
@@ -153,6 +254,7 @@ impl Default for VaultConfig {
             events: EventSettings::default(),
             capture: CaptureSettings::default(),
             quotas: Default::default(),
+            indexing: IndexingSettings::default(),
         }
     }
 }
@@ -183,6 +285,7 @@ impl VaultConfig {
 
     pub fn validate(&self) -> Result<(), StoreError> {
         self.search_config()?;
+        self.indexing.validate()?;
         let d = &self.daemon;
         if d.max_body_bytes < 1024
             || d.max_body_bytes > 16 * 1024 * 1024

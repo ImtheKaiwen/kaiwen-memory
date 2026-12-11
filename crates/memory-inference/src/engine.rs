@@ -83,6 +83,9 @@ pub struct LocalEmbedder {
     document_template: String,
     query_template: String,
     state: Mutex<Option<Loaded>>,
+    /// Mirrors `state.is_some()` without taking the model lock (status readers never wait for a
+    /// running batch).
+    resident: std::sync::atomic::AtomicBool,
     resident_bytes: u64,
     device: Mutex<Option<DeviceKind>>,
     loads: AtomicU64,
@@ -229,6 +232,7 @@ impl LocalEmbedder {
             document_template: pkg.manifest.space.document_template.clone(),
             query_template: pkg.manifest.space.query_template.clone(),
             state: Mutex::new(Some(loaded)),
+            resident: std::sync::atomic::AtomicBool::new(true),
             resident_bytes: pkg.manifest.file(Role::Weights).size,
             device: Mutex::new(Some(device)),
             loads: AtomicU64::new(1),
@@ -249,6 +253,63 @@ impl LocalEmbedder {
     /// Search queries waiting for the model right now (observable admission state).
     pub fn queries_waiting(&self) -> usize {
         self.queries_waiting.load(Ordering::Acquire)
+    }
+
+    /// Whether weights are in memory, read without the model lock.
+    pub fn is_resident(&self) -> bool {
+        self.resident.load(Ordering::Acquire)
+    }
+
+    /// A LAZY engine for a space that already exists (WP-02): only the manifest and the package
+    /// structure are read (no digest, no weight); the declared parameters must be those of
+    /// `expected`, or the package is refused before anything is loaded. The first embed verifies
+    /// the whole package and loads it, and refuses it unless the loaded identity is exactly
+    /// `expected` (`integrity_failed`): another model or space is never used in its place.
+    pub fn open_lazy(
+        root: &std::path::Path,
+        factories: Vec<Box<dyn BackendFactory>>,
+        policy: DevicePolicy,
+        expected: &SpaceSpec,
+    ) -> Result<Self, InferenceError> {
+        let m = crate::package::inspect(root)?;
+        let declared = (
+            m.name.as_str(),
+            m.space.precision.as_str(),
+            m.space.dimension,
+            m.space.pooling.as_str(),
+            template_fingerprint(&m.space.document_template, &m.space.query_template),
+            m.space.normalization.as_str(),
+        );
+        let wanted = (
+            expected.model.as_str(),
+            expected.precision.as_str(),
+            expected.dimension,
+            expected.pooling.as_str(),
+            expected.prompt_template.clone(),
+            expected.normalization.as_str(),
+        );
+        if declared != wanted || expected.chunking_version != CHUNKING_VERSION {
+            return Err(InferenceError::Manifest(
+                "the package does not declare the expected embedding space".into(),
+            ));
+        }
+        Ok(Self {
+            package_root: root.to_path_buf(),
+            factories,
+            policy,
+            spec: expected.clone(),
+            document_template: m.space.document_template.clone(),
+            query_template: m.space.query_template.clone(),
+            state: Mutex::new(None),
+            resident: std::sync::atomic::AtomicBool::new(false),
+            resident_bytes: m.file(Role::Weights).size,
+            device: Mutex::new(None),
+            loads: AtomicU64::new(0),
+            unloads: AtomicU64::new(0),
+            embedded: AtomicU64::new(0),
+            truncated: AtomicU64::new(0),
+            queries_waiting: AtomicUsize::new(0),
+        })
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -275,7 +336,9 @@ impl LocalEmbedder {
 
     /// Release the model. The next `embed` verifies the package again and reloads it.
     pub fn unload(&self) {
-        if self.lock().take().is_some() {
+        let mut guard = self.lock();
+        if guard.take().is_some() {
+            self.resident.store(false, Ordering::Release);
             self.unloads.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -288,6 +351,7 @@ impl LocalEmbedder {
             .is_some_and(|l| l.last_used.elapsed() >= idle)
         {
             *guard = None;
+            self.resident.store(false, Ordering::Release);
             self.unloads.fetch_add(1, Ordering::Relaxed);
             return true;
         }
@@ -343,6 +407,7 @@ impl LocalEmbedder {
             *self.device.lock().unwrap_or_else(|p| p.into_inner()) = Some(loaded.backend.device());
             self.loads.fetch_add(1, Ordering::Relaxed);
             *guard = Some(loaded);
+            self.resident.store(true, Ordering::Release);
         }
         Ok(guard.as_mut().expect("loaded above"))
     }
@@ -411,6 +476,7 @@ impl LocalEmbedder {
             Err(_) => {
                 // a panicking backend is not trusted again: drop it, the next use reloads
                 *guard = None;
+                self.resident.store(false, Ordering::Release);
                 self.unloads.fetch_add(1, Ordering::Relaxed);
                 return Err(err(code::PANIC, false));
             }

@@ -81,20 +81,47 @@ pub struct DaemonOptions {
     pub log_stderr: bool,
     /// Test hook adjusting storage options (queue sizes, artificial delays).
     pub tweak_store: Option<StoreTweak>,
-    /// The background indexing worker. `None` (the default) starts no worker at all: it runs only
-    /// when a caller explicitly supplies an embedder source.
-    pub index: Option<IndexOptions>,
+    /// The background indexing worker. `None` (the default) starts no worker at all.
+    pub index: Option<IndexSetup>,
 }
 
-/// An explicitly enabled background indexing worker (M5-G): which embedding space it serves,
-/// where its model comes from (loaded lazily) and how it is paced.
+/// How a caller asked for the background indexing worker (M5-G, WP-02).
+pub enum IndexSetup {
+    Enabled(IndexOptions),
+    /// Indexing was asked for but cannot run (for example a build without the inference
+    /// feature, or a configuration the caller refused): reported as `failed` with this stable
+    /// code; the daemon serves lexically.
+    Unavailable(&'static str),
+}
+
+/// A source of the model of ONE space, built from that space's stored identity. Construction
+/// must be cheap: no model weights may be loaded here.
+pub type MakeSource = Box<
+    dyn FnOnce(
+            &memory_core::index::SpaceSpec,
+        )
+            -> Result<Arc<dyn memory_core::index_scheduler::EmbedderSource>, &'static str>
+        + Send,
+>;
+
+/// An explicitly enabled background indexing worker: which embedding space it fills, where its
+/// model comes from (loaded lazily) and how it is paced.
 pub struct IndexOptions {
-    pub source: Arc<dyn memory_core::index_scheduler::EmbedderSource>,
+    /// The space to fill; its stored identity is what the source must produce.
+    pub space_id: String,
+    pub make_source: MakeSource,
     pub config: memory_core::index_scheduler::SchedulerConfig,
-    /// Where machine facts come from. `None` = the standard-library probes of this crate, which
-    /// cannot read free disk space: the model-fit check then reports `DISK_UNKNOWN` and the
-    /// worker stays in lexical fallback until the owner supplies a measured value here.
-    pub probe: Option<Arc<dyn Fn() -> memory_core::resources::Probes + Send + Sync>>,
+    /// Where machine facts come from. `None` = [`probes::Prober`] of this crate (cached, bounded
+    /// read-only measurements; anything it cannot measure stays unknown).
+    pub probe: Option<memory_core::index_scheduler::Probe>,
+}
+
+/// The daemon's indexing worker as the admin routes see it.
+enum Indexing {
+    Disabled,
+    /// Asked for, never started: the code says why.
+    Failed(&'static str),
+    Running(memory_core::index_scheduler::IndexScheduler),
 }
 
 impl DaemonOptions {
@@ -182,6 +209,7 @@ struct Shared {
     served: AtomicU64,
     throttle: AuthThrottle,
     agent_rate: RateLimit,
+    indexing: Mutex<Indexing>,
 }
 
 /// Requests per minute allowed to one AGENT principal. Users are never limited, so a runaway client
@@ -229,7 +257,6 @@ pub struct Daemon {
     store: Arc<SqliteStore>,
     accept: Option<JoinHandle<()>>,
     processor: Option<JoinHandle<()>>,
-    scheduler: Option<memory_core::index_scheduler::IndexScheduler>,
     lock: Option<File>,
     paths: VaultPaths,
 }
@@ -302,6 +329,7 @@ impl Daemon {
                 per_minute: cfg.daemon.agent_requests_per_minute,
                 windows: Mutex::new(HashMap::new()),
             },
+            indexing: Mutex::new(Indexing::Disabled),
         });
         // runtime.json is written only AFTER the socket is bound, and never contains a secret.
         let runtime = serde_json::json!({
@@ -341,30 +369,20 @@ impl Daemon {
             }
         };
         // the indexing worker is opt-in; the daemon's own read of the workspace ids is internal
-        let scheduler = opts.index.map(|o| {
-            let st = store.clone();
-            let system = memory_core::Principal {
-                id: "daemon-index-worker".into(),
-                name: "daemon-index-worker".into(),
-                kind: memory_core::PrincipalKind::User,
-                is_admin: true,
-            };
-            let ids: memory_core::index_scheduler::Workspaces = Arc::new(move || {
-                use memory_core::Store;
-                st.list_workspaces(&system)
-                    .map(|w| w.into_iter().map(|w| w.id).collect())
-                    .unwrap_or_default()
-            });
-            memory_core::index_scheduler::IndexScheduler::start(
-                store.clone(),
-                o.source,
-                ids,
-                o.probe.unwrap_or_else(|| Arc::new(probes::read)),
-                o.config,
-            )
-        });
+        let indexing = match opts.index {
+            None => Indexing::Disabled,
+            Some(IndexSetup::Unavailable(code)) => Indexing::Failed(code),
+            Some(IndexSetup::Enabled(o)) => start_indexing(&store, &opts.dir, o),
+        };
+        if let Indexing::Failed(code) = &indexing {
+            shared.log.emit(
+                "warn",
+                "indexing_not_started",
+                serde_json::json!({"code": code}),
+            );
+        }
+        *shared.indexing.lock().unwrap_or_else(|e| e.into_inner()) = indexing;
         Ok(Daemon {
-            scheduler,
             processor,
             addr,
             shared,
@@ -379,14 +397,19 @@ impl Daemon {
         self.addr
     }
 
-    /// The state of the background indexing worker, if one was explicitly enabled.
-    pub fn index_status(&self) -> Option<memory_core::index_scheduler::SchedulerStatus> {
-        self.scheduler.as_ref().map(|s| s.status())
+    /// The state of the background indexing worker, as `GET /v1/admin/indexing` reports it.
+    pub fn index_status(&self) -> IndexingStatusDto {
+        indexing_status(&self.shared)
     }
 
-    /// Pause or resume the indexing worker (no effect when none is enabled).
+    /// Pause or resume the indexing worker (no effect when none is running).
     pub fn pause_indexing(&self, paused: bool) {
-        if let Some(s) = &self.scheduler {
+        if let Indexing::Running(s) = &*self
+            .shared
+            .indexing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+        {
             if paused {
                 s.pause();
             } else {
@@ -426,8 +449,21 @@ impl Daemon {
             let _ = t.join();
         }
         // the indexing worker finishes its batch and is joined BEFORE the store closes
-        if let Some(s) = self.scheduler.take() {
-            let _ = s.shutdown();
+        let taken = std::mem::replace(
+            &mut *self
+                .shared
+                .indexing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            Indexing::Disabled,
+        );
+        if let Indexing::Running(s) = taken {
+            let end = s.shutdown();
+            self.shared.log.emit(
+                "info",
+                "indexing_stopped",
+                serde_json::json!({"stored": end.stored, "loads": end.loads, "unloads": end.unloads}),
+            );
         }
         self.store.close();
         let _ = std::fs::remove_file(self.paths.runtime());
@@ -798,6 +834,100 @@ fn qget<'a>(p: &'a [(String, String)], k: &str) -> Option<&'a str> {
         .rev()
         .find(|(a, _)| a == k)
         .map(|(_, v)| v.as_str())
+}
+
+/// Start the configured worker, or say exactly why it did not start. Never loads a model.
+fn start_indexing(store: &Arc<SqliteStore>, dir: &std::path::Path, o: IndexOptions) -> Indexing {
+    let spec = match store.space_spec(&o.space_id) {
+        Ok(Some(spec)) => spec,
+        Ok(None) => return Indexing::Failed("SPACE_NOT_FOUND"),
+        Err(_) => return Indexing::Failed("STORE_ERROR"),
+    };
+    let source = match (o.make_source)(&spec) {
+        Ok(s) => s,
+        Err(code) => return Indexing::Failed(code),
+    };
+    // the source must declare exactly the stored space: no other model or space is ever used
+    if source.space() != spec {
+        return Indexing::Failed("SPACE_MISMATCH");
+    }
+    let st = store.clone();
+    let system = memory_core::Principal {
+        id: "daemon-index-worker".into(),
+        name: "daemon-index-worker".into(),
+        kind: memory_core::PrincipalKind::User,
+        is_admin: true,
+    };
+    let ids: memory_core::index_scheduler::Workspaces = Arc::new(move || {
+        use memory_core::Store;
+        st.list_workspaces(&system)
+            .map(|w| w.into_iter().map(|w| w.id).collect())
+            .unwrap_or_default()
+    });
+    let probe = o.probe.unwrap_or_else(|| {
+        let p = probes::Prober::new(Some(dir.to_path_buf()), None);
+        Arc::new(move || p.read())
+    });
+    match memory_core::index_scheduler::IndexScheduler::start(
+        store.clone(),
+        source,
+        ids,
+        probe,
+        o.config,
+    ) {
+        Ok(s) => Indexing::Running(s),
+        Err(_) => Indexing::Failed("SCHEDULER_START_FAILED"),
+    }
+}
+
+/// The worker's state with nothing that a status reader should not see: no paths, no
+/// credentials, no machine details beyond the reason codes.
+fn indexing_status(shared: &Shared) -> IndexingStatusDto {
+    let code = |v: serde_json::Value| v.as_str().unwrap_or("unknown").to_string();
+    match &*shared.indexing.lock().unwrap_or_else(|e| e.into_inner()) {
+        Indexing::Disabled => IndexingStatusDto {
+            enabled: false,
+            state: "disabled".into(),
+            ..Default::default()
+        },
+        Indexing::Failed(why) => IndexingStatusDto {
+            enabled: true,
+            state: "failed".into(),
+            reasons: vec![(*why).to_string()],
+            ..Default::default()
+        },
+        Indexing::Running(s) => {
+            let st = s.status();
+            IndexingStatusDto {
+                enabled: true,
+                state: code(serde_json::to_value(st.state).unwrap_or_default()),
+                reasons: st.reasons.iter().map(|r| r.to_string()).collect(),
+                model: Some(code(serde_json::to_value(st.model).unwrap_or_default())),
+                space_id: Some(st.space_id),
+                pending: st.pending,
+                batches: st.batches,
+                claimed: st.claimed,
+                stored: st.stored,
+                obsolete: st.obsolete,
+                failed: st.failed,
+                lease_lost: st.lease_lost,
+                loads: st.loads,
+                unloads: st.unloads,
+            }
+        }
+    }
+}
+
+/// The daemon-wide indexing worker is controlled by the vault's human administrators only.
+fn indexing_admin(p: &Principal) -> Result<(), Failure> {
+    if p.is_admin && p.kind == memory_core::PrincipalKind::User {
+        Ok(())
+    } else {
+        Err(ServiceError::Forbidden(
+            "the indexing worker is controlled by the vault owner or a human administrator".into(),
+        )
+        .into())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1219,6 +1349,49 @@ fn route(
             let info = svc.backup(p, &dest)?;
             to_value(201, &BackupResponse::new(&r.path, &info))
         }
+        ("GET", ["v1", "admin", "indexing"]) => {
+            set("/v1/admin/indexing");
+            no_query(query)?;
+            indexing_admin(p)?;
+            to_value(200, &indexing_status(shared))
+        }
+        ("POST", ["v1", "admin", "indexing", action @ ("pause" | "resume")]) => {
+            set(if *action == "pause" {
+                "/v1/admin/indexing/pause"
+            } else {
+                "/v1/admin/indexing/resume"
+            });
+            indexing_admin(p)?;
+            match &*shared.indexing.lock().unwrap_or_else(|e| e.into_inner()) {
+                Indexing::Running(s) if *action == "pause" => s.pause(),
+                Indexing::Running(s) => s.resume(),
+                _ => {
+                    return Err(raw(
+                        409,
+                        "INDEXING_NOT_RUNNING",
+                        "no indexing worker is running",
+                    ));
+                }
+            }
+            to_value(200, &indexing_status(shared))
+        }
+        ("GET", ["v1", "workspaces", ws, "index", "spaces"]) => {
+            set("/v1/workspaces/{workspace_id}/index/spaces");
+            no_query(query)?;
+            let items = svc.index_status(p, ws)?.iter().map(Into::into).collect();
+            to_value(200, &SpaceStatusList { items })
+        }
+        ("POST", ["v1", "workspaces", ws, "index", "spaces"]) => {
+            set("/v1/workspaces/{workspace_id}/index/spaces");
+            let r: SpaceSpecDto = parse_json(body)?;
+            let st = svc.index_create_space(p, ws, &r.into_core())?;
+            to_value(201, &SpaceStatusDto::from(&st))
+        }
+        ("POST", ["v1", "workspaces", ws, "index", "spaces", space, "activate"]) => {
+            set("/v1/workspaces/{workspace_id}/index/spaces/{space_id}/activate");
+            svc.index_activate(p, ws, space)?;
+            to_value(200, &Ack { ok: true })
+        }
         ("POST", ["v1", "admin", "shutdown"]) => {
             set("/v1/admin/shutdown");
             if !p.is_admin {
@@ -1261,7 +1434,10 @@ fn route(
                         | ["v1", "workspaces", _, "evidence", _, "verify"]
                         | ["v1", "principals", _, "rotate-token" | "revoke" | "expiry"]
                         | ["v1", "workspaces", _, "grants", _]
-                        | ["v1", "admin", "backup" | "shutdown"]
+                        | ["v1", "admin", "backup" | "shutdown" | "indexing"]
+                        | ["v1", "admin", "indexing", "pause" | "resume"]
+                        | ["v1", "workspaces", _, "index", "spaces"]
+                        | ["v1", "workspaces", _, "index", "spaces", _, "activate"]
                 );
             if known {
                 Err(raw(

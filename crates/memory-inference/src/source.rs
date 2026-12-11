@@ -1,8 +1,10 @@
 //! M5-G integration: the local embedder as the lazily loaded model of the indexing scheduler
-//! (`memory_core::index_scheduler`). The space is read once at construction (the model is loaded
-//! for that and released again at once); every later load is the engine's own lazy reload, and
-//! `release` frees the weights. Nothing here downloads or selects a model: it serves exactly the
-//! package it was opened on, so the embedding space can never change through resource pressure.
+//! (`memory_core::index_scheduler`). WP-02: construction reads the package manifest and structure
+//! only (no digest, no weight) and refuses a package that does not declare the EXPECTED space; the
+//! scheduler's model-fit decision happens before any weight is loaded; the first embed verifies
+//! the whole package and loads it, and refuses it unless its identity is exactly the expected one;
+//! `release` frees the weights under the engine's model lock, so it waits for an inference in
+//! progress and never pulls weights from under it. Nothing here downloads or selects a model.
 
 use crate::InferenceError;
 use crate::backend::{BackendFactory, DeviceKind, DevicePolicy};
@@ -18,24 +20,27 @@ pub struct LocalEmbedderSource {
 }
 
 impl LocalEmbedderSource {
-    /// `measured_runtime_ram_mb` is what the OWNER (or a benchmark) measured for this package on
-    /// this machine; `None` stays unknown, and the scheduler then keeps the dense channel in
-    /// lexical fallback (`MODEL_RAM_NOT_MEASURED`) rather than guess.
-    pub fn open(
+    /// A lazy source of the model of `expected` (a space stored in the vault). No weight is
+    /// loaded here. `measured_runtime_ram_mb` is what the OWNER (or a benchmark) measured for this
+    /// package on this machine; `None` stays unknown, and the scheduler then keeps the dense
+    /// channel in lexical fallback (`MODEL_RAM_NOT_MEASURED`) rather than guess.
+    pub fn lazy(
         root: &Path,
         factories: Vec<Box<dyn BackendFactory>>,
         policy: DevicePolicy,
+        expected: &SpaceSpec,
         measured_runtime_ram_mb: Option<u64>,
     ) -> Result<Self, InferenceError> {
-        let engine = LocalEmbedder::open(root, factories, policy)?;
-        // a CPU backend of THIS space exists only if the backend that was selected runs on the CPU
-        let cpu_backend = engine.device() == Some(DeviceKind::Cpu);
-        let package_mb = package_size_mb(root);
-        engine.unload();
+        // a CPU backend of this space exists only if this build has a usable CPU factory (the
+        // device policy always falls back to the CPU unless it is strict)
+        let cpu_backend = factories
+            .iter()
+            .any(|f| f.device() == DeviceKind::Cpu && f.probe().is_ok());
+        let engine = LocalEmbedder::open_lazy(root, factories, policy, expected)?;
         Ok(Self {
             engine: Arc::new(engine),
             plan: LoadPlan {
-                package_mb,
+                package_mb: package_size_mb(root),
                 runtime_ram_mb: measured_runtime_ram_mb,
                 cpu_backend,
             },
@@ -49,14 +54,20 @@ impl LocalEmbedderSource {
 
 /// The size of the package directory in whole MB (rounded up); `None` if it cannot be read.
 fn package_size_mb(root: &Path) -> Option<u64> {
-    let mut total: u64 = 0;
-    for entry in std::fs::read_dir(root).ok()? {
-        let meta = entry.ok()?.metadata().ok()?;
-        if meta.is_file() {
-            total = total.checked_add(meta.len())?;
+    fn bytes(dir: &Path) -> Option<u64> {
+        let mut total: u64 = 0;
+        for entry in std::fs::read_dir(dir).ok()? {
+            let entry = entry.ok()?;
+            let meta = entry.metadata().ok()?;
+            if meta.is_file() {
+                total = total.checked_add(meta.len())?;
+            } else if meta.is_dir() {
+                total = total.checked_add(bytes(&entry.path())?)?;
+            }
         }
+        Some(total)
     }
-    Some(total.div_ceil(1024 * 1024))
+    Some(bytes(root)?.div_ceil(1024 * 1024))
 }
 
 impl EmbedderSource for LocalEmbedderSource {
@@ -67,10 +78,13 @@ impl EmbedderSource for LocalEmbedderSource {
         self.plan
     }
     fn load(&self) -> Result<Arc<dyn Embedder>, &'static str> {
-        // the engine reloads its weights on the first embed after a release
+        // the weights are loaded (and verified) by the first embed of the first batch
         Ok(self.engine.clone())
     }
     fn release(&self) {
         self.engine.unload();
+    }
+    fn resident(&self) -> Option<bool> {
+        Some(self.engine.is_resident())
     }
 }
