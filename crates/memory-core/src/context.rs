@@ -20,6 +20,30 @@ pub const COMPILER_VERSION: &str = "dacc-6";
 /// dacc-6 only added optional receipt fields, so a dacc-5 receipt reads and replays unchanged.
 /// A BASELINE of another compiler version stays incompatible for deltas (`compiler_changed`).
 pub const REPLAYABLE_COMPILERS: &[&str] = &["dacc-5", COMPILER_VERSION];
+
+/// Whether a receipt written by `compiler_version` under `policy_version` can be replayed. Any
+/// other version is `unavailable`: replay never guesses how an unknown renderer or firewall worked.
+pub fn replay_supported(compiler_version: &str, policy_version: &str) -> bool {
+    REPLAYABLE_COMPILERS.contains(&compiler_version) && policy_version == POLICY_VERSION
+}
+
+#[cfg(test)]
+mod replay_gate_tests {
+    use super::*;
+
+    #[test]
+    fn only_known_compilers_under_the_current_policy_replay() {
+        assert!(replay_supported("dacc-5", POLICY_VERSION));
+        assert!(replay_supported(COMPILER_VERSION, POLICY_VERSION));
+        for unknown in ["dacc-4", "dacc-7", "", "DACC-5", "dacc-5 "] {
+            assert!(!replay_supported(unknown, POLICY_VERSION), "{unknown:?}");
+        }
+        for policy in ["firewall-0", "firewall-2", ""] {
+            assert!(!replay_supported("dacc-5", policy), "{policy:?}");
+            assert!(!replay_supported(COMPILER_VERSION, policy), "{policy:?}");
+        }
+    }
+}
 pub const POLICY_VERSION: &str = "firewall-1";
 pub const ESTIMATOR: &str = "estimate:utf8-bytes/4";
 pub const HARD_MAX_BYTES: usize = 64 * 1024;

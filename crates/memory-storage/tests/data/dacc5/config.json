@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "search": {
+    "normalization": "none",
+    "prefix_len": 0,
+    "expansion": "off"
+  },
+  "daemon": {
+    "port": 0,
+    "max_body_bytes": 1048576,
+    "queue_capacity": 256,
+    "request_timeout_ms": 10000,
+    "workers": 8,
+    "readers": 4,
+    "max_connections": 64,
+    "auth_max_failures": 10,
+    "auth_window_secs": 60,
+    "auth_tarpit_ms": 250,
+    "agent_requests_per_minute": 600
+  },
+  "events": {
+    "auto_process_ms": 500,
+    "max_pending_per_principal": 2000,
+    "max_retained_per_workspace": 50000,
+    "max_attempts": 3,
+    "retention_days": 30,
+    "checkpoint_every": 10,
+    "idle_session_hours": 24,
+    "extract_statements_projects": [],
+    "extraction": {},
+    "max_pending_candidates": 500,
+    "candidate_ttl_days": 14,
+    "auto_checkpoint": true,
+    "auto_checkpoint_every": 25
+  },
+  "capture": {
+    "allowed_roots": [],
+    "assistant_messages": true,
+    "tool_results": true
+  },
+  "quotas": {
+    "max_active_sessions_per_principal": 200,
+    "max_sessions_per_workspace": 10000,
+    "max_checkpoints_per_workspace": 20000,
+    "max_receipts_per_workspace": 100000
+  }
+}

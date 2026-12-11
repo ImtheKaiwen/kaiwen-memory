@@ -6,3 +6,7 @@ LICENSE text eol=lf
 # frozen evaluation data: hashed, one byte form on every platform
 eval/data/*.json text eol=lf
 eval/GATES.md text eol=lf
+
+# authentic dacc-5 receipt fixture (WP-01): a SQLite file and its manifest, byte-stable
+crates/memory-storage/tests/data/dacc5/vault.db binary
+crates/memory-storage/tests/data/dacc5/*.json text eol=lf

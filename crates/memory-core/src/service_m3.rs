@@ -2946,9 +2946,7 @@ impl<S: Store> MemoryService<S> {
                 now_invalid: Vec::new(),
             });
         }
-        if !REPLAYABLE_COMPILERS.contains(&r.compiler_version.as_str())
-            || r.policy_version != POLICY_VERSION
-        {
+        if !replay_supported(&r.compiler_version, &r.policy_version) {
             return Ok(Replay {
                 context_id: r.id,
                 fidelity: "unavailable",
