@@ -20,6 +20,30 @@ pub const COMPILER_VERSION: &str = "dacc-6";
 /// dacc-6 only added optional receipt fields, so a dacc-5 receipt reads and replays unchanged.
 /// A BASELINE of another compiler version stays incompatible for deltas (`compiler_changed`).
 pub const REPLAYABLE_COMPILERS: &[&str] = &["dacc-5", COMPILER_VERSION];
+
+/// Whether a receipt written by `compiler_version` under `policy_version` can be replayed. Any
+/// other version is `unavailable`: replay never guesses how an unknown renderer or firewall worked.
+pub fn replay_supported(compiler_version: &str, policy_version: &str) -> bool {
+    REPLAYABLE_COMPILERS.contains(&compiler_version) && policy_version == POLICY_VERSION
+}
+
+#[cfg(test)]
+mod replay_gate_tests {
+    use super::*;
+
+    #[test]
+    fn only_known_compilers_under_the_current_policy_replay() {
+        assert!(replay_supported("dacc-5", POLICY_VERSION));
+        assert!(replay_supported(COMPILER_VERSION, POLICY_VERSION));
+        for unknown in ["dacc-4", "dacc-7", "", "DACC-5", "dacc-5 "] {
+            assert!(!replay_supported(unknown, POLICY_VERSION), "{unknown:?}");
+        }
+        for policy in ["firewall-0", "firewall-2", ""] {
+            assert!(!replay_supported("dacc-5", policy), "{policy:?}");
+            assert!(!replay_supported(COMPILER_VERSION, policy), "{policy:?}");
+        }
+    }
+}
 pub const POLICY_VERSION: &str = "firewall-1";
 pub const ESTIMATOR: &str = "estimate:utf8-bytes/4";
 pub const HARD_MAX_BYTES: usize = 64 * 1024;
@@ -618,6 +642,35 @@ fn closure(
         }
     }
     Some(order)
+}
+
+/// The records `select` delivers as MANDATORY material for `spec`: every pinned record the
+/// destination may receive (in scope, current or allowed historical) and its dependency closure,
+/// exactly as `select` computes it. Records the destination may not receive, or that `select`
+/// would not deliver, never appear here, so they cannot give another record a role.
+pub fn mandatory_records(spec: &CompileSpec, snap: &Snapshot) -> BTreeSet<String> {
+    let mut deps: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for d in snap.dependencies.iter().filter(|d| d.kind.is_dependency()) {
+        deps.entry(&d.src).or_default().insert(&d.dst);
+    }
+    let historical = spec.include_historical && spec.profile == Profile::Detailed;
+    let spec = &CompileSpec {
+        include_historical: historical,
+        ..spec.clone()
+    };
+    let mut out = BTreeSet::new();
+    for r in snap.records.values().filter(|r| r.body.pinned) {
+        if !spec.destination.permits(snap.policy.label(&r.id))
+            || !in_scope(r, spec.project_id.as_deref())
+            || (!is_current(r) && !historical)
+        {
+            continue;
+        }
+        if let Some(g) = closure(&r.id, spec, snap, &deps) {
+            out.extend(g);
+        }
+    }
+    out
 }
 
 pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileError> {

@@ -2558,16 +2558,35 @@ impl<S: Store> MemoryService<S> {
         // the query vector is taken ONCE, before any read: inference never runs inside a loop that
         // holds a read, and a retry reuses it
         let fused_mode = hybrid.zip(searched);
+        // WP-01 deadline: the dense part may be USED only if it is ready within `query_deadline`
+        // of the start of this compilation. The wait for the model gets only what is left; a
+        // vector or a candidate read that arrives later is discarded (never used, never kept)
+        // and the package is the lexical one with `query_deadline_exceeded`. An inference that
+        // already holds the model runs to its end (it is synchronous and cannot be cancelled), so
+        // the wall time can exceed the deadline by one model load plus one forward pass; no work
+        // is left running after this call returns.
+        const LATE: &str = "query_deadline_exceeded";
+        let dense_until = fused_mode.map(|(h, _)| started + h.options.query_deadline);
+        let late = || dense_until.is_some_and(|u| Instant::now() > u);
+        // (a vector that arrives late is replaced by `expired` in the loop below)
         let vector = fused_mode.map(|(h, q)| {
+            let left = dense_until.map_or(h.options.query_deadline, |u| {
+                u.saturating_duration_since(Instant::now())
+            });
+            if left.is_zero() {
+                return Err(LATE);
+            }
             let space = h.embedder.space();
             h.embedder
-                .embed_query(q, h.options.query_deadline)
+                .embed_query(q, left)
                 .map_err(|e| e.code)
                 .and_then(|v| {
                     crate::dense::QueryVector::new(v, space.dimension).map_err(|e| e.code())
                 })
         });
-        let mut retrieval: Option<RetrievalBlock> = None;
+        let expired: Result<crate::dense::QueryVector, &'static str> = Err(LATE);
+        let mut retrieval: Option<RetrievalBlock>;
+        let mut accepted: Option<crate::service::fusion_search::FusedRead>;
         let mut fused_tries = 0;
         // Dependency warnings must describe the same commit as the records: if a commit lands
         // between the two reads, both are taken again; if that keeps happening they say "unknown".
@@ -2578,8 +2597,23 @@ impl<S: Store> MemoryService<S> {
             // commit head and policy revision), under the compile eligibility: not the search one
             let mut read_query = snap_query.clone();
             let mut pending = None;
+            // each attempt decides its retrieval afresh
+            accepted = None;
+            retrieval = None;
             if let (Some((h, q)), Some(v)) = (fused_mode, &vector) {
+                // a retry after the deadline does not read candidates again
+                let v = if late() { &expired } else { v };
                 match self.fused_attempt(ws, q, v, h, &snap_query.eligibility)? {
+                    crate::service::fusion_search::FusedAttempt::Fused(r) if late() => {
+                        // the candidate read finished after the deadline: discarded
+                        let mut b = r.block;
+                        b.dense = "unavailable".into();
+                        b.used_space = None;
+                        b.fallback_reason = Some(LATE.into());
+                        b.dense_complete = Some(false);
+                        b.abstained = None;
+                        retrieval = Some(b);
+                    }
                     crate::service::fusion_search::FusedAttempt::Fused(r) => {
                         // the full-text clauses stay: they only find matches that may not be
                         // delivered (reported as exclusions, as in the lexical compiler); the
@@ -2587,7 +2621,7 @@ impl<S: Store> MemoryService<S> {
                         read_query.expansions.clear();
                         read_query
                             .ids
-                            .extend(r.candidates.order.iter().map(|(id, _)| id.clone()));
+                            .extend(r.qualified.iter().map(|q| q.id.clone()));
                         pending = Some(r);
                     }
                     crate::service::fusion_search::FusedAttempt::Lexical(b) => retrieval = Some(b),
@@ -2604,15 +2638,16 @@ impl<S: Store> MemoryService<S> {
                         b.used_space = None;
                         b.fallback_reason = Some("workspace_changing".into());
                         b.dense_complete = Some(false);
-                        b.abstained = Some(false);
+                        // a fallback is not an abstention
+                        b.abstained = None;
                         retrieval = Some(b);
                         snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
                     } else {
                         continue;
                     }
                 } else {
-                    snap.fused = Some(r.candidates);
-                    retrieval = Some(r.block);
+                    // roles need the final destination: decided after this loop
+                    accepted = Some(r);
                 }
             }
             // a policy change between the two reads must not widen what is sent
@@ -2624,7 +2659,7 @@ impl<S: Store> MemoryService<S> {
             // the candidates were chosen for the destination read before: if the policy moved
             // it, choose them again, so one snapshot and one eligibility describe the package
             if snap_query.eligibility != eligibility(&current) {
-                if attempt == 3 {
+                if attempt >= 3 {
                     return Err(E::Blocked {
                         code: "POLICY_CHANGING",
                         message: "the sharing policy is changing: try again".into(),
@@ -2638,7 +2673,7 @@ impl<S: Store> MemoryService<S> {
             if self.dependency_warnings(ws, &mut snap, &dest, project.as_deref())? {
                 break (snap, dest);
             }
-            if attempt == 3 {
+            if attempt >= 3 {
                 let unknown = DependencyReview::unknown();
                 snap.reviews = snap
                     .records
@@ -2658,6 +2693,19 @@ impl<S: Store> MemoryService<S> {
             include_historical: input.include_historical,
             priorities: self.limits.priorities,
         };
+        if let Some(r) = accepted {
+            // roles (mandatory, dependency, optional) come from THIS snapshot and the FINAL
+            // destination: only records it may receive can make a candidate mandatory
+            let h = fused_mode
+                .map(|(h, _)| h)
+                .ok_or(E::Internal("no strategy".into()))?;
+            let mandatory = crate::context::mandatory_records(&spec, &snap);
+            let (candidates, abstained) = Self::qualify(h, &r, &snap, &mandatory)?;
+            let mut block = r.block;
+            block.abstained = abstained;
+            snap.fused = Some(candidates);
+            retrieval = Some(block);
+        }
         let selection = select(&spec, &snap).map_err(|e| match e {
             CompileError::BudgetInsufficient {
                 needed_tokens,
@@ -2938,9 +2986,7 @@ impl<S: Store> MemoryService<S> {
                 now_invalid: Vec::new(),
             });
         }
-        if !REPLAYABLE_COMPILERS.contains(&r.compiler_version.as_str())
-            || r.policy_version != POLICY_VERSION
-        {
+        if !replay_supported(&r.compiler_version, &r.policy_version) {
             return Ok(Replay {
                 context_id: r.id,
                 fidelity: "unavailable",

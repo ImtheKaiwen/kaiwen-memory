@@ -246,6 +246,11 @@ impl LocalEmbedder {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Search queries waiting for the model right now (observable admission state).
+    pub fn queries_waiting(&self) -> usize {
+        self.queries_waiting.load(Ordering::Acquire)
+    }
+
     pub fn is_loaded(&self) -> bool {
         self.lock().is_some()
     }
@@ -455,7 +460,11 @@ impl LocalEmbedder {
         deadline: Duration,
     ) -> Result<Vec<f32>, EmbedError> {
         let until = Instant::now() + deadline;
-        let _waiting = Waiting::enter(&self.queries_waiting);
+        // admission: at most MAX_WAITING_QUERIES queries wait for the model at once; one more is
+        // refused at once (retryable), so a burst cannot pile up waiting threads
+        let Some(_waiting) = Waiting::admit(&self.queries_waiting, MAX_WAITING_QUERIES) else {
+            return Err(err(code::BUSY, true));
+        };
         let mut guard = loop {
             match self.state.try_lock() {
                 Ok(g) => break g,
@@ -478,11 +487,19 @@ impl LocalEmbedder {
 struct Waiting<'a>(&'a AtomicUsize);
 
 impl<'a> Waiting<'a> {
-    fn enter(n: &'a AtomicUsize) -> Self {
-        n.fetch_add(1, Ordering::AcqRel);
-        Self(n)
+    /// Count one more waiting query, unless `max` are already waiting.
+    fn admit(n: &'a AtomicUsize, max: usize) -> Option<Self> {
+        n.try_update(Ordering::AcqRel, Ordering::Acquire, |w| {
+            (w < max).then_some(w + 1)
+        })
+        .ok()
+        .map(|_| Self(n))
     }
 }
+
+/// How many search queries may wait for the model at the same time. A bound on concurrent
+/// waiting work (threads parked on the model), not a relevance or quality threshold.
+pub const MAX_WAITING_QUERIES: usize = 8;
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
