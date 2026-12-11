@@ -638,3 +638,190 @@ fn a_dacc_5_receipt_still_replays_exactly_an_unknown_version_does_not_and_a_base
         Some("compiler_changed")
     );
 }
+
+// ------------------------------------------------- WP-01: roles, rejection and abstention
+
+/// A test-only rule rejecting the optional candidates whose id is listed (or every one).
+struct Reject(Option<Vec<String>>);
+impl memory_core::abstention::Rule for Reject {
+    fn id(&self) -> &str {
+        "test-reject"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn calibration(&self) -> Option<&memory_core::abstention::Calibration> {
+        None
+    }
+    fn reject(
+        &self,
+        optional: &[&memory_core::abstention::Candidate],
+    ) -> std::collections::BTreeSet<String> {
+        optional
+            .iter()
+            .filter(|c| self.0.as_ref().is_none_or(|l| l.contains(&c.id)))
+            .map(|c| c.id.clone())
+            .collect()
+    }
+}
+
+fn pin(v: &Vault, title: &str, content: &str) -> String {
+    v.svc
+        .create_memory(
+            &v.owner,
+            &v.ws,
+            NewMemory {
+                project_id: Some(v.project.clone()),
+                title: title.into(),
+                content: content.into(),
+                pinned: Some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id
+}
+
+fn with_rule<'a>(
+    e: &'a dyn QueryEmbedder,
+    rule: &'a dyn memory_core::abstention::Rule,
+) -> HybridCompile<'a> {
+    HybridCompile {
+        qualification: rule,
+        ..hybrid(e, DenseOnly::Exclude)
+    }
+}
+
+#[test]
+fn a_rejecting_rule_never_removes_a_pinned_match_or_its_support_and_still_abstains() {
+    let v = filled();
+    // a pinned record and its support both MATCH the query, so both are fused candidates
+    let pinned = pin(&v, "pinned lantern", "lantern harbour compass rule");
+    let support = v.add("support", "lantern harbour compass base");
+    v.relate(RelationKind::DependsOn, &pinned, &support);
+    v.index();
+    let all = Reject(None);
+    let c = run(&v, &v.owner, QUERY, &with_rule(&v.query, &all));
+    let b = c.receipt.retrieval.clone().unwrap();
+    assert_eq!(b.qualification, "test-reject-1");
+    // every optional candidate was rejected: the query abstains although a pinned record matched
+    assert_eq!(b.abstained, Some(true), "{:?}", c.receipt.items);
+    let got = ids(&c);
+    assert!(got.contains(&pinned) && got.contains(&support), "{got:?}");
+    assert_eq!(got.len(), 2, "no optional record is delivered: {got:?}");
+    let m = c
+        .receipt
+        .items
+        .iter()
+        .find(|i| i.memory_id == pinned)
+        .unwrap();
+    assert!(m.mandatory && m.provenance.is_none());
+    let s = c
+        .receipt
+        .items
+        .iter()
+        .find(|i| i.memory_id == support)
+        .unwrap();
+    assert!(s.reason.starts_with("dependency_of:") && s.provenance.is_none());
+    // with KeepAll the same query delivers optional records and does not abstain
+    let k = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    assert_eq!(k.receipt.retrieval.clone().unwrap().abstained, Some(false));
+    assert!(ids(&k).len() > 2);
+}
+
+#[test]
+fn a_query_whose_only_match_is_pinned_abstains() {
+    let v = Vault::new();
+    v.add("other", "kettle and tea");
+    let pinned = pin(&v, "pinned qqmatch", "qqmatch is only here");
+    let support = v.add("support", "qqmatch support of the pinned rule");
+    v.relate(RelationKind::DependsOn, &pinned, &support);
+    v.index();
+    let c = run(
+        &v,
+        &v.owner,
+        "qqmatch",
+        &hybrid(&v.query, DenseOnly::Exclude),
+    );
+    let b = c.receipt.retrieval.clone().unwrap();
+    assert_eq!(b.dense_complete, Some(true));
+    assert_eq!(
+        b.abstained,
+        Some(true),
+        "a mandatory match and its support are not optional delivery"
+    );
+    let mut got = ids(&c);
+    got.sort();
+    let mut want = vec![pinned, support];
+    want.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn a_rejected_support_of_a_kept_record_still_comes_as_its_dependency() {
+    let v = filled();
+    let top = v.add("topic", "lantern harbour compass depends on a base");
+    let support = v.add("support base", "lantern harbour compass base fact");
+    v.relate(RelationKind::DependsOn, &top, &support);
+    v.index();
+    let only_support = Reject(Some(vec![support.clone()]));
+    let c = run(&v, &v.owner, QUERY, &with_rule(&v.query, &only_support));
+    assert_eq!(c.receipt.retrieval.clone().unwrap().abstained, Some(false));
+    let s = c
+        .receipt
+        .items
+        .iter()
+        .find(|i| i.memory_id == support)
+        .expect("the support is delivered with the record that needs it");
+    assert_eq!(s.reason, format!("dependency_of:{top}"));
+    assert!(
+        s.provenance.is_none(),
+        "not delivered as an optional candidate"
+    );
+}
+
+#[test]
+fn partial_retrieval_judges_nothing_and_never_reports_abstention() {
+    let v = filled();
+    // a record written after indexing has no vector: the dense channel is partial
+    v.add("late", "lantern harbour compass written late");
+    let all = Reject(None);
+    let h = HybridCompile {
+        options: FusionOptions {
+            identifier_protection: false,
+            on_incomplete: OnIncompleteIndex::Fuse,
+            ..Default::default()
+        },
+        ..with_rule(&v.query, &all)
+    };
+    let c = run(&v, &v.owner, QUERY, &h);
+    let b = c.receipt.retrieval.unwrap();
+    assert_eq!(b.dense, "used");
+    assert_eq!(b.dense_complete, Some(false));
+    assert_eq!(b.abstained, None, "not applicable under partial retrieval");
+    // the rule did not run: optional candidates are delivered
+    assert!(c.receipt.items.iter().any(|i| i.provenance.is_some()));
+    // and a partial run where nothing qualifies is still not an abstention
+    let none = run(&v, &v.owner, "zzzzzz", &h);
+    assert_eq!(none.receipt.retrieval.unwrap().abstained, None);
+}
+
+#[test]
+fn a_fallback_is_never_reported_as_an_abstention() {
+    let v = filled();
+    let failing = Failing(FakeQueryEmbedder(v.embedder.clone()));
+    let c = run(&v, &v.owner, QUERY, &hybrid(&failing, DenseOnly::Exclude));
+    let b = c.receipt.retrieval.unwrap();
+    assert_eq!(b.dense, "unavailable");
+    assert!(b.fallback_reason.is_some());
+    assert_eq!(b.abstained, None);
+    // an incomplete index refused under the default policy: also a fallback, not an abstention
+    v.add("late", "lantern harbour compass written late");
+    let r = run(&v, &v.owner, QUERY, &hybrid(&v.query, DenseOnly::Exclude));
+    let b = r.receipt.retrieval.unwrap();
+    if b.dense == "incomplete_refused" {
+        assert_eq!(b.abstained, None);
+    }
+}

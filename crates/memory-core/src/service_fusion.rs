@@ -359,9 +359,22 @@ pub struct HybridCompile<'a> {
     pub qualification: &'a dyn crate::abstention::Rule,
 }
 
-/// Fused candidates read for the compile eligibility, with the state they were read at.
+/// One candidate that qualified (a counted lexical rank, identifier protection, or the synthetic
+/// dense-only inclusion), in fused order.
+pub(crate) struct Qualified {
+    pub id: String,
+    pub provenance: crate::context::Provenance,
+    pub score: f64,
+}
+
+/// Fused candidates read for the compile eligibility, with the state they were read at. The
+/// rejection rule has NOT run yet: it needs the compiler's snapshot to know which candidates are
+/// mandatory (see [`MemoryService::qualify`]).
 pub(crate) struct FusedRead {
-    pub candidates: crate::context::FusedCandidates,
+    pub qualified: Vec<Qualified>,
+    /// Every eligible record had a usable vector.
+    pub complete: bool,
+    /// `abstained` is not decided yet (`None`).
     pub block: crate::context::RetrievalBlock,
     pub head_seq: u64,
     pub revision: u64,
@@ -422,6 +435,7 @@ impl<S: Store> MemoryService<S> {
         eligibility: &Eligibility,
     ) -> Result<FusedAttempt, E> {
         let space_id = h.embedder.space().id();
+        // a fallback is not an abstention: nothing was judged (`abstained` stays `None`)
         let lexical_fallback = |dense: &str, why: &str| {
             Ok(FusedAttempt::Lexical(Self::retrieval_block(
                 h,
@@ -429,7 +443,7 @@ impl<S: Store> MemoryService<S> {
                 dense,
                 Some(why),
                 Some(false),
-                Some(false),
+                None,
             )))
         };
         let vector = match vector {
@@ -457,60 +471,113 @@ impl<S: Store> MemoryService<S> {
         }
         let complete = dense.complete;
         let (fused, _) = fuse_hits(query, &read.lexical, &read.shares, &dense.hits, &h.options)?;
-        let qualified: Vec<_> = fused
+        let qualified = fused
             .into_iter()
             .filter(|f| h.dense_only == DenseOnly::Include || f.lexical_counted || f.protected)
+            .map(|f| Qualified {
+                provenance: crate::context::Provenance {
+                    lexical_rank: f.lexical_rank,
+                    dense_rank: f.dense_rank,
+                    lexical_counted: f.lexical_counted,
+                    protected: f.protected,
+                },
+                id: f.memory_id,
+                score: f.score,
+            })
             .collect();
-        let cands: Vec<crate::abstention::Candidate> = qualified
+        Ok(FusedAttempt::Fused(FusedRead {
+            block: Self::retrieval_block(h, Some(space_id), "used", None, Some(complete), None),
+            qualified,
+            complete,
+            head_seq: read.head_seq,
+            revision,
+        }))
+    }
+
+    /// Run the optional-candidate rejection rule on candidates of the SAME state as `snap`, with
+    /// the roles the compiler's contract gives them (docs/M5-F3-ABSTENTION-CONTRACT.md):
+    ///
+    /// * a pinned candidate is **mandatory** and a support (transitively) of a pinned record is a
+    ///   **dependency**: the rule never sees them as optional, so it cannot reject them, and they
+    ///   never count for or against query-level abstention;
+    /// * every other qualified candidate is **optional**. A support of an optional candidate stays
+    ///   optional: if the rule rejected it, the compiler's dependency closure still brings it with
+    ///   the record that needs it (judged with that record, not on its own relevance);
+    /// * `abstained` is decided only for a **full** retrieval: `Some(true)` when no optional
+    ///   candidate is left. Under partial retrieval nothing is judged and it is `None`, never "nothing
+    ///   is relevant".
+    ///
+    /// Budget omission is decided later by the compiler and is not abstention.
+    pub(crate) fn qualify(
+        h: &HybridCompile<'_>,
+        read: &FusedRead,
+        snap: &crate::context::Snapshot,
+    ) -> Result<(crate::context::FusedCandidates, Option<bool>), E> {
+        use crate::abstention::{Candidate, Retrieval, Role, State, apply};
+        let pinned = |id: &str| snap.records.get(id).is_some_and(|r| r.body.pinned);
+        // supports of pinned records, transitively: delivered with them whatever retrieval says
+        let mut supports: BTreeSet<&str> = BTreeSet::new();
+        let mut stack: Vec<&str> = snap
+            .records
+            .values()
+            .filter(|r| r.body.pinned)
+            .map(|r| r.id.as_str())
+            .collect();
+        while let Some(cur) = stack.pop() {
+            for d in snap
+                .dependencies
+                .iter()
+                .filter(|d| d.kind.is_dependency() && d.src == cur)
+            {
+                if supports.insert(d.dst.as_str()) {
+                    stack.push(d.dst.as_str());
+                }
+            }
+        }
+        let cands: Vec<Candidate> = read
+            .qualified
             .iter()
             .enumerate()
-            .map(|(i, f)| crate::abstention::Candidate {
-                id: f.memory_id.clone(),
-                role: crate::abstention::Role::Optional,
-                score: f.score,
+            .map(|(i, q)| Candidate {
+                id: q.id.clone(),
+                role: if pinned(&q.id) {
+                    Role::Mandatory
+                } else if supports.contains(q.id.as_str()) {
+                    Role::Dependency
+                } else {
+                    Role::Optional
+                },
+                score: q.score,
                 rank: i + 1,
             })
             .collect();
-        let outcome = crate::abstention::apply(
+        let space_id = h.embedder.space().id();
+        let outcome = apply(
             h.qualification,
             &space_id,
-            if complete {
-                crate::abstention::Retrieval::Full
+            if read.complete {
+                Retrieval::Full
             } else {
-                crate::abstention::Retrieval::Partial
+                Retrieval::Partial
             },
             &cands,
         )
         .map_err(|_| E::invalid("rule", "the rule's calibration belongs to another space"))?;
         let kept: BTreeSet<&str> = outcome.kept.iter().map(String::as_str).collect();
-        let order: Vec<(String, crate::context::Provenance)> = qualified
+        let optional_kept = cands
             .iter()
-            .filter(|f| kept.contains(f.memory_id.as_str()))
-            .map(|f| {
-                (
-                    f.memory_id.clone(),
-                    crate::context::Provenance {
-                        lexical_rank: f.lexical_rank,
-                        dense_rank: f.dense_rank,
-                        lexical_counted: f.lexical_counted,
-                        protected: f.protected,
-                    },
-                )
-            })
+            .filter(|c| c.role == Role::Optional && kept.contains(c.id.as_str()))
+            .count();
+        let abstained = match outcome.state {
+            State::Applied => Some(optional_kept == 0),
+            State::NotApplicable => None,
+        };
+        let order = read
+            .qualified
+            .iter()
+            .filter(|q| kept.contains(q.id.as_str()))
+            .map(|q| (q.id.clone(), q.provenance))
             .collect();
-        let abstained = order.is_empty();
-        Ok(FusedAttempt::Fused(FusedRead {
-            block: Self::retrieval_block(
-                h,
-                Some(space_id),
-                "used",
-                None,
-                Some(complete),
-                Some(abstained),
-            ),
-            candidates: crate::context::FusedCandidates { order },
-            head_seq: read.head_seq,
-            revision,
-        }))
+        Ok((crate::context::FusedCandidates { order }, abstained))
     }
 }

@@ -2587,7 +2587,7 @@ impl<S: Store> MemoryService<S> {
                         read_query.expansions.clear();
                         read_query
                             .ids
-                            .extend(r.candidates.order.iter().map(|(id, _)| id.clone()));
+                            .extend(r.qualified.iter().map(|q| q.id.clone()));
                         pending = Some(r);
                     }
                     crate::service::fusion_search::FusedAttempt::Lexical(b) => retrieval = Some(b),
@@ -2604,15 +2604,23 @@ impl<S: Store> MemoryService<S> {
                         b.used_space = None;
                         b.fallback_reason = Some("workspace_changing".into());
                         b.dense_complete = Some(false);
-                        b.abstained = Some(false);
+                        // a fallback is not an abstention
+                        b.abstained = None;
                         retrieval = Some(b);
                         snap = self.store.context_snapshot(ws, &snap_query).map_err(map)?;
                     } else {
                         continue;
                     }
                 } else {
-                    snap.fused = Some(r.candidates);
-                    retrieval = Some(r.block);
+                    // roles (mandatory, dependency, optional) come from THIS snapshot
+                    let h = fused_mode
+                        .map(|(h, _)| h)
+                        .ok_or(E::Internal("no strategy".into()))?;
+                    let (candidates, abstained) = Self::qualify(h, &r, &snap)?;
+                    let mut block = r.block;
+                    block.abstained = abstained;
+                    snap.fused = Some(candidates);
+                    retrieval = Some(block);
                 }
             }
             // a policy change between the two reads must not widen what is sent
