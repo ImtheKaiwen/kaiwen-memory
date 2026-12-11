@@ -631,10 +631,17 @@ fn failures_back_off_then_die_and_can_be_retried_by_an_administrator() {
     let space = v.space(&e);
     e.fail_containing(Some("poison-marker"));
     let w = v.worker(&e, "w");
+    let before_run = memory_core::time::now_us();
     let p = w.run_until_idle().unwrap();
     assert_eq!((p.stored, p.failed), (1, 1), "{p:?}");
-    // the failing job waits for its retry time: the loop is idle, nothing busy-waits
-    assert_eq!(w.run_until_idle().unwrap().claimed, 0);
+    // the failing job waits for its retry time: nothing is due, nothing busy-waits. Asked at a
+    // fixed moment before the failure (not "now": a slow machine must not make the retry due).
+    assert!(
+        v.store
+            .claim_jobs(&space, "w", before_run, 10, 10)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(v.status(&space).pending, 1);
 
     // drive attempts past their retry times until the job is dead
