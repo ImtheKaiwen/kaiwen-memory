@@ -2585,7 +2585,8 @@ impl<S: Store> MemoryService<S> {
                 })
         });
         let expired: Result<crate::dense::QueryVector, &'static str> = Err(LATE);
-        let mut retrieval: Option<RetrievalBlock> = None;
+        let mut retrieval: Option<RetrievalBlock>;
+        let mut accepted: Option<crate::service::fusion_search::FusedRead>;
         let mut fused_tries = 0;
         // Dependency warnings must describe the same commit as the records: if a commit lands
         // between the two reads, both are taken again; if that keeps happening they say "unknown".
@@ -2596,6 +2597,9 @@ impl<S: Store> MemoryService<S> {
             // commit head and policy revision), under the compile eligibility: not the search one
             let mut read_query = snap_query.clone();
             let mut pending = None;
+            // each attempt decides its retrieval afresh
+            accepted = None;
+            retrieval = None;
             if let (Some((h, q)), Some(v)) = (fused_mode, &vector) {
                 // a retry after the deadline does not read candidates again
                 let v = if late() { &expired } else { v };
@@ -2642,15 +2646,8 @@ impl<S: Store> MemoryService<S> {
                         continue;
                     }
                 } else {
-                    // roles (mandatory, dependency, optional) come from THIS snapshot
-                    let h = fused_mode
-                        .map(|(h, _)| h)
-                        .ok_or(E::Internal("no strategy".into()))?;
-                    let (candidates, abstained) = Self::qualify(h, &r, &snap)?;
-                    let mut block = r.block;
-                    block.abstained = abstained;
-                    snap.fused = Some(candidates);
-                    retrieval = Some(block);
+                    // roles need the final destination: decided after this loop
+                    accepted = Some(r);
                 }
             }
             // a policy change between the two reads must not widen what is sent
@@ -2662,7 +2659,7 @@ impl<S: Store> MemoryService<S> {
             // the candidates were chosen for the destination read before: if the policy moved
             // it, choose them again, so one snapshot and one eligibility describe the package
             if snap_query.eligibility != eligibility(&current) {
-                if attempt == 3 {
+                if attempt >= 3 {
                     return Err(E::Blocked {
                         code: "POLICY_CHANGING",
                         message: "the sharing policy is changing: try again".into(),
@@ -2676,7 +2673,7 @@ impl<S: Store> MemoryService<S> {
             if self.dependency_warnings(ws, &mut snap, &dest, project.as_deref())? {
                 break (snap, dest);
             }
-            if attempt == 3 {
+            if attempt >= 3 {
                 let unknown = DependencyReview::unknown();
                 snap.reviews = snap
                     .records
@@ -2696,6 +2693,19 @@ impl<S: Store> MemoryService<S> {
             include_historical: input.include_historical,
             priorities: self.limits.priorities,
         };
+        if let Some(r) = accepted {
+            // roles (mandatory, dependency, optional) come from THIS snapshot and the FINAL
+            // destination: only records it may receive can make a candidate mandatory
+            let h = fused_mode
+                .map(|(h, _)| h)
+                .ok_or(E::Internal("no strategy".into()))?;
+            let mandatory = crate::context::mandatory_records(&spec, &snap);
+            let (candidates, abstained) = Self::qualify(h, &r, &snap, &mandatory)?;
+            let mut block = r.block;
+            block.abstained = abstained;
+            snap.fused = Some(candidates);
+            retrieval = Some(block);
+        }
         let selection = select(&spec, &snap).map_err(|e| match e {
             CompileError::BudgetInsufficient {
                 needed_tokens,

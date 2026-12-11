@@ -495,57 +495,40 @@ impl<S: Store> MemoryService<S> {
     }
 
     /// Run the optional-candidate rejection rule on candidates of the SAME state as `snap`, with
-    /// the roles the compiler's contract gives them (docs/M5-F3-ABSTENTION-CONTRACT.md):
+    /// the roles the compiler's contract gives them (docs/M5-F3-ABSTENTION-CONTRACT.md).
+    /// `mandatory` is what the compiler delivers as mandatory material for this destination
+    /// ([`crate::context::mandatory_records`]): only records it may receive, so a hidden or
+    /// undeliverable record never gives a candidate a role.
     ///
-    /// * a pinned candidate is **mandatory** and a support (transitively) of a pinned record is a
-    ///   **dependency**: the rule never sees them as optional, so it cannot reject them, and they
-    ///   never count for or against query-level abstention;
+    /// * a candidate in `mandatory` that is pinned is **mandatory**, one that is not is a
+    ///   **dependency** (a support of a delivered pinned record): the rule never sees either as
+    ///   optional, so it cannot reject them, and neither counts for query-level abstention;
     /// * every other qualified candidate is **optional**. A support of an optional candidate stays
     ///   optional: if the rule rejected it, the compiler's dependency closure still brings it with
     ///   the record that needs it (judged with that record, not on its own relevance);
     /// * `abstained` is decided only for a **full** retrieval: `Some(true)` when no optional
-    ///   candidate is left. Under partial retrieval nothing is judged and it is `None`, never "nothing
-    ///   is relevant".
+    ///   candidate is left. Under partial retrieval nothing is judged and it is `None`, never
+    ///   "nothing is relevant".
     ///
     /// Budget omission is decided later by the compiler and is not abstention.
     pub(crate) fn qualify(
         h: &HybridCompile<'_>,
         read: &FusedRead,
         snap: &crate::context::Snapshot,
+        mandatory: &BTreeSet<String>,
     ) -> Result<(crate::context::FusedCandidates, Option<bool>), E> {
         use crate::abstention::{Candidate, Retrieval, Role, State, apply};
         let pinned = |id: &str| snap.records.get(id).is_some_and(|r| r.body.pinned);
-        // supports of pinned records, transitively: delivered with them whatever retrieval says
-        let mut supports: BTreeSet<&str> = BTreeSet::new();
-        let mut stack: Vec<&str> = snap
-            .records
-            .values()
-            .filter(|r| r.body.pinned)
-            .map(|r| r.id.as_str())
-            .collect();
-        while let Some(cur) = stack.pop() {
-            for d in snap
-                .dependencies
-                .iter()
-                .filter(|d| d.kind.is_dependency() && d.src == cur)
-            {
-                if supports.insert(d.dst.as_str()) {
-                    stack.push(d.dst.as_str());
-                }
-            }
-        }
         let cands: Vec<Candidate> = read
             .qualified
             .iter()
             .enumerate()
             .map(|(i, q)| Candidate {
                 id: q.id.clone(),
-                role: if pinned(&q.id) {
-                    Role::Mandatory
-                } else if supports.contains(q.id.as_str()) {
-                    Role::Dependency
-                } else {
-                    Role::Optional
+                role: match (mandatory.contains(&q.id), pinned(&q.id)) {
+                    (true, true) => Role::Mandatory,
+                    (true, false) => Role::Dependency,
+                    (false, _) => Role::Optional,
                 },
                 score: q.score,
                 rank: i + 1,

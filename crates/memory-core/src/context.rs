@@ -644,6 +644,35 @@ fn closure(
     Some(order)
 }
 
+/// The records `select` delivers as MANDATORY material for `spec`: every pinned record the
+/// destination may receive (in scope, current or allowed historical) and its dependency closure,
+/// exactly as `select` computes it. Records the destination may not receive, or that `select`
+/// would not deliver, never appear here, so they cannot give another record a role.
+pub fn mandatory_records(spec: &CompileSpec, snap: &Snapshot) -> BTreeSet<String> {
+    let mut deps: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for d in snap.dependencies.iter().filter(|d| d.kind.is_dependency()) {
+        deps.entry(&d.src).or_default().insert(&d.dst);
+    }
+    let historical = spec.include_historical && spec.profile == Profile::Detailed;
+    let spec = &CompileSpec {
+        include_historical: historical,
+        ..spec.clone()
+    };
+    let mut out = BTreeSet::new();
+    for r in snap.records.values().filter(|r| r.body.pinned) {
+        if !spec.destination.permits(snap.policy.label(&r.id))
+            || !in_scope(r, spec.project_id.as_deref())
+            || (!is_current(r) && !historical)
+        {
+            continue;
+        }
+        if let Some(g) = closure(&r.id, spec, snap, &deps) {
+            out.extend(g);
+        }
+    }
+    out
+}
+
 pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileError> {
     let mut deps: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for d in snap.dependencies.iter().filter(|d| d.kind.is_dependency()) {

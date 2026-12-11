@@ -1133,3 +1133,112 @@ fn a_candidate_read_that_finishes_after_the_deadline_is_discarded_too() {
         "the lexical package is still delivered"
     );
 }
+
+/// A (shareable, matches) depends on H (local_only; pinned or not), which depends on C
+/// (shareable, matches). The external agent may receive A and C but never H.
+fn hidden_pin_chain(pinned: bool) -> (Vault, String, String) {
+    let v = Vault::new();
+    v.add("kettle", "kettle and tea");
+    let h = v
+        .svc
+        .create_memory(
+            &v.owner,
+            &v.ws,
+            NewMemory {
+                project_id: Some(v.project.clone()),
+                title: "hidden".into(),
+                content: "an owner-only rule".into(),
+                pinned: pinned.then_some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &h, Privacy::LocalOnly)
+        .unwrap();
+    let a = v.add("a", "lantern harbour compass needs the hidden rule");
+    let c = v.add("c", "lantern harbour compass base");
+    v.relate(RelationKind::DependsOn, &a, &h);
+    v.relate(RelationKind::DependsOn, &h, &c);
+    v.index();
+    (v, h, c)
+}
+
+#[test]
+fn a_hidden_pinned_record_gives_no_visible_candidate_a_role() {
+    let keep = KeepAll;
+    let all = Reject(None);
+    let mut seen = Vec::new();
+    for pinned in [true, false] {
+        let (v, h, c) = hidden_pin_chain(pinned);
+        let k = run(&v, &v.agent, QUERY, &with_rule(&v.query, &keep));
+        let r = run(&v, &v.agent, QUERY, &with_rule(&v.query, &all));
+        for x in [&k, &r] {
+            assert!(!x.text.contains(&h) && !ids(x).contains(&h));
+        }
+        // C is an ordinary optional candidate: delivered with ranks, and rejectable
+        let item = k.receipt.items.iter().find(|i| i.memory_id == c).cloned();
+        assert!(
+            item.is_some_and(|i| i.provenance.is_some()),
+            "pinned={pinned}"
+        );
+        assert!(
+            !ids(&r).contains(&c),
+            "pinned={pinned}: the hidden pin does not protect C"
+        );
+        seen.push((
+            k.receipt.retrieval.clone().unwrap().abstained,
+            r.receipt.retrieval.clone().unwrap().abstained,
+            k.receipt
+                .items
+                .iter()
+                .map(|i| (i.memory_id == c, i.provenance))
+                .collect::<Vec<_>>(),
+        ));
+    }
+    assert_eq!(seen[0].0, Some(false));
+    assert_eq!(seen[0].1, Some(true));
+    assert_eq!(
+        seen[0], seen[1],
+        "whether the hidden record is pinned changes nothing"
+    );
+}
+
+#[test]
+fn a_workspace_that_never_stops_changing_still_ends_the_compilation() {
+    let v = std::sync::Arc::new(filled());
+    // every read moves the head: candidates, snapshots and dependency reviews never agree
+    let path = v.dir.path().join("vault.db");
+    let ws = v.ws.clone();
+    v.store.read_hook().set(Some(Box::new(move || {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute(
+            "UPDATE workspaces SET commit_head = commit_head + 1 WHERE id = ?1",
+            [&ws],
+        )
+        .unwrap();
+    })));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let w = v.clone();
+    std::thread::spawn(move || {
+        let r = w
+            .svc
+            .compile_context_hybrid(
+                &w.owner,
+                &w.ws,
+                input(&w, &w.owner, QUERY),
+                &hybrid(&w.query, DenseOnly::Exclude),
+            )
+            .map(|c| c.receipt.retrieval.and_then(|b| b.fallback_reason));
+        tx.send(r).ok();
+    });
+    let got = rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the retry loop is bounded");
+    v.store.read_hook().set(None);
+    // the answer is the lexical package, and it says why
+    assert_eq!(got.unwrap().as_deref(), Some("workspace_changing"));
+}

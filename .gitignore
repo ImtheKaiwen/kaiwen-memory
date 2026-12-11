@@ -9,6 +9,8 @@
 *.db-wal
 *.db-shm
 *.db-journal
+# ...except the SYNTHETIC authentic dacc-5 receipt fixture (WP-01; generator and recipe beside it)
+!crates/memory-storage/tests/data/dacc5/vault.db
 *-wal
 *-shm
 *.bak

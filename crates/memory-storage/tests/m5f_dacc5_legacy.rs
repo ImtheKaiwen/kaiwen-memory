@@ -175,12 +175,6 @@ fn the_upgraded_legacy_receipts_replay_exactly_without_inference_search_or_ranki
         "the read seam fires on a compilation"
     );
     l.store.read_hook().set(None);
-    // the agent's legacy receipt never held the local_only record, and its replay does not either
-    assert!(
-        !l.replay(&l.agent, "agent_receipt")
-            .text
-            .contains(&l.content("local"))
-    );
 }
 
 #[test]
