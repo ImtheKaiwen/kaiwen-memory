@@ -140,8 +140,12 @@ pub fn eligibility(
     snap: &HistoricalSnapshot,
     sees: &dyn Fn(&str) -> bool,
     in_scope: &dyn Fn(&HistRecord) -> bool,
+    support_in_scope: &dyn Fn(&HistRecord) -> bool,
     historical: bool,
 ) -> BTreeMap<String, Result<(), Ineligible>> {
+    let deliverable = |r: &HistRecord, scope: &dyn Fn(&HistRecord) -> bool| {
+        sees(&r.memory_id) && !r.redacted && scope(r) && r.status == Status::Active
+    };
     let own = |r: &HistRecord| -> Result<(), Ineligible> {
         if !sees(&r.memory_id) {
             return Err(Ineligible::Hidden);
@@ -163,10 +167,11 @@ pub fn eligibility(
     // a support must itself be deliverable AND current (a dependency on a non-current record is
     // not satisfied, as in the lexical compiler); a support that did not exist at the commit is
     // not deliverable either
+    // (judged by the scope a SUPPORT may come from: a project record may rest on a shared one)
     let support_ok = |id: &str| {
-        snap.records
-            .get(id)
-            .is_some_and(|r| own(r).is_ok() && canonical_validity(&r.marks) == Validity::Current)
+        snap.records.get(id).is_some_and(|r| {
+            deliverable(r, support_in_scope) && canonical_validity(&r.marks) == Validity::Current
+        })
     };
     let mut out: BTreeMap<String, Result<(), Ineligible>> = snap
         .records

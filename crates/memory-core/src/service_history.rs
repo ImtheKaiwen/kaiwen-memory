@@ -65,6 +65,12 @@ const HISTORY_TRIES: usize = 3;
 /// One reader's view of a snapshot: what it may see, what it may use.
 struct View {
     usable: BTreeSet<String>,
+    /// Visible, not redacted, in the compiler's scope and with no hidden-caused validity: the
+    /// records the compiler may be told about (and may report as excluded for a visible reason).
+    reportable: BTreeSet<String>,
+    /// Visible records and relations: the caller's limits are applied to these only.
+    visible_records: usize,
+    visible_relations: usize,
 }
 
 impl<S: Store> MemoryService<S> {
@@ -98,19 +104,42 @@ impl<S: Store> MemoryService<S> {
         Ok((seq, Some(seq)))
     }
 
+    /// The caller's limits, applied to what it may see.
+    fn within_limits(view: &View, limits: &HistoryLimits) -> Result<(), E> {
+        for (what, n, limit) in [
+            ("records", view.visible_records, limits.max_records),
+            ("relations", view.visible_relations, limits.max_relations),
+        ] {
+            if n > limit {
+                return Err(E::Blocked {
+                    code: "HISTORY_LIMIT_EXCEEDED",
+                    message: format!(
+                        "more than {limit} {what} at that commit: the exact historical read was \
+                         refused (nothing was truncated)"
+                    ),
+                    items: vec![format!("{what}_limit={limit}")],
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn read_history(
         &self,
         ws: &str,
         seq: u64,
         limits: &HistoryLimits,
     ) -> Result<HistoricalSnapshot, E> {
-        let limits = HistoryLimits {
-            max_records: limits.max_records.min(HARD_MAX_RECORDS),
-            max_relations: limits.max_relations.min(HARD_MAX_RELATIONS),
+        // the read is bounded by SERVER-FIXED caps only: a caller-chosen threshold applied to all
+        // records (hidden ones included) would let a restricted caller count hidden records
+        let _ = limits;
+        let hard = HistoryLimits {
+            max_records: HARD_MAX_RECORDS,
+            max_relations: HARD_MAX_RELATIONS,
         };
         match self
             .store
-            .historical_snapshot(ws, seq, &limits)
+            .historical_snapshot(ws, seq, &hard)
             .map_err(map)?
         {
             HistoricalRead::Snapshot(s) => Ok(*s),
@@ -154,17 +183,47 @@ impl<S: Store> MemoryService<S> {
             ProjectScope::Shared(None) => r.project_id.is_none(),
         };
         let see = |id: &str| sees.contains(id);
-        let elig = eligibility(snap, &see, &in_scope, historical);
+        // a support may come from the record's own project or from the shared workspace
+        let support_scope = |r: &HistRecord| match &scope {
+            ProjectScope::All => true,
+            ProjectScope::Only(p) | ProjectScope::Shared(Some(p)) => {
+                r.project_id.is_none() || r.project_id.as_deref() == Some(p.as_str())
+            }
+            ProjectScope::Shared(None) => r.project_id.is_none(),
+        };
+        let elig = eligibility(snap, &see, &in_scope, &support_scope, historical);
+        let honest = |id: &str| {
+            let marks = &snap.records[id].marks;
+            crate::graph::visible_validity(marks, &see) == canonical_validity(marks)
+        };
+        let reportable = snap
+            .records
+            .values()
+            .filter(|r| see(&r.memory_id) && !r.redacted && support_scope(r))
+            .map(|r| r.memory_id.clone())
+            .filter(|id| honest(id))
+            .collect();
+        let visible_relations = snap
+            .relations
+            .iter()
+            .filter(|r| see(&r.src) && see(&r.dst))
+            .count();
+        let visible_records = sees.len();
         let usable = elig
             .into_iter()
             .filter(|(_, e)| e.is_ok())
             .map(|(id, _)| id)
-            .filter(|id| {
-                let marks = &snap.records[id].marks;
-                crate::graph::visible_validity(marks, &see) == canonical_validity(marks)
-            })
+            .filter(|id| honest(id))
             .collect();
-        Ok((View { usable }, dest))
+        Ok((
+            View {
+                usable,
+                reportable,
+                visible_records,
+                visible_relations,
+            },
+            dest,
+        ))
     }
 
     /// The snapshot's authorization is still the present one, and no record about to be
@@ -207,15 +266,22 @@ impl<S: Store> MemoryService<S> {
             return Err(E::invalid("limit", "1-100"));
         }
         self.project_in(ws, q.project_id.as_deref())?;
-        let vis = self.visibility(p, ws)?;
-        let (seq, disclosed) = self.resolve_history(ws, &vis, &q.as_of)?;
+        let mut vis = self.visibility(p, ws)?;
+        let (mut seq, mut disclosed) = self.resolve_history(ws, &vis, &q.as_of)?;
         for _ in 0..HISTORY_TRIES {
             let snap = self.read_history(ws, seq, &q.limits)?;
             let scope = q
                 .project_id
                 .clone()
                 .map_or(ProjectScope::All, ProjectScope::Only);
+            if vis.revision().is_some_and(|r| r != snap.policy.revision) {
+                // the commit was judged visible under another policy revision: judge again
+                vis = self.visibility(p, ws)?;
+                (seq, disclosed) = self.resolve_history(ws, &vis, &q.as_of)?;
+                continue;
+            }
             let (view, _) = self.history_view(p, &snap, scope, q.include_historical)?;
+            Self::within_limits(&view, &q.limits)?;
             let ranked = self.rank_history(ws, &snap, &view, &q.query)?;
             let hits: Vec<HistoricalHit> = ranked
                 .iter()
@@ -339,13 +405,19 @@ impl<S: Store> MemoryService<S> {
         if !(256..=crate::context::HARD_MAX_BYTES).contains(&max_bytes) {
             return Err(E::invalid("max_bytes", "256-65536"));
         }
-        let vis = self.visibility(p, ws)?;
-        let (seq, _) = self.resolve_history(ws, &vis, as_of)?;
+        let mut vis = self.visibility(p, ws)?;
+        let (mut seq, mut disclosed) = self.resolve_history(ws, &vis, as_of)?;
         let historical = input.include_historical && input.profile == Profile::Detailed;
         for _ in 0..HISTORY_TRIES {
             let snap = self.read_history(ws, seq, limits)?;
+            if vis.revision().is_some_and(|r| r != snap.policy.revision) {
+                vis = self.visibility(p, ws)?;
+                (seq, disclosed) = self.resolve_history(ws, &vis, as_of)?;
+                continue;
+            }
             let (view, dest) =
                 self.history_view(p, &snap, ProjectScope::Shared(project.clone()), historical)?;
+            Self::within_limits(&view, limits)?;
             let hit_limit = if input.profile == Profile::Detailed {
                 60
             } else {
@@ -371,13 +443,18 @@ impl<S: Store> MemoryService<S> {
                 policy: snap.policy.clone(),
                 ..Snapshot::default()
             };
-            for id in &view.usable {
+            // the compiler sees every record it may report on, so a visible pinned record that is
+            // archived, not current or without its support is EXCLUDED with that reason (and the
+            // package is incomplete) instead of silently absent; only usable records are ranked.
+            // A record whose problem has a hidden cause is not reportable: plain absence, or the
+            // generic `required_support_unavailable` when its hidden support is missing.
+            for id in &view.reportable {
                 let r = &snap.records[id];
                 c.records.insert(id.clone(), record_of(ws, r));
                 c.order.insert(id.clone(), r.commit_seq as i64);
             }
             for rel in snap.relations.iter().filter(|r| r.kind.is_dependency()) {
-                if view.usable.contains(&rel.src) {
+                if view.reportable.contains(&rel.src) {
                     c.dependencies.push(DepLink {
                         src: rel.src.clone(),
                         dst: rel.dst.clone(),
@@ -459,7 +536,8 @@ impl<S: Store> MemoryService<S> {
                 project_id: project,
                 query_sha256: query
                     .map(|q| crate::ids::sha256_hex(format!("{ws}\0{q}").as_bytes())),
-                head_seq: seq,
+                // 0 = not disclosed (a restricted caller that asked for `head`)
+                head_seq: disclosed.unwrap_or(0),
                 policy_revision: snap.policy.revision,
                 grant: super::m3::grant_label(grant),
                 compiler_version: COMPILER_VERSION.into(),
@@ -497,7 +575,7 @@ impl<S: Store> MemoryService<S> {
                     abstained: None,
                     qualification: "keep-all-1".into(),
                     withheld: None,
-                    snapshot_seq: Some(seq),
+                    snapshot_seq: disclosed,
                     expansion: expansion_note,
                 }),
             };

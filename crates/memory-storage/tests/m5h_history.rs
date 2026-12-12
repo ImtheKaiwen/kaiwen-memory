@@ -223,7 +223,10 @@ fn redaction_reaches_every_historical_query() {
         assert!(s.hits.is_empty(), "{when}");
         assert!(!serde_json::to_string(&s).unwrap().contains("zebra"));
         // not even as an emptied placeholder: its existence is not a search result
-        assert!(search(&v, &v.owner, "redacted", &when).hits.is_empty(), "{when}");
+        assert!(
+            search(&v, &v.owner, "redacted", &when).hits.is_empty(),
+            "{when}"
+        );
     }
 }
 
@@ -545,4 +548,117 @@ fn the_historical_snapshot_queries_use_indexes() {
             "{name}: {plan:?}"
         );
     }
+}
+
+// ------------------------------------------------------------- review findings
+
+#[test]
+fn a_restricted_reader_cannot_count_hidden_records_through_the_limits() {
+    let v = Vault::new();
+    v.add("visible", "lantern visible");
+    for i in 0..6 {
+        v.add_to(
+            &v.ws,
+            Some(&v.project.clone()),
+            &format!("h{i}"),
+            "hidden",
+            false,
+        );
+    }
+    let mut r = q("lantern", head(&v));
+    r.as_of = "head".into();
+    // the agent sees one record: a limit of 1 is not exceeded, however many are hidden
+    r.limits = HistoryLimits {
+        max_records: 1,
+        max_relations: 0,
+    };
+    let s = v.svc.search_as_of(&v.agent, &v.ws, &r).unwrap();
+    assert_eq!(s.hits.len(), 1);
+    // the owner sees all seven: refused
+    assert!(matches!(
+        v.svc.search_as_of(&v.owner, &v.ws, &r),
+        Err(ServiceError::Blocked { .. })
+    ));
+}
+
+#[test]
+fn a_restricted_historical_receipt_carries_no_head_number() {
+    let v = Vault::new();
+    v.add("lamp", "lantern lamp");
+    let compile = |p: &Principal| {
+        v.svc
+            .compile_context_as_of(
+                p,
+                &v.ws,
+                input(&v, p, "lantern"),
+                "head",
+                None,
+                &HistoryLimits::default(),
+            )
+            .unwrap()
+    };
+    let a = compile(&v.agent);
+    assert_eq!(a.receipt.head_seq, 0);
+    assert_eq!(a.receipt.retrieval.unwrap().snapshot_seq, None);
+    let o = compile(&v.owner);
+    assert_eq!(o.receipt.head_seq, head(&v));
+    assert_eq!(o.receipt.retrieval.unwrap().snapshot_seq, Some(head(&v)));
+}
+
+#[test]
+fn a_visible_pinned_record_without_its_support_is_reported_not_silently_dropped() {
+    let v = Vault::new();
+    let support = v.add("support", "tide table");
+    let pinned = v
+        .svc
+        .create_memory(
+            &v.owner,
+            &v.ws,
+            NewMemory {
+                project_id: Some(v.project.clone()),
+                title: "rule".into(),
+                content: "always follow the tide table".into(),
+                pinned: Some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    v.relate(RelationKind::DependsOn, &pinned, &support);
+    v.archive(&support);
+    let c = v
+        .svc
+        .compile_context_as_of(
+            &v.owner,
+            &v.ws,
+            input(&v, &v.owner, "lantern"),
+            "head",
+            None,
+            &HistoryLimits::default(),
+        )
+        .unwrap();
+    assert!(c.receipt.items.iter().all(|i| i.memory_id != pinned));
+    assert!(
+        !c.receipt.complete,
+        "a missing mandatory record makes the package incomplete"
+    );
+    assert!(
+        c.receipt.exclusions.iter().any(|e| e.memory_id == pinned),
+        "{:?}",
+        c.receipt.exclusions
+    );
+}
+
+#[test]
+fn a_project_filter_keeps_records_that_rest_on_a_shared_support() {
+    let v = Vault::new();
+    let shared = v.add_to(&v.ws, None, "shared", "workspace wide tide table", true);
+    let local = v.add("local", "lantern schedule");
+    v.relate(RelationKind::DependsOn, &local, &shared);
+    let mut r = q("lantern", head(&v));
+    r.project_id = Some(v.project.clone());
+    let s = v.svc.search_as_of(&v.owner, &v.ws, &r).unwrap();
+    assert_eq!(ids(&s), vec![local]);
 }
