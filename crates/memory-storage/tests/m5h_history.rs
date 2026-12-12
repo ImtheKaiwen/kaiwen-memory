@@ -662,3 +662,204 @@ fn a_project_filter_keeps_records_that_rest_on_a_shared_support() {
     let s = v.svc.search_as_of(&v.owner, &v.ws, &r).unwrap();
     assert_eq!(ids(&s), vec![local]);
 }
+
+// ------------------------------------------------------------- remaining WP-03 cases
+
+#[test]
+fn supersession_contradiction_and_relation_removal_are_answered_per_commit() {
+    let v = Vault::new();
+    let old = v.add("old rule", "lantern rule one");
+    let new = v.add("new rule", "kettle rule two");
+    let a = v.add("claim a", "compass claim");
+    let b = v.add("claim b", "kettle counterclaim");
+    let before = head(&v).to_string();
+    v.relate(RelationKind::Supersedes, &new, &old);
+    v.relate(RelationKind::Contradicts, &b, &a);
+    let after = head(&v).to_string();
+    // before: both usable; after: neither, unless history is asked for, and then labelled
+    assert_eq!(
+        ids(&search(&v, &v.owner, "lantern", &before)),
+        vec![old.clone()]
+    );
+    assert_eq!(
+        ids(&search(&v, &v.owner, "compass", &before)),
+        vec![a.clone()]
+    );
+    assert!(search(&v, &v.owner, "lantern", &after).hits.is_empty());
+    assert!(search(&v, &v.owner, "compass", &after).hits.is_empty());
+    for (text, id, validity) in [
+        ("lantern", &old, memory_core::validity::Validity::Superseded),
+        ("compass", &a, memory_core::validity::Validity::Disputed),
+    ] {
+        let mut r = q(text, head(&v));
+        r.include_historical = true;
+        let s = v.svc.search_as_of(&v.owner, &v.ws, &r).unwrap();
+        assert_eq!(ids(&s), vec![id.clone()]);
+        assert_eq!(s.hits[0].validity, validity);
+    }
+    // a dependency on a hidden support blocks the record only while the relation exists
+    let hidden = v.add_to(
+        &v.ws,
+        Some(&v.project.clone()),
+        "hidden",
+        "owner only",
+        false,
+    );
+    let rests = v.add("rests", "harbour note");
+    let rel = v
+        .svc
+        .add_relation(
+            &v.owner,
+            &v.ws,
+            memory_core::RelationInput {
+                kind: RelationKind::DependsOn,
+                src: rests.clone(),
+                dst: hidden.clone(),
+                track: memory_core::Track::Identity,
+            },
+            None,
+        )
+        .unwrap()
+        .value
+        .id;
+    assert!(search(&v, &v.agent, "harbour", "head").hits.is_empty());
+    let with_relation = head(&v).to_string();
+    v.svc.remove_relation(&v.owner, &v.ws, &rel, None).unwrap();
+    assert_eq!(
+        ids(&search(&v, &v.agent, "harbour", "head")),
+        vec![rests.clone()]
+    );
+    // the owner may use it at both commits (it sees the support)
+    assert_eq!(
+        ids(&search(&v, &v.owner, "harbour", &with_relation)),
+        vec![rests]
+    );
+}
+
+#[test]
+fn a_revision_bound_and_an_identity_bound_dependency_differ_after_the_support_changes() {
+    let v = Vault::new();
+    let support = v.add("support", "tide table one");
+    let bound = v.add("bound", "lantern bound");
+    let loose = v.add("loose", "lantern loose");
+    v.relate(RelationKind::DependsOn, &bound, &support); // to the revision
+    v.svc
+        .add_relation(
+            &v.owner,
+            &v.ws,
+            memory_core::RelationInput {
+                kind: RelationKind::DependsOn,
+                src: loose.clone(),
+                dst: support.clone(),
+                track: memory_core::Track::Identity,
+            },
+            None,
+        )
+        .unwrap();
+    let before = head(&v).to_string();
+    v.revise(&support, "tide table two");
+    let mut both = vec![bound.clone(), loose.clone()];
+    both.sort();
+    let mut was = ids(&search(&v, &v.owner, "lantern", &before));
+    was.sort();
+    assert_eq!(was, both);
+    // what the present search says about the same head is the reference
+    let present: Vec<String> = v
+        .svc
+        .search(&v.owner, &v.ws, "lantern", None, Some(50), None)
+        .unwrap()
+        .items
+        .iter()
+        .map(|h| h.record.id.clone())
+        .collect();
+    let now = ids(&search(&v, &v.owner, "lantern", "head"));
+    assert_eq!(now, present);
+    assert!(
+        !now.contains(&bound),
+        "the revision it was bound to is gone"
+    );
+}
+
+#[test]
+fn concurrent_writes_never_change_the_answer_for_an_earlier_commit() {
+    let v = Vault::new();
+    let a = v.add("a", "lantern first text");
+    let b = v.add("b", "lantern second");
+    v.relate(RelationKind::RelatedTo, &a, &b);
+    let at = head(&v).to_string();
+    let want = search(&v, &v.owner, "lantern", &at);
+    std::thread::scope(|s| {
+        let writer = s.spawn(|| {
+            for i in 0..15 {
+                v.revise(&a, &format!("lantern rewritten {i}"));
+                v.add(&format!("new {i}"), "lantern lantern lantern");
+            }
+        });
+        while !writer.is_finished() {
+            assert_eq!(search(&v, &v.owner, "lantern", &at), want);
+        }
+        writer.join().unwrap();
+    });
+    assert_eq!(search(&v, &v.owner, "lantern", &at), want);
+}
+
+/// Runs `sql` once, at the `nth` historical read (0: before the snapshot, 1: between the
+/// snapshot and its re-check), and returns the agent's answer and how many reads ran.
+fn raced(
+    v: &Vault,
+    nth: usize,
+    sql: Vec<String>,
+) -> (Result<HistoricalSearch, ServiceError>, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let (seen, path) = (calls.clone(), v.dir.path().join("vault.db"));
+    v.store.read_hook().set(Some(Box::new(move || {
+        if seen.fetch_add(1, Ordering::SeqCst) == nth {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            for x in &sql {
+                c.execute(x, []).unwrap();
+            }
+        }
+    })));
+    let mut r = q("lantern", 0);
+    r.as_of = "head".into();
+    let out = v.svc.search_as_of(&v.agent, &v.ws, &r);
+    v.store.read_hook().set(None);
+    (out, calls.load(Ordering::SeqCst))
+}
+
+#[test]
+fn a_redaction_or_a_revocation_during_the_read_wins() {
+    let v = Vault::new();
+    let gone = v.add("gone", "lantern zebra-marker");
+    let stays = v.add("stays", "lantern stays");
+    // a redaction target appears after the snapshot (the text was already read): read again
+    let (s, calls) = raced(
+        &v,
+        1,
+        vec![
+            format!(
+                "INSERT INTO redactions(id, workspace_id, redacted_by, at_us, state, spec_json) VALUES ('red_race', '{}', '{}', 1, 'applying', '{{}}')",
+                v.ws, v.owner.id
+            ),
+            format!(
+                "INSERT INTO redaction_targets(redaction_id, workspace_id, kind, ref) VALUES ('red_race', '{}', 'memory', '{gone}')",
+                v.ws
+            ),
+        ],
+    );
+    let s = s.unwrap();
+    assert!(calls >= 4, "the read was taken again: {calls}");
+    assert_eq!(ids(&s), vec![stays]);
+    assert!(!serde_json::to_string(&s).unwrap().contains("zebra"));
+    // the grant is withdrawn while the snapshot is read: no answer at all
+    let (denied, _) = raced(
+        &v,
+        0,
+        vec![format!(
+            "UPDATE grants SET can_read = 0, can_write = 0 WHERE workspace_id = '{}' AND principal_id = '{}'",
+            v.ws, v.agent.id
+        )],
+    );
+    assert!(denied.is_err());
+}
