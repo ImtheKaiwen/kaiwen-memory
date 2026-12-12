@@ -88,7 +88,8 @@ pub(super) fn route(
                     })
                     .transpose()?;
                 let items = svc.list_events(p, ws, state, number(&q, "limit")?)?;
-                let items = items.iter().map(Into::into).collect();
+                let head = svc.head_disclosed(p, ws);
+                let items = items.iter().map(|e| EventDto::new(e, head)).collect();
                 to_value(200, &EventList { items })
             }),
         ),
@@ -104,7 +105,10 @@ pub(super) fn route(
             "events/{event_id}",
             Box::new(move || {
                 query_params(query, &[])?;
-                to_value(200, &EventDto::from(&svc.get_event(p, ws, id)?))
+                to_value(
+                    200,
+                    &EventDto::new(&svc.get_event(p, ws, id)?, svc.head_disclosed(p, ws)),
+                )
             }),
         ),
         ("POST", ["events", id, "resolve"]) => (
@@ -117,7 +121,7 @@ pub(super) fn route(
                     _ => return Err(ServiceError::invalid("action", "retry or reject").into()),
                 };
                 let e = svc.resolve_quarantine(p, ws, id, retry)?;
-                to_value(200, &EventDto::from(&e))
+                to_value(200, &EventDto::new(&e, svc.head_disclosed(p, ws)))
             }),
         ),
         ("GET", ["candidates"]) => (

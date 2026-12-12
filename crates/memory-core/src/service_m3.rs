@@ -278,6 +278,21 @@ fn unknown_destination() -> E {
 /// How often a compilation is taken again when its basis moves before the receipt is recorded.
 const COMPILE_TRIES: usize = 3;
 
+fn redaction_pending(e: &E) -> bool {
+    matches!(
+        e,
+        E::Blocked {
+            code: "REDACTION_PENDING",
+            ..
+        }
+    )
+}
+
+/// The read says nothing about the record: it may exist and be readable later.
+fn unreadable_now(e: &E) -> bool {
+    redaction_pending(e) || matches!(e, E::Timeout | E::QueueFull | E::Internal(_))
+}
+
 fn stale() -> E {
     E::Blocked {
         code: "COMPILATION_STALE",
@@ -390,6 +405,27 @@ impl<S: Store> MemoryService<S> {
                 "access, the sharing policy, the session or a redaction is changing: try again"
                     .into(),
             items: vec![],
+        })
+    }
+
+    /// An answer assembled from SEVERAL reads: handed out only if no redaction of the workspace
+    /// was applied, or is owed, between the first and the last of them (each read alone is
+    /// protected by the store; text taken from an earlier one would not be). Otherwise the whole
+    /// answer is made again (bounded).
+    pub(super) fn coherent<T>(
+        &self,
+        p: &Principal,
+        ws: &str,
+        mut f: impl FnMut() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.access(p, ws, Need::Read)?;
+        self.settled(|| {
+            let before = self.store.redaction_count(ws).map_err(map)?;
+            let out = f()?;
+            if self.store.redaction_count(ws).map_err(map)? != before {
+                return Err(stale());
+            }
+            Ok(out)
         })
     }
 
@@ -818,7 +854,9 @@ impl<S: Store> MemoryService<S> {
                     r.duplicates += counts.2;
                 }
                 Err(err) => {
-                    let give_up = permanent(&err) || e.attempts >= self.limits.events.max_attempts;
+                    // an owed redaction is no fault of the event, whichever attempt this was
+                    let give_up = !redaction_pending(&err)
+                        && (permanent(&err) || e.attempts >= self.limits.events.max_attempts);
                     let to = if give_up {
                         r.quarantined += 1;
                         EventState::Quarantined
@@ -1985,9 +2023,13 @@ impl<S: Store> MemoryService<S> {
             return Err(E::invalid("git_commit", "7-64 hexadecimal characters"));
         }
         for r in &b.decisions {
-            let m = self
-                .get_memory(p, ws, &r.memory_id)
-                .map_err(|_| E::invalid("decisions", "unknown memory reference"))?;
+            let m = self.get_memory(p, ws, &r.memory_id).map_err(|e| {
+                if unreadable_now(&e) {
+                    e
+                } else {
+                    E::invalid("decisions", "unknown memory reference")
+                }
+            })?;
             if r.rev == 0 || r.rev > m.rev {
                 return Err(E::invalid("decisions", "unknown revision"));
             }
@@ -2000,8 +2042,11 @@ impl<S: Store> MemoryService<S> {
         named.extend(b.named_in_text());
         for (id, rev) in named {
             // an id the author cannot read is left as text and not recorded
-            let Ok(m) = self.get_memory(p, ws, &id) else {
-                continue;
+            let m = match self.get_memory(p, ws, &id) {
+                Ok(m) => m,
+                // withheld or failing is not "unknown": the reference must not get lost
+                Err(e) if unreadable_now(&e) => return Err(e),
+                Err(_) => continue,
             };
             let rev = rev.filter(|r| (1..=m.rev).contains(r)).unwrap_or(m.rev);
             let known = |r: &MemoryRef| r.memory_id == id && r.rev == rev;
@@ -2240,12 +2285,13 @@ impl<S: Store> MemoryService<S> {
     }
 
     pub fn get_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<CheckpointStatus, E> {
-        self.access(p, ws, Need::Read)?;
-        let c = self.visible_checkpoint(p, ws, id)?;
-        let policy = self.policy_view(ws)?;
-        let dest = destination(p, policy.routes(), None).ok();
-        self.status_of(ws, c, |m| {
-            dest.as_ref().is_some_and(|d| d.permits(policy.label(m)))
+        self.coherent(p, ws, || {
+            let c = self.visible_checkpoint(p, ws, id)?;
+            let policy = self.policy_view(ws)?;
+            let dest = destination(p, policy.routes(), None).ok();
+            self.status_of(ws, c, |m| {
+                dest.as_ref().is_some_and(|d| d.permits(policy.label(m)))
+            })
         })
     }
 
@@ -2337,9 +2383,9 @@ impl<S: Store> MemoryService<S> {
         requested: Option<&str>,
         delivery: Option<(&str, &str)>,
     ) -> Result<Handoff, E> {
-        // before anything else is read: a redaction applied later makes this package stale
-        let redactions = self.store.redaction_count(ws).map_err(map)?;
+        // before any content is read: a redaction applied later makes this package stale
         let grant = self.access(p, ws, Need::Read)?;
+        let redactions = self.store.redaction_count(ws).map_err(map)?;
         let policy = self.store.sharing_routes(ws).map_err(map)?;
         let dest = destination(p, &policy, requested)?;
         let c = self
@@ -2470,7 +2516,13 @@ impl<S: Store> MemoryService<S> {
             ));
         }
         let context_id = match session {
-            None => None,
+            None => {
+                // no receipt, so no writer check: the text must still be of one redaction state
+                if self.store.redaction_count(ws).map_err(map)? != redactions {
+                    return Err(stale());
+                }
+                None
+            }
             Some((session, purpose)) => {
                 let basis = ReceiptBasis {
                     grant,
@@ -2574,9 +2626,9 @@ impl<S: Store> MemoryService<S> {
         if input.profile == Profile::Handoff {
             return Err(E::invalid("profile", "unknown profile"));
         }
-        // before anything else is read: a redaction applied later makes this package stale
-        let redactions = self.store.redaction_count(ws).map_err(map)?;
+        // before any content is read: a redaction applied later makes this package stale
         let grant = self.access(p, ws, Need::Read)?;
+        let redactions = self.store.redaction_count(ws).map_err(map)?;
         let session = self.own_session(p, ws, &input.session_id)?;
         self.project_in(ws, input.project_id.as_deref())?;
         if session.project_id.is_some()
@@ -2996,13 +3048,16 @@ impl<S: Store> MemoryService<S> {
                 items: vec![r.state.as_str().into()],
             });
         }
+        // the answer is made first: once the report is recorded nothing can turn it into an error
+        let mut view = self.inspect_receipt(p, ws, id)?;
         self.m3(M3Command::SetReceiptState {
             workspace_id: ws.into(),
             context_id: id.into(),
             from: r.state,
             to,
         })?;
-        self.inspect_receipt(p, ws, id)
+        view.receipt.state = to;
+        Ok(view)
     }
 
     pub fn inspect_receipt(&self, p: &Principal, ws: &str, id: &str) -> Result<ReceiptView, E> {
@@ -3086,6 +3141,10 @@ impl<S: Store> MemoryService<S> {
 
     /// Rebuild the text from immutable revisions, under CURRENT authorization.
     pub fn replay_context(&self, p: &Principal, ws: &str, id: &str) -> Result<Replay, E> {
+        self.coherent(p, ws, || self.replay_once(p, ws, id))
+    }
+
+    fn replay_once(&self, p: &Principal, ws: &str, id: &str) -> Result<Replay, E> {
         let r = self.receipt(p, ws, id)?;
         let policy = self.policy_view(ws)?;
         let mine = destination(p, policy.routes(), None)?;

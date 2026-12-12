@@ -199,6 +199,14 @@ fn reads(v: &Vault, p: &Principal, m: &Made) -> Vec<(&'static str, Answer)> {
         ),
         ("event", shown(s.get_event(p, ws, &m.event))),
         ("events", shown(s.list_events(p, ws, None, None))),
+        (
+            "graph",
+            shown(s.graph_as_of(p, ws, &m.id, "head", &Default::default())),
+        ),
+        (
+            "fused",
+            shown(s.search_fused(p, ws, QUERY, None, None, &v.query, Default::default())),
+        ),
     ];
     if p.kind == PrincipalKind::User {
         // (an agent's own checkpoint is local_only: no handoff to its external destination)
@@ -379,6 +387,29 @@ fn an_owed_redaction_lets_administration_through_and_stores_or_claims_no_content
         v.sql_scalar("SELECT COUNT(*) FROM context_receipts"),
         receipts
     );
+    // a checkpoint that names a record is told the truth, not that the record is unknown
+    let mut body = memory_core::event::CheckpointBody {
+        task: "synthetic".into(),
+        ..Default::default()
+    };
+    body.decisions.push(memory_core::event::MemoryRef {
+        memory_id: m.other.clone(),
+        rev: 1,
+    });
+    let e = v
+        .svc
+        .create_checkpoint(
+            &v.owner,
+            &v.ws,
+            &m.session,
+            memory_core::CheckpointInput {
+                trigger: CheckpointTrigger::Manual,
+                privacy: None,
+                body,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(code(&e), "REDACTION_PENDING", "{e:?}");
     // the accepted event is neither claimed nor quarantined: it waits
     let r = v.svc.process_pending(None, 10).unwrap();
     assert_eq!(r.claimed, 0);
@@ -529,4 +560,217 @@ fn readers_of_a_running_redaction_wait_and_never_see_the_text_after_it() {
             done.store(true, Ordering::SeqCst);
         });
     }
+}
+
+/// Runs `act` before the `nth` read of the redaction count (1: the final check of an answer).
+fn at_check(v: &Vault, nth: usize, act: impl Fn(&MemoryService<SqliteStore>) + Send + 'static) {
+    let svc = MemoryService::new(
+        v.store.clone(),
+        Limits::default(),
+        VaultConfig::default().search_config().unwrap(),
+    );
+    let mut calls = 0;
+    v.store.basis_hook().set(Some(Box::new(move || {
+        if calls == nth {
+            act(&svc);
+        }
+        calls += 1;
+    })));
+}
+
+#[test]
+fn an_answer_made_of_several_reads_is_made_again_when_a_redaction_lands_inside_it() {
+    for (what, owed) in [
+        ("replay", false),
+        ("replay", true),
+        ("checkpoint", false),
+        ("handoff", false),
+        ("handoff", true),
+        ("diff commit", false),
+        ("log", false),
+    ] {
+        let v = Vault::new();
+        let m = made(&v, &v.owner);
+        let sid = session(&v, &v.owner);
+        // a checkpoint that names no record, so its freshness cannot give the redaction away
+        let (c, _) = v
+            .svc
+            .create_checkpoint(
+                &v.owner,
+                &v.ws,
+                &sid,
+                memory_core::CheckpointInput {
+                    trigger: CheckpointTrigger::Manual,
+                    privacy: None,
+                    body: memory_core::event::CheckpointBody {
+                        task: "zebra task".into(),
+                        ..Default::default()
+                    },
+                },
+            )
+            .unwrap();
+        v.svc
+            .create_memory(
+                &v.owner,
+                &v.ws,
+                NewMemory {
+                    title: "commit".into(),
+                    content: "zebra-commit".into(),
+                    message: Some("zebra message".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        let last: Vec<String> = v
+            .svc
+            .list_memories(&v.owner, &v.ws, None, None, None, None)
+            .unwrap()
+            .items
+            .iter()
+            .filter(|r| r.body.content.contains(MARKER))
+            .map(|r| r.id.clone())
+            .collect();
+        let all = RedactionRequest {
+            memory_ids: last,
+            checkpoint_ids: vec![c.id.clone()],
+            ..Default::default()
+        };
+        let (owner, ws) = (v.owner.clone(), v.ws.clone());
+        let faults = v.store.faults().clone();
+        at_check(&v, 1, move |s| {
+            let (plan, _) = s.redact(&owner, &ws, all.clone(), None).unwrap();
+            if owed {
+                faults.set(Some(Fault::BeforeRedactionCommit));
+            }
+            let r = s.redact(&owner, &ws, all.clone(), Some(&plan.token));
+            assert_eq!(r.is_err(), owed);
+        });
+        let (s, p) = (&v.svc, &v.owner);
+        let got = match what {
+            "replay" => shown(s.replay_context(p, &v.ws, &m.context)),
+            "checkpoint" => shown(s.get_checkpoint(p, &v.ws, &c.id)),
+            "handoff" => shown(s.handoff(p, &v.ws, &c.id, None)),
+            "diff commit" => shown(s.diff_commit(p, &v.ws, "head")),
+            _ => shown(s.log(p, &v.ws, None, None, None)),
+        };
+        v.store.basis_hook().set(None);
+        match got {
+            Ok(x) => assert!(!owed && !x.contains(MARKER), "{what}: {x}"),
+            Err(e) => assert_eq!(
+                (owed, code(&e)),
+                (true, "REDACTION_PENDING"),
+                "{what}: {e:?}"
+            ),
+        }
+        assert!(v.sql_scalar("SELECT COUNT(*) FROM redactions") == i64::from(!owed));
+    }
+}
+
+#[test]
+fn a_redaction_owed_in_the_middle_of_a_batch_quarantines_no_event() {
+    let v = Vault::new();
+    let m = made(&v, &v.owner);
+    let event = |key: &str, kind, payload| EventInput {
+        protocol: PROTOCOL.into(),
+        idempotency_key: key.into(),
+        event_type: kind,
+        session_id: Some(m.session.clone()),
+        project_id: None,
+        client_type: "synthetic-client".into(),
+        client_version: None,
+        event_ts: None,
+        source_kind: "test".into(),
+        source_ref: "synthetic".into(),
+        source_offset: None,
+        privacy: None,
+        payload,
+    };
+    v.svc
+        .submit_events(
+            &v.owner,
+            &v.ws,
+            vec![
+                event(
+                    "names-a-decision",
+                    EventType::CheckpointRequested,
+                    serde_json::json!({"task": "t", "decisions": [{"memory_id": m.id, "rev": 1}]}),
+                ),
+                event(
+                    "proposes",
+                    EventType::UserMessageCaptured,
+                    serde_json::json!({"candidates": [{"key": "a", "title": "t", "content": "c"}]}),
+                ),
+            ],
+        )
+        .unwrap();
+    // every attempt but the last is used up
+    v.sql(&format!(
+        "UPDATE events SET attempts = {}",
+        Limits::default().events.max_attempts - 1
+    ));
+    let faults = v.store.faults().clone();
+    let (plan, _) = v.svc.redact(&v.owner, &v.ws, request(&m.id), None).unwrap();
+    let svc = MemoryService::new(
+        v.store.clone(),
+        Limits::default(),
+        VaultConfig::default().search_config().unwrap(),
+    );
+    let (owner, ws, id) = (v.owner.clone(), v.ws.clone(), m.id.clone());
+    let token = plan.token.clone();
+    // after the batch was claimed, before its first event is decided
+    v.store.claim_hook().set(Some(Box::new(move || {
+        faults.set(Some(Fault::BeforeRedactionCommit));
+        svc.redact(&owner, &ws, request(&id), Some(&token))
+            .unwrap_err();
+    })));
+    let r = v.svc.process_pending(None, 10).unwrap();
+    v.store.claim_hook().set(None);
+    assert_eq!((r.claimed, r.quarantined, r.processed), (3, 0, 0), "{r:?}");
+    assert_eq!(
+        v.sql_scalar("SELECT COUNT(*) FROM events WHERE state = 'accepted'"),
+        3
+    );
+    // once the redaction is complete the events are processed
+    v.svc
+        .redact(&v.owner, &v.ws, request(&m.id), Some(&plan.token))
+        .unwrap();
+    assert!(v.svc.process_pending(None, 10).unwrap().processed >= 2);
+}
+
+#[test]
+fn a_restored_vault_is_not_kept_from_backups_by_a_workspace_it_does_not_have() {
+    let v = Vault::new();
+    let paths = VaultPaths::new(v.dir.path());
+    std::fs::create_dir_all(paths.backups()).unwrap();
+    let old = paths.backups().join("old.kwbackup");
+    v.svc.backup(&v.owner, &old).unwrap();
+    // a workspace the backup does not have, with an owed redaction
+    let late = v.svc.create_workspace(&v.owner, "late").unwrap().id;
+    let id = v.add_to(&late, None, "secret", "zebra", false);
+    let (plan, _) = v.svc.redact(&v.owner, &late, request(&id), None).unwrap();
+    v.store.faults().set(Some(Fault::BeforeRedactionCommit));
+    v.svc
+        .redact(&v.owner, &late, request(&id), Some(&plan.token))
+        .unwrap_err();
+    v.store.close();
+    let target = tempfile::TempDir::new().unwrap();
+    let target = target.path().join("restored");
+    memory_storage::restore_protected(
+        &memory_storage::RestoreRequest {
+            backup: &old,
+            target: &target,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &memory_storage::InitOptions::default(),
+    )
+    .unwrap();
+    let store =
+        SqliteStore::open(StoreOptions::new(&target, &VaultConfig::default()).unwrap()).unwrap();
+    let to = VaultPaths::new(&target).backups();
+    std::fs::create_dir_all(&to).unwrap();
+    use memory_core::store::Store;
+    store.backup_to(&to.join("new.kwbackup")).unwrap();
+    store.close();
 }

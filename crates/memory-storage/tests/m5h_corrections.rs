@@ -601,3 +601,51 @@ fn every_part_of_a_historical_read_is_bounded_and_refused_not_cut() {
         HistoricalRead::TooLarge { .. }
     ));
 }
+
+#[test]
+fn a_handoff_into_a_session_is_revalidated_like_a_compilation() {
+    let v = Vault::new();
+    let s = v
+        .svc
+        .create_session(&v.owner, &v.ws, None, "synthetic-client")
+        .unwrap();
+    let (c, _) = v
+        .svc
+        .create_checkpoint(
+            &v.owner,
+            &v.ws,
+            &s.id,
+            memory_core::CheckpointInput {
+                trigger: memory_core::event::CheckpointTrigger::Manual,
+                privacy: None,
+                body: memory_core::event::CheckpointBody {
+                    task: "zebra task".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let svc = MemoryService::new(
+        v.store.clone(),
+        Limits::default(),
+        VaultConfig::default().search_config().unwrap(),
+    );
+    let (owner, ws, id) = (v.owner.clone(), v.ws.clone(), c.id.clone());
+    let mut once = true;
+    v.store.receipt_hook().set(Some(Box::new(move || {
+        if std::mem::take(&mut once) {
+            let r = RedactionRequest {
+                checkpoint_ids: vec![id.clone()],
+                ..Default::default()
+            };
+            let (plan, _) = svc.redact(&owner, &ws, r.clone(), None).unwrap();
+            svc.redact(&owner, &ws, r, Some(&plan.token)).unwrap();
+        }
+    })));
+    let h = v
+        .svc
+        .handoff_for(&v.owner, &v.ws, &c.id, None, Some((&s.id, "resume")));
+    v.store.receipt_hook().set(None);
+    assert!(!format!("{h:?}").contains("zebra"), "{h:?}");
+    assert_eq!(receipts(&v), i64::from(h.is_ok()));
+}

@@ -93,11 +93,14 @@ No migration (schema 17), no new dependency, no adapter exposure. ADR-0053 (ledg
 - It goes up BEFORE the writer starts a group that contains a confirmed redaction, so before the ledger can hold the record. It comes down only from what the ledger AND the database say after the group. A failed redaction leaves the workspace withheld (`REDACTION_PENDING`).
 - Every content read of `SqliteStore` goes through it: records, lists, history, lexical, dense and hybrid search, eligible vectors, historical snapshot, commits, tags, evidence, relations, graph, impact and diff views, events, candidates, checkpoints, receipts, context snapshots. Adapters have no other way to the data.
 - A read is handed out only if no redaction of the workspace could have become durable between its start and its end; otherwise it is taken again (at most three times). Readers wait for an ordinary running redaction (up to the existing busy timeout) instead of failing.
-- While a redaction is owed the writer refuses commands that store or repeat content (commits, tags, processed events, candidate decisions, checkpoints, receipts) as a whole: nothing is written and then reported as failed. Events are not claimed for processing and not quarantined; index jobs of the workspace are not claimed.
+- Answers assembled from several reads (replay, checkpoint view, handoff, commit log, commit and commit diff) compare the workspace's redaction count before their first and after their last read and are made again if it moved.
+- While a redaction is owed the writer refuses commands that store or repeat content (commits, tags, processed events, candidate decisions, checkpoints, receipts, delivery reports) as a whole. Events are not claimed for processing, and an event already claimed goes back to `accepted`, never to quarantine; index jobs of the workspace are not claimed.
 - Backups (online and offline) are refused while a redaction is owed or the ledger cannot be verified. The one exception is the pre-migration safety copy, which start-up needs before it can complete the obligation; it stays inside the vault, and a restore applies the ledger.
 - Redaction (plan, confirmation, repeat), grants, policy providers and bindings, sessions and capture intake keep working. Nothing is discarded or finalized automatically. Start-up still completes the obligation or refuses the vault, before anything is served.
 - Ledger unreadable or unverifiable during a redaction: the workspace stays withheld (test), and the vault does not open again until the true ledger is back (existing rule).
 - Ledger format, durability and the lock order (daemon lock, database write lock, ledger lock) are unchanged. The barrier's own mutex is never held while any other lock is taken.
+
+Consequences: changing the sharing label of a single record also waits, because it reads the record first (narrow the binding or the grant instead). An administrator's decision on a quarantined event that overlaps the very moment a redaction becomes owed may be recorded and answered with `REDACTION_PENDING`.
 
 Not covered: branch names, workspace and project names, session metadata, counts and index status are still answered (none is a redaction target). A response that was already being sent cannot be taken back.
 
@@ -111,17 +114,17 @@ Not covered: branch names, workspace and project names, session metadata, counts
 
 **Linearization point:** the commit of `SaveReceipt`. In that writer transaction, serialized with every policy, grant, principal, session and redaction write, the store checks that the principal is enabled with the same permissions, the policy revision is the receipt's, the session is still the caller's with the same state and epoch, no redaction was applied since before the compilation's first read, and none is owed. Otherwise it records nothing and answers `COMPILATION_STALE`; the service compiles again (three attempts, then `POLICY_CHANGING`). Nothing is read after it, and no package is returned without its recorded receipt. Ranking, graph work and inference hold no writer transaction, and a repeated hybrid compilation reuses its query vector and its deadline. Session handoffs use the same check.
 
-Not claimed: a revocation after that commit does not take back a delivered package. Token expiry or rotation during a request is not rechecked (authentication happens at the request's start). A handoff without a session records no receipt and so has no such point; it is refused only when the policy moves between its reads.
+Not claimed: a revocation after that commit does not take back a delivered package. Token expiry or rotation during a request is not rechecked (authentication happens at the request's start). A handoff without a session records no receipt and so has no such point; its policy and redaction state are compared between its reads only.
 
 Also added: the missing regression test for a commit named explicitly whose visibility changes while it is read (search and compilation answer `NotFound`).
 
 ### Commit metadata of restricted callers
 
-`Receipt.head_seq` is always the exact internal commit (the earlier `0` for restricted historical receipts is gone), so replay, integrity and delta decisions are unchanged. What a caller is told is a separate value, `Compiled.commit_seq` / `ReceiptView.commit_seq`: exact for an owner, a local-bound agent or an administrator, absent for a restricted caller unless it named the commit itself. **Contract change:** `memory_commit_seq` of `ReceiptDto` and `CheckpointDto` is nullable (`contracts/openapi.json` regenerated); it is `null` when withheld. HTTP test: a commit that touches only hidden records changes nothing in a restricted agent's compile, receipt, delivery and replay answers.
+`Receipt.head_seq` is always the exact internal commit (the earlier `0` for restricted historical receipts is gone), so replay, integrity and delta decisions are unchanged. What a caller is told is a separate value, `Compiled.commit_seq` / `ReceiptView.commit_seq`: exact for an owner, a local-bound agent or an administrator, absent for a restricted caller unless it named the commit itself. **Contract change:** `memory_commit_seq` of `ReceiptDto` and `CheckpointDto` is nullable (`contracts/openapi.json` regenerated); it is `null` when withheld, and so is the (already nullable) `processed_commit_seq` of `EventDto`. HTTP test: a commit that touches only hidden records changes nothing in a restricted agent's compile, receipt, delivery and replay answers.
 
 ### Resource bounds
 
-The claimed bounds did not hold: stored revisions, active validity marks and text size were unbounded. `HistoryCaps::HARD` now bounds records (20,000), relations (100,000), active marks (100,000), rows walked per table (500,000, also revisions after the commit) and text held in memory (256 MiB, counted while loading). Beyond any of them the read is refused, never cut. The numbers are defensive limits, not measurements.
+The claimed bounds did not hold: stored revisions, active validity marks and text size were unbounded. `HistoryCaps::HARD` now bounds records (20,000), relations (100,000), active marks (100,000), rows walked per table (500,000, also revisions after the commit) and text held in memory (256 MiB, counted while loading). Beyond any of them the read is refused, never cut. Two small parts have no cap of their own: the workspace's provider and binding entries (owner-written policy), and the identifiers inside the counted rows. The numbers are defensive limits, not measurements.
 
 ### Remaining limits: exposure blockers for historical retrieval
 
@@ -130,3 +133,7 @@ The claimed bounds did not hold: stored revisions, active validity marks and tex
 3. Checkpoint freshness (`needs_review`, "memory changed after the checkpoint") still tells a restricted caller that SOME later commit exists, without a number. Present-state behaviour, not changed here.
 4. The Windows writer stall stays an open production blocker.
 5. No historical dense retrieval, no branches.
+
+### Independent review (read-only, one pass, at `c6edd0b`) and fixes
+
+No critical or high finding; no store read that bypasses the barrier. Three medium findings, all confirmed and fixed with tests that fail without the fix: (1) replay, checkpoint view and sessionless handoff could finish with text read before a redaction that completed in between; (2) a restored vault whose ledger keeps an obligation of a workspace it does not have could never make a backup; (3) a redaction that became owed in the middle of a batch could quarantine an event, and a checkpoint naming a record answered "unknown memory reference". Low findings: a delivery report is now answered from what was read before it is recorded; a backup's creation time is taken before the copy and the copy is dropped if a redaction was applied during it; event commit numbers are withheld; two statements in this report were corrected. The fixes were not reviewed again.

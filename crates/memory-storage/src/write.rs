@@ -125,9 +125,9 @@ fn content_workspace(cmd: &WriteCommand) -> Option<&str> {
         WriteCommand::Commit(c) => Some(&c.workspace_id),
         WriteCommand::CreateTag { workspace_id, .. } => Some(workspace_id),
         WriteCommand::M3(m) => match &**m {
-            M::FinishEvent { workspace_id, .. } | M::ResolveCandidate { workspace_id, .. } => {
-                Some(workspace_id)
-            }
+            M::FinishEvent { workspace_id, .. }
+            | M::ResolveCandidate { workspace_id, .. }
+            | M::SetReceiptState { workspace_id, .. } => Some(workspace_id),
             M::CreateCheckpoint(d) => Some(&d.workspace_id),
             M::SaveReceipt(s) => Some(&s.receipt.workspace_id),
             _ => None,

@@ -139,15 +139,17 @@ pub struct EventDto {
     pub state: String,
     pub attempts: u32,
     pub reason: Option<String>,
-    /// Set when processing produced a structured-memory commit.
+    /// Set when processing produced a structured-memory commit; null also when the number is
+    /// withheld from this caller.
     pub processed_commit_seq: Option<u64>,
     /// Redacted payload; null after retention purged it.
     #[schema(value_type = Option<Object>)]
     pub payload: Option<serde_json::Value>,
 }
 
-impl From<&EventRecord> for EventDto {
-    fn from(e: &EventRecord) -> Self {
+impl EventDto {
+    /// `head`: the caller may be told commit numbers (`MemoryService::head_disclosed`).
+    pub fn new(e: &EventRecord, head: bool) -> Self {
         Self {
             id: e.id.clone(),
             principal_id: e.principal_id.clone(),
@@ -164,7 +166,7 @@ impl From<&EventRecord> for EventDto {
             state: e.state.as_str().into(),
             attempts: e.attempts,
             reason: e.reason.clone(),
-            processed_commit_seq: e.processed_commit_seq,
+            processed_commit_seq: e.processed_commit_seq.filter(|_| head),
             payload: e.payload.clone(),
         }
     }

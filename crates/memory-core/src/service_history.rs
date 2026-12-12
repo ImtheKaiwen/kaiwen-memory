@@ -375,8 +375,6 @@ impl<S: Store> MemoryService<S> {
         limits: &HistoryLimits,
         started: std::time::Instant,
     ) -> Result<Compiled, E> {
-        // before anything else is read: a redaction applied later makes this package stale
-        let redactions = self.store.redaction_count(ws).map_err(map)?;
         if input.base_context_id.is_some() {
             return Err(E::invalid(
                 "base_context_id",
@@ -398,6 +396,8 @@ impl<S: Store> MemoryService<S> {
             ));
         }
         let grant = self.access(p, ws, Need::Read)?;
+        // before any content is read: a redaction applied later makes this package stale
+        let redactions = self.store.redaction_count(ws).map_err(map)?;
         let session = self.own_session(p, ws, &input.session_id)?;
         self.project_in(ws, input.project_id.as_deref())?;
         let project = session.project_id.clone().or(input.project_id.clone());

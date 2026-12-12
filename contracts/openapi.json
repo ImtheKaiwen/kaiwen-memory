@@ -7849,7 +7849,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Set when processing produced a structured-memory commit.",
+            "description": "Set when processing produced a structured-memory commit; null also when the number is\nwithheld from this caller.",
             "minimum": 0
           },
           "project_id": {

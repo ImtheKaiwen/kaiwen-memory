@@ -1396,7 +1396,9 @@ impl InboxReads for SqliteStore {
         })
     }
     fn redaction_count(&self, ws: &str) -> Result<u64, StoreError> {
-        redaction_count(self.readers.get()?.conn(), ws)
+        self.basis_hook.run();
+        // gated: an answer is not finished while a redaction is owed
+        self.content(ws, || redaction_count(self.readers.get()?.conn(), ws))
     }
     fn context_snapshot(&self, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
         self.read_hook.run();

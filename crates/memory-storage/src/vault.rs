@@ -421,12 +421,22 @@ pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<Backup
     copy_database(src, dest, busy, true)
 }
 
+/// A restored vault keeps the obligations of workspaces it does not have (they are not applied
+/// and cover nothing in this database): those refuse nothing.
 fn refuse_owed(source: &Connection) -> Result<(), StoreError> {
-    if crate::ledger::owed_workspaces(source)?.is_empty() {
-        Ok(())
-    } else {
-        Err(crate::barrier::withheld())
+    for ws in crate::ledger::owed_workspaces(source)? {
+        let here: bool = source
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ?1)",
+                [&ws],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if here {
+            return Err(crate::barrier::withheld());
+        }
     }
+    Ok(())
 }
 
 /// `protect` false: only the pre-migration safety copy, which start-up needs BEFORE it can
@@ -458,6 +468,9 @@ fn copy_database(
     if protect {
         refuse_owed(&source)?;
     }
+    // taken BEFORE the copy: a redaction applied during it must count as later than the backup
+    let created_at_us = now_us();
+    let redactions = crate::ledger::redaction_rows(&source)?.len();
     let (schema, vault_id, norm) = (
         migrate::current_version(&source)?,
         meta_get(&source, "vault_id")?.unwrap_or_default(),
@@ -479,9 +492,19 @@ fn copy_database(
             .map_err(db_err)?;
     }
     // recorded while the copy ran: this copy (made here, at a path that did not exist) goes
-    if protect && let Err(e) = refuse_owed(&source) {
-        let _ = std::fs::remove_file(dest);
-        return Err(e);
+    if protect {
+        let settled = refuse_owed(&source).and_then(|()| {
+            // applied as a whole while the copy ran: the copy may still hold the text
+            if crate::ledger::redaction_rows(&source)?.len() == redactions {
+                Ok(())
+            } else {
+                Err(crate::barrier::withheld())
+            }
+        });
+        if let Err(e) = settled {
+            let _ = std::fs::remove_file(dest);
+            return Err(e);
+        }
     }
     let (sha, bytes) = (
         file_sha256(dest)?,
@@ -491,7 +514,7 @@ fn copy_database(
         format: "kaiwen-backup/1".into(),
         vault_id,
         schema_version: schema,
-        created_at_us: now_us(),
+        created_at_us,
         sha256: sha.clone(),
         bytes,
         search_normalization: norm,

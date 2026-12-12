@@ -282,6 +282,8 @@ pub struct SqliteStore {
     faults: Faults,
     read_hook: ReadHook,
     receipt_hook: ReadHook,
+    basis_hook: ReadHook,
+    claim_hook: ReadHook,
     barrier: std::sync::Arc<barrier::Barrier>,
     schema_version: u32,
     segments: std::sync::Arc<segment::Segments>,
@@ -391,6 +393,8 @@ impl SqliteStore {
             faults,
             read_hook: ReadHook::default(),
             receipt_hook: ReadHook::default(),
+            basis_hook: ReadHook::default(),
+            claim_hook: ReadHook::default(),
             barrier,
             schema_version,
             segments,
@@ -444,6 +448,19 @@ impl SqliteStore {
     #[doc(hidden)]
     pub fn receipt_hook(&self) -> &ReadHook {
         &self.receipt_hook
+    }
+
+    /// Test seam: runs after a batch of events was claimed.
+    #[doc(hidden)]
+    pub fn claim_hook(&self) -> &ReadHook {
+        &self.claim_hook
+    }
+
+    /// Test seam: runs before each read of the redaction count (before the first content read of an
+    /// answer made of several, and before its final check).
+    #[doc(hidden)]
+    pub fn basis_hook(&self) -> &ReadHook {
+        &self.basis_hook
     }
 
     /// Every read of workspace content goes through here: see [`barrier`].
@@ -1629,7 +1646,13 @@ impl Store for SqliteStore {
         {
             self.receipt_hook.run();
         }
-        self.submit_lane(cmd, false)
+        let claim = matches!(&cmd, WriteCommand::M3(m)
+            if matches!(**m, memory_core::inbox::M3Command::ClaimEvents { .. }));
+        let out = self.submit_lane(cmd, false);
+        if claim {
+            self.claim_hook.run();
+        }
+        out
     }
     fn health(&self) -> Result<Health, StoreError> {
         let c = self.readers.get()?;
