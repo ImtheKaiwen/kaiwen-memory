@@ -676,7 +676,13 @@ fn grouped(
         }
     })));
     let queued = |n: usize| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
         while v.store.group_hook().queued() < n {
+            if std::time::Instant::now() > until {
+                // let the writer go before failing, so that no thread stays blocked
+                let _ = release.send(());
+                panic!("the command was never queued");
+            }
             std::thread::yield_now();
         }
     };
@@ -707,15 +713,16 @@ fn nothing_shares_the_transaction_that_records_a_receipt() {
             v.index();
             let i = input(&v, &v.agent, None);
             let sid = i.session_id.clone();
+            let own = input(&v, &v.owner, None).session_id;
             let (c, _) = v
                 .svc
                 .create_checkpoint(
-                    &v.agent,
+                    &v.owner,
                     &v.ws,
-                    &sid,
+                    &own,
                     memory_core::CheckpointInput {
                         trigger: memory_core::event::CheckpointTrigger::Manual,
-                        privacy: None,
+                        privacy: Some(Privacy::Shareable),
                         body: memory_core::event::CheckpointBody {
                             task: "task".into(),
                             remaining: vec!["x".into()],
