@@ -61,7 +61,7 @@ fn build(vault: &Path, i: &IndexingSettings, config: SchedulerConfig) -> Option<
     let measured = i.measured_runtime_ram_mb;
     let prober =
         memory_daemon::probes::Prober::new(Some(vault.to_path_buf()), Some(package.clone()));
-    Some(IndexSetup::Enabled(memory_daemon::IndexOptions {
+    Some(IndexSetup::Enabled(Box::new(memory_daemon::IndexOptions {
         space_id: i.space_id.clone(),
         make_source: Box::new(move |spec| {
             LocalEmbedderSource::lazy(
@@ -79,7 +79,7 @@ fn build(vault: &Path, i: &IndexingSettings, config: SchedulerConfig) -> Option<
         }),
         config,
         probe: Some(Arc::new(move || prober.read())),
-    }))
+    })))
 }
 
 #[cfg(not(feature = "inference"))]

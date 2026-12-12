@@ -255,6 +255,13 @@ impl LocalEmbedder {
         self.queries_waiting.load(Ordering::Acquire)
     }
 
+    /// Verify and load the model now if it is not loaded (the indexing scheduler's `load`, after
+    /// its fit check). A failure is a MODEL failure: no job is touched.
+    pub fn preload(&self) -> Result<(), EmbedError> {
+        let mut guard = self.lock();
+        self.ensure_loaded(&mut guard).map(|_| ())
+    }
+
     /// Whether weights are in memory, read without the model lock.
     pub fn is_resident(&self) -> bool {
         self.resident.load(Ordering::Acquire)

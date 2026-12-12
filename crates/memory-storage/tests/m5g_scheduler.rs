@@ -89,7 +89,7 @@ fn start(
     IndexScheduler::start(
         v.store.clone(),
         src,
-        Arc::new(move || ws.clone()),
+        Arc::new(move || Ok(ws.clone())),
         Arc::new(move || good_probes(*load.lock().unwrap())),
         cfg,
     )
@@ -320,15 +320,15 @@ fn a_sustained_owner_pause_or_pressure_releases_the_model_and_loses_no_job() {
     s.resume();
     until("reloaded and indexed", || s.status().stored == 4);
     assert_eq!(src.loads.load(Ordering::SeqCst), 2);
-    // pressure: the same release, and the queue survives
+    // pressure (judged only when work is due): the same release, and the queue survives
     *load.lock().unwrap() = 97;
+    v.add("under pressure", "lantern harbour pressure");
     until("pressure paused", || {
         s.status().state == SchedulerState::PressurePaused
     });
     until("released under pressure", || {
         s.status().model == Residency::NotLoaded
     });
-    v.add("under pressure", "lantern harbour pressure");
     *load.lock().unwrap() = 5;
     until("recovered", || s.status().stored == 5);
     let end = s.shutdown();
@@ -345,7 +345,7 @@ fn a_scheduler_whose_thread_cannot_start_is_an_error_not_a_running_worker() {
     let r = IndexScheduler::start_with(
         v.store.clone(),
         src,
-        Arc::new(move || ws.clone()),
+        Arc::new(move || Ok(ws.clone())),
         Arc::new(|| good_probes(5)),
         fast(),
         std::thread::Builder::new().stack_size(usize::MAX / 2),
@@ -377,4 +377,76 @@ fn an_unreadable_queue_is_a_store_failure_never_an_empty_queue() {
     v.sql("ALTER TABLE embedding_space_state_hidden RENAME TO embedding_space_state");
     until("recovered", || s2.status().stored == 2);
     drop(s);
+}
+
+// ------------------------------------------------------------- WP-02 review findings
+
+fn start_ws(
+    v: &Vault,
+    src: Arc<Source>,
+    ws: memory_core::index_scheduler::Workspaces,
+    cfg: SchedulerConfig,
+) -> IndexScheduler {
+    IndexScheduler::start(v.store.clone(), src, ws, Arc::new(|| good_probes(5)), cfg)
+        .expect("the scheduler thread starts")
+}
+
+#[test]
+fn a_model_that_cannot_load_is_a_backed_off_load_failure_and_no_job_fails() {
+    let v = vault(4);
+    let src = source(&v, fitting());
+    *src.fail.lock().unwrap() = Some("integrity_failed");
+    let s = start(&v, src.clone(), Arc::new(Mutex::new(5)), fast());
+    until("load failed", || {
+        s.status().state == SchedulerState::LoadFailed
+    });
+    std::thread::sleep(Duration::from_millis(1000));
+    let attempts = src.loads.load(Ordering::SeqCst);
+    // poll 20 ms: without backoff about 50 attempts in a second; with it a handful
+    assert!(attempts <= 8, "{attempts} load attempts in a second");
+    let st = s.status();
+    assert_eq!(
+        (st.failed, st.claimed, st.stored),
+        (0, 0, 0),
+        "no job was touched"
+    );
+    assert_eq!(pending(&v), 4);
+    // the package is fixed: it loads and indexes everything
+    *src.fail.lock().unwrap() = None;
+    until("indexed", || s.status().stored == 4);
+    assert_eq!(s.status().failed, 0);
+}
+
+#[test]
+fn an_unreadable_workspace_list_is_a_store_failure_and_releases_a_held_model() {
+    let v = vault(2);
+    let src = source(&v, fitting());
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ws = {
+        let (b, ws) = (broken.clone(), vec![v.ws.clone(), v.other_ws.clone()]);
+        Arc::new(move || {
+            if b.load(Ordering::SeqCst) {
+                Err(memory_core::StoreError::Internal("synthetic".into()))
+            } else {
+                Ok(ws.clone())
+            }
+        })
+    };
+    let cfg = SchedulerConfig {
+        idle_unload: Duration::from_secs(3600),
+        pressure_unload: Duration::from_millis(150),
+        ..fast()
+    };
+    let s = start_ws(&v, src, ws, cfg);
+    until("indexed", || s.status().stored == 2);
+    assert_eq!(s.status().model, Residency::Loaded);
+    broken.store(true, Ordering::SeqCst);
+    until("store failed", || {
+        s.status().state == SchedulerState::StoreFailed
+    });
+    assert_ne!(s.status().state, SchedulerState::Idle);
+    until("released", || s.status().model == Residency::NotLoaded);
+    broken.store(false, Ordering::SeqCst);
+    v.add("later", "lantern harbour later");
+    until("recovered", || s.status().stored == 3);
 }

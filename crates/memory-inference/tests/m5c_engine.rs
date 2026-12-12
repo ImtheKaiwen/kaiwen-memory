@@ -890,7 +890,7 @@ fn the_scheduler_drives_the_local_engine_lazily_and_releases_its_weights_when_id
         src.clone(),
         Arc::new({
             let ws = ws.clone();
-            move || vec![ws.clone()]
+            move || Ok(vec![ws.clone()])
         }),
         Arc::new(probes),
         SchedulerConfig {
@@ -1037,7 +1037,8 @@ fn a_lazy_source_refuses_another_space_before_loading_and_reads_no_weight_withou
         .is_err()
     );
     // the same declared parameters but another composite identity (another weight digest): the
-    // construction cannot see it, the first real load refuses it and nothing is embedded
+    // construction cannot see it; the scheduler's load step (after its fit check) verifies the
+    // package and refuses it, so no job is ever given to a wrong model
     let mut forged = expected.clone();
     forged.model_sha256 = "0".repeat(64);
     let src = LocalEmbedderSource::lazy(
@@ -1049,16 +1050,15 @@ fn a_lazy_source_refuses_another_space_before_loading_and_reads_no_weight_withou
     )
     .unwrap();
     assert_eq!(src.engine().stats().loads, 0);
-    let e = src.load().unwrap();
     assert_eq!(
-        e.space().id(),
+        src.space().id(),
         forged.id(),
         "it declares only what it was asked for"
     );
-    let refused = e.embed(&texts(&["the cat"])).unwrap_err();
-    assert_eq!(refused.code, code::INTEGRITY);
+    assert_eq!(src.load().err(), Some(code::INTEGRITY));
+    assert_eq!(src.engine().stats().loads, 0);
     assert!(!src.engine().is_resident());
-    // the right space: a load happens only at the first embed, and release frees it
+    // the right space: nothing is loaded before the load step, and release frees it
     let src = LocalEmbedderSource::lazy(
         d.path(),
         vec![Box::new(ReferenceFactory)],
@@ -1070,16 +1070,17 @@ fn a_lazy_source_refuses_another_space_before_loading_and_reads_no_weight_withou
     assert_eq!(src.resident(), Some(false));
     assert!(src.plan().package_mb.is_some_and(|mb| mb >= 1));
     assert!(src.plan().cpu_backend);
-    let e = src.load().unwrap();
     assert_eq!(
         (src.engine().stats().loads, src.resident()),
         (0, Some(false))
     );
-    e.embed(&texts(&["the cat"])).unwrap();
+    let e = src.load().unwrap();
     assert_eq!(
         (src.engine().stats().loads, src.resident()),
         (1, Some(true))
     );
+    e.embed(&texts(&["the cat"])).unwrap();
+    assert_eq!(src.engine().stats().loads, 1);
     src.release();
     assert_eq!(src.resident(), Some(false));
 }

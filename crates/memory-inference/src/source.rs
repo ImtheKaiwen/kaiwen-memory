@@ -78,7 +78,9 @@ impl EmbedderSource for LocalEmbedderSource {
         self.plan
     }
     fn load(&self) -> Result<Arc<dyn Embedder>, &'static str> {
-        // the weights are loaded (and verified) by the first embed of the first batch
+        // verified and loaded HERE, after the fit check and only when work is due: a package that
+        // cannot be loaded is a load failure of the scheduler, never a failure of each job
+        self.engine.preload().map_err(|e| e.code)?;
         Ok(self.engine.clone())
     }
     fn release(&self) {

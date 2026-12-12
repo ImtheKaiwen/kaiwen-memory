@@ -87,7 +87,7 @@ pub struct DaemonOptions {
 
 /// How a caller asked for the background indexing worker (M5-G, WP-02).
 pub enum IndexSetup {
-    Enabled(IndexOptions),
+    Enabled(Box<IndexOptions>),
     /// Indexing was asked for but cannot run (for example a build without the inference
     /// feature, or a configuration the caller refused): reported as `failed` with this stable
     /// code; the daemon serves lexically.
@@ -372,7 +372,7 @@ impl Daemon {
         let indexing = match opts.index {
             None => Indexing::Disabled,
             Some(IndexSetup::Unavailable(code)) => Indexing::Failed(code),
-            Some(IndexSetup::Enabled(o)) => start_indexing(&store, &opts.dir, o),
+            Some(IndexSetup::Enabled(o)) => start_indexing(&store, &opts.dir, *o),
         };
         if let Indexing::Failed(code) = &indexing {
             shared.log.emit(
@@ -862,7 +862,6 @@ fn start_indexing(store: &Arc<SqliteStore>, dir: &std::path::Path, o: IndexOptio
         use memory_core::Store;
         st.list_workspaces(&system)
             .map(|w| w.into_iter().map(|w| w.id).collect())
-            .unwrap_or_default()
     });
     let probe = o.probe.unwrap_or_else(|| {
         let p = probes::Prober::new(Some(dir.to_path_buf()), None);

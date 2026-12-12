@@ -112,12 +112,12 @@ fn cfg() -> SchedulerConfig {
 
 fn enabled(v: &Vault, space_id: &str, src: Arc<dyn EmbedderSource>) -> DaemonOptions {
     let mut o = DaemonOptions::new(v.dir.path());
-    o.index = Some(IndexSetup::Enabled(IndexOptions {
+    o.index = Some(IndexSetup::Enabled(Box::new(IndexOptions {
         space_id: space_id.into(),
         make_source: Box::new(move |_| Ok(src)),
         config: cfg(),
         probe: Some(Arc::new(good)),
-    }));
+    })));
     o
 }
 
@@ -253,12 +253,12 @@ fn a_worker_that_cannot_start_is_reported_failed_never_running() {
     d.stop();
     // a source that could not be built
     let mut o = DaemonOptions::new(v.dir.path());
-    o.index = Some(IndexSetup::Enabled(IndexOptions {
+    o.index = Some(IndexSetup::Enabled(Box::new(IndexOptions {
         space_id: v.space.id(),
         make_source: Box::new(|_| Err("PACKAGE_INVALID")),
         config: cfg(),
         probe: Some(Arc::new(good)),
-    }));
+    })));
     let d = Daemon::start(o).unwrap();
     assert_eq!(d.index_status().reasons, vec!["PACKAGE_INVALID"]);
     // the daemon itself serves normally

@@ -115,7 +115,12 @@ impl Prober {
     /// `vault` and `model`: directories whose volumes' free space is measured.
     pub fn new(vault: Option<std::path::PathBuf>, model: Option<std::path::PathBuf>) -> Self {
         Self {
-            dirs: vault.into_iter().chain(model).collect(),
+            // relative directories are made absolute, so a volume root can be found
+            dirs: vault
+                .into_iter()
+                .chain(model)
+                .map(|d| std::path::absolute(&d).unwrap_or(d))
+                .collect(),
             cache: std::sync::Mutex::new(None),
         }
     }
@@ -174,8 +179,16 @@ fn run_bounded(
             }
             _ => {
                 let _ = child.kill();
-                let _ = child.wait();
-                break None;
+                // a child stuck in the kernel may not die: wait a bounded time, then give it up
+                // (its reader thread ends when the pipe closes) rather than block the caller
+                let reap = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while std::time::Instant::now() < reap {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                return None;
             }
         }
     };
@@ -209,7 +222,8 @@ $bat = @(Get-CimInstance -ClassName Win32_Battery | ForEach-Object { [int]$_.Bat
 $disks = @()
 foreach ($i in 0..3) {
   $p = [Environment]::GetEnvironmentVariable("KAIWEN_PROBE_DIR$i")
-  if ($p) { $d = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($p)); $disks += [int64]($d.AvailableFreeSpace / 1MB) }
+  # one directory that cannot be measured leaves the others (and RAM, load, power) intact
+  if ($p) { try { $d = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($p)); $disks += [int64]($d.AvailableFreeSpace / 1MB) } catch { } }
 }
 [pscustomobject]@{ free_kb = [int64]$os.FreePhysicalMemory; cpu = $cpu; battery = $bat; disks_mb = $disks } | ConvertTo-Json -Compress"#;
 
@@ -499,6 +513,12 @@ mod tests {
             Some(false)
         );
         assert_eq!(parse_pmset_on_battery("??"), None);
+    }
+
+    #[test]
+    fn relative_directories_are_measured_as_absolute_paths() {
+        let p = Prober::new(Some(std::path::PathBuf::from("relative-vault")), None);
+        assert!(p.dirs.iter().all(|d| d.is_absolute()), "{:?}", p.dirs);
     }
 
     #[test]

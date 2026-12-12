@@ -198,7 +198,11 @@ impl Shared {
     }
 }
 
-pub type Workspaces = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+/// The workspaces to look at; an error is a store failure, never "no workspace".
+pub type Workspaces = Arc<dyn Fn() -> Result<Vec<String>, StoreError> + Send + Sync>;
+
+/// The longest wait between two attempts to load a model that failed to load.
+pub const MAX_LOAD_BACKOFF: Duration = Duration::from_secs(300);
 pub type Probe = Arc<dyn Fn() -> Probes + Send + Sync>;
 
 pub struct IndexScheduler {
@@ -345,6 +349,8 @@ fn run<S: IndexStore>(
     let mut last_work = Instant::now();
     // since when the scheduler has been unable to run batches (paused, pressure, fallback)
     let mut blocked_since: Option<Instant> = None;
+    // consecutive load failures: each retry re-verifies the package, so they back off
+    let mut load_failures: u32 = 0;
     let release = |loaded: &mut Option<Loaded<S>>| {
         if loaded.take().is_some() {
             source.release();
@@ -380,36 +386,34 @@ fn run<S: IndexStore>(
                 continue;
             }
         }
-        // (1) pressure: pace is decided before every batch from a fresh probe
-        let probes = probe();
-        let sched = schedule(&probes, &cfg.settings, &cfg.thresholds);
-        if sched.pace == Pace::Pause {
-            shared.set(SchedulerState::PressurePaused, sched.reasons);
+        // (1) due work: a count only, no model is loaded and no probe runs to ask. A workspace
+        // that cannot be read is a store failure, never an empty queue; the others still count.
+        let mut pending: u64 = 0;
+        let mut read_failed = false;
+        match workspaces() {
+            Err(_) => read_failed = true,
+            Ok(list) => {
+                for ws in &list {
+                    match store.space_statuses(ws) {
+                        Ok(st) => {
+                            pending += st
+                                .iter()
+                                .filter(|s| s.space_id == space_id)
+                                .map(|s| s.pending)
+                                .sum::<u64>();
+                        }
+                        Err(_) => read_failed = true,
+                    }
+                }
+            }
+        }
+        shared.lock().status.pending = pending;
+        if read_failed && pending == 0 {
+            shared.set(SchedulerState::StoreFailed, vec!["STORE_ERROR"]);
             let d = blocked(&mut loaded, &mut blocked_since);
             shared.wait(d);
             continue;
         }
-        // (2) due work: a count only, no model is loaded to ask; a failed read proves nothing
-        let mut pending: u64 = 0;
-        let mut read_failed = false;
-        for ws in workspaces().iter() {
-            match store.space_statuses(ws) {
-                Ok(list) => {
-                    pending += list
-                        .iter()
-                        .filter(|s| s.space_id == space_id)
-                        .map(|s| s.pending)
-                        .sum::<u64>();
-                }
-                Err(_) => read_failed = true,
-            }
-        }
-        if read_failed {
-            shared.set(SchedulerState::StoreFailed, vec!["STORE_ERROR"]);
-            shared.wait(cfg.poll);
-            continue;
-        }
-        shared.lock().status.pending = pending;
         if pending == 0 {
             blocked_since = None;
             if loaded.is_some() && last_work.elapsed() >= cfg.idle_unload {
@@ -423,6 +427,15 @@ fn run<S: IndexStore>(
             } else {
                 cfg.poll
             };
+            shared.wait(d);
+            continue;
+        }
+        // (2) pressure: the pace is decided before every batch from a fresh probe
+        let probes = probe();
+        let sched = schedule(&probes, &cfg.settings, &cfg.thresholds);
+        if sched.pace == Pace::Pause {
+            shared.set(SchedulerState::PressurePaused, sched.reasons);
+            let d = blocked(&mut loaded, &mut blocked_since);
             shared.wait(d);
             continue;
         }
@@ -455,6 +468,13 @@ fn run<S: IndexStore>(
                 shared.wait(d);
                 continue;
             }
+            // a pause or shutdown that arrived while probing: no model is loaded for it
+            {
+                let g = shared.lock();
+                if g.stop || g.paused {
+                    continue;
+                }
+            }
             // (4) lazy load; a model of another space is never used
             match source.load() {
                 Ok(e) if e.space().id() == space_id => {
@@ -464,16 +484,25 @@ fn run<S: IndexStore>(
                     let mut g = shared.lock();
                     g.held = true;
                     g.status.loads += 1;
+                    load_failures = 0;
                 }
-                Ok(_) => {
-                    source.release();
-                    shared.set(SchedulerState::LoadFailed, vec!["SPACE_MISMATCH"]);
-                    shared.wait(cfg.poll);
-                    continue;
-                }
-                Err(code) => {
+                failed => {
+                    // nothing was claimed: queued jobs are untouched. Retries back off, since each
+                    // one verifies the whole package again.
+                    let code = match failed {
+                        Ok(_) => {
+                            source.release();
+                            "SPACE_MISMATCH"
+                        }
+                        Err(code) => code,
+                    };
+                    load_failures = load_failures.saturating_add(1);
                     shared.set(SchedulerState::LoadFailed, vec![code]);
-                    shared.wait(cfg.poll);
+                    let backoff = cfg
+                        .poll
+                        .saturating_mul(1u32 << (load_failures - 1).min(16))
+                        .min(MAX_LOAD_BACKOFF.max(cfg.poll));
+                    shared.wait(backoff);
                     continue;
                 }
             }
@@ -488,9 +517,17 @@ fn run<S: IndexStore>(
             cfg.worker.batch
         };
         {
+            // a pause or shutdown requested since the top of the loop: no new batch starts
             let mut g = shared.lock();
+            if g.stop || g.paused {
+                continue;
+            }
             g.status.state = SchedulerState::Running;
-            g.status.reasons = sched.reasons;
+            let mut reasons = sched.reasons;
+            if read_failed {
+                reasons.push("STORE_ERROR");
+            }
+            g.status.reasons = reasons;
             g.running = true;
         }
         let result: Result<Progress, StoreError> = l.worker.run_batch(batch);
@@ -524,7 +561,8 @@ fn run<S: IndexStore>(
             }
             Err(_) => {
                 shared.set(SchedulerState::StoreFailed, vec!["STORE_ERROR"]);
-                shared.wait(cfg.poll);
+                let d = blocked(&mut loaded, &mut blocked_since);
+                shared.wait(d);
             }
         }
     }
