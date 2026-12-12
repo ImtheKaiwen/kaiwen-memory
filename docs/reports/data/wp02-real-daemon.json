@@ -10,7 +10,7 @@
         "pending": 6,
         "space": "spc_9a6298da5a0f2ce4c515253e7d267a2a",
         "package_mb": 466,
-        "create_space_peak_ws_mb": 1162
+        "create_space_peak_ws_mb": 1168
       },
       "5_fit_before_load": {
         "daemon_ws_mb": 9,
@@ -23,19 +23,19 @@
         "state": "lexical_fallback"
       },
       "6_indexed": {
-        "seconds": 6.45,
-        "daemon_ws_before_load_mb": 8.8,
+        "seconds": 6.35,
+        "daemon_ws_before_load_mb": 8.9,
         "daemon_peak_ws_mb": 1173.3,
         "min_paced_seconds": 1.5,
         "batches": 6,
         "stored": 6,
-        "daemon_ws_after_mb": 713.5,
+        "daemon_ws_after_mb": 713.9,
         "model": "loaded",
         "loads": 1,
         "space_id": "spc_9a6298da5a0f2ce4c515253e7d267a2a"
       },
       "9_idle_unload": {
-        "daemon_ws_after_unload_mb": 17.5,
+        "daemon_ws_after_unload_mb": 17.2,
         "unloads": 1,
         "model": "not_loaded"
       },
@@ -48,9 +48,9 @@
         "stored_after_resume": 8
       },
       "12_agent_denied": {
-        "state_after": "running",
+        "state_after": "idle",
         "codes": {
-          "/v1/workspaces/ws_1f18d996f17867b1c3e722d58c3460dd/index/spaces": 403,
+          "/v1/workspaces/ws_100e5805e65ff12ddd00fd72298a5b3d/index/spaces": 403,
           "/v1/admin/indexing/pause": 403,
           "/v1/admin/indexing": 403
         }
@@ -83,7 +83,7 @@
         "pending": 6,
         "space": "spc_e359730378c3bcd1e35d98f9b8d49929",
         "package_mb": 211,
-        "create_space_peak_ws_mb": 831
+        "create_space_peak_ws_mb": 820
       },
       "5_fit_before_load": {
         "daemon_ws_mb": 9,
@@ -96,19 +96,19 @@
         "state": "lexical_fallback"
       },
       "6_indexed": {
-        "seconds": 6.48,
-        "daemon_ws_before_load_mb": 8.7,
-        "daemon_peak_ws_mb": 832.7,
+        "seconds": 6.62,
+        "daemon_ws_before_load_mb": 9,
+        "daemon_peak_ws_mb": 832.9,
         "min_paced_seconds": 1.5,
         "batches": 6,
         "stored": 6,
-        "daemon_ws_after_mb": 425.5,
+        "daemon_ws_after_mb": 425.8,
         "model": "loaded",
         "loads": 1,
         "space_id": "spc_e359730378c3bcd1e35d98f9b8d49929"
       },
       "9_idle_unload": {
-        "daemon_ws_after_unload_mb": 18.4,
+        "daemon_ws_after_unload_mb": 18.2,
         "unloads": 1,
         "model": "not_loaded"
       },
@@ -121,9 +121,9 @@
         "stored_after_resume": 8
       },
       "12_agent_denied": {
-        "state_after": "running",
+        "state_after": "idle",
         "codes": {
-          "/v1/workspaces/ws_777017105c3e01f9e516b8b6e3659fe0/index/spaces": 403,
+          "/v1/workspaces/ws_4ea89ab964e2f3a0cd57f8f601d9581a/index/spaces": 403,
           "/v1/admin/indexing/pause": 403,
           "/v1/admin/indexing": 403
         }
@@ -148,6 +148,7 @@
   "platform": {
     "os": "Windows 11 Home 10.0.26300",
     "cpu_threads": 12,
+    "build": "release, --features inference",
     "measurement": "Get-Process WorkingSet64/PeakWorkingSet64 of the daemon and of the create-space process (sampled every 25 ms)",
     "date": "2026-12-12"
   }

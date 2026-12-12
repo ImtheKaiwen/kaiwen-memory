@@ -58,7 +58,7 @@ kaiwen-memory index create-space --workspace <ws> --package <installed package d
 kaiwen-memory stop    # then edit config.json, then: kaiwen-memory start
 kaiwen-memory index status | index pause | index resume
 kaiwen-memory index spaces --workspace <ws>  |  index activate --workspace <ws> --space <spc_...>
-kaiwen-memory resources --model-package-mb 466 --model-ram-mb 1162   # advice, measured probes
+kaiwen-memory resources --model-package-mb 466 --model-ram-mb 1168   # advice, measured probes
 ```
 
 ```json
@@ -66,7 +66,7 @@ kaiwen-memory resources --model-package-mb 466 --model-ram-mb 1162   # advice, m
   "enabled": true,
   "model_package": "C:\\models\\multilingual-e5-small-662428a3c657eae1",
   "space_id": "spc_9a6298da5a0f2ce4c515253e7d267a2a",
-  "measured_runtime_ram_mb": 1162,
+  "measured_runtime_ram_mb": 1168,
   "ram_budget_mb": 2048,
   "profile": null, "max_ram_mb": null, "max_threads": null, "allow_on_battery": false,
   "batch": 16, "pause_ms": 0, "idle_unload_secs": 300, "pressure_unload_secs": 60, "poll_ms": 5000
@@ -83,16 +83,16 @@ kaiwen-memory resources --model-package-mb 466 --model-ram-mb 1162   # advice, m
 
 **Platform probes (`memory_daemon::probes::Prober`).** Fixed read-only utilities, fixed paths and arguments, no shell, directories in environment variables, an 8 s timeout, a 10 s cache. Measured on this Windows 11 machine (12 threads): free RAM about 3.6 to 4.1 GB, free disk of the vault volume about 13.8 GB, power `on_battery = false` (battery present, on AC). **Load is unknown here**: `Win32_Processor.LoadPercentage` is empty and the `Win32_PerfFormattedData_PerfOS_Processor` class is absent on this machine, so the worker shrinks (`LOAD_UNKNOWN`: quarter batches, at least 100 ms between them). Linux: `/proc`, `df -Pk`, `/sys/class/power_supply`; macOS: `vm_stat`, `sysctl vm.loadavg`, `df -Pk`, `pmset -g batt` (compiled and unit-tested on CI, not run against a real Mac here). GPU, VRAM and SIMD stay unknown.
 
-**Real daemon validation** (`tools/measure/wp02_real_daemon.ps1`, data `docs/reports/data/wp02-real-daemon.json`, Windows 11, release build with `inference`, 6 synthetic TR/EN memories, sequential):
+**Real daemon validation** (final code, after the review fixes; `tools/measure/wp02_real_daemon.ps1`, data `docs/reports/data/wp02-real-daemon.json`, Windows 11, release build with `inference`, 6 synthetic TR/EN memories, sequential):
 
 | | E5 Small | Granite 97M R2 |
 | --- | --- | --- |
 | package on disk | 466 MB | 211 MB |
-| peak working set while creating the space (one load) | 1 162 MB | 831 MB |
-| daemon before load / after indexing (retained) / peak | 8.8 / 713.5 / 1 173 MB | 8.7 / 425.5 / 833 MB |
-| after idle unload | 17.5 MB | 18.4 MB |
+| peak working set while creating the space (one load) | 1 168 MB | 820 MB |
+| daemon before load / after indexing (retained) / peak | 8.9 / 713.9 / 1 173 MB | 9.0 / 425.8 / 833 MB |
+| after idle unload | 17.2 MB | 18.2 MB |
 | fit refused before any load when RAM unmeasured | yes (`MODEL_RAM_NOT_MEASURED`, loads 0) | yes |
-| indexed 6 with batch 1 and 300 ms pause | 6.45 s (paced minimum 1.5 s) | 6.48 s |
+| indexed 6 with batch 1 and 300 ms pause | 6.35 s (paced minimum 1.5 s) | 6.62 s |
 | idle unload, reload for new work | unloads 1, loads 2 | same |
 | pause: nothing stored while paused; resume | yes | yes |
 | restricted agent on status, pause, spaces | 403, 403, 403 | same |
