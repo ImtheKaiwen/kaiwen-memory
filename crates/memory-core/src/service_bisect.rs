@@ -63,7 +63,7 @@ pub struct BisectRequest {
     /// As `good`, or `head`.
     pub bad: String,
     pub order: Order,
-    /// Snapshots evaluated at most (1 to [`MAX_EVALUATIONS`]).
+    /// Snapshots evaluated at most (1 to 256).
     pub max_evaluations: usize,
 }
 
