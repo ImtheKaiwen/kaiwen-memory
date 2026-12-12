@@ -349,8 +349,12 @@ fn run<S: IndexStore>(
     let mut last_work = Instant::now();
     // since when the scheduler has been unable to run batches (paused, pressure, fallback)
     let mut blocked_since: Option<Instant> = None;
-    // consecutive load failures: each retry re-verifies the package, so they back off
+    // consecutive load failures: each retry re-verifies the package, so they back off until a
+    // monotonic deadline that wake-ups cannot shorten
     let mut load_failures: u32 = 0;
+    let mut retry_load_at: Option<Instant> = None;
+    // the earliest start of the next batch (the pacing pause survives pause/resume)
+    let mut next_batch_at = Instant::now();
     let release = |loaded: &mut Option<Loaded<S>>| {
         if loaded.take().is_some() {
             source.release();
@@ -430,11 +434,37 @@ fn run<S: IndexStore>(
             shared.wait(d);
             continue;
         }
+        // a model that failed to load is not tried again before its backoff ends, however
+        // often new work wakes the scheduler (each attempt verifies the whole package)
+        if loaded.is_none()
+            && let Some(at) = retry_load_at
+        {
+            let now = Instant::now();
+            if now < at {
+                shared.wait((at - now).min(cfg.poll));
+                continue;
+            }
+        }
         // (2) pressure: the pace is decided before every batch from a fresh probe
         let probes = probe();
         let sched = schedule(&probes, &cfg.settings, &cfg.thresholds);
         if sched.pace == Pace::Pause {
             shared.set(SchedulerState::PressurePaused, sched.reasons);
+            let d = blocked(&mut loaded, &mut blocked_since);
+            shared.wait(d);
+            continue;
+        }
+        // memory pressure while the model is RESIDENT: its weights are already counted in what
+        // the operating system reports as used, so the load budget is not asked for again; what
+        // must stay true is that the machine keeps `min_ram_headroom_mb` free. Below it (as
+        // measured; an unknown value is not read as pressure) indexing stops, and a sustained low
+        // releases the model like any other sustained block.
+        if loaded.is_some()
+            && probes
+                .ram_available_mb
+                .is_some_and(|free| free < cfg.thresholds.min_ram_headroom_mb)
+        {
+            shared.set(SchedulerState::PressurePaused, vec!["RAM_LOW_WHILE_LOADED"]);
             let d = blocked(&mut loaded, &mut blocked_since);
             shared.wait(d);
             continue;
@@ -485,6 +515,7 @@ fn run<S: IndexStore>(
                     g.held = true;
                     g.status.loads += 1;
                     load_failures = 0;
+                    retry_load_at = None;
                 }
                 failed => {
                     // nothing was claimed: queued jobs are untouched. Retries back off, since each
@@ -502,14 +533,18 @@ fn run<S: IndexStore>(
                         .poll
                         .saturating_mul(1u32 << (load_failures - 1).min(16))
                         .min(MAX_LOAD_BACKOFF.max(cfg.poll));
-                    shared.wait(backoff);
+                    retry_load_at = Some(Instant::now() + backoff);
                     continue;
                 }
             }
         }
-        blocked_since = None;
-        // (5) one batch at the size the schedule allows, then the pacing pause
+        // (5) one batch at the size the schedule allows, never before the pacing deadline of the
+        // previous one (a pause/resume in between does not cut it short)
         let Some(l) = loaded.as_ref() else { continue };
+        if Instant::now() < next_batch_at {
+            shared.pace_until(next_batch_at);
+            continue;
+        }
         let shrink = sched.pace == Pace::Shrink;
         let batch = if shrink {
             shrunk_batch(cfg.worker.batch)
@@ -535,6 +570,8 @@ fn run<S: IndexStore>(
         shared.lock().running = false;
         match result {
             Ok(p) => {
+                // a batch ran: whatever blocked the scheduler is over
+                blocked_since = None;
                 let mut g = shared.lock();
                 g.status.batches += 1;
                 g.status.claimed += p.claimed as u64;
@@ -551,8 +588,9 @@ fn run<S: IndexStore>(
                     } else {
                         cfg.worker.pause_us
                     };
+                    next_batch_at = ended + Duration::from_micros(pause);
                     if pause > 0 {
-                        shared.pace_until(ended + Duration::from_micros(pause));
+                        shared.pace_until(next_batch_at);
                     }
                 } else {
                     // due work that was not claimable yet (a retry waits for its time)
@@ -560,6 +598,8 @@ fn run<S: IndexStore>(
                 }
             }
             Err(_) => {
+                // consecutive batch failures keep ONE blocked interval: a resident model is
+                // released after `pressure_unload` of them
                 shared.set(SchedulerState::StoreFailed, vec!["STORE_ERROR"]);
                 let d = blocked(&mut loaded, &mut blocked_since);
                 shared.wait(d);

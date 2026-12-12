@@ -450,3 +450,148 @@ fn an_unreadable_workspace_list_is_a_store_failure_and_releases_a_held_model() {
     v.add("later", "lantern harbour later");
     until("recovered", || s.status().stored == 3);
 }
+
+// ------------------------------------------------------------- WP-02 closure corrections
+
+fn start_probe(
+    v: &Vault,
+    src: Arc<Source>,
+    probe: memory_core::index_scheduler::Probe,
+    cfg: SchedulerConfig,
+) -> IndexScheduler {
+    let ws = vec![v.ws.clone(), v.other_ws.clone()];
+    IndexScheduler::start(
+        v.store.clone(),
+        src,
+        Arc::new(move || Ok(ws.clone())),
+        probe,
+        cfg,
+    )
+    .expect("the scheduler thread starts")
+}
+
+#[test]
+fn sustained_batch_store_failures_release_a_resident_model() {
+    let v = vault(2);
+    let src = source(&v, fitting());
+    let cfg = SchedulerConfig {
+        idle_unload: Duration::from_secs(3600),
+        pressure_unload: Duration::from_millis(200),
+        ..fast()
+    };
+    let s = start(&v, src, Arc::new(Mutex::new(5)), cfg);
+    until("indexed", || s.status().stored == 2);
+    assert_eq!(s.status().model, Residency::Loaded);
+    // claiming jobs fails from now on (reading the queue still works): every batch fails
+    v.sql("CREATE TRIGGER wp02_no_claim BEFORE UPDATE ON index_jobs BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    v.add("blocked", "lantern harbour blocked");
+    until("store failed", || {
+        s.status().state == SchedulerState::StoreFailed
+    });
+    // the failures are consecutive batches, not workspace reads: the blocked interval is kept
+    until("released after sustained batch failures", || {
+        s.status().model == Residency::NotLoaded
+    });
+    assert_eq!(s.status().stored, 2);
+    v.sql("DROP TRIGGER wp02_no_claim");
+    until("recovered", || s.status().stored == 3);
+    assert_eq!(pending(&v), 0);
+}
+
+#[test]
+fn wake_ups_never_bring_a_load_retry_forward() {
+    let v = vault(2);
+    let src = source(&v, fitting());
+    *src.fail.lock().unwrap() = Some("integrity_failed");
+    let s = Arc::new(start(&v, src.clone(), Arc::new(Mutex::new(5)), fast()));
+    until("load failed", || {
+        s.status().state == SchedulerState::LoadFailed
+    });
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let spam = {
+        let (s, stop) = (s.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                s.wake();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+    let before = src.loads.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(1200));
+    let tried = src.loads.load(Ordering::SeqCst) - before;
+    stop.store(true, Ordering::SeqCst);
+    spam.join().unwrap();
+    // backoff 20, 40, 80, 160, 320, 640 ms...: a handful at most, never one per wake-up
+    assert!(tried <= 6, "{tried} load attempts under a wake-up storm");
+    // the owner can still pause and resume at once
+    s.pause();
+    until("paused", || s.status().state == SchedulerState::Paused);
+    s.resume();
+    until("not paused", || s.status().state != SchedulerState::Paused);
+}
+
+#[test]
+fn rapid_pause_and_resume_never_cut_the_pacing_pause() {
+    let v = vault(6);
+    let src = source(&v, fitting());
+    let s = Arc::new(start(&v, src, Arc::new(Mutex::new(75)), fast()));
+    until("first", || s.status().stored >= 1);
+    let t = Instant::now();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let toggler = {
+        let (s, stop) = (s.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                s.pause();
+                std::thread::sleep(Duration::from_millis(1));
+                s.resume();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+    until("done", || s.status().stored == 6);
+    let took = t.elapsed();
+    stop.store(true, Ordering::SeqCst);
+    toggler.join().unwrap();
+    s.resume();
+    assert!(took >= Duration::from_millis(5 * 100), "{took:?}");
+}
+
+#[test]
+fn low_ram_while_resident_stops_indexing_and_releases_the_model() {
+    let v = vault(2);
+    let src = source(&v, fitting());
+    let free = Arc::new(Mutex::new(16_384u64));
+    let probe: memory_core::index_scheduler::Probe = {
+        let free = free.clone();
+        Arc::new(move || Probes {
+            ram_available_mb: Some(*free.lock().unwrap()),
+            ..good_probes(5)
+        })
+    };
+    let cfg = SchedulerConfig {
+        idle_unload: Duration::from_secs(3600),
+        pressure_unload: Duration::from_millis(200),
+        ..fast()
+    };
+    let s = start_probe(&v, src.clone(), probe, cfg);
+    until("indexed", || s.status().stored == 2);
+    // the model stays resident; 1.5 GB free is enough to keep it (above the 1 GB headroom),
+    // although a NEW load of this model would need its full budget
+    *free.lock().unwrap() = 1_500;
+    v.add("still fine", "lantern harbour still");
+    until("indexed with the model resident", || s.status().stored == 3);
+    // below the headroom: no batch, and after the sustained low the model is released
+    *free.lock().unwrap() = 500;
+    v.add("low", "lantern harbour low");
+    until("pressure", || {
+        s.status().reasons == vec!["RAM_LOW_WHILE_LOADED"]
+    });
+    until("released", || s.status().model == Residency::NotLoaded);
+    assert_eq!(s.status().stored, 3);
+    // memory comes back: a new load (with its full fit check) and the queue drains
+    *free.lock().unwrap() = 16_384;
+    until("recovered", || s.status().stored == 4);
+    assert_eq!(src.loads.load(Ordering::SeqCst), 2);
+}
