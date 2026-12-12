@@ -795,7 +795,15 @@ fn concurrent_writes_never_change_the_answer_for_an_earlier_commit() {
         let writer = s.spawn(|| {
             for i in 0..15 {
                 v.revise(&a, &format!("lantern rewritten {i}"));
-                v.add(&format!("new {i}"), "lantern lantern lantern");
+                // not shared: a label would move the policy revision, and a policy that keeps
+                // moving is (rightly) answered with POLICY_CHANGING, not with a result
+                v.add_to(
+                    &v.ws,
+                    Some(&v.project),
+                    &format!("new {i}"),
+                    "lantern lantern lantern",
+                    false,
+                );
             }
         });
         while !writer.is_finished() {
