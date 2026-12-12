@@ -453,7 +453,8 @@ pub struct CheckpointDto {
     pub project_id: Option<String>,
     pub number: u64,
     pub session_revision: u64,
-    pub memory_commit_seq: u64,
+    /// Commit head when the checkpoint was taken; null when it is withheld from this caller.
+    pub memory_commit_seq: Option<u64>,
     pub trigger: String,
     pub privacy: String,
     pub task: String,
@@ -470,8 +471,9 @@ pub struct CheckpointDto {
     pub created_at: String,
 }
 
-impl From<&Checkpoint> for CheckpointDto {
-    fn from(c: &Checkpoint) -> Self {
+impl CheckpointDto {
+    /// `head`: the caller may be told the commit head (`MemoryService::head_disclosed`).
+    pub fn new(c: &Checkpoint, head: bool) -> Self {
         let b = &c.body;
         Self {
             id: c.id.clone(),
@@ -480,7 +482,7 @@ impl From<&Checkpoint> for CheckpointDto {
             project_id: c.project_id.clone(),
             number: c.number,
             session_revision: c.session_revision,
-            memory_commit_seq: c.memory_commit_seq,
+            memory_commit_seq: head.then_some(c.memory_commit_seq),
             trigger: c.trigger.as_str().into(),
             privacy: c.privacy.as_str().into(),
             task: b.task.clone(),
@@ -528,10 +530,10 @@ pub struct CheckpointStatusDto {
     pub freshness: String,
 }
 
-impl From<&CheckpointStatus> for CheckpointStatusDto {
-    fn from(s: &CheckpointStatus) -> Self {
+impl CheckpointStatusDto {
+    pub fn new(s: &CheckpointStatus, head: bool) -> Self {
         Self {
-            checkpoint: (&s.checkpoint).into(),
+            checkpoint: CheckpointDto::new(&s.checkpoint, head),
             outdated: s.outdated,
             reasons: s.reasons.clone(),
             freshness: s.freshness.into(),
@@ -892,7 +894,8 @@ pub struct ReceiptDto {
     pub destination: String,
     pub project_id: Option<String>,
     pub query_sha256: Option<String>,
-    pub memory_commit_seq: u64,
+    /// The commit the package describes; null when it is withheld from this caller.
+    pub memory_commit_seq: Option<u64>,
     pub policy_revision: u64,
     pub grant: String,
     pub compiler_version: String,
@@ -915,7 +918,7 @@ pub struct ReceiptDto {
 }
 
 impl ReceiptDto {
-    pub fn new(r: &Receipt, redacted: bool) -> Self {
+    pub fn new(r: &Receipt, commit_seq: Option<u64>, redacted: bool) -> Self {
         Self {
             context_id: r.id.clone(),
             principal_id: r.principal_id.clone(),
@@ -929,7 +932,7 @@ impl ReceiptDto {
             destination: r.destination.label(),
             project_id: r.project_id.clone(),
             query_sha256: r.query_sha256.clone(),
-            memory_commit_seq: r.head_seq,
+            memory_commit_seq: commit_seq,
             policy_revision: r.policy_revision,
             grant: r.grant.clone(),
             compiler_version: r.compiler_version.clone(),
@@ -960,7 +963,7 @@ impl ReceiptDto {
 
 impl From<&ReceiptView> for ReceiptDto {
     fn from(v: &ReceiptView) -> Self {
-        ReceiptDto::new(&v.receipt, v.redacted)
+        ReceiptDto::new(&v.receipt, v.commit_seq, v.redacted)
     }
 }
 
@@ -976,7 +979,7 @@ impl From<&Compiled> for CompiledDto {
         Self {
             context_id: c.receipt.id.clone(),
             text: c.text.clone(),
-            receipt: ReceiptDto::new(&c.receipt, false),
+            receipt: ReceiptDto::new(&c.receipt, c.commit_seq, false),
         }
     }
 }

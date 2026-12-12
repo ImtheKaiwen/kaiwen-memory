@@ -22,6 +22,7 @@ pub(crate) fn exec(
     c: &Connection,
     cmd: &IndexCommand,
     faults: &Faults,
+    owed: &std::collections::BTreeSet<String>,
 ) -> Result<WriteOutcome, StoreError> {
     match cmd {
         IndexCommand::CreateSpace {
@@ -141,7 +142,7 @@ pub(crate) fn exec(
             lease_us,
             max,
         } => done(IndexOutcome::Jobs(claim(
-            c, space_id, worker, *now_us, *lease_us, *max,
+            c, space_id, worker, *now_us, *lease_us, *max, owed,
         )?)),
         IndexCommand::CompleteBatch { items } => {
             let mut out = Vec::with_capacity(items.len());
@@ -287,15 +288,17 @@ fn claim(
     now: i64,
     lease: i64,
     max: usize,
+    owed: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<IndexJob>, StoreError> {
     let due: Vec<(String, String, i64)> = c
         .prepare_cached(
             "SELECT workspace_id, memory_id, revision FROM index_jobs
              WHERE space_id = ?1 AND ((state = 'pending' AND not_before_us <= ?2) OR (state = 'leased' AND lease_until_us < ?2))
+               AND workspace_id NOT IN (SELECT value FROM json_each(?4))
              ORDER BY not_before_us, workspace_id, memory_id LIMIT ?3",
         )
         .map_err(db_err)?
-        .query_map(params![space, now, max as i64], |r| {
+        .query_map(params![space, now, max as i64, crate::inbox::owed_json(owed)?], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .map_err(db_err)?

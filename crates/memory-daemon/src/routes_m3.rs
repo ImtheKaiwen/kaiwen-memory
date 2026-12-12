@@ -246,7 +246,7 @@ pub(super) fn route(
                 to_value(
                     if created { 201 } else { 200 },
                     &CheckpointCreatedDto {
-                        checkpoint: (&c).into(),
+                        checkpoint: CheckpointDto::new(&c, svc.head_disclosed(p, ws)),
                         created,
                     },
                 )
@@ -278,7 +278,8 @@ pub(super) fn route(
                         number(&q, "limit")?,
                     )?,
                 };
-                let items = items.iter().map(Into::into).collect();
+                let head = svc.head_disclosed(p, ws);
+                let items = items.iter().map(|c| CheckpointDto::new(c, head)).collect();
                 to_value(200, &CheckpointList { items })
             }),
         ),
@@ -287,7 +288,10 @@ pub(super) fn route(
             Box::new(move || {
                 query_params(query, &[])?;
                 let s = svc.get_checkpoint(p, ws, id)?;
-                to_value(200, &CheckpointStatusDto::from(&s))
+                to_value(
+                    200,
+                    &CheckpointStatusDto::new(&s, svc.head_disclosed(p, ws)),
+                )
             }),
         ),
         ("POST", ["checkpoints", id, "handoff"]) => (

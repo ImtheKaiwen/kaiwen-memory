@@ -43,6 +43,60 @@ fn blocked(code: &'static str, message: &str) -> StoreError {
     }
 }
 
+pub(crate) fn redaction_count(c: &Connection, ws: &str) -> Result<u64, StoreError> {
+    c.query_row(
+        "SELECT COUNT(*) FROM redactions WHERE workspace_id = ?1",
+        [ws],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n as u64)
+    .map_err(db_err)
+}
+
+/// Inside the writer's transaction: everything the package was authorized by still holds. The
+/// transaction is serialized with every policy, grant, principal, session and redaction write.
+fn receipt_is_current(
+    c: &Connection,
+    r: &Receipt,
+    basis: &memory_core::inbox::ReceiptBasis,
+) -> Result<(), StoreError> {
+    let ws = r.workspace_id.as_str();
+    let admin: Option<bool> = c
+        .query_row(
+            "SELECT is_admin FROM principals WHERE id = ?1 AND disabled_at_us IS NULL",
+            [&r.principal_id],
+            |x| x.get(0),
+        )
+        .optional()
+        .map_err(db_err)?;
+    let grant = match admin {
+        Some(true) => Some(memory_core::model::Grant::FULL),
+        Some(false) => crate::read::grant(c, &r.principal_id, ws)?,
+        None => None,
+    };
+    let session = get_session(c, ws, &r.session_id)?;
+    let current = grant == Some(basis.grant)
+        && basis.grant.read
+        && policy_revision(c, ws)? == r.policy_revision
+        && session.is_some_and(|s| {
+            s.principal_id == r.principal_id && s.epoch == r.epoch && s.state == basis.session_state
+        })
+        && redaction_count(c, ws)? == basis.redactions;
+    if current {
+        Ok(())
+    } else {
+        Err(blocked(
+            "COMPILATION_STALE",
+            "access, the sharing policy, the session or a redaction changed while the context was compiled: nothing was recorded",
+        ))
+    }
+}
+
+/// The workspaces that owe a redaction, as a JSON array for `json_each`.
+pub(crate) fn owed_json(owed: &std::collections::BTreeSet<String>) -> Result<String, StoreError> {
+    serde_json::to_string(owed).map_err(json_err)
+}
+
 fn event_from(r: &Row) -> rusqlite::Result<EventRecord> {
     let payload: Option<String> = r.get(17)?;
     Ok(EventRecord {
@@ -463,6 +517,7 @@ pub(crate) fn exec(
     cmd: &M3Command,
     cfg: SearchConfig,
     faults: &Faults,
+    owed: &std::collections::BTreeSet<String>,
 ) -> Result<WriteOutcome, StoreError> {
     let out = match cmd {
         M3Command::AcceptEvents {
@@ -475,15 +530,17 @@ pub(crate) fn exec(
             limit,
             now_us,
         } => {
+            // a payload an owed redaction covers is not handed to the processor
             let ids: Vec<(String, String)> = {
                 let mut st = c
                     .prepare_cached(
-                        "SELECT workspace_id, id FROM events WHERE state = 'accepted' AND (?1 IS NULL OR workspace_id = ?1) ORDER BY ingested_at_us, rowid LIMIT ?2",
+                        "SELECT workspace_id, id FROM events WHERE state = 'accepted' AND (?1 IS NULL OR workspace_id = ?1) AND workspace_id NOT IN (SELECT value FROM json_each(?3)) ORDER BY ingested_at_us, rowid LIMIT ?2",
                     )
                     .map_err(db_err)?;
-                st.query_map(params![workspace_id, *limit as i64], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+                st.query_map(
+                    params![workspace_id, *limit as i64, owed_json(owed)?],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
                 .map_err(db_err)?
                 .collect::<Result<_, _>>()
                 .map_err(db_err)?
@@ -748,7 +805,13 @@ pub(crate) fn exec(
             .map_err(map_write)?;
             M3Outcome::Policy(rev as u64)
         }
-        M3Command::SaveReceipt(r, quota) => {
+        M3Command::SaveReceipt(save) => {
+            let memory_core::inbox::ReceiptSave {
+                receipt: r,
+                basis,
+                quota,
+            } = &**save;
+            receipt_is_current(c, r, basis)?;
             within_quota(
                 count(
                     c,
@@ -1100,7 +1163,7 @@ impl InboxReads for SqliteStore {
             .map_err(db_err)
     }
     fn get_event(&self, ws: &str, id: &str) -> Result<Option<EventRecord>, StoreError> {
-        get_event(self.readers.get()?.conn(), ws, id)
+        self.content(ws, || get_event(self.readers.get()?.conn(), ws, id))
     }
     fn list_events(
         &self,
@@ -1109,19 +1172,21 @@ impl InboxReads for SqliteStore {
         state: Option<EventState>,
         limit: usize,
     ) -> Result<Vec<EventRecord>, StoreError> {
-        rows(
-            self.readers.get()?.conn(),
-            &format!(
-                "SELECT {EVENT_COLS} FROM events WHERE workspace_id = ?1 AND (?2 IS NULL OR principal_id = ?2) AND (?3 IS NULL OR state = ?3) ORDER BY ingested_at_us DESC, rowid DESC LIMIT ?4"
-            ),
-            vec![
-                ws.to_string().into(),
-                principal_id.map(str::to_string).into(),
-                state.map(|s| s.as_str().to_string()).into(),
-                (limit as i64).into(),
-            ],
-            event_from,
-        )
+        self.content(ws, || {
+            rows(
+                self.readers.get()?.conn(),
+                &format!(
+                    "SELECT {EVENT_COLS} FROM events WHERE workspace_id = ?1 AND (?2 IS NULL OR principal_id = ?2) AND (?3 IS NULL OR state = ?3) ORDER BY ingested_at_us DESC, rowid DESC LIMIT ?4"
+                ),
+                vec![
+                    ws.to_string().into(),
+                    principal_id.map(str::to_string).into(),
+                    state.map(|s| s.as_str().to_string()).into(),
+                    (limit as i64).into(),
+                ],
+                event_from,
+            )
+        })
     }
     fn capture_cursor(
         &self,
@@ -1154,16 +1219,18 @@ impl InboxReads for SqliteStore {
         )
     }
     fn get_candidate(&self, ws: &str, id: &str) -> Result<Option<MemoryCandidate>, StoreError> {
-        self.readers
-            .get()?
-            .conn()
-            .query_row(
-                &format!("SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND id = ?2"),
-                params![ws, id],
-                candidate_from,
-            )
-            .optional()
-            .map_err(db_err)
+        self.content(ws, || {
+            self.readers
+                .get()?
+                .conn()
+                .query_row(
+                    &format!("SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND id = ?2"),
+                    params![ws, id],
+                    candidate_from,
+                )
+                .optional()
+                .map_err(db_err)
+        })
     }
     fn held_statements(
         &self,
@@ -1207,32 +1274,36 @@ impl InboxReads for SqliteStore {
         state: Option<&str>,
         limit: usize,
     ) -> Result<Vec<MemoryCandidate>, StoreError> {
-        rows(
-            self.readers.get()?.conn(),
-            &format!(
-                "SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND (?2 IS NULL OR state = ?2) ORDER BY created_at_us DESC, id LIMIT ?3"
-            ),
-            vec![
-                ws.to_string().into(),
-                state.map_or(Value::Null, |s| s.to_string().into()),
-                (limit as i64).into(),
-            ],
-            candidate_from,
-        )
+        self.content(ws, || {
+            rows(
+                self.readers.get()?.conn(),
+                &format!(
+                    "SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE workspace_id = ?1 AND (?2 IS NULL OR state = ?2) ORDER BY created_at_us DESC, id LIMIT ?3"
+                ),
+                vec![
+                    ws.to_string().into(),
+                    state.map_or(Value::Null, |s| s.to_string().into()),
+                    (limit as i64).into(),
+                ],
+                candidate_from,
+            )
+        })
     }
     fn get_checkpoint(&self, ws: &str, id: &str) -> Result<Option<Checkpoint>, StoreError> {
-        let lease = self.readers.get()?;
-        lease
-            .conn()
-            .query_row(
-                &format!(
-                    "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND id = ?2"
-                ),
-                params![ws, id],
-                checkpoint_from,
-            )
-            .optional()
-            .map_err(db_err)
+        self.content(ws, || {
+            let lease = self.readers.get()?;
+            lease
+                .conn()
+                .query_row(
+                    &format!(
+                        "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND id = ?2"
+                    ),
+                    params![ws, id],
+                    checkpoint_from,
+                )
+                .optional()
+                .map_err(db_err)
+        })
     }
     fn list_checkpoints(
         &self,
@@ -1241,19 +1312,21 @@ impl InboxReads for SqliteStore {
         project_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Checkpoint>, StoreError> {
-        rows(
-            self.readers.get()?.conn(),
-            &format!(
-                "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND (?2 IS NULL OR session_id = ?2) AND (?3 IS NULL OR project_id = ?3) ORDER BY created_at_us DESC, number DESC LIMIT ?4"
-            ),
-            vec![
-                ws.to_string().into(),
-                session_id.map(str::to_string).into(),
-                project_id.map(str::to_string).into(),
-                (limit as i64).into(),
-            ],
-            checkpoint_from,
-        )
+        self.content(ws, || {
+            rows(
+                self.readers.get()?.conn(),
+                &format!(
+                    "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND (?2 IS NULL OR session_id = ?2) AND (?3 IS NULL OR project_id = ?3) ORDER BY created_at_us DESC, number DESC LIMIT ?4"
+                ),
+                vec![
+                    ws.to_string().into(),
+                    session_id.map(str::to_string).into(),
+                    project_id.map(str::to_string).into(),
+                    (limit as i64).into(),
+                ],
+                checkpoint_from,
+            )
+        })
     }
     fn latest_checkpoint(
         &self,
@@ -1262,25 +1335,27 @@ impl InboxReads for SqliteStore {
         privacy: &[Privacy],
         without_task: Option<&str>,
     ) -> Result<Option<Checkpoint>, StoreError> {
-        let allowed = privacy
-            .iter()
-            .map(|p| p.as_str())
-            .collect::<Vec<_>>()
-            .join(",");
-        Ok(rows(
-            self.readers.get()?.conn(),
-            &format!(
-                "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND (?2 IS NULL OR project_id = ?2) AND instr(?3, ',' || privacy || ',') > 0 AND (?4 IS NULL OR json_extract(body_json, '$.task') IS NOT ?4) ORDER BY created_at_us DESC, number DESC LIMIT 1"
-            ),
-            vec![
-                ws.to_string().into(),
-                project_id.map(str::to_string).into(),
-                format!(",{allowed},").into(),
-                without_task.map(str::to_string).into(),
-            ],
-            checkpoint_from,
-        )?
-        .pop())
+        self.content(ws, || {
+            let allowed = privacy
+                .iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            Ok(rows(
+                self.readers.get()?.conn(),
+                &format!(
+                    "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND (?2 IS NULL OR project_id = ?2) AND instr(?3, ',' || privacy || ',') > 0 AND (?4 IS NULL OR json_extract(body_json, '$.task') IS NOT ?4) ORDER BY created_at_us DESC, number DESC LIMIT 1"
+                ),
+                vec![
+                    ws.to_string().into(),
+                    project_id.map(str::to_string).into(),
+                    format!(",{allowed},").into(),
+                    without_task.map(str::to_string).into(),
+                ],
+                checkpoint_from,
+            )?
+            .pop())
+        })
     }
     fn sharing_policy(&self, ws: &str) -> Result<SharingPolicy, StoreError> {
         policy(self.readers.get()?.conn(), ws)
@@ -1300,32 +1375,39 @@ impl InboxReads for SqliteStore {
         label_at(self.readers.get()?.conn(), ws, memory_id, revision)
     }
     fn get_receipt(&self, ws: &str, id: &str) -> Result<Option<Receipt>, StoreError> {
-        let lease = self.readers.get()?;
-        let row: Option<(String, String)> = lease
-            .conn()
-            .query_row(
-                "SELECT receipt_json, state FROM context_receipts WHERE workspace_id = ?1 AND id = ?2",
-                params![ws, id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(db_err)?;
-        row.map(|(json, state)| {
-            let mut r: Receipt = serde_json::from_str(&json).map_err(json_err)?;
-            r.state = DeliveryState::parse(&state)
-                .ok_or_else(|| StoreError::Internal("corrupt delivery state".into()))?;
-            Ok(r)
+        self.content(ws, || {
+            let lease = self.readers.get()?;
+            let row: Option<(String, String)> = lease
+                .conn()
+                .query_row(
+                    "SELECT receipt_json, state FROM context_receipts WHERE workspace_id = ?1 AND id = ?2",
+                    params![ws, id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(db_err)?;
+            row.map(|(json, state)| {
+                let mut r: Receipt = serde_json::from_str(&json).map_err(json_err)?;
+                r.state = DeliveryState::parse(&state)
+                    .ok_or_else(|| StoreError::Internal("corrupt delivery state".into()))?;
+                Ok(r)
+            })
+            .transpose()
         })
-        .transpose()
+    }
+    fn redaction_count(&self, ws: &str) -> Result<u64, StoreError> {
+        redaction_count(self.readers.get()?.conn(), ws)
     }
     fn context_snapshot(&self, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError> {
         self.read_hook.run();
-        let lease = self.readers.get()?;
-        // one read transaction: every row comes from the same WAL snapshot
-        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let out = snapshot(&tx, ws, q, Some(&self.elig));
-        drop(tx);
-        out
+        self.content(ws, || {
+            let lease = self.readers.get()?;
+            // one read transaction: every row comes from the same WAL snapshot
+            let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+            let out = snapshot(&tx, ws, q, Some(&self.elig));
+            drop(tx);
+            out
+        })
     }
 }
 

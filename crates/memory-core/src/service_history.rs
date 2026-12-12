@@ -12,9 +12,9 @@ use crate::context::{
     review_allowance, select, wrap,
 };
 use crate::history::{
-    Expansion, HARD_MAX_RECORDS, HARD_MAX_RELATIONS, HistRecord, HistoricalRead,
-    HistoricalSnapshot, HistoryLimits, MAX_EXPANSION_DEPTH, MAX_EXPANSION_EDGES,
-    MAX_EXPANSION_NODES, canonical_validity, eligibility, expand,
+    Expansion, HistRecord, HistoricalRead, HistoricalSnapshot, HistoryCaps, HistoryLimits,
+    MAX_EXPANSION_DEPTH, MAX_EXPANSION_EDGES, MAX_EXPANSION_NODES, canonical_validity, eligibility,
+    expand,
 };
 use crate::search::{ProjectScope, query_clauses};
 use crate::validity::Validity;
@@ -124,22 +124,13 @@ impl<S: Store> MemoryService<S> {
         Ok(())
     }
 
-    fn read_history(
-        &self,
-        ws: &str,
-        seq: u64,
-        limits: &HistoryLimits,
-    ) -> Result<HistoricalSnapshot, E> {
-        // the read is bounded by SERVER-FIXED caps only: a caller-chosen threshold applied to all
-        // records (hidden ones included) would let a restricted caller count hidden records
-        let _ = limits;
-        let hard = HistoryLimits {
-            max_records: HARD_MAX_RECORDS,
-            max_relations: HARD_MAX_RELATIONS,
-        };
+    /// Bounded by SERVER-FIXED caps only: a caller-chosen threshold applied to all records
+    /// (hidden ones included) would let a restricted caller count hidden records. The caller's
+    /// limits are applied to its own view ([`Self::within_limits`]).
+    fn read_history(&self, ws: &str, seq: u64) -> Result<HistoricalSnapshot, E> {
         match self
             .store
-            .historical_snapshot(ws, seq, &hard)
+            .historical_snapshot(ws, seq, &HistoryCaps::HARD)
             .map_err(map)?
         {
             HistoricalRead::Snapshot(s) => Ok(*s),
@@ -164,13 +155,17 @@ impl<S: Store> MemoryService<S> {
         snap: &HistoricalSnapshot,
         scope: ProjectScope,
         historical: bool,
+        requested: Option<&str>,
     ) -> Result<(View, Destination), E> {
-        let dest = super::m3::destination(p, &snap.policy, None)?;
-        let user = p.kind == PrincipalKind::User;
+        // the destination rules of the present compiler: an unknown provider is refused, an agent
+        // can only narrow its binding. What the DESTINATION may receive decides visibility, also
+        // for a user: everything below (eligibility, statistics, expansion, pinned records,
+        // dependencies) sees only that.
+        let dest = super::m3::destination(p, &snap.policy, requested)?;
         let sees: BTreeSet<String> = snap
             .records
             .keys()
-            .filter(|id| user || dest.permits(snap.policy.label(id)))
+            .filter(|id| dest.permits(snap.policy.label(id)))
             .cloned()
             .collect();
         // the scopes of the present: search (`All` / `Only`) and the compiler (`Shared`)
@@ -269,7 +264,7 @@ impl<S: Store> MemoryService<S> {
         let mut vis = self.visibility(p, ws)?;
         let (mut seq, mut disclosed) = self.resolve_history(ws, &vis, &q.as_of)?;
         for _ in 0..HISTORY_TRIES {
-            let snap = self.read_history(ws, seq, &q.limits)?;
+            let snap = self.read_history(ws, seq)?;
             let scope = q
                 .project_id
                 .clone()
@@ -280,7 +275,7 @@ impl<S: Store> MemoryService<S> {
                 (seq, disclosed) = self.resolve_history(ws, &vis, &q.as_of)?;
                 continue;
             }
-            let (view, _) = self.history_view(p, &snap, scope, q.include_historical)?;
+            let (view, _) = self.history_view(p, &snap, scope, q.include_historical, None)?;
             Self::within_limits(&view, &q.limits)?;
             let ranked = self.rank_history(ws, &snap, &view, &q.query)?;
             let hits: Vec<HistoricalHit> = ranked
@@ -364,6 +359,24 @@ impl<S: Store> MemoryService<S> {
         limits: &HistoryLimits,
     ) -> Result<Compiled, E> {
         let started = std::time::Instant::now();
+        self.settled(|| {
+            self.compile_history_once(p, ws, input.clone(), as_of, expansion, limits, started)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_history_once(
+        &self,
+        p: &Principal,
+        ws: &str,
+        input: CompileInput,
+        as_of: &str,
+        expansion: Option<&HistoricalExpansion>,
+        limits: &HistoryLimits,
+        started: std::time::Instant,
+    ) -> Result<Compiled, E> {
+        // before anything else is read: a redaction applied later makes this package stale
+        let redactions = self.store.redaction_count(ws).map_err(map)?;
         if input.base_context_id.is_some() {
             return Err(E::invalid(
                 "base_context_id",
@@ -409,14 +422,19 @@ impl<S: Store> MemoryService<S> {
         let (mut seq, mut disclosed) = self.resolve_history(ws, &vis, as_of)?;
         let historical = input.include_historical && input.profile == Profile::Detailed;
         for _ in 0..HISTORY_TRIES {
-            let snap = self.read_history(ws, seq, limits)?;
+            let snap = self.read_history(ws, seq)?;
             if vis.revision().is_some_and(|r| r != snap.policy.revision) {
                 vis = self.visibility(p, ws)?;
                 (seq, disclosed) = self.resolve_history(ws, &vis, as_of)?;
                 continue;
             }
-            let (view, dest) =
-                self.history_view(p, &snap, ProjectScope::Shared(project.clone()), historical)?;
+            let (view, dest) = self.history_view(
+                p,
+                &snap,
+                ProjectScope::Shared(project.clone()),
+                historical,
+                input.destination.as_deref(),
+            )?;
             Self::within_limits(&view, limits)?;
             let hit_limit = if input.profile == Profile::Detailed {
                 60
@@ -536,8 +554,8 @@ impl<S: Store> MemoryService<S> {
                 project_id: project,
                 query_sha256: query
                     .map(|q| crate::ids::sha256_hex(format!("{ws}\0{q}").as_bytes())),
-                // 0 = not disclosed (a restricted caller that asked for `head`)
-                head_seq: disclosed.unwrap_or(0),
+                // exact and internal; what the caller is told is `snapshot_seq`
+                head_seq: seq,
                 policy_revision: snap.policy.revision,
                 grant: super::m3::grant_label(grant),
                 compiler_version: COMPILER_VERSION.into(),
@@ -579,11 +597,20 @@ impl<S: Store> MemoryService<S> {
                     expansion: expansion_note,
                 }),
             };
-            self.m3(crate::inbox::M3Command::SaveReceipt(
-                Box::new(receipt.clone()),
-                self.limits.quotas.max_receipts_per_workspace,
-            ))?;
-            return Ok(Compiled { receipt, text });
+            // the authorization of the package is decided HERE, in the writer's transaction
+            self.save_receipt(
+                &receipt,
+                crate::inbox::ReceiptBasis {
+                    grant,
+                    session_state: session.state,
+                    redactions,
+                },
+            )?;
+            return Ok(Compiled {
+                receipt,
+                text,
+                commit_seq: disclosed,
+            });
         }
         Err(E::Blocked {
             code: "POLICY_CHANGING",

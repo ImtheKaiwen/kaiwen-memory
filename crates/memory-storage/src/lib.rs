@@ -8,6 +8,7 @@
 //! * All SQL lives in this crate; callers speak only the `Store` port.
 
 pub mod acl;
+mod barrier;
 mod branch;
 pub mod config;
 mod dense;
@@ -280,6 +281,8 @@ pub struct SqliteStore {
     handle: Mutex<Option<JoinHandle<()>>>,
     faults: Faults,
     read_hook: ReadHook,
+    receipt_hook: ReadHook,
+    barrier: std::sync::Arc<barrier::Barrier>,
     schema_version: u32,
     segments: std::sync::Arc<segment::Segments>,
     /// the purge-commit counter value up to which every obligation was found fulfilled
@@ -329,6 +332,11 @@ impl SqliteStore {
         let schema_version = vault::upgrade_schema(&paths, &mut conn, migrate::MIGRATIONS)?;
         vault::ensure_fts(&conn, opts.search)?;
         vault::finish_redactions(&mut conn, &paths, opts.search)?;
+        // start-up completed what was owed or refused the vault; what is left belongs to
+        // workspaces this (restored) vault does not have
+        let barrier = std::sync::Arc::new(barrier::Barrier::default());
+        barrier.settle(Ok(ledger::owed_workspaces(&conn)?), Default::default());
+        let bar2 = barrier.clone();
         let faults = Faults::default();
         let (tx, rx) = sync_channel::<Msg>(opts.queue_capacity.max(1));
         let background = std::sync::Arc::new(Background::default());
@@ -345,7 +353,11 @@ impl SqliteStore {
         );
         let handle = std::thread::Builder::new()
             .name("kaiwen-writer".into())
-            .spawn(move || writer_loop(conn, &rx, &bg, cfg, group_max, delay, &f2, &p2, &probe2))
+            .spawn(move || {
+                writer_loop(
+                    conn, &rx, &bg, cfg, group_max, delay, &f2, &p2, &probe2, &bar2,
+                )
+            })
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let readers = ReadPool {
             probe: probe.clone(),
@@ -378,6 +390,8 @@ impl SqliteStore {
             handle: Mutex::new(Some(handle)),
             faults,
             read_hook: ReadHook::default(),
+            receipt_hook: ReadHook::default(),
+            barrier,
             schema_version,
             segments,
             // u64::MAX: the first sweep of a process always looks at every obligation
@@ -426,6 +440,21 @@ impl SqliteStore {
         &self.read_hook
     }
 
+    /// Test seam: runs after a compilation's last read, right before its receipt is submitted.
+    #[doc(hidden)]
+    pub fn receipt_hook(&self) -> &ReadHook {
+        &self.receipt_hook
+    }
+
+    /// Every read of workspace content goes through here: see [`barrier`].
+    pub(crate) fn content<T>(
+        &self,
+        ws: &str,
+        f: impl FnMut() -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.barrier.read(ws, self.opts.busy_timeout, f)
+    }
+
     /// Diagnostics of the most recent `Timeout` of this store, if any (tests and investigation).
     ///
     /// This is a store-wide snapshot of the latest timeout, not a per-request causal trace: with
@@ -468,6 +497,7 @@ fn run_jobs(
     faults: &Faults,
     purges: &std::sync::atomic::AtomicU64,
     probe: &probe::Probe,
+    barrier: &barrier::Barrier,
     background: bool,
 ) {
     probe.lane(background);
@@ -488,7 +518,7 @@ fn run_jobs(
     #[cfg(feature = "profile")]
     let began = Instant::now();
     let began_group = Instant::now();
-    let results = write::exec_group(conn, &cmds, cfg, faults, probe);
+    let results = write::exec_group(conn, &cmds, cfg, faults, probe, barrier);
     // `Timeout` out of a group means SQLite stayed busy; the phase is still the failing one
     if results
         .iter()
@@ -550,6 +580,7 @@ fn writer_loop(
     faults: &Faults,
     purges: &std::sync::atomic::AtomicU64,
     probe: &probe::Probe,
+    barrier: &barrier::Barrier,
 ) {
     let mut carry: Option<Job> = None;
     let mut last_background = Instant::now();
@@ -577,6 +608,7 @@ fn writer_loop(
                 faults,
                 purges,
                 probe,
+                barrier,
                 true,
             );
             last_background = Instant::now();
@@ -624,7 +656,9 @@ fn writer_loop(
                 Ok(None) | Err(()) => break,
             }
         }
-        run_jobs(&mut conn, jobs, cfg, delay, faults, purges, probe, false);
+        run_jobs(
+            &mut conn, jobs, cfg, delay, faults, purges, probe, barrier, false,
+        );
         last_foreground = Instant::now();
     }
 }
@@ -749,10 +783,12 @@ impl memory_core::index::IndexStore for SqliteStore {
         space_id: Option<&str>,
         eligibility: &memory_core::search::Eligibility,
     ) -> Result<memory_core::index::EligibleVectors, StoreError> {
-        let lease = self.readers.get()?;
-        // one snapshot: eligibility, current revisions and vectors agree
-        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        index::eligible(&tx, workspace_id, space_id, eligibility)
+        self.content(workspace_id, || {
+            let lease = self.readers.get()?;
+            // one snapshot: eligibility, current revisions and vectors agree
+            let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+            index::eligible(&tx, workspace_id, space_id, eligibility)
+        })
     }
     fn dense_search(
         &self,
@@ -764,30 +800,32 @@ impl memory_core::index::IndexStore for SqliteStore {
         offset: usize,
     ) -> Result<(memory_core::dense::DenseRead, u64), StoreError> {
         self.read_hook.run();
-        let lease = self.readers.get()?;
-        // one snapshot: eligibility, vectors, records and the policy revision agree
-        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let tuning = *self.tuning.lock().unwrap_or_else(|e| e.into_inner());
-        let rt = dense::Runtime {
-            segments: &self.segments,
-            tuning,
-            pool: self.pool_for(tuning.threads),
-            times: &self.last_scan,
-            elig: &self.elig,
-        };
-        let read = dense::search(
-            &tx,
-            workspace_id,
-            expected_space,
-            query,
-            eligibility,
-            limit,
-            offset,
-            Some(&rt),
-        )?;
-        let revision = inbox::policy_revision(&tx, workspace_id)?;
-        drop(tx);
-        Ok((read, revision))
+        self.content(workspace_id, || {
+            let lease = self.readers.get()?;
+            // one snapshot: eligibility, vectors, records and the policy revision agree
+            let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+            let tuning = *self.tuning.lock().unwrap_or_else(|e| e.into_inner());
+            let rt = dense::Runtime {
+                segments: &self.segments,
+                tuning,
+                pool: self.pool_for(tuning.threads),
+                times: &self.last_scan,
+                elig: &self.elig,
+            };
+            let read = dense::search(
+                &tx,
+                workspace_id,
+                expected_space,
+                query,
+                eligibility,
+                limit,
+                offset,
+                Some(&rt),
+            )?;
+            let revision = inbox::policy_revision(&tx, workspace_id)?;
+            drop(tx);
+            Ok((read, revision))
+        })
     }
 
     fn hybrid_search(
@@ -800,60 +838,62 @@ impl memory_core::index::IndexStore for SqliteStore {
         depth: usize,
     ) -> Result<(memory_core::dense::HybridRead, u64), StoreError> {
         self.read_hook.run();
-        let lease = self.readers.get()?;
-        // one read transaction for both channels: a commit that lands meanwhile is seen by
-        // neither, so they cannot disagree about a record or its revision
-        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let (lexical, shares) = if clauses.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            read::search_with_shares(
+        self.content(workspace_id, || {
+            let lease = self.readers.get()?;
+            // one read transaction for both channels: a commit that lands meanwhile is seen by
+            // neither, so they cannot disagree about a record or its revision
+            let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+            let (lexical, shares) = if clauses.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                read::search_with_shares(
+                    &tx,
+                    workspace_id,
+                    clauses,
+                    eligibility,
+                    depth,
+                    Some(&self.elig),
+                )?
+            };
+            // a write committed here must not change what the dense channel reads
+            self.read_hook.run();
+            let tuning = *self.tuning.lock().unwrap_or_else(|e| e.into_inner());
+            let rt = dense::Runtime {
+                segments: &self.segments,
+                tuning,
+                pool: self.pool_for(tuning.threads),
+                times: &self.last_scan,
+                elig: &self.elig,
+            };
+            let found = dense::search(
                 &tx,
                 workspace_id,
-                clauses,
+                expected_space,
+                query,
                 eligibility,
                 depth,
-                Some(&self.elig),
-            )?
-        };
-        // a write committed here must not change what the dense channel reads
-        self.read_hook.run();
-        let tuning = *self.tuning.lock().unwrap_or_else(|e| e.into_inner());
-        let rt = dense::Runtime {
-            segments: &self.segments,
-            tuning,
-            pool: self.pool_for(tuning.threads),
-            times: &self.last_scan,
-            elig: &self.elig,
-        };
-        let found = dense::search(
-            &tx,
-            workspace_id,
-            expected_space,
-            query,
-            eligibility,
-            depth,
-            0,
-            Some(&rt),
-        )?;
-        let revision = inbox::policy_revision(&tx, workspace_id)?;
-        let head_seq: i64 = tx
-            .query_row(
-                "SELECT commit_head FROM workspaces WHERE id = ?1",
-                [workspace_id],
-                |r| r.get(0),
-            )
-            .map_err(db_err)?;
-        drop(tx);
-        Ok((
-            memory_core::dense::HybridRead {
-                lexical,
-                shares,
-                dense: found,
-                head_seq: head_seq as u64,
-            },
-            revision,
-        ))
+                0,
+                Some(&rt),
+            )?;
+            let revision = inbox::policy_revision(&tx, workspace_id)?;
+            let head_seq: i64 = tx
+                .query_row(
+                    "SELECT commit_head FROM workspaces WHERE id = ?1",
+                    [workspace_id],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            drop(tx);
+            Ok((
+                memory_core::dense::HybridRead {
+                    lexical,
+                    shares,
+                    dense: found,
+                    head_seq: head_seq as u64,
+                },
+                revision,
+            ))
+        })
     }
 }
 
@@ -1265,12 +1305,16 @@ impl Store for SqliteStore {
         workspace_id: &str,
         f: &mut dyn FnMut(&dyn memory_core::review::ReadView) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
-        let lease = self.readers.get()?;
-        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        f(&versioning::SqlGraph {
-            c: &tx,
-            ws: workspace_id,
-        })
+        // the visitor keeps what it was shown, so it is never run twice
+        self.barrier
+            .read_once(workspace_id, self.opts.busy_timeout, || {
+                let lease = self.readers.get()?;
+                let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+                f(&versioning::SqlGraph {
+                    c: &tx,
+                    ws: workspace_id,
+                })
+            })
     }
 
     fn write_purge_ledger(&self) -> Result<(), StoreError> {
@@ -1314,21 +1358,27 @@ impl Store for SqliteStore {
         workspace_id: &str,
         memory_id: &str,
     ) -> Result<Option<MemoryRecord>, StoreError> {
-        read::get_memory(self.readers.get()?.conn(), workspace_id, memory_id)
+        self.content(workspace_id, || {
+            read::get_memory(self.readers.get()?.conn(), workspace_id, memory_id)
+        })
     }
     fn list_memories(
         &self,
         workspace_id: &str,
         q: &ListQuery,
     ) -> Result<Vec<MemoryRecord>, StoreError> {
-        read::list_memories(self.readers.get()?.conn(), workspace_id, q)
+        self.content(workspace_id, || {
+            read::list_memories(self.readers.get()?.conn(), workspace_id, q)
+        })
     }
     fn history(
         &self,
         workspace_id: &str,
         memory_id: &str,
     ) -> Result<Vec<RevisionEntry>, StoreError> {
-        read::history(self.readers.get()?.conn(), workspace_id, memory_id)
+        self.content(workspace_id, || {
+            read::history(self.readers.get()?.conn(), workspace_id, memory_id)
+        })
     }
     fn search(
         &self,
@@ -1339,36 +1389,40 @@ impl Store for SqliteStore {
         offset: usize,
     ) -> Result<(Vec<SearchHit>, u64), StoreError> {
         self.read_hook.run();
-        let lease = self.readers.get()?;
-        // one read transaction: eligibility, statistics, records and policy revision agree
-        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let hits = read::search_with(
-            &tx,
-            workspace_id,
-            clauses,
-            eligibility,
-            limit,
-            offset,
-            Some(&self.elig),
-        )?;
-        let revision = inbox::policy_revision(&tx, workspace_id)?;
-        drop(tx);
-        Ok((hits, revision))
+        self.content(workspace_id, || {
+            let lease = self.readers.get()?;
+            // one read transaction: eligibility, statistics, records and policy revision agree
+            let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+            let hits = read::search_with(
+                &tx,
+                workspace_id,
+                clauses,
+                eligibility,
+                limit,
+                offset,
+                Some(&self.elig),
+            )?;
+            let revision = inbox::policy_revision(&tx, workspace_id)?;
+            drop(tx);
+            Ok((hits, revision))
+        })
     }
 
     fn historical_snapshot(
         &self,
         workspace_id: &str,
         seq: u64,
-        limits: &memory_core::history::HistoryLimits,
+        caps: &memory_core::history::HistoryCaps,
     ) -> Result<memory_core::history::HistoricalRead, StoreError> {
         self.read_hook.run();
-        let lease = self.readers.get()?;
-        // one read transaction: every row of the snapshot comes from the same WAL snapshot
-        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
-        let out = history::snapshot(&tx, workspace_id, seq, limits);
-        drop(tx);
-        out
+        self.content(workspace_id, || {
+            let lease = self.readers.get()?;
+            // one read transaction: every row of the snapshot comes from the same WAL snapshot
+            let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+            let out = history::snapshot(&tx, workspace_id, seq, caps);
+            drop(tx);
+            out
+        })
     }
     fn bm25_over(
         &self,
@@ -1385,7 +1439,10 @@ impl Store for SqliteStore {
         ids: &[String],
     ) -> Result<std::collections::BTreeSet<String>, StoreError> {
         self.read_hook.run();
-        history::redaction_targets(self.readers.get()?.conn(), workspace_id, ids)
+        // a last check before an answer: it also refuses when a redaction is owed by now
+        self.content(workspace_id, || {
+            history::redaction_targets(self.readers.get()?.conn(), workspace_id, ids)
+        })
     }
     fn list_branches(
         &self,
@@ -1414,27 +1471,33 @@ impl Store for SqliteStore {
         before_seq: Option<u64>,
         limit: usize,
     ) -> Result<Vec<CommitSummary>, StoreError> {
-        versioning::list_commits(
-            self.readers.get()?.conn(),
-            workspace_id,
-            memory_id,
-            before_seq,
-            limit,
-        )
+        self.content(workspace_id, || {
+            versioning::list_commits(
+                self.readers.get()?.conn(),
+                workspace_id,
+                memory_id,
+                before_seq,
+                limit,
+            )
+        })
     }
     fn get_commit(
         &self,
         workspace_id: &str,
         seq: u64,
     ) -> Result<Option<CommitSummary>, StoreError> {
-        versioning::get_commit(self.readers.get()?.conn(), workspace_id, seq)
+        self.content(workspace_id, || {
+            versioning::get_commit(self.readers.get()?.conn(), workspace_id, seq)
+        })
     }
     fn resolve_commit(
         &self,
         workspace_id: &str,
         reference: &str,
     ) -> Result<Option<u64>, StoreError> {
-        versioning::resolve_commit(self.readers.get()?.conn(), workspace_id, reference)
+        self.content(workspace_id, || {
+            versioning::resolve_commit(self.readers.get()?.conn(), workspace_id, reference)
+        })
     }
     fn list_evidence(
         &self,
@@ -1442,14 +1505,18 @@ impl Store for SqliteStore {
         memory_id: Option<&str>,
         rev: Option<u64>,
     ) -> Result<Vec<EvidenceRecord>, StoreError> {
-        versioning::list_evidence(self.readers.get()?.conn(), workspace_id, memory_id, rev)
+        self.content(workspace_id, || {
+            versioning::list_evidence(self.readers.get()?.conn(), workspace_id, memory_id, rev)
+        })
     }
     fn get_evidence(
         &self,
         workspace_id: &str,
         id: &str,
     ) -> Result<Option<EvidenceRecord>, StoreError> {
-        versioning::get_evidence(self.readers.get()?.conn(), workspace_id, id)
+        self.content(workspace_id, || {
+            versioning::get_evidence(self.readers.get()?.conn(), workspace_id, id)
+        })
     }
     fn list_relations(
         &self,
@@ -1457,15 +1524,19 @@ impl Store for SqliteStore {
         memory_id: Option<&str>,
         include_removed: bool,
     ) -> Result<Vec<Relation>, StoreError> {
-        versioning::list_relations(
-            self.readers.get()?.conn(),
-            workspace_id,
-            memory_id,
-            include_removed,
-        )
+        self.content(workspace_id, || {
+            versioning::list_relations(
+                self.readers.get()?.conn(),
+                workspace_id,
+                memory_id,
+                include_removed,
+            )
+        })
     }
     fn get_relation(&self, workspace_id: &str, id: &str) -> Result<Option<Relation>, StoreError> {
-        versioning::get_relation(self.readers.get()?.conn(), workspace_id, id)
+        self.content(workspace_id, || {
+            versioning::get_relation(self.readers.get()?.conn(), workspace_id, id)
+        })
     }
     fn memory_rev_as_of(
         &self,
@@ -1473,7 +1544,9 @@ impl Store for SqliteStore {
         memory_id: &str,
         seq: u64,
     ) -> Result<Option<u64>, StoreError> {
-        versioning::memory_rev_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+        self.content(workspace_id, || {
+            versioning::memory_rev_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+        })
     }
     fn memory_archived_as_of(
         &self,
@@ -1481,7 +1554,14 @@ impl Store for SqliteStore {
         memory_id: &str,
         seq: u64,
     ) -> Result<bool, StoreError> {
-        versioning::memory_archived_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+        self.content(workspace_id, || {
+            versioning::memory_archived_as_of(
+                self.readers.get()?.conn(),
+                workspace_id,
+                memory_id,
+                seq,
+            )
+        })
     }
     fn memory_marks_as_of(
         &self,
@@ -1489,7 +1569,9 @@ impl Store for SqliteStore {
         memory_id: &str,
         seq: u64,
     ) -> Result<Vec<memory_core::graph::AsOfMark>, StoreError> {
-        versioning::marks_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+        self.content(workspace_id, || {
+            versioning::marks_as_of(self.readers.get()?.conn(), workspace_id, memory_id, seq)
+        })
     }
     fn relations_as_of(
         &self,
@@ -1501,18 +1583,22 @@ impl Store for SqliteStore {
         limit: usize,
     ) -> Result<Vec<memory_core::graph::AsOfEdge>, StoreError> {
         self.read_hook.run();
-        versioning::relations_as_of(
-            self.readers.get()?.conn(),
-            workspace_id,
-            memory_id,
-            seq,
-            scan,
-            after,
-            limit,
-        )
+        self.content(workspace_id, || {
+            versioning::relations_as_of(
+                self.readers.get()?.conn(),
+                workspace_id,
+                memory_id,
+                seq,
+                scan,
+                after,
+                limit,
+            )
+        })
     }
     fn list_tags(&self, workspace_id: &str) -> Result<Vec<Tag>, StoreError> {
-        versioning::list_tags(self.readers.get()?.conn(), workspace_id)
+        self.content(workspace_id, || {
+            versioning::list_tags(self.readers.get()?.conn(), workspace_id)
+        })
     }
     fn impact(
         &self,
@@ -1520,22 +1606,29 @@ impl Store for SqliteStore {
         seeds: &[memory_core::deps::Seed],
         limits: &memory_core::deps::DependencyLimits,
     ) -> Result<ImpactResult, StoreError> {
-        let lease = self.readers.get()?;
-        // one read snapshot: the whole evaluation sees a single consistent state
-        let g = versioning::SqlGraph {
-            c: lease.conn(),
-            ws: workspace_id,
-        };
-        let plan = memory_core::deps::plan(&g, seeds, limits, false).map_err(|e| match e {
-            memory_core::deps::PlanError::Store(s) => s,
-            memory_core::deps::PlanError::Overflow { .. } => {
-                StoreError::Internal("unexpected overflow".into())
-            }
-        })?;
-        Ok(ImpactResult { plan })
+        self.content(workspace_id, || {
+            let lease = self.readers.get()?;
+            // one read snapshot: the whole evaluation sees a single consistent state
+            let g = versioning::SqlGraph {
+                c: lease.conn(),
+                ws: workspace_id,
+            };
+            let plan = memory_core::deps::plan(&g, seeds, limits, false).map_err(|e| match e {
+                memory_core::deps::PlanError::Store(s) => s,
+                memory_core::deps::PlanError::Overflow { .. } => {
+                    StoreError::Internal("unexpected overflow".into())
+                }
+            })?;
+            Ok(ImpactResult { plan })
+        })
     }
 
     fn submit(&self, cmd: WriteCommand) -> Result<WriteOutcome, StoreError> {
+        if let WriteCommand::M3(m) = &cmd
+            && matches!(**m, memory_core::inbox::M3Command::SaveReceipt(..))
+        {
+            self.receipt_hook.run();
+        }
         self.submit_lane(cmd, false)
     }
     fn health(&self) -> Result<Health, StoreError> {

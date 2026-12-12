@@ -598,10 +598,13 @@ fn a_restricted_historical_receipt_carries_no_head_number() {
             .unwrap()
     };
     let a = compile(&v.agent);
-    assert_eq!(a.receipt.head_seq, 0);
+    // the internal identity is exact; what the caller is told is withheld, not replaced
+    assert_eq!(a.receipt.head_seq, head(&v));
+    assert_eq!(a.commit_seq, None);
     assert_eq!(a.receipt.retrieval.unwrap().snapshot_seq, None);
     let o = compile(&v.owner);
     assert_eq!(o.receipt.head_seq, head(&v));
+    assert_eq!(o.commit_seq, Some(head(&v)));
     assert_eq!(o.receipt.retrieval.unwrap().snapshot_seq, Some(head(&v)));
 }
 

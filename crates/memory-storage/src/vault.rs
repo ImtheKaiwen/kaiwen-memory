@@ -414,8 +414,29 @@ pub fn file_sha256(path: &Path) -> Result<String, StoreError> {
 }
 
 /// Consistent online backup (SQLite Online Backup API, one read snapshot) into a NEW file plus a
-/// manifest. Never overwrites. Safe while the daemon runs.
+/// manifest. Never overwrites. Safe while the daemon runs. Refused while a confirmed redaction
+/// of this vault is owed (recorded in the ledger, not applied to the database), or when the ledger
+/// cannot be verified: a backup would be a new copy of what the owner had redacted.
 pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<BackupInfo, StoreError> {
+    copy_database(src, dest, busy, true)
+}
+
+fn refuse_owed(source: &Connection) -> Result<(), StoreError> {
+    if crate::ledger::owed_workspaces(source)?.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::barrier::withheld())
+    }
+}
+
+/// `protect` false: only the pre-migration safety copy, which start-up needs BEFORE it can
+/// complete what is owed. It stays inside the vault, and restoring it applies the ledger.
+fn copy_database(
+    src: &Path,
+    dest: &Path,
+    busy: Duration,
+    protect: bool,
+) -> Result<BackupInfo, StoreError> {
     use rusqlite::backup::{Backup, StepResult};
     if let Some(dir) = src.parent() {
         refuse_interrupted_restore(&VaultPaths::new(dir))?;
@@ -434,6 +455,9 @@ pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<Backup
         ));
     }
     let source = open_reader(src, busy)?;
+    if protect {
+        refuse_owed(&source)?;
+    }
     let (schema, vault_id, norm) = (
         migrate::current_version(&source)?,
         meta_get(&source, "vault_id")?.unwrap_or_default(),
@@ -453,6 +477,11 @@ pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<Backup
         // a self-contained single file: no WAL side files
         dst.pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get::<_, String>(0))
             .map_err(db_err)?;
+    }
+    // recorded while the copy ran: this copy (made here, at a path that did not exist) goes
+    if protect && let Err(e) = refuse_owed(&source) {
+        let _ = std::fs::remove_file(dest);
+        return Err(e);
     }
     let (sha, bytes) = (
         file_sha256(dest)?,
@@ -1684,7 +1713,7 @@ pub fn upgrade_schema(
         let _ = std::fs::remove_file(d);
         let _ = std::fs::remove_file(manifest_path(d));
     };
-    if let Err(e) = backup_database(&paths.db(), &dest, Duration::from_secs(5)) {
+    if let Err(e) = copy_database(&paths.db(), &dest, Duration::from_secs(5), false) {
         cleanup(&dest);
         return Err(StoreError::Invalid(format!(
             "refusing to migrate: the pre-migration backup could not be created ({e}); the vault is unchanged"

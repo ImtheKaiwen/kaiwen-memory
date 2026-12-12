@@ -47,9 +47,33 @@ impl Default for HistoryLimits {
     }
 }
 
-/// Upper bounds a caller cannot raise.
-pub const HARD_MAX_RECORDS: usize = 20_000;
-pub const HARD_MAX_RELATIONS: usize = 100_000;
+/// The server-fixed work bounds of one historical read: what may be SCANNED in SQLite and what
+/// may be LOADED into memory. A caller cannot change them. They count every row, hidden ones
+/// included: a refusal therefore tells a restricted caller that the workspace is larger than a
+/// cap. That is a known disclosure limit of historical retrieval (it blocks its exposure through
+/// a public adapter), accepted because an unbounded read is worse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryCaps {
+    pub records: usize,
+    pub relations: usize,
+    /// Validity marks active at the commit.
+    pub marks: usize,
+    /// Rows of the revision, relation and mark tables of the workspace, each: the as-of queries
+    /// walk them whatever the commit is.
+    pub scanned_rows: usize,
+    /// Bytes of titles, contents and mark paths held in memory.
+    pub text_bytes: usize,
+}
+
+impl HistoryCaps {
+    pub const HARD: Self = Self {
+        records: 20_000,
+        relations: 100_000,
+        marks: 100_000,
+        scanned_rows: 500_000,
+        text_bytes: 256 << 20,
+    };
+}
 
 /// The revision of one memory that existed at the snapshot commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +91,7 @@ pub struct HistRecord {
     pub verification: Verification,
     pub source_kind: SourceKind,
     pub content_sha256: String,
-    /// A redaction (prepared or applied) targets this memory NOW: it is never used, whatever its
+    /// An applied redaction targets this memory NOW: it is never used, whatever its
     /// historical text says.
     pub redacted: bool,
     /// Validity marks active at the snapshot commit.
@@ -101,7 +125,7 @@ pub struct HistoricalSnapshot {
 #[derive(Clone, Debug)]
 pub enum HistoricalRead {
     Snapshot(Box<HistoricalSnapshot>),
-    /// More records or relations than the limits: refused, nothing was read beyond the count.
+    /// More than a cap allows: refused, nothing is returned.
     TooLarge {
         what: &'static str,
         limit: usize,

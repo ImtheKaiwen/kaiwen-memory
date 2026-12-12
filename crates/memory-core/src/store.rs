@@ -366,12 +366,12 @@ pub trait Store:
     ) -> Result<Vec<CommitSummary>, StoreError>;
     /// WP-03: the workspace as of commit `seq` of `main`, in ONE read transaction (revisions,
     /// relations, validity marks, current redaction targets, the current sharing policy with
-    /// every label). Refused (`TooLarge`) rather than cut when it exceeds `limits`.
+    /// every label). Refused (`TooLarge`) rather than cut when it exceeds `caps`.
     fn historical_snapshot(
         &self,
         workspace_id: &str,
         seq: u64,
-        limits: &crate::history::HistoryLimits,
+        caps: &crate::history::HistoryCaps,
     ) -> Result<crate::history::HistoricalRead, StoreError>;
     /// BM25 of the index (same tokenizer, normalisation, column weights and formula) over
     /// exactly `docs` (`(id, title, content)`), the whole corpus as far as statistics go. Reads

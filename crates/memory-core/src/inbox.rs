@@ -110,6 +110,30 @@ pub struct CheckpointDraft {
     pub now_us: i64,
 }
 
+/// What the compiler's decisions rested on besides the receipt itself. The writer compares it with
+/// the present state in the very transaction that records the receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReceiptBasis {
+    /// The caller's permissions on the workspace.
+    pub grant: crate::model::Grant,
+    pub session_state: crate::event::SessionState,
+    /// Redactions of the workspace applied before the first read of the compilation.
+    pub redactions: u64,
+}
+
+/// A compiled package's receipt. Recorded only if the caller is still enabled with the same
+/// permissions, the sharing policy has the receipt's revision, the session is still the caller's
+/// in the same state and epoch, and no redaction was applied since; otherwise the store answers
+/// `COMPILATION_STALE` and records nothing. The commit of this command is the linearization point
+/// of a compilation's authorization.
+#[derive(Clone, Debug)]
+pub struct ReceiptSave {
+    pub receipt: Receipt,
+    pub basis: ReceiptBasis,
+    /// Per-workspace receipt quota.
+    pub quota: u64,
+}
+
 #[derive(Clone, Debug)]
 // Each value crosses the writer queue exactly once; boxing variants would only add noise.
 #[allow(clippy::large_enum_variant)]
@@ -199,7 +223,7 @@ pub enum M3Command {
         now_us: i64,
     },
     /// The number is the per-workspace receipt quota.
-    SaveReceipt(Box<Receipt>, u64),
+    SaveReceipt(Box<ReceiptSave>),
     SetReceiptState {
         workspace_id: String,
         context_id: String,
@@ -339,6 +363,8 @@ pub trait InboxReads {
         revision: u64,
     ) -> Result<Privacy, StoreError>;
     fn get_receipt(&self, ws: &str, id: &str) -> Result<Option<Receipt>, StoreError>;
+    /// Redactions applied to the workspace so far (a compilation's basis, see [`ReceiptBasis`]).
+    fn redaction_count(&self, ws: &str) -> Result<u64, StoreError>;
     /// Candidates, their dependency closure, the sharing policy and the commit head, all read in
     /// ONE transaction.
     fn context_snapshot(&self, ws: &str, q: &SnapshotQuery) -> Result<Snapshot, StoreError>;

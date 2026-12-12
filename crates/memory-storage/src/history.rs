@@ -8,7 +8,7 @@ use memory_core::StoreError;
 use memory_core::event::SharingPolicy;
 use memory_core::graph::AsOfMark;
 use memory_core::history::{
-    HistRecord, HistRelation, HistoricalRead, HistoricalSnapshot, HistoryLimits, SnapshotId,
+    HistRecord, HistRelation, HistoricalRead, HistoricalSnapshot, HistoryCaps, SnapshotId,
 };
 use memory_core::model::{MemoryKind, SourceKind, Status, Verification};
 use memory_core::search::{Clause, Normalization};
@@ -48,48 +48,68 @@ pub(crate) fn snapshot(
     c: &Connection,
     ws: &str,
     seq: u64,
-    limits: &HistoryLimits,
+    caps: &HistoryCaps,
 ) -> Result<HistoricalRead, StoreError> {
     let s = seq as i64;
-    // the size first: an oversized request is refused before anything is loaded
-    let records: i64 = c
-        .query_row(
-            "SELECT COUNT(DISTINCT memory_id) FROM memory_revisions WHERE workspace_id = ?1 AND commit_seq <= ?2",
-            params![ws, s],
-            |r| r.get(0),
+    let too_large = |what, limit| Ok(HistoricalRead::TooLarge { what, limit });
+    // the work first. Every as-of query below walks the workspace's rows of its table whatever
+    // `seq` is, and so would a count: each count stops one row after its cap.
+    let more_than = |table: &str, cap: usize| -> Result<bool, StoreError> {
+        c.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM {table} WHERE workspace_id = ?1 LIMIT ?2)"
+            ),
+            params![ws, cap as i64 + 1],
+            |r| r.get::<_, i64>(0),
         )
-        .map_err(db_err)?;
-    if records as usize > limits.max_records {
-        return Ok(HistoricalRead::TooLarge {
-            what: "records",
-            limit: limits.max_records,
-        });
+        .map(|n| n as usize > cap)
+        .map_err(db_err)
+    };
+    for (table, what) in [
+        ("memory_revisions", "stored revisions"),
+        ("relations", "stored relations"),
+        ("validity_marks", "stored validity marks"),
+    ] {
+        if more_than(table, caps.scanned_rows)? {
+            return too_large(what, caps.scanned_rows);
+        }
     }
-    let relations: i64 = c
-        .query_row(
+    // then the size of the answer, before anything is loaded
+    let counted = |sql: &str| -> Result<usize, StoreError> {
+        c.query_row(sql, params![ws, s], |r| r.get::<_, i64>(0))
+            .map(|n| n as usize)
+            .map_err(db_err)
+    };
+    for (sql, what, cap) in [
+        (
+            "SELECT COUNT(DISTINCT memory_id) FROM memory_revisions WHERE workspace_id = ?1 AND commit_seq <= ?2",
+            "records",
+            caps.records,
+        ),
+        (
             "SELECT COUNT(*) FROM relations WHERE workspace_id = ?1 AND created_commit_seq <= ?2
                AND (removed_commit_seq IS NULL OR removed_commit_seq > ?2)",
-            params![ws, s],
-            |r| r.get(0),
+            "relations",
+            caps.relations,
+        ),
+        (
+            "SELECT COUNT(*) FROM validity_marks WHERE workspace_id = ?1 AND created_commit_seq <= ?2
+               AND (cleared_commit_seq IS NULL OR cleared_commit_seq > ?2)",
+            "validity marks",
+            caps.marks,
+        ),
+    ] {
+        if counted(sql)? > cap {
+            return too_large(what, cap);
+        }
+    }
+    let mut redacted = c
+        .prepare_cached(
+            "SELECT 1 FROM redaction_targets WHERE workspace_id = ?1 AND kind = 'memory' AND ref = ?2",
         )
         .map_err(db_err)?;
-    if relations as usize > limits.max_relations {
-        return Ok(HistoricalRead::TooLarge {
-            what: "relations",
-            limit: limits.max_relations,
-        });
-    }
-    let redacted: BTreeSet<String> = {
-        let mut st = c
-            .prepare_cached(
-                "SELECT ref FROM redaction_targets WHERE workspace_id = ?1 AND kind = 'memory'",
-            )
-            .map_err(db_err)?;
-        st.query_map([ws], |r| r.get(0))
-            .map_err(db_err)?
-            .collect::<Result<_, _>>()
-            .map_err(db_err)?
-    };
+    // text is counted as it is loaded: the read stops at the cap
+    let mut bytes = 0usize;
     let mut marks: BTreeMap<String, Vec<AsOfMark>> = BTreeMap::new();
     {
         let mut st = c.prepare_cached(MARKS_AT_SQL).map_err(db_err)?;
@@ -98,6 +118,10 @@ pub(crate) fn snapshot(
             let id: String = r.get(0).map_err(db_err)?;
             let kind: String = r.get(1).map_err(db_err)?;
             let path: String = r.get(3).map_err(db_err)?;
+            bytes += path.len();
+            if bytes > caps.text_bytes {
+                return too_large("bytes of text", caps.text_bytes);
+            }
             marks.entry(id).or_default().push(AsOfMark {
                 kind: Validity::parse(&kind).ok_or_else(|| corrupt("validity mark"))?,
                 trigger: r.get(2).map_err(db_err)?,
@@ -127,9 +151,13 @@ pub(crate) fn snapshot(
                     .ok_or_else(|| corrupt("verification"))?,
                 source_kind: SourceKind::parse(&text(11)?).ok_or_else(|| corrupt("source"))?,
                 content_sha256: text(12)?,
-                redacted: redacted.contains(&id),
+                redacted: redacted.exists(params![ws, id]).map_err(db_err)?,
                 marks: marks.remove(&id).unwrap_or_default(),
             };
+            bytes += rec.title.len() + rec.content.len();
+            if bytes > caps.text_bytes {
+                return too_large("bytes of text", caps.text_bytes);
+            }
             out.insert(id, rec);
         }
     }
