@@ -14,18 +14,17 @@ use crate::validity::{RelationKind, Validity};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// A snapshot is identified by its branch and commit. `main` is the only branch historical
-/// retrieval supports (ADR-0054 branches are not implemented).
+/// A snapshot is identified by its branch (`main` or a branch id) and a commit of that branch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SnapshotId {
-    pub branch: &'static str,
+    pub branch: String,
     pub seq: u64,
 }
 
 impl SnapshotId {
     pub fn main(seq: u64) -> Self {
         Self {
-            branch: "main",
+            branch: "main".into(),
             seq,
         }
     }

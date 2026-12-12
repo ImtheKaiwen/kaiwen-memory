@@ -250,7 +250,7 @@ impl<S: Store> MemoryService<S> {
     }
 }
 
-fn mentioned_memory_ids(text: &str) -> Vec<String> {
+pub(crate) fn mentioned_memory_ids(text: &str) -> Vec<String> {
     text.match_indices("mem_")
         .filter_map(|(i, _)| text.get(i..i + 36))
         .filter(|s| s[4..].bytes().all(|b| b.is_ascii_hexdigit()))

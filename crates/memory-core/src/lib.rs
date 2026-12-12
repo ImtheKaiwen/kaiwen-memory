@@ -19,6 +19,7 @@ pub mod ids;
 pub mod inbox;
 pub mod index;
 pub mod index_scheduler;
+pub mod merge;
 pub mod model;
 pub mod redact;
 pub mod resources;
@@ -32,6 +33,12 @@ pub mod validity;
 pub use error::ServiceError;
 pub use model::*;
 pub use search::{Normalization, SearchConfig};
+pub use service::{
+    BisectOutcome, BisectRequest, BisectResult, BisectSnapshot, Order, SnapshotPredicate, Verdict,
+};
+pub use service::{
+    BranchItem, BranchMemory, BranchView, BranchWritten, MergeApplied, MergePreview,
+};
 pub use service::{
     CapturePolicy, CaptureReport, CheckpointInput, CheckpointStatus, CompileInput, Compiled,
     EventAck, EventInput, Handoff, ProcessReport, ReceiptView, Replay,

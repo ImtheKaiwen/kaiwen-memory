@@ -10,6 +10,8 @@
 pub mod acl;
 mod barrier;
 mod branch;
+mod branch_access;
+mod branch_commit;
 pub mod config;
 mod dense;
 mod eligibility;
@@ -22,11 +24,13 @@ pub mod history_sql {
 mod inbox;
 mod index;
 pub mod ledger;
+mod merge;
 pub mod migrate;
 mod probe;
 #[cfg_attr(not(feature = "profile"), allow(unused_imports, dead_code))]
 pub mod prof;
 pub use probe::{TimeoutOrigin, TimeoutReport, WriterPhase};
+mod overlay;
 pub mod rank;
 mod read;
 mod redact;
@@ -1511,6 +1515,27 @@ impl Store for SqliteStore {
         self.content(workspace_id, || {
             history::redaction_targets(self.readers.get()?.conn(), workspace_id, ids)
         })
+    }
+    fn branch_read(
+        &self,
+        workspace_id: &str,
+        principal_id: &str,
+        branch_id: &str,
+        query: &memory_core::branch::BranchQuery,
+    ) -> Result<memory_core::branch::BranchRead, StoreError> {
+        self.read_hook.run();
+        self.content(workspace_id, || {
+            let lease = self.readers.get()?;
+            let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+            branch::read(&tx, workspace_id, principal_id, branch_id, query)
+        })
+    }
+    fn merge_parents(
+        &self,
+        workspace_id: &str,
+        main_seq: u64,
+    ) -> Result<Option<memory_core::branch::MergeParents>, StoreError> {
+        branch::merge_parents(self.readers.get()?.conn(), workspace_id, main_seq)
     }
     fn list_branches(
         &self,

@@ -293,7 +293,7 @@ fn unreadable_now(e: &E) -> bool {
     redaction_pending(e) || matches!(e, E::Timeout | E::QueueFull | E::Internal(_))
 }
 
-fn stale() -> E {
+pub(super) fn stale() -> E {
     E::Blocked {
         code: "COMPILATION_STALE",
         message: "the basis of the package changed while it was made".into(),

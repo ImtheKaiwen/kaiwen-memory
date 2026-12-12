@@ -256,12 +256,7 @@ impl WriteCommand {
             WriteCommand::Commit(c) => Some(&c.workspace_id),
             WriteCommand::M3(m) => m.workspace_hint(),
             WriteCommand::Index(i) => i.workspace_hint(),
-            WriteCommand::Branch(b) => Some(match b {
-                crate::branch::BranchCommand::Create { workspace_id, .. }
-                | crate::branch::BranchCommand::Grant { workspace_id, .. }
-                | crate::branch::BranchCommand::Revoke { workspace_id, .. }
-                | crate::branch::BranchCommand::Abandon { workspace_id, .. } => workspace_id,
-            }),
+            WriteCommand::Branch(b) => Some(b.workspace_id()),
             _ => None,
         }
     }
@@ -390,6 +385,21 @@ pub trait Store:
         ids: &[String],
     ) -> Result<std::collections::BTreeSet<String>, StoreError>;
     /// Every branch of a workspace, any state. The service filters by who may see them.
+    /// One read of a branch for `principal_id`, in ONE read transaction: authorization (the same
+    /// `NotFound` for an unknown and a hidden branch), the sharing policy and the data.
+    fn branch_read(
+        &self,
+        workspace_id: &str,
+        principal_id: &str,
+        branch_id: &str,
+        query: &crate::branch::BranchQuery,
+    ) -> Result<crate::branch::BranchRead, StoreError>;
+    /// The two parents of a commit of main made by a merge or a pick.
+    fn merge_parents(
+        &self,
+        workspace_id: &str,
+        main_seq: u64,
+    ) -> Result<Option<crate::branch::MergeParents>, StoreError>;
     fn list_branches(&self, workspace_id: &str) -> Result<Vec<crate::branch::Branch>, StoreError>;
     fn get_branch(
         &self,

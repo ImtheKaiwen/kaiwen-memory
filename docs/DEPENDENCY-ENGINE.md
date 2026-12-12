@@ -84,7 +84,11 @@ Cycles among dependency edges are rejected at creation (`RELATION_CYCLE`); the t
 
 ### Not implemented
 
-OR-groups / alternative evidence sets (**not implemented**: a dependent with several supports is flagged when any one becomes invalid; oversized changes stay fail-closed and are refused), propagation and preview performance (per-mark cost, per-node preview lookups: M7 optimisation items), dirty-epoch barrier with asynchronous recomputation, automatic semantic dependency discovery, per-branch validity (M5), graph-expansion retrieval, cross-memory evidence lineage.
+OR-groups / alternative evidence sets (**not implemented**: a dependent with several supports is flagged when any one becomes invalid; oversized changes stay fail-closed and are refused), propagation and preview performance (per-mark cost, per-node preview lookups: M7 optimisation items), dirty-epoch barrier with asynchronous recomputation, automatic semantic dependency discovery, graph-expansion retrieval, cross-memory evidence lineage.
+
+## Branches (WP-04, internal)
+
+On a branch the engine runs over the branch's effective state (its overlay over main at the base): superseded and disputed follow from the effective relations, review marks from the base plus the branch's own changes. A merge applies the branch's changes through main's engine; a dependency written against a support text main does not end up with marks its dependent `needs_review` (`support_changed`), as does a support left out because it was redacted (`support_not_merged`). See the [report](reports/M5-I-BRANCH-MERGE.md).
 
 ## Review status on reads
 

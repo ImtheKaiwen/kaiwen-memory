@@ -718,6 +718,53 @@ impl<S: Store> MemoryService<S> {
         Ok(())
     }
 
+    /// The validated first revision of a record `p` creates (on main or on a branch).
+    fn new_body(
+        &self,
+        p: &Principal,
+        grant: Grant,
+        ws: &str,
+        req: NewMemory,
+    ) -> Result<RevisionBody, E> {
+        self.check_text(&req.title, &req.content)?;
+        self.check_evidence(&req.evidence)?;
+        self.check_evidence_authority(p, &req.evidence)?;
+        Self::check_links(p, &req.evidence, &[])?;
+        self.check_validity(&req.valid_from, &req.valid_to)?;
+        let importance = req.importance.unwrap_or(50);
+        if importance > 100 {
+            return Err(E::invalid("importance", "0-100"));
+        }
+        let kind = req.kind.unwrap_or(match p.kind {
+            PrincipalKind::User => MemoryKind::Note,
+            PrincipalKind::Agent => MemoryKind::Observation,
+        });
+        let verification = req.verification.unwrap_or(Verification::Unverified);
+        self.check_trust(p, grant, kind, verification, &req.evidence)?;
+        if let Some(pid) = &req.project_id
+            && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
+        {
+            return Err(E::invalid(
+                "project_id",
+                "unknown project in this workspace",
+            ));
+        }
+        Ok(RevisionBody {
+            project_id: req.project_id,
+            kind,
+            title: req.title.trim().to_string(),
+            content: req.content,
+            status: Status::Active,
+            importance,
+            pinned: req.pinned.unwrap_or(false),
+            verification,
+            source_kind: Self::source(p),
+            evidence: req.evidence,
+            valid_from: req.valid_from,
+            valid_to: req.valid_to,
+        })
+    }
+
     pub fn create_memory(
         &self,
         p: &Principal,
@@ -744,44 +791,8 @@ impl<S: Store> MemoryService<S> {
             .transpose()?;
         let vis = self.visibility(p, ws)?;
         let idem = self.idem(idem)?;
-        self.check_text(&req.title, &req.content)?;
-        self.check_evidence(&req.evidence)?;
-        self.check_evidence_authority(p, &req.evidence)?;
-        Self::check_links(p, &req.evidence, &[])?;
-        self.check_validity(&req.valid_from, &req.valid_to)?;
-        let importance = req.importance.unwrap_or(50);
-        if importance > 100 {
-            return Err(E::invalid("importance", "0-100"));
-        }
-        let kind = req.kind.unwrap_or(match p.kind {
-            PrincipalKind::User => MemoryKind::Note,
-            PrincipalKind::Agent => MemoryKind::Observation,
-        });
-        let verification = req.verification.unwrap_or(Verification::Unverified);
-        self.check_trust(p, grant, kind, verification, &req.evidence)?;
-        if let Some(pid) = &req.project_id
-            && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
-        {
-            return Err(E::invalid(
-                "project_id",
-                "unknown project in this workspace",
-            ));
-        }
         let message = self.message(&req.message, "create memory")?;
-        let mut body = RevisionBody {
-            project_id: req.project_id,
-            kind,
-            title: req.title.trim().to_string(),
-            content: req.content,
-            status: Status::Active,
-            importance,
-            pinned: req.pinned.unwrap_or(false),
-            verification,
-            source_kind: Self::source(p),
-            evidence: req.evidence,
-            valid_from: req.valid_from,
-            valid_to: req.valid_to,
-        };
+        let mut body = self.new_body(p, grant, ws, req)?;
         // computed before the link, so a retry after another message is still the same request
         let d = digest("create", ws, &body);
         // held across the checks and the commit, as extraction holds it (ADR-0040)
@@ -1460,6 +1471,12 @@ mod disclosure;
 #[path = "service_branch.rs"]
 mod branch_svc;
 
+#[path = "service_bisect.rs"]
+mod bisect_svc;
+
+#[path = "service_merge.rs"]
+mod merge_svc;
+
 #[path = "service_dense.rs"]
 mod dense;
 
@@ -1478,6 +1495,10 @@ mod m2;
 #[path = "service_m3.rs"]
 mod m3;
 
+pub use bisect_svc::{
+    BisectOutcome, BisectRequest, BisectResult, BisectSnapshot, Order, SnapshotPredicate, Verdict,
+};
+pub use branch_svc::{BranchItem, BranchMemory, BranchView, BranchWritten};
 pub use dense::{DenseChannel, DenseFallback, DenseOptions, DenseSearchResult};
 pub use fusion_search::{
     DenseOnly, FusedHit, FusedSearchResult, FusionChannel, FusionOptions, FusionRule,
@@ -1485,6 +1506,7 @@ pub use fusion_search::{
 };
 pub use history_read::{HistoricalExpansion, HistoricalHit, HistoricalQuery, HistoricalSearch};
 pub use m3::*;
+pub use merge_svc::{MergeApplied, MergePreview};
 
 pub use m2::{
     CommitDiff, CommitResult, EvidenceInput, ImpactNode, ImpactReport, MemoryDiff, Proposal,

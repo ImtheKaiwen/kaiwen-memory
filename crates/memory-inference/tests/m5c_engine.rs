@@ -1106,16 +1106,18 @@ fn releasing_waits_for_an_inference_in_progress() {
     let e = src.load().unwrap();
     e.embed(&texts(&["warm"])).unwrap();
     f.slow_ms.store(400, Ordering::SeqCst);
+    // measured from before the inference starts: however long the sleep really takes on a busy
+    // machine, a release that waited for the forward pass returns after its full duration
+    let t = std::time::Instant::now();
     let busy = {
         let e = e.clone();
         std::thread::spawn(move || e.embed(&texts(&["the cat"])))
     };
     std::thread::sleep(Duration::from_millis(100));
-    let t = std::time::Instant::now();
     src.release();
     // release took the model lock only after the running forward pass ended
     assert!(
-        t.elapsed() >= Duration::from_millis(200),
+        t.elapsed() >= Duration::from_millis(400),
         "{:?}",
         t.elapsed()
     );

@@ -31,6 +31,8 @@ pub enum Fault {
     BeforeRedactionCommit = 8,
     /// Vectors of an index job are written, the job is not yet finished.
     AfterVectors = 9,
+    /// A merge commit is written, its branch is not closed yet.
+    BeforeMergeFinish = 10,
 }
 
 #[derive(Clone, Default)]
@@ -106,8 +108,14 @@ pub(crate) fn exec_group(
 /// withdraw a grant, narrow the policy, move the session or record a redaction in between, and
 /// the package would be handed out after that became durable. Alone, nothing stands between.
 pub(crate) fn runs_alone(cmd: &WriteCommand) -> bool {
-    matches!(cmd, WriteCommand::M3(m)
-        if matches!(**m, memory_core::inbox::M3Command::SaveReceipt(..)))
+    match cmd {
+        WriteCommand::M3(m) => matches!(**m, memory_core::inbox::M3Command::SaveReceipt(..)),
+        // a merge is authorized at its commit for the same reason
+        WriteCommand::Branch(b) => {
+            matches!(b, memory_core::branch::BranchCommand::Merge { .. })
+        }
+        _ => false,
+    }
 }
 
 /// Command names for the writer's test seam.
@@ -117,6 +125,12 @@ pub(crate) fn name(cmd: &WriteCommand) -> &'static str {
         WriteCommand::SetGrant { .. } => "set_grant",
         WriteCommand::CreateProject { .. } => "create_project",
         WriteCommand::Commit(_) => "commit",
+        WriteCommand::Branch(b) => match b {
+            memory_core::branch::BranchCommand::Commit(_) => "branch_commit",
+            memory_core::branch::BranchCommand::Merge { .. } => "merge",
+            memory_core::branch::BranchCommand::Revoke { .. } => "branch_revoke",
+            _ => "branch",
+        },
         WriteCommand::M3(m) => match &**m {
             M::SaveReceipt(_) => "save_receipt",
             M::SetPolicy { .. } => "set_policy",
@@ -159,6 +173,7 @@ fn content_workspace(cmd: &WriteCommand) -> Option<&str> {
             M::SaveReceipt(s) => Some(&s.receipt.workspace_id),
             _ => None,
         },
+        WriteCommand::Branch(b) if b.carries_content() => Some(b.workspace_id()),
         _ => None,
     }
 }
@@ -396,7 +411,7 @@ fn exec_one(
         WriteCommand::Commit(m) => exec_commit(c, m, cfg, faults),
         WriteCommand::M3(m) => crate::inbox::exec(c, m, cfg, faults, owed),
         WriteCommand::Index(m) => crate::index::exec(c, m, faults, owed),
-        WriteCommand::Branch(m) => crate::branch::exec(c, m),
+        WriteCommand::Branch(m) => crate::branch::exec(c, m, cfg, faults),
     }
 }
 
@@ -1288,11 +1303,31 @@ pub(crate) fn mark_needs_review(
     Ok(())
 }
 
+/// What a merge adds to an ordinary commit of main, in the same transaction.
+pub(crate) struct MergeExtra<'a> {
+    /// Runs right after the commit row exists: the permanent second parent.
+    pub parents: &'a dyn Fn(i64) -> Result<(), StoreError>,
+    /// Labels the merged records must have.
+    pub labels: &'a [(String, memory_core::event::Privacy)],
+    /// Records whose support did not come along as the branch had it.
+    pub reviews: &'a [memory_core::merge::Review],
+}
+
 pub(crate) fn exec_commit(
     c: &Connection,
     m: &CommitRequest,
     cfg: SearchConfig,
     faults: &Faults,
+) -> Result<WriteOutcome, StoreError> {
+    exec_commit_with(c, m, cfg, faults, None)
+}
+
+pub(crate) fn exec_commit_with(
+    c: &Connection,
+    m: &CommitRequest,
+    cfg: SearchConfig,
+    faults: &Faults,
+    merge: Option<&MergeExtra>,
 ) -> Result<WriteOutcome, StoreError> {
     let ws = m.workspace_id.as_str();
     // 0. idempotent replay: answered BEFORE any revision check, so a retry after the record moved on
@@ -1367,6 +1402,9 @@ pub(crate) fn exec_commit(
         params![ws, seq],
     )
     .map_err(map_write)?;
+    if let Some(x) = merge {
+        (x.parents)(seq)?;
+    }
     faults.hit(Fault::AfterCommitRow)?;
     let mut ctx = Ctx {
         ws,
@@ -1405,6 +1443,40 @@ pub(crate) fn exec_commit(
                     params![ws, memory_id, label.as_str(), m.principal_id, m.now_us],
                 )
                 .map_err(map_write)?;
+            }
+        }
+    }
+    if let Some(x) = merge {
+        for (id, label) in x.labels {
+            c.execute(
+                "INSERT INTO sharing_policy(workspace_id, rev, subject_kind, subject, value, changed_by, changed_at_us)
+                 SELECT ?1, COALESCE(MAX(rev), 0) + 1, 'label', ?2, ?3, ?4, ?5 FROM sharing_policy WHERE workspace_id = ?1",
+                params![ws, id, label.as_str(), m.principal_id, m.now_us],
+            )
+            .map_err(map_write)?;
+        }
+        for r in x.reviews {
+            let marked = SqlGraph { c, ws }
+                .node(&r.memory_id)?
+                .is_none_or(|n| n.has_review_mark || n.status == Status::Archived);
+            if !marked {
+                add_mark(
+                    c,
+                    &mut ctx,
+                    &mut acc,
+                    &r.memory_id,
+                    Validity::NeedsReview,
+                    &r.reason,
+                    Some(&r.trigger),
+                    None,
+                    None,
+                    0,
+                    &[r.trigger.clone(), r.memory_id.clone()],
+                )?;
+                acc.seeds.push(Seed {
+                    memory_id: r.memory_id.clone(),
+                    cause: Cause::NeedsReview,
+                });
             }
         }
     }

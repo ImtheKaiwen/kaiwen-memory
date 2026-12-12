@@ -55,7 +55,11 @@ fn a_branch_has_an_exact_immutable_base_and_never_changes_a_main_read() {
         .list_memories(&v.owner, &v.ws, None, None, Some(100), None)
         .unwrap();
     let b = v.svc.create_branch(&v.owner, &v.ws, "experiment").unwrap();
-    assert_eq!(b.base_seq, head, "forked from the head of main, exactly");
+    assert_eq!(
+        b.base_seq,
+        Some(head),
+        "forked from the head of main, exactly"
+    );
     assert_eq!(b.state, BranchState::Open);
     // creating a branch is not a commit of main, and no main read changes
     assert_eq!(head_of(&v), head);
@@ -78,7 +82,7 @@ fn a_branch_has_an_exact_immutable_base_and_never_changes_a_main_read() {
     assert!(head_of(&v) > head);
     assert_eq!(
         v.svc.get_branch(&v.owner, &v.ws, &b.id).unwrap().base_seq,
-        head
+        Some(head)
     );
     // identity is immutable in storage too, and a branch is never deleted
     for q in [
@@ -198,13 +202,15 @@ fn abandoning_is_one_way_kept_and_closes_the_branch_to_new_grants() {
         v.svc.abandon_branch(&other, &v.ws, &b.id),
         Err(ServiceError::NotFound)
     ));
+    let base = v.svc.get_branch(&v.owner, &v.ws, &b.id).unwrap().base_seq;
+    assert!(base.is_some());
     let gone = v.svc.abandon_branch(&creator, &v.ws, &b.id).unwrap();
     assert_eq!(gone.state, BranchState::Abandoned);
     assert!(gone.abandoned_at_us.is_some());
     // kept, still listed, base unchanged
     assert_eq!(
         v.svc.get_branch(&v.owner, &v.ws, &b.id).unwrap().base_seq,
-        b.base_seq
+        base
     );
     assert!(v.svc.abandon_branch(&creator, &v.ws, &b.id).is_err());
     assert!(

@@ -42,6 +42,15 @@ fn exists(c: &Connection, table: &str, ws: &str, id: &str) -> Result<bool, Store
     .map_err(db_err)
 }
 
+fn on_a_branch(c: &Connection, ws: &str, id: &str) -> Result<bool, StoreError> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM branch_memories WHERE workspace_id = ?1 AND memory_id = ?2)",
+        params![ws, id],
+        |r| r.get(0),
+    )
+    .map_err(db_err)
+}
+
 /// Everything one request reaches. `strict`: every named record must exist (not so when a ledger
 /// entry is replayed into an older backup).
 struct Plan {
@@ -53,6 +62,8 @@ struct Plan {
     candidate_checkpoints: Set,
     dependents: Set,
     unidentified: Set,
+    /// `branch/seq` of every branch commit that touches a selected memory.
+    branch_commits: Set,
 }
 
 /// The plan of an obligation that was ALREADY authorized and recorded (a ledger entry, a
@@ -112,7 +123,9 @@ fn plan(
     }
     let mut memories = Set::new();
     for id in std::mem::take(&mut spec.memories) {
-        if exists(c, "memories", ws, &id)? {
+        // a record that exists on a branch only is a record: branches, abandoned and merged ones
+        // included, are inside every redaction
+        if exists(c, "memories", ws, &id)? || on_a_branch(c, ws, &id)? {
             memories.insert(id);
         } else {
             missing()?;
@@ -170,6 +183,14 @@ fn plan(
             &[&ws, seq],
         )?);
     }
+    let mut branch_commits = Set::new();
+    for m in &memories {
+        branch_commits.extend(column(
+            c,
+            "SELECT branch_id || '/' || seq FROM branch_commit_memories WHERE workspace_id = ?1 AND memory_id = ?2",
+            &[&ws, m],
+        )?);
+    }
     let mut tags = Vec::new();
     for t in std::mem::take(&mut spec.tags) {
         let found: bool = c
@@ -192,7 +213,8 @@ fn plan(
     for r in &references {
         candidate_memories.extend(column(
             c,
-            "SELECT memory_id FROM evidence WHERE workspace_id = ?1 AND reference = ?2",
+            "SELECT memory_id FROM evidence WHERE workspace_id = ?1 AND reference = ?2
+             UNION SELECT memory_id FROM branch_revisions WHERE workspace_id = ?1 AND instr(evidence_json, '\"' || ?2 || '\"') > 0",
             &[&ws, r],
         )?);
     }
@@ -256,6 +278,7 @@ fn plan(
         candidate_checkpoints,
         dependents,
         unidentified,
+        branch_commits,
     })
 }
 
@@ -268,7 +291,7 @@ fn token(c: &Connection, ws: &str, p: &Plan) -> Result<String, StoreError> {
             |r| r.get(0),
         )
         .map_err(db_err)?;
-    let state = json!([
+    let mut state = json!([
         ws,
         head,
         p.spec,
@@ -279,6 +302,11 @@ fn token(c: &Connection, ws: &str, p: &Plan) -> Result<String, StoreError> {
         p.candidate_checkpoints,
         p.dependents
     ]);
+    if !p.branch_commits.is_empty()
+        && let Some(a) = state.as_array_mut()
+    {
+        a.push(json!(p.branch_commits));
+    }
     Ok(sha256_hex(state.to_string().as_bytes())[..32].to_string())
 }
 
@@ -726,6 +754,7 @@ fn apply(
             &[&ws, &principal, &idempotency, &scrubbed(&result)?],
         )?;
     }
+    redact_branches(c, ws, p)?;
     for (n, t) in spec.tags.iter().enumerate() {
         exec(
             "UPDATE tags SET name = ?3, message = ?4 WHERE workspace_id = ?1 AND CAST(commit_seq AS TEXT) || '/' || CAST(created_at_us AS TEXT) = ?2",
@@ -733,7 +762,13 @@ fn apply(
         )?;
     }
     // redacted memories and everything resting on them need review
-    let marked: Vec<String> = spec.memories.iter().chain(&p.dependents).cloned().collect();
+    let mut marked: Vec<String> = Vec::new();
+    for m in spec.memories.iter().chain(&p.dependents) {
+        // (a record of a branch only has no state on main to mark)
+        if exists(c, "memories", ws, m)? {
+            marked.push(m.clone());
+        }
+    }
     if !marked.is_empty() {
         mark_needs_review(
             c,
@@ -787,4 +822,56 @@ fn scrubbed(text: &str) -> Result<String, StoreError> {
         .map_err(|_| StoreError::Internal("corrupt stored JSON".into()))?;
     walk(&mut v);
     Ok(v.to_string())
+}
+
+/// The same redaction on every branch of the workspace, whatever its state: revisions of the same
+/// stable identity, messages of the commits that touch it, request digests of those commits and
+/// text supplied to a conflict about it. Identities, order, relations and merge provenance stay.
+/// Previews are never stored, and no index is derived from a branch.
+fn redact_branches(c: &Connection, ws: &str, p: &Plan) -> Result<(), StoreError> {
+    let exec = |sql: &str, v: &[&dyn rusqlite::ToSql]| c.execute(sql, v).map_err(map_write);
+    let marker_sha = sha256_hex(MARKER.as_bytes());
+    for m in &p.spec.memories {
+        let revisions: Vec<(String, i64, String)> = c
+            .prepare("SELECT branch_id, rev, evidence_json FROM branch_revisions WHERE workspace_id = ?1 AND memory_id = ?2")
+            .and_then(|mut s| {
+                s.query_map(params![ws, m], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect()
+            })
+            .map_err(db_err)?;
+        for (branch, rev, evidence) in revisions {
+            exec(
+                "UPDATE branch_revisions SET title = ?5, content = ?5, evidence_json = ?6, content_sha256 = ?7 WHERE workspace_id = ?1 AND branch_id = ?2 AND memory_id = ?3 AND rev = ?4",
+                &[
+                    &ws,
+                    &branch,
+                    m,
+                    &rev,
+                    &MARKER,
+                    &scrubbed(&evidence)?,
+                    &marker_sha,
+                ],
+            )?;
+        }
+        exec(
+            "UPDATE branch_commits SET message = ?3 WHERE workspace_id = ?1 AND EXISTS (
+                 SELECT 1 FROM branch_commit_memories x WHERE x.workspace_id = ?1 AND x.memory_id = ?2
+                   AND x.branch_id = branch_commits.branch_id AND x.seq = branch_commits.seq)",
+            &[&ws, m, &MARKER],
+        )?;
+        exec(
+            "UPDATE merge_conflicts SET state = 'redacted', side = NULL, value_json = NULL WHERE workspace_id = ?1 AND EXISTS (
+                 SELECT 1 FROM merge_conflict_memories x WHERE x.workspace_id = ?1 AND x.memory_id = ?2
+                   AND x.branch_id = merge_conflicts.branch_id AND x.conflict_id = merge_conflicts.id)",
+            &[&ws, m],
+        )?;
+        // a digest of a request that carried the text would let short texts be guessed
+        exec(
+            "UPDATE branch_operations SET request_digest = 'redacted' WHERE workspace_id = ?1 AND (result_ref = ?2 OR EXISTS (
+                 SELECT 1 FROM branch_commit_memories x WHERE x.workspace_id = ?1 AND x.memory_id = ?2
+                   AND x.branch_id = branch_operations.branch_id AND x.seq = branch_operations.result_seq))",
+            &[&ws, m],
+        )?;
+    }
+    Ok(())
 }

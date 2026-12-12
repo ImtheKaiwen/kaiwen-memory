@@ -1,6 +1,6 @@
 # ADR-0054: Branches, snapshots and three-way merge
 
-> **Status:** **Proposed** (2026-12-11; revised 2026-12-11 for the maintainer directions listed under "Maintainer directions"). Design only: nothing here is implemented, accepted or authorized. Acceptance needs maintainer review. Scope: M5-I (R-21), after M5-H. Related: [VERSION-CONTROL](../VERSION-CONTROL.md), [DEPENDENCY-ENGINE](../DEPENDENCY-ENGINE.md), [ADR-0027](0027-central-disclosure-gate-and-operational-quotas.md) (disclosure gate), the maintainer decisions of 2026-12-10 (historical retrieval is always subject to current redaction and authorization; merge never widens access).
+> **Status:** **Proposed**; its architectural directions are authorized by the maintainer for implementation in WP-04 (2026-12-13). Implementing them is not a production acceptance of M5-I. (2026-12-11; revised 2026-12-11 and 2026-12-13.) Scope: M5-I (R-21), after M5-H. Related: [VERSION-CONTROL](../VERSION-CONTROL.md), [DEPENDENCY-ENGINE](../DEPENDENCY-ENGINE.md), [ADR-0027](0027-central-disclosure-gate-and-operational-quotas.md) (disclosure gate), the maintainer decisions of 2026-12-10 (historical retrieval is always subject to current redaction and authorization; merge never widens access).
 
 ## Problem
 
@@ -73,6 +73,13 @@ Branch creation, identity, base snapshot and isolation of every read surface fir
 
 None of these blocks the foundation: how a rebase of a branch onto a newer base is requested and recorded; the exact shape of the permanent merge-parent record (a side table keyed by the main commit); the quota of open branches per workspace.
 
-## Implementation status (2026-12-11)
+## Implementation status (2026-12-13, WP-04)
 
-Slice 1 of the foundation is implemented (the ADR itself stays Proposed; implementing a Proposed design does not accept it): migration 17 (`branches`, `branch_grants`: identity, immutable base taken from the workspace head inside the writer transaction, forward-only state, never deleted, names unique per creator so creation cannot reveal another principal's private branch), `memory_core::branch`, `MemoryService::{create_branch, list_branches, get_branch, grant_branch, revoke_branch, branch_grants, abandon_branch}` (private by default, creator/granted/workspace-admin visibility, current workspace read access required, owner-controlled grants, hidden = unknown `NotFound`). Tests: `crates/memory-storage/tests/m5i_branches.rs`. **Not implemented:** branch records and commits (overlay writes), the snapshot resolver and its isolation across every read surface and derived index, merge preview/apply, conflicts, cherry-pick, bisect, any REST/CLI/MCP surface, redaction purge over overlay rows (nothing to purge yet: the tables hold identities only).
+Implemented, internal only: [report](../reports/M5-I-BRANCH-MERGE.md). Migration 17 holds identity and grants, migration 18 the overlay, merge provenance and the conflict inbox. Choices made where this ADR left room:
+
+* **Permanent merge parent:** a side table keyed by the main commit (`merge_parents`), identities only.
+* **Open branches:** at most 64 per creator (a defensive bound).
+* **Redacted records in a merge** are left out by identity, listed, and what rested on them is marked for review; the merge of the rest is possible (decision 6 above speaks of blocking the merge of that record; the whole merge is not blocked).
+* **Archive against change**, and a change of a record that main protects and changed meanwhile, conflict as a whole record.
+* **Cherry-pick** targets main. **Rebase** is still not designed, and a merged branch is closed.
+* **Administration** of other principals' branches is for human workspace administrators only; a workspace `admin` grant does not give it to an agent.
