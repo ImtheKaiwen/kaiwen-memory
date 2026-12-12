@@ -1043,6 +1043,7 @@ dependencies = [
  "memory-agent",
  "memory-core",
  "memory-daemon",
+ "memory-inference",
  "memory-protocol",
  "memory-storage",
  "rmcp",

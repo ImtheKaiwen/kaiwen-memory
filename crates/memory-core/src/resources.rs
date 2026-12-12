@@ -59,6 +59,12 @@ pub struct Settings {
     pub profile: Option<Profile>,
     pub max_threads: Option<u32>,
     pub max_ram_mb: Option<u64>,
+    /// A RAM budget the owner grants (WP-02). Without it the budget is a quarter of the available
+    /// RAM. With it, the budget is this value but never more than the MEASURED available RAM minus
+    /// `Thresholds::min_ram_headroom_mb` (unknown available RAM gives 0, never "enough"), and
+    /// `max_ram_mb` still caps it.
+    #[serde(default)]
+    pub ram_budget_mb: Option<u64>,
     pub allow_on_battery: bool,
 }
 
@@ -71,6 +77,9 @@ pub struct Thresholds {
     pub performance_min_threads: u32,
     pub ultra_min_vram_mb: u64,
     pub min_disk_headroom_mb: u64,
+    /// RAM always left to the rest of the machine when the owner grants a budget.
+    #[serde(default = "default_ram_headroom")]
+    pub min_ram_headroom_mb: u64,
     /// Above this load indexing shrinks; above `pause_load_percent` it pauses.
     pub shrink_load_percent: u32,
     pub pause_load_percent: u32,
@@ -85,10 +94,15 @@ impl Default for Thresholds {
             performance_min_threads: 8,
             ultra_min_vram_mb: 8_192,
             min_disk_headroom_mb: 2_048,
+            min_ram_headroom_mb: default_ram_headroom(),
             shrink_load_percent: 60,
             pause_load_percent: 90,
         }
     }
+}
+
+fn default_ram_headroom() -> u64 {
+    1_024
 }
 
 /// Why a decision came out as it did; stable machine-readable codes.
@@ -170,7 +184,11 @@ pub fn recommend(p: &Probes, s: &Settings, t: &Thresholds) -> Recommendation {
         .div_ceil(2)
         .min(s.max_threads.unwrap_or(u32::MAX))
         .max(1);
-    let budget_ram = (ram.unwrap_or(0) / 4).min(s.max_ram_mb.unwrap_or(u64::MAX));
+    let budget_ram = match s.ram_budget_mb {
+        None => ram.unwrap_or(0) / 4,
+        Some(granted) => granted.min(ram.unwrap_or(0).saturating_sub(t.min_ram_headroom_mb)),
+    }
+    .min(s.max_ram_mb.unwrap_or(u64::MAX));
     let batch = match profile {
         Profile::Lite => 8,
         Profile::Balanced => 16,

@@ -384,6 +384,37 @@ impl SqliteStore {
         })
     }
 
+    /// The stored identity of an embedding space, if it exists in this vault (any workspace).
+    pub fn space_spec(
+        &self,
+        space_id: &str,
+    ) -> Result<Option<memory_core::index::SpaceSpec>, StoreError> {
+        use rusqlite::OptionalExtension;
+        self.readers
+            .get()?
+            .conn()
+            .query_row(
+                "SELECT model, model_sha256, precision, dimension, pooling, prompt_template, chunking_version, normalization FROM embedding_spaces WHERE id = ?1",
+                [space_id],
+                |r| {
+                    Ok(memory_core::index::SpaceSpec {
+                        model: r.get(0)?,
+                        model_sha256: r.get(1)?,
+                        precision: r.get(2)?,
+                        dimension: r.get(3)?,
+                        pooling: r.get(4)?,
+                        prompt_template: r.get(5)?,
+                        chunking_version: r.get(6)?,
+                        normalization: r.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(migrate::db_err)
+            // a row whose parameters do not give back its own id is not this space
+            .map(|o| o.filter(|s| s.id() == space_id))
+    }
+
     #[doc(hidden)]
     pub fn read_hook(&self) -> &ReadHook {
         &self.read_hook

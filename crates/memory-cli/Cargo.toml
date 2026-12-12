@@ -20,9 +20,16 @@ memory-core = { path = "../memory-core" }
 memory-storage = { path = "../memory-storage" }
 memory-protocol = { path = "../memory-protocol" }
 memory-daemon = { path = "../memory-daemon" }
+memory-inference = { path = "../memory-inference", optional = true }
 serde.workspace = true
 ctrlc = { version = "3", features = ["termination"] }
 serde_json.workspace = true
+
+[features]
+default = []
+# Local embedding inference for the opt-in indexing worker (Candle CPU runtime, ADR-0043). Off by
+# default: the default build is lexical-only and carries no inference dependency.
+inference = ["dep:memory-inference", "memory-inference/candle"]
 
 [dev-dependencies]
 tempfile = "3"

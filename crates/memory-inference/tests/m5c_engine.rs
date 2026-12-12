@@ -859,17 +859,21 @@ fn the_scheduler_drives_the_local_engine_lazily_and_releases_its_weights_when_id
     use std::time::Instant;
     let d = TempDir::new().unwrap();
     write_package(d.path(), &Spec::default());
+    // the space exists once (created from an explicit, one-time load); the source is lazy
+    let expected = Embedder::space(&open_with(&d).unwrap()).clone();
     let src = Arc::new(
-        LocalEmbedderSource::open(
+        LocalEmbedderSource::lazy(
             d.path(),
             vec![Box::new(ReferenceFactory)],
             DevicePolicy::default(),
+            &expected,
             Some(64),
         )
         .unwrap(),
     );
-    // constructing the source loaded the model once to read its space, then released it
-    assert!(!src.engine().is_loaded());
+    // constructing the source loaded nothing
+    assert!(!src.engine().is_loaded() && !src.engine().is_resident());
+    assert_eq!(src.engine().stats().loads, 0);
     let engine = src.engine().clone();
     let v = memory_vault(&engine);
     let probes = || Probes {
@@ -886,7 +890,7 @@ fn the_scheduler_drives_the_local_engine_lazily_and_releases_its_weights_when_id
         src.clone(),
         Arc::new({
             let ws = ws.clone();
-            move || vec![ws.clone()]
+            move || Ok(vec![ws.clone()])
         }),
         Arc::new(probes),
         SchedulerConfig {
@@ -894,7 +898,8 @@ fn the_scheduler_drives_the_local_engine_lazily_and_releases_its_weights_when_id
             idle_unload: Duration::from_millis(100),
             ..SchedulerConfig::default()
         },
-    );
+    )
+    .expect("the scheduler thread starts");
     let t = Instant::now();
     while s.status().stored < 3 {
         assert!(t.elapsed() < Duration::from_secs(20), "{:?}", s.status());
@@ -1009,4 +1014,113 @@ fn at_most_max_waiting_queries_wait_for_the_model_and_one_more_is_refused_at_onc
         e.embed_query_within("the cat", Duration::from_secs(1))
             .is_ok()
     );
+}
+
+#[test]
+fn a_lazy_source_refuses_another_space_before_loading_and_reads_no_weight_without_work() {
+    use memory_core::index_scheduler::EmbedderSource;
+    use memory_inference::source::LocalEmbedderSource;
+    let d = TempDir::new().unwrap();
+    write_package(d.path(), &Spec::default());
+    let expected = Embedder::space(&open_with(&d).unwrap()).clone();
+    // another declared parameter: refused at construction, nothing loaded
+    let mut other = expected.clone();
+    other.dimension += 1;
+    assert!(
+        LocalEmbedderSource::lazy(
+            d.path(),
+            vec![Box::new(ReferenceFactory)],
+            DevicePolicy::default(),
+            &other,
+            None
+        )
+        .is_err()
+    );
+    // the same declared parameters but another composite identity (another weight digest): the
+    // construction cannot see it; the scheduler's load step (after its fit check) verifies the
+    // package and refuses it, so no job is ever given to a wrong model
+    let mut forged = expected.clone();
+    forged.model_sha256 = "0".repeat(64);
+    let src = LocalEmbedderSource::lazy(
+        d.path(),
+        vec![Box::new(ReferenceFactory)],
+        DevicePolicy::default(),
+        &forged,
+        None,
+    )
+    .unwrap();
+    assert_eq!(src.engine().stats().loads, 0);
+    assert_eq!(
+        src.space().id(),
+        forged.id(),
+        "it declares only what it was asked for"
+    );
+    assert_eq!(src.load().err(), Some(code::INTEGRITY));
+    assert_eq!(src.engine().stats().loads, 0);
+    assert!(!src.engine().is_resident());
+    // the right space: nothing is loaded before the load step, and release frees it
+    let src = LocalEmbedderSource::lazy(
+        d.path(),
+        vec![Box::new(ReferenceFactory)],
+        DevicePolicy::default(),
+        &expected,
+        Some(1),
+    )
+    .unwrap();
+    assert_eq!(src.resident(), Some(false));
+    assert!(src.plan().package_mb.is_some_and(|mb| mb >= 1));
+    assert!(src.plan().cpu_backend);
+    assert_eq!(
+        (src.engine().stats().loads, src.resident()),
+        (0, Some(false))
+    );
+    let e = src.load().unwrap();
+    assert_eq!(
+        (src.engine().stats().loads, src.resident()),
+        (1, Some(true))
+    );
+    e.embed(&texts(&["the cat"])).unwrap();
+    assert_eq!(src.engine().stats().loads, 1);
+    src.release();
+    assert_eq!(src.resident(), Some(false));
+}
+
+#[test]
+fn releasing_waits_for_an_inference_in_progress() {
+    use memory_core::index_scheduler::EmbedderSource;
+    use memory_inference::source::LocalEmbedderSource;
+    let d = TempDir::new().unwrap();
+    write_package(d.path(), &Spec::default());
+    let f = Arc::new(Flaky::default());
+    let expected = Embedder::space(&open_with(&d).unwrap()).clone();
+    let src = Arc::new(
+        LocalEmbedderSource::lazy(
+            d.path(),
+            vec![Box::new(FlakyFactory(f.clone()))],
+            DevicePolicy::default(),
+            &expected,
+            Some(1),
+        )
+        .unwrap(),
+    );
+    let e = src.load().unwrap();
+    e.embed(&texts(&["warm"])).unwrap();
+    f.slow_ms.store(400, Ordering::SeqCst);
+    let busy = {
+        let e = e.clone();
+        std::thread::spawn(move || e.embed(&texts(&["the cat"])))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let t = std::time::Instant::now();
+    src.release();
+    // release took the model lock only after the running forward pass ended
+    assert!(
+        t.elapsed() >= Duration::from_millis(200),
+        "{:?}",
+        t.elapsed()
+    );
+    busy.join()
+        .unwrap()
+        .expect("the running inference completed with its weights");
+    assert_eq!(src.resident(), Some(false));
 }

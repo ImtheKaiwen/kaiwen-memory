@@ -1534,8 +1534,10 @@ fn the_resources_command_is_advice_only_and_reports_unknowns_as_unknown() {
     let v: Value = serde_json::from_str(o.stdout.trim()).unwrap();
     assert_eq!(v["advice_only"], json!(true));
     assert_eq!(v["recommendation"]["applied"], json!(false));
-    // nothing the standard library cannot report may be guessed
-    assert!(v["probes"]["gpu_vram_mb"].is_null() && v["probes"]["on_battery"].is_null());
+    // what no probe measures is never guessed; power is reported only where the platform
+    // measures it (WP-02 platform probes: a bool or unknown, never a default)
+    assert!(v["probes"]["gpu_vram_mb"].is_null() && v["probes"]["simd"].is_null());
+    assert!(v["probes"]["on_battery"].is_null() || v["probes"]["on_battery"].is_boolean());
     // an unmeasured runtime memory is never "fits"
     assert_eq!(v["model_fit"]["fits"], json!(false));
     assert!(o.stdout.contains("MODEL_RAM_NOT_MEASURED"), "{}", o.stdout);

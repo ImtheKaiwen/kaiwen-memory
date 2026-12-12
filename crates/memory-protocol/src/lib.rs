@@ -694,6 +694,115 @@ pub struct Ack {
     pub ok: bool,
 }
 
+// ------------------------------------------------------------- local indexing (M5-G, WP-02)
+
+/// The identity of an embedding space: every parameter that makes vectors comparable. A space is
+/// created once from a verified local model package (`kaiwen-memory index create-space`) and
+/// never changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceSpecDto {
+    pub model: String,
+    pub model_sha256: String,
+    pub precision: String,
+    pub dimension: u32,
+    pub pooling: String,
+    pub prompt_template: String,
+    pub chunking_version: String,
+    pub normalization: String,
+}
+
+impl From<&memory_core::index::SpaceSpec> for SpaceSpecDto {
+    fn from(s: &memory_core::index::SpaceSpec) -> Self {
+        Self {
+            model: s.model.clone(),
+            model_sha256: s.model_sha256.clone(),
+            precision: s.precision.clone(),
+            dimension: s.dimension,
+            pooling: s.pooling.clone(),
+            prompt_template: s.prompt_template.clone(),
+            chunking_version: s.chunking_version.clone(),
+            normalization: s.normalization.clone(),
+        }
+    }
+}
+
+impl SpaceSpecDto {
+    pub fn into_core(self) -> memory_core::index::SpaceSpec {
+        memory_core::index::SpaceSpec {
+            model: self.model,
+            model_sha256: self.model_sha256,
+            precision: self.precision,
+            dimension: self.dimension,
+            pooling: self.pooling,
+            prompt_template: self.prompt_template,
+            chunking_version: self.chunking_version,
+            normalization: self.normalization,
+        }
+    }
+}
+
+/// One embedding space of one workspace (workspace administrators only).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SpaceStatusDto {
+    pub space_id: String,
+    /// `building`, `active` or `retired`.
+    pub state: String,
+    pub dimension: u32,
+    pub expected: u64,
+    pub indexed: u64,
+    pub pending: u64,
+    pub leased: u64,
+    pub dead: u64,
+    pub complete: bool,
+}
+
+impl From<&memory_core::index::SpaceStatus> for SpaceStatusDto {
+    fn from(s: &memory_core::index::SpaceStatus) -> Self {
+        Self {
+            space_id: s.space_id.clone(),
+            state: s.state.as_str().into(),
+            dimension: s.dimension,
+            expected: s.expected,
+            indexed: s.indexed,
+            pending: s.pending,
+            leased: s.leased,
+            dead: s.dead,
+            complete: s.complete,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SpaceStatusList {
+    pub items: Vec<SpaceStatusDto>,
+}
+
+/// The daemon-wide background indexing worker (vault owner / human administrator only). Holds no
+/// path, credential or memory content.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct IndexingStatusDto {
+    /// `false`: lexical-only operation, no worker exists.
+    pub enabled: bool,
+    /// `disabled`, `idle`, `running`, `paused`, `pressure_paused`, `lexical_fallback`,
+    /// `load_failed`, `store_failed`, `failed` (never started) or `stopped`.
+    pub state: String,
+    /// Stable machine-readable reason codes of the last decision.
+    pub reasons: Vec<String>,
+    /// `not_loaded`, `loaded` or `active`; absent when no worker exists.
+    pub model: Option<String>,
+    pub space_id: Option<String>,
+    pub pending: u64,
+    pub batches: u64,
+    pub claimed: u64,
+    pub stored: u64,
+    pub obsolete: u64,
+    pub failed: u64,
+    pub lease_lost: u64,
+    pub loads: u32,
+    pub unloads: u32,
+}
+
 // ----------------------------------------------------------------------------- conversions
 
 fn parse<T>(

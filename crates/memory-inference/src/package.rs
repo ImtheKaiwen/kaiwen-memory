@@ -208,6 +208,13 @@ fn check_structure(root: &Path) -> Result<Structure, InferenceError> {
     Ok(Structure { manifest })
 }
 
+/// The manifest of a package after the cheap structural checks only (real directory, exactly the
+/// listed files, pinned sizes). No digest is computed and no weight is read: integrity is
+/// verified in full when the model is actually loaded.
+pub fn inspect(root: &Path) -> Result<ModelManifest, InferenceError> {
+    Ok(check_structure(root)?.manifest)
+}
+
 /// Verify a package directory against its own manifest: every listed file is a regular file with
 /// the pinned size and SHA-256, and nothing else is present.
 pub fn verify_dir(root: &Path) -> Result<VerifiedPackage, InferenceError> {
