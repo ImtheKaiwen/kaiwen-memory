@@ -6866,7 +6866,6 @@
           "principal_id",
           "number",
           "session_revision",
-          "memory_commit_seq",
           "trigger",
           "privacy",
           "task",
@@ -6922,8 +6921,12 @@
             "type": "string"
           },
           "memory_commit_seq": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
+            "description": "Commit head when the checkpoint was taken; null when it is withheld from this caller.",
             "minimum": 0
           },
           "next_action": {
@@ -7846,7 +7849,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Set when processing produced a structured-memory commit.",
+            "description": "Set when processing produced a structured-memory commit; null also when the number is\nwithheld from this caller.",
             "minimum": 0
           },
           "project_id": {
@@ -9326,7 +9329,6 @@
           "kind",
           "profile",
           "destination",
-          "memory_commit_seq",
           "policy_revision",
           "grant",
           "compiler_version",
@@ -9439,8 +9441,12 @@
             "minimum": 0
           },
           "memory_commit_seq": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
+            "description": "The commit the package describes; null when it is withheld from this caller.",
             "minimum": 0
           },
           "policy_revision": {

@@ -76,8 +76,104 @@ pub(crate) fn exec_group(
     cfg: SearchConfig,
     faults: &Faults,
     probe: &crate::probe::Probe,
+    barrier: &crate::barrier::Barrier,
+) -> Vec<Result<WriteOutcome, StoreError>> {
+    // the barrier is up before anything can be recorded in the ledger, and is lowered only by
+    // what the ledger and the database say after the group
+    let redacting: std::collections::BTreeSet<String> = cmds
+        .iter()
+        .filter_map(confirmed_redaction)
+        .map(str::to_string)
+        .collect();
+    if redacting.is_empty() {
+        return run_group(conn, cmds, cfg, faults, probe, barrier);
+    }
+    barrier.raise(&redacting);
+    let results = run_group(conn, cmds, cfg, faults, probe, barrier);
+    let unproven = cmds
+        .iter()
+        .zip(&results)
+        .filter(|(_, r)| r.is_err())
+        .filter_map(|(c, _)| confirmed_redaction(c))
+        .map(str::to_string)
+        .collect();
+    barrier.settle(crate::ledger::owed_workspaces(conn), unproven);
+    results
+}
+
+/// Whether a command must be alone in its transaction. A receipt's checks hold at its savepoint;
+/// its authorization is declared at the COMMIT. A later command of the same transaction could
+/// withdraw a grant, narrow the policy, move the session or record a redaction in between, and
+/// the package would be handed out after that became durable. Alone, nothing stands between.
+pub(crate) fn runs_alone(cmd: &WriteCommand) -> bool {
+    matches!(cmd, WriteCommand::M3(m)
+        if matches!(**m, memory_core::inbox::M3Command::SaveReceipt(..)))
+}
+
+/// Command names for the writer's test seam.
+pub(crate) fn name(cmd: &WriteCommand) -> &'static str {
+    use memory_core::inbox::M3Command as M;
+    match cmd {
+        WriteCommand::SetGrant { .. } => "set_grant",
+        WriteCommand::CreateProject { .. } => "create_project",
+        WriteCommand::Commit(_) => "commit",
+        WriteCommand::M3(m) => match &**m {
+            M::SaveReceipt(_) => "save_receipt",
+            M::SetPolicy { .. } => "set_policy",
+            M::UpdateSession { .. } => "update_session",
+            M::Redact { .. } => "redact",
+            _ => "m3",
+        },
+        _ => "other",
+    }
+}
+
+/// The workspace of a redaction the owner confirmed (it may pass its point of no return).
+fn confirmed_redaction(cmd: &WriteCommand) -> Option<&str> {
+    match cmd {
+        WriteCommand::M3(m) => match &**m {
+            memory_core::inbox::M3Command::Redact {
+                workspace_id,
+                confirm: Some(_),
+                ..
+            } => Some(workspace_id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Commands that store or answer with workspace content. They wait for an owed redaction: the
+/// text they carry or repeat may be what it covers. Redaction itself, grants, policy, sessions,
+/// capture intake and event state keep working.
+fn content_workspace(cmd: &WriteCommand) -> Option<&str> {
+    use memory_core::inbox::M3Command as M;
+    match cmd {
+        WriteCommand::Commit(c) => Some(&c.workspace_id),
+        WriteCommand::CreateTag { workspace_id, .. } => Some(workspace_id),
+        WriteCommand::M3(m) => match &**m {
+            M::FinishEvent { workspace_id, .. }
+            | M::ResolveCandidate { workspace_id, .. }
+            | M::SetReceiptState { workspace_id, .. } => Some(workspace_id),
+            M::CreateCheckpoint(d) => Some(&d.workspace_id),
+            M::SaveReceipt(s) => Some(&s.receipt.workspace_id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn run_group(
+    conn: &mut Connection,
+    cmds: &[WriteCommand],
+    cfg: SearchConfig,
+    faults: &Faults,
+    probe: &crate::probe::Probe,
+    barrier: &crate::barrier::Barrier,
 ) -> Vec<Result<WriteOutcome, StoreError>> {
     use crate::probe::WriterPhase;
+    // what is owed now; a redaction of this group that fails joins it for the rest of the group
+    let mut owed = barrier.owed();
     probe.enter(WriterPhase::Begin);
     let mut tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
         Ok(t) => t,
@@ -89,9 +185,13 @@ pub(crate) fn exec_group(
     probe.enter(WriterPhase::Execute);
     let mut results = Vec::with_capacity(cmds.len());
     for cmd in cmds {
+        if content_workspace(cmd).is_some_and(|ws| owed.contains(ws)) {
+            results.push(Err(crate::barrier::withheld()));
+            continue;
+        }
         let r = (|| {
             let sp = tx.savepoint().map_err(map_write)?;
-            let out = exec_one(&sp, cmd, cfg, faults)?; // Err => savepoint dropped => rolled back
+            let out = exec_one(&sp, cmd, cfg, faults, &owed)?; // Err => savepoint dropped => rolled back
             if let Err(e) = sp.commit() {
                 // a redaction past its point of no return is pending, whatever fails after it
                 return Err(match &out {
@@ -113,6 +213,9 @@ pub(crate) fn exec_group(
             }
             Ok(out)
         })();
+        if let (Err(_), Some(ws)) = (&r, confirmed_redaction(cmd)) {
+            owed.insert(ws.to_string());
+        }
         results.push(r);
     }
     probe.enter(WriterPhase::Commit);
@@ -148,6 +251,7 @@ fn exec_one(
     cmd: &WriteCommand,
     cfg: SearchConfig,
     faults: &Faults,
+    owed: &std::collections::BTreeSet<String>,
 ) -> Result<WriteOutcome, StoreError> {
     match cmd {
         WriteCommand::CreateWorkspace {
@@ -290,8 +394,8 @@ fn exec_one(
             }))
         }
         WriteCommand::Commit(m) => exec_commit(c, m, cfg, faults),
-        WriteCommand::M3(m) => crate::inbox::exec(c, m, cfg, faults),
-        WriteCommand::Index(m) => crate::index::exec(c, m, faults),
+        WriteCommand::M3(m) => crate::inbox::exec(c, m, cfg, faults, owed),
+        WriteCommand::Index(m) => crate::index::exec(c, m, faults, owed),
         WriteCommand::Branch(m) => crate::branch::exec(c, m),
     }
 }

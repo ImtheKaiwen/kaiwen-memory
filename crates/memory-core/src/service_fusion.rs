@@ -420,6 +420,8 @@ impl<S: Store> MemoryService<S> {
             abstained,
             qualification: format!("{}-{}", h.qualification.id(), h.qualification.version()),
             withheld: None,
+            snapshot_seq: None,
+            expansion: None,
         }
     }
 

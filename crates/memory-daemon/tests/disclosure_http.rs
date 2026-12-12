@@ -416,3 +416,102 @@ fn reverting_a_visible_commit_never_names_a_withheld_dependent() {
         assert!(!text.contains(&w.hidden), "{text}");
     }
 }
+
+#[test]
+fn a_commit_that_touches_only_hidden_records_changes_nothing_a_restricted_agent_is_shown() {
+    let w = world();
+    w.f.ok(
+        "PUT",
+        &format!("{}/sharing/bindings", w.base),
+        Some(json!({"principal_id": w.agent_id, "destination": "cloud"})),
+    );
+    let session = s(&{
+        let (status, j) = call(
+            &w.agent,
+            "POST",
+            &format!("{}/sessions", w.base),
+            Some(json!({"client_type": "synthetic-client"})),
+        );
+        assert!(status < 300, "{j}");
+        j
+    }["id"]);
+    // everything that may differ between two compilations of the same state
+    let same = |mut j: Value| {
+        for k in ["context_id", "created_at", "latency_us"] {
+            j[k] = Value::Null;
+        }
+        j
+    };
+    let shown = |c: &Client, session: &str| {
+        let body = json!({"session_id": session, "query": "codec"});
+        let (status, made) = call(c, "POST", &format!("{}/context", w.base), Some(body));
+        assert_eq!(status, 201, "{made}");
+        let id = s(&made["context_id"]);
+        let (status, seen) = call(c, "GET", &format!("{}/context/{id}", w.base), None);
+        assert_eq!(status, 200, "{seen}");
+        let (status, sent) = call(
+            c,
+            "POST",
+            &format!("{}/context/{id}/delivery", w.base),
+            Some(json!({"state": "dispatched"})),
+        );
+        assert_eq!(status, 200, "{sent}");
+        let (status, replay) = call(c, "GET", &format!("{}/context/{id}/replay", w.base), None);
+        assert_eq!((status, &replay["fidelity"]), (200, &json!("exact")));
+        (
+            s(&made["text"]),
+            [made["receipt"].clone(), seen, sent].map(same),
+        )
+    };
+    let before = shown(&w.agent, &session);
+    for r in &before.1 {
+        // withheld, not replaced by another number
+        assert!(r.as_object().unwrap().contains_key("memory_commit_seq"));
+        assert_eq!(r["memory_commit_seq"], Value::Null);
+    }
+    w.f.ok(
+        "POST",
+        &format!("{}/memories", w.base),
+        Some(json!({"title": format!("more {MARK}"), "content": "unrelated hidden text"})),
+    );
+    assert_eq!(shown(&w.agent, &session), before);
+    // checkpoints carry the same number: withheld from the agent, exact for the owner
+    let checkpoint = |c: &Client, session: &str| {
+        let (status, j) = call(
+            c,
+            "POST",
+            &format!("{}/checkpoints", w.base),
+            Some(json!({"session_id": session, "task": "t", "remaining": ["r"]})),
+        );
+        assert!(status < 300, "{j}");
+        let id = s(&j["checkpoint"]["id"]);
+        let one = call(c, "GET", &format!("{}/checkpoints/{id}", w.base), None).1;
+        let all = call(c, "GET", &format!("{}/checkpoints", w.base), None).1;
+        let in_list = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == json!(id))
+            .unwrap()
+            .clone();
+        [j, one]
+            .map(|x| x["checkpoint"]["memory_commit_seq"].clone())
+            .into_iter()
+            .chain([in_list["memory_commit_seq"].clone()])
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(checkpoint(&w.agent, &session), vec![Value::Null; 3]);
+    // the owner keeps the exact numbers
+    let own = s(&w.f.ok(
+        "POST",
+        &format!("{}/sessions", w.base),
+        Some(json!({"client_type": "synthetic-client"})),
+    )["id"]);
+    let owner = shown(&w.f.owner, &own);
+    for n in checkpoint(&w.f.owner, &own)
+        .into_iter()
+        .chain(owner.1.iter().map(|r| r["memory_commit_seq"].clone()))
+    {
+        assert!(n.as_u64().is_some_and(|n| n > 0), "{n}");
+    }
+}

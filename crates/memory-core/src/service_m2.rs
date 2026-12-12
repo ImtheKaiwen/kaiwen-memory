@@ -182,6 +182,17 @@ impl<S: Store> MemoryService<S> {
         limit: Option<usize>,
         cursor: Option<&str>,
     ) -> Result<Page<CommitSummary>, E> {
+        self.coherent(p, ws, || self.log_once(p, ws, memory_id, limit, cursor))
+    }
+
+    fn log_once(
+        &self,
+        p: &Principal,
+        ws: &str,
+        memory_id: Option<&str>,
+        limit: Option<usize>,
+        cursor: Option<&str>,
+    ) -> Result<Page<CommitSummary>, E> {
         let vis = self.visibility(p, ws)?;
         if let Some(m) = memory_id {
             if !is_valid_id(m) {
@@ -229,6 +240,15 @@ impl<S: Store> MemoryService<S> {
         ws: &str,
         reference: &str,
     ) -> Result<CommitSummary, E> {
+        self.coherent(p, ws, || self.show_commit_once(p, ws, reference))
+    }
+
+    fn show_commit_once(
+        &self,
+        p: &Principal,
+        ws: &str,
+        reference: &str,
+    ) -> Result<CommitSummary, E> {
         let vis = self.visibility(p, ws)?;
         let seq = self.resolve(ws, reference)?;
         let c = self
@@ -268,7 +288,11 @@ impl<S: Store> MemoryService<S> {
     }
 
     pub fn diff_commit(&self, p: &Principal, ws: &str, reference: &str) -> Result<CommitDiff, E> {
-        let commit = self.show_commit(p, ws, reference)?;
+        self.coherent(p, ws, || self.diff_commit_once(p, ws, reference))
+    }
+
+    fn diff_commit_once(&self, p: &Principal, ws: &str, reference: &str) -> Result<CommitDiff, E> {
+        let commit = self.show_commit_once(p, ws, reference)?;
         let mut memories = Vec::new();
         for c in &commit.changes {
             let h = self.store.history(ws, &c.memory_id).map_err(map)?;

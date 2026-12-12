@@ -1469,6 +1469,9 @@ mod fusion_search;
 #[path = "service_graph.rs"]
 mod graph_read;
 
+#[path = "service_history.rs"]
+mod history_read;
+
 #[path = "service_m2.rs"]
 mod m2;
 
@@ -1480,6 +1483,7 @@ pub use fusion_search::{
     DenseOnly, FusedHit, FusedSearchResult, FusionChannel, FusionOptions, FusionRule,
     HybridCompile, OnIncompleteIndex,
 };
+pub use history_read::{HistoricalExpansion, HistoricalHit, HistoricalQuery, HistoricalSearch};
 pub use m3::*;
 
 pub use m2::{

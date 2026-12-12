@@ -148,13 +148,20 @@ pub struct CompileInput {
 
 #[derive(Clone, Debug)]
 pub struct Compiled {
+    /// The exact internal receipt. Its `head_seq` is canonical and NOT for the caller as such:
+    /// an adapter shows `commit_seq`.
     pub receipt: Receipt,
     pub text: String,
+    /// The commit as the caller may be told it. `None`: withheld (a restricted caller would learn
+    /// from the number that commits it may not see exist).
+    pub commit_seq: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ReceiptView {
     pub receipt: Receipt,
+    /// As [`Compiled::commit_seq`], decided for the present reader.
+    pub commit_seq: Option<u64>,
     /// Entries were removed because the caller may no longer see them.
     pub redacted: bool,
 }
@@ -229,7 +236,7 @@ fn derived(prefix: &str, parts: &[&str]) -> String {
     format!("{prefix}_{}", &sha256_hex(joined.as_bytes())[..32])
 }
 
-fn grant_label(g: Grant) -> String {
+pub(super) fn grant_label(g: Grant) -> String {
     [
         (g.read, 'r'),
         (g.write, 'w'),
@@ -264,6 +271,32 @@ fn unknown_destination() -> E {
     E::Blocked {
         code: "SHARING_POLICY_UNKNOWN",
         message: "the destination or its sharing policy is unknown: nothing is shared until the workspace owner configures it".into(),
+        items: Vec::new(),
+    }
+}
+
+/// How often a compilation is taken again when its basis moves before the receipt is recorded.
+const COMPILE_TRIES: usize = 3;
+
+fn redaction_pending(e: &E) -> bool {
+    matches!(
+        e,
+        E::Blocked {
+            code: "REDACTION_PENDING",
+            ..
+        }
+    )
+}
+
+/// The read says nothing about the record: it may exist and be readable later.
+fn unreadable_now(e: &E) -> bool {
+    redaction_pending(e) || matches!(e, E::Timeout | E::QueueFull | E::Internal(_))
+}
+
+fn stale() -> E {
+    E::Blocked {
+        code: "COMPILATION_STALE",
+        message: "the basis of the package changed while it was made".into(),
         items: Vec::new(),
     }
 }
@@ -307,14 +340,15 @@ fn permanent(e: &E) -> bool {
             // the sharing policy moved while the event was in flight: nothing was written, and
             // the next attempt decides again under the then-current policy (ADR-0052)
             | E::Blocked {
-                code: "POLICY_CHANGED",
+                // an owed redaction withholds the workspace: the event is decided after it
+                code: "POLICY_CHANGED" | "REDACTION_PENDING",
                 ..
             }
     )
 }
 
 impl<S: Store> MemoryService<S> {
-    fn m3(&self, cmd: M3Command) -> Result<M3Outcome, E> {
+    pub(super) fn m3(&self, cmd: M3Command) -> Result<M3Outcome, E> {
         match self
             .store
             .submit(WriteCommand::M3(Box::new(cmd)))
@@ -325,7 +359,7 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
-    fn project_in(&self, ws: &str, project: Option<&str>) -> Result<(), E> {
+    pub(super) fn project_in(&self, ws: &str, project: Option<&str>) -> Result<(), E> {
         if let Some(pid) = project
             && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
         {
@@ -337,7 +371,74 @@ impl<S: Store> MemoryService<S> {
         Ok(())
     }
 
-    fn own_session(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
+    /// Whether the caller may be told the workspace's commit head (a number that moves with every
+    /// commit, hidden ones included). An adapter asks before it shows one.
+    /// False whenever that cannot be established.
+    pub fn head_disclosed(&self, p: &Principal, ws: &str) -> bool {
+        self.visibility(p, ws).is_ok_and(|v| v.unrestricted())
+    }
+
+    /// The commit of a receipt as this reader may be told it: exact for an unrestricted reader;
+    /// otherwise only a commit the caller itself was allowed to name (historical compilation).
+    pub(super) fn receipt_commit(&self, p: &Principal, ws: &str, r: &Receipt) -> Option<u64> {
+        if self.head_disclosed(p, ws) {
+            return Some(r.head_seq);
+        }
+        r.retrieval.as_ref().and_then(|b| b.snapshot_seq)
+    }
+
+    /// Repeat a compilation whose basis moved before its receipt was recorded (bounded). Nothing
+    /// is returned unless a receipt was recorded under the authorization it was compiled with.
+    pub(super) fn settled<T>(&self, mut f: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+        for _ in 0..COMPILE_TRIES {
+            match f() {
+                Err(E::Blocked {
+                    code: "COMPILATION_STALE",
+                    ..
+                }) => {}
+                r => return r,
+            }
+        }
+        Err(E::Blocked {
+            code: "POLICY_CHANGING",
+            message:
+                "access, the sharing policy, the session or a redaction is changing: try again"
+                    .into(),
+            items: vec![],
+        })
+    }
+
+    /// An answer assembled from SEVERAL reads: handed out only if no redaction of the workspace
+    /// was applied, or is owed, between the first and the last of them (each read alone is
+    /// protected by the store; text taken from an earlier one would not be). Otherwise the whole
+    /// answer is made again (bounded).
+    pub(super) fn coherent<T>(
+        &self,
+        p: &Principal,
+        ws: &str,
+        mut f: impl FnMut() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.access(p, ws, Need::Read)?;
+        self.settled(|| {
+            let before = self.store.redaction_count(ws).map_err(map)?;
+            let out = f()?;
+            if self.store.redaction_count(ws).map_err(map)? != before {
+                return Err(stale());
+            }
+            Ok(out)
+        })
+    }
+
+    pub(super) fn save_receipt(&self, receipt: &Receipt, basis: ReceiptBasis) -> Result<(), E> {
+        self.m3(M3Command::SaveReceipt(Box::new(ReceiptSave {
+            receipt: receipt.clone(),
+            basis,
+            quota: self.limits.quotas.max_receipts_per_workspace,
+        })))?;
+        Ok(())
+    }
+
+    pub(super) fn own_session(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
         if !is_valid_id(id) {
             return Err(E::NotFound);
         }
@@ -753,7 +854,9 @@ impl<S: Store> MemoryService<S> {
                     r.duplicates += counts.2;
                 }
                 Err(err) => {
-                    let give_up = permanent(&err) || e.attempts >= self.limits.events.max_attempts;
+                    // an owed redaction is no fault of the event, whichever attempt this was
+                    let give_up = !redaction_pending(&err)
+                        && (permanent(&err) || e.attempts >= self.limits.events.max_attempts);
                     let to = if give_up {
                         r.quarantined += 1;
                         EventState::Quarantined
@@ -1920,9 +2023,13 @@ impl<S: Store> MemoryService<S> {
             return Err(E::invalid("git_commit", "7-64 hexadecimal characters"));
         }
         for r in &b.decisions {
-            let m = self
-                .get_memory(p, ws, &r.memory_id)
-                .map_err(|_| E::invalid("decisions", "unknown memory reference"))?;
+            let m = self.get_memory(p, ws, &r.memory_id).map_err(|e| {
+                if unreadable_now(&e) {
+                    e
+                } else {
+                    E::invalid("decisions", "unknown memory reference")
+                }
+            })?;
             if r.rev == 0 || r.rev > m.rev {
                 return Err(E::invalid("decisions", "unknown revision"));
             }
@@ -1935,8 +2042,11 @@ impl<S: Store> MemoryService<S> {
         named.extend(b.named_in_text());
         for (id, rev) in named {
             // an id the author cannot read is left as text and not recorded
-            let Ok(m) = self.get_memory(p, ws, &id) else {
-                continue;
+            let m = match self.get_memory(p, ws, &id) {
+                Ok(m) => m,
+                // withheld or failing is not "unknown": the reference must not get lost
+                Err(e) if unreadable_now(&e) => return Err(e),
+                Err(_) => continue,
             };
             let rev = rev.filter(|r| (1..=m.rev).contains(r)).unwrap_or(m.rev);
             let known = |r: &MemoryRef| r.memory_id == id && r.rev == rev;
@@ -2175,12 +2285,13 @@ impl<S: Store> MemoryService<S> {
     }
 
     pub fn get_checkpoint(&self, p: &Principal, ws: &str, id: &str) -> Result<CheckpointStatus, E> {
-        self.access(p, ws, Need::Read)?;
-        let c = self.visible_checkpoint(p, ws, id)?;
-        let policy = self.policy_view(ws)?;
-        let dest = destination(p, policy.routes(), None).ok();
-        self.status_of(ws, c, |m| {
-            dest.as_ref().is_some_and(|d| d.permits(policy.label(m)))
+        self.coherent(p, ws, || {
+            let c = self.visible_checkpoint(p, ws, id)?;
+            let policy = self.policy_view(ws)?;
+            let dest = destination(p, policy.routes(), None).ok();
+            self.status_of(ws, c, |m| {
+                dest.as_ref().is_some_and(|d| d.permits(policy.label(m)))
+            })
         })
     }
 
@@ -2261,7 +2372,20 @@ impl<S: Store> MemoryService<S> {
         requested: Option<&str>,
         delivery: Option<(&str, &str)>,
     ) -> Result<Handoff, E> {
+        self.settled(|| self.handoff_once(p, ws, checkpoint_id, requested, delivery))
+    }
+
+    fn handoff_once(
+        &self,
+        p: &Principal,
+        ws: &str,
+        checkpoint_id: &str,
+        requested: Option<&str>,
+        delivery: Option<(&str, &str)>,
+    ) -> Result<Handoff, E> {
+        // before any content is read: a redaction applied later makes this package stale
         let grant = self.access(p, ws, Need::Read)?;
+        let redactions = self.store.redaction_count(ws).map_err(map)?;
         let policy = self.store.sharing_routes(ws).map_err(map)?;
         let dest = destination(p, &policy, requested)?;
         let c = self
@@ -2290,6 +2414,10 @@ impl<S: Store> MemoryService<S> {
                 },
             )
             .map_err(map)?;
+        if snap.policy.revision != policy.revision {
+            // the destination was decided under another policy than the labels
+            return Err(stale());
+        }
         let labels = PolicyView::new(snap.policy.clone(), ws, &*self.store);
         let permitted = |id: &str| dest.permits(labels.label(id));
         let status = self.status_of(ws, c.clone(), permitted)?;
@@ -2388,8 +2516,19 @@ impl<S: Store> MemoryService<S> {
             ));
         }
         let context_id = match session {
-            None => None,
+            None => {
+                // no receipt, so no writer check: the text must still be of one redaction state
+                if self.store.redaction_count(ws).map_err(map)? != redactions {
+                    return Err(stale());
+                }
+                None
+            }
             Some((session, purpose)) => {
+                let basis = ReceiptBasis {
+                    grant,
+                    session_state: session.state,
+                    redactions,
+                };
                 let receipt = Receipt {
                     workspace_id: ws.into(),
                     id: new_id("ctx"),
@@ -2424,12 +2563,8 @@ impl<S: Store> MemoryService<S> {
                     checkpoint_id: Some(c.id.clone()),
                     retrieval: None,
                 };
-                let id = receipt.id.clone();
-                self.m3(M3Command::SaveReceipt(
-                    Box::new(receipt),
-                    self.limits.quotas.max_receipts_per_workspace,
-                ))?;
-                Some(id)
+                self.save_receipt(&receipt, basis)?;
+                Some(receipt.id)
             }
         };
         Ok(Handoff {
@@ -2473,11 +2608,27 @@ impl<S: Store> MemoryService<S> {
         input: CompileInput,
         hybrid: Option<&crate::service::fusion_search::HybridCompile<'_>>,
     ) -> Result<Compiled, E> {
+        // one clock and one query vector for all attempts: a repeat never runs inference again
+        let started = Instant::now();
+        let mut vector = None;
+        self.settled(|| self.compile_once(p, ws, input.clone(), hybrid, started, &mut vector))
+    }
+
+    fn compile_once(
+        &self,
+        p: &Principal,
+        ws: &str,
+        input: CompileInput,
+        hybrid: Option<&crate::service::fusion_search::HybridCompile<'_>>,
+        started: Instant,
+        vector: &mut Option<Result<crate::dense::QueryVector, &'static str>>,
+    ) -> Result<Compiled, E> {
         if input.profile == Profile::Handoff {
             return Err(E::invalid("profile", "unknown profile"));
         }
-        let started = Instant::now();
+        // before any content is read: a redaction applied later makes this package stale
         let grant = self.access(p, ws, Need::Read)?;
+        let redactions = self.store.redaction_count(ws).map_err(map)?;
         let session = self.own_session(p, ws, &input.session_id)?;
         self.project_in(ws, input.project_id.as_deref())?;
         if session.project_id.is_some()
@@ -2569,7 +2720,7 @@ impl<S: Store> MemoryService<S> {
         let dense_until = fused_mode.map(|(h, _)| started + h.options.query_deadline);
         let late = || dense_until.is_some_and(|u| Instant::now() > u);
         // (a vector that arrives late is replaced by `expired` in the loop below)
-        let vector = fused_mode.map(|(h, q)| {
+        let embed = |(h, q): (&crate::service::fusion_search::HybridCompile<'_>, &str)| {
             let left = dense_until.map_or(h.options.query_deadline, |u| {
                 u.saturating_duration_since(Instant::now())
             });
@@ -2583,7 +2734,10 @@ impl<S: Store> MemoryService<S> {
                 .and_then(|v| {
                     crate::dense::QueryVector::new(v, space.dimension).map_err(|e| e.code())
                 })
-        });
+        };
+        if vector.is_none() {
+            *vector = fused_mode.map(embed);
+        }
         let expired: Result<crate::dense::QueryVector, &'static str> = Err(LATE);
         let mut retrieval: Option<RetrievalBlock>;
         let mut accepted: Option<crate::service::fusion_search::FusedRead>;
@@ -2600,7 +2754,7 @@ impl<S: Store> MemoryService<S> {
             // each attempt decides its retrieval afresh
             accepted = None;
             retrieval = None;
-            if let (Some((h, q)), Some(v)) = (fused_mode, &vector) {
+            if let (Some((h, q)), Some(v)) = (fused_mode, vector.as_ref()) {
                 // a retry after the deadline does not read candidates again
                 let v = if late() { &expired } else { v };
                 match self.fused_attempt(ws, q, v, h, &snap_query.eligibility)? {
@@ -2719,6 +2873,11 @@ impl<S: Store> MemoryService<S> {
                 ],
             },
         })?;
+        let basis = ReceiptBasis {
+            grant,
+            session_state: session.state,
+            redactions,
+        };
         let grant = grant_label(grant);
         let mut kind = PackKind::Full;
         let mut delta = None;
@@ -2809,11 +2968,15 @@ impl<S: Store> MemoryService<S> {
             checkpoint_id: None,
             retrieval,
         };
-        self.m3(M3Command::SaveReceipt(
-            Box::new(receipt.clone()),
-            self.limits.quotas.max_receipts_per_workspace,
-        ))?;
-        Ok(Compiled { receipt, text })
+        let commit_seq = self.receipt_commit(p, ws, &receipt);
+        // the authorization of the package is decided HERE, in the writer's transaction. Nothing
+        // is read afterwards, and nothing is returned if it fails.
+        self.save_receipt(&receipt, basis)?;
+        Ok(Compiled {
+            receipt,
+            text,
+            commit_seq,
+        })
     }
 
     /// Fill `snap.reviews`. False: the workspace moved since the snapshot was taken.
@@ -2885,13 +3048,16 @@ impl<S: Store> MemoryService<S> {
                 items: vec![r.state.as_str().into()],
             });
         }
+        // the answer is made first: once the report is recorded nothing can turn it into an error
+        let mut view = self.inspect_receipt(p, ws, id)?;
         self.m3(M3Command::SetReceiptState {
             workspace_id: ws.into(),
             context_id: id.into(),
             from: r.state,
             to,
         })?;
-        self.inspect_receipt(p, ws, id)
+        view.receipt.state = to;
+        Ok(view)
     }
 
     pub fn inspect_receipt(&self, p: &Principal, ws: &str, id: &str) -> Result<ReceiptView, E> {
@@ -2967,6 +3133,7 @@ impl<S: Store> MemoryService<S> {
             }
         }
         Ok(ReceiptView {
+            commit_seq: self.receipt_commit(p, ws, &r),
             receipt: r,
             redacted,
         })
@@ -2974,6 +3141,10 @@ impl<S: Store> MemoryService<S> {
 
     /// Rebuild the text from immutable revisions, under CURRENT authorization.
     pub fn replay_context(&self, p: &Principal, ws: &str, id: &str) -> Result<Replay, E> {
+        self.coherent(p, ws, || self.replay_once(p, ws, id))
+    }
+
+    fn replay_once(&self, p: &Principal, ws: &str, id: &str) -> Result<Replay, E> {
         let r = self.receipt(p, ws, id)?;
         let policy = self.policy_view(ws)?;
         let mine = destination(p, policy.routes(), None)?;

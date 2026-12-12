@@ -772,6 +772,29 @@ pub fn prepared_of(c: &Connection, id: &str) -> Result<Option<Redaction>, StoreE
     Ok(read_file(&ledger_path(&dir), &vault_id)?.and_then(|l| l.unfinalized().remove(id)))
 }
 
+/// The workspaces for which the ledger holds an authorized redaction that this database has no row
+/// of: what is owed. Only reads; an unreadable or unverifiable ledger is an error, never "none".
+pub(crate) fn owed_workspaces(
+    c: &Connection,
+) -> Result<std::collections::BTreeSet<String>, StoreError> {
+    let dir = dir_of(c)?;
+    let vault_id = meta_get(c, "vault_id")?.unwrap_or_default();
+    let Some(ledger) = read_file(&ledger_path(&dir), &vault_id)? else {
+        return Ok(Default::default());
+    };
+    let open = ledger.unfinalized();
+    if open.is_empty() {
+        return Ok(Default::default());
+    }
+    let rows: std::collections::BTreeSet<String> =
+        redaction_rows(c)?.into_iter().map(|r| r.id).collect();
+    Ok(open
+        .into_values()
+        .filter(|r| !rows.contains(&r.id))
+        .map(|r| r.workspace_id)
+        .collect())
+}
+
 /// `write_purge_ledger` of the writer and of start-up: lock, refresh, release.
 pub fn refresh(c: &Connection, paths: &VaultPaths) -> Result<Refreshed, StoreError> {
     let lock = lock(&paths.dir)?;

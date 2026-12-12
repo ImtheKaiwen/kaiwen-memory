@@ -132,7 +132,11 @@ pub struct GraphNode {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct GraphView {
-    pub as_of_seq: u64,
+    /// The commit the answer describes, as the caller may be told it: the exact sequence number
+    /// for an unrestricted caller and for a commit a restricted caller named itself (and may
+    /// see); `None` for a restricted caller asking for `head`, whose sequence number would count
+    /// commits it may not see. The snapshot boundary itself is always the exact commit.
+    pub as_of_seq: Option<u64>,
     pub seed: String,
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<AsOfEdge>,
@@ -296,7 +300,7 @@ pub fn traverse(
     }
     edges.sort();
     Ok(GraphView {
-        as_of_seq,
+        as_of_seq: Some(as_of_seq),
         seed: seed.to_string(),
         nodes,
         edges,

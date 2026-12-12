@@ -669,13 +669,12 @@ fn a_restricted_head_answer_never_exposes_the_real_commit_count() {
     f.relate(RelationKind::RelatedTo, &visible, &other);
     let agent = restricted_agent(&f);
     let q = GraphQuery::default();
-    let seq = |p: &Principal| {
-        f.svc
-            .graph_as_of(p, &f.ws, &visible, "head", &q)
-            .unwrap()
-            .as_of_seq
-    };
-    let last_visible = f
+    let view = |p: &Principal, at: &str| f.svc.graph_as_of(p, &f.ws, &visible, at, &q).unwrap();
+    // `head`: no number for the restricted caller, the exact one for the owner
+    assert_eq!(view(&agent, "head").as_of_seq, None);
+    assert_eq!(view(&f.owner, "head").as_of_seq, Some(f.head()));
+    // a visible commit the agent names itself is echoed back exactly
+    let named = f
         .svc
         .log(&agent, &f.ws, None, Some(1), None)
         .unwrap()
@@ -683,26 +682,55 @@ fn a_restricted_head_answer_never_exposes_the_real_commit_count() {
         .first()
         .map(|c| c.commit.seq)
         .expect("the agent sees a commit");
-    assert_eq!(seq(&agent), last_visible);
-    assert_eq!(seq(&f.owner), f.head(), "the owner sees the real head");
-    // hidden-only commits are not observable in the restricted answer
+    assert_eq!(view(&agent, &named.to_string()).as_of_seq, Some(named));
+    // hidden-only commits change nothing observable in the restricted head answer
+    let before = serde_json::to_value(view(&agent, "head")).unwrap();
     let h1 = f.memory("hidden one");
     let h2 = f.memory("hidden two");
     share(&f, &h1, Privacy::LocalOnly);
     share(&f, &h2, Privacy::LocalOnly);
     f.relate(RelationKind::RelatedTo, &h1, &h2);
-    assert!(f.head() > last_visible + 2);
-    assert_eq!(
-        seq(&agent),
-        last_visible,
-        "hidden commits change nothing observable"
-    );
-    assert_eq!(seq(&f.owner), f.head());
-    // a commit the agent may see moves it
-    let third = f.memory("third visible");
-    share(&f, &third, Privacy::TrustedAgents);
-    f.relate(RelationKind::RelatedTo, &visible, &third);
-    assert!(seq(&agent) > last_visible);
+    assert_eq!(serde_json::to_value(view(&agent, "head")).unwrap(), before);
+    assert_eq!(view(&f.owner, "head").as_of_seq, Some(f.head()));
+}
+
+#[test]
+fn hidden_history_beyond_any_scan_boundary_leaves_restricted_head_metadata_unchanged() {
+    use memory_core::event::Privacy;
+    let f = fx();
+    let visible = f.memory("visible");
+    share(&f, &visible, Privacy::TrustedAgents);
+    let agent = restricted_agent(&f);
+    let q = GraphQuery::default();
+    let head = || {
+        serde_json::to_value(
+            f.svc
+                .graph_as_of(&agent, &f.ws, &visible, "head", &q)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let before = head();
+    let start = f.head();
+    // more hidden commits than the 2,000 the old scan looked at (created local_only: one
+    // commit each, none of them visible to the agent)
+    for i in 0..2_005 {
+        f.svc
+            .create_memory(
+                &f.owner,
+                &f.ws,
+                NewMemory {
+                    title: format!("hidden {i}"),
+                    content: "owner only".into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+    }
+    assert!(f.head() >= start + 2_005);
+    assert_eq!(head(), before, "the hidden activity is not observable");
+    assert_eq!(head()["as_of_seq"], serde_json::Value::Null);
 }
 
 #[test]

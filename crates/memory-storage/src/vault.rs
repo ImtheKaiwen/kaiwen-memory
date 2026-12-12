@@ -414,8 +414,39 @@ pub fn file_sha256(path: &Path) -> Result<String, StoreError> {
 }
 
 /// Consistent online backup (SQLite Online Backup API, one read snapshot) into a NEW file plus a
-/// manifest. Never overwrites. Safe while the daemon runs.
+/// manifest. Never overwrites. Safe while the daemon runs. Refused while a confirmed redaction
+/// of this vault is owed (recorded in the ledger, not applied to the database), or when the ledger
+/// cannot be verified: a backup would be a new copy of what the owner had redacted.
 pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<BackupInfo, StoreError> {
+    copy_database(src, dest, busy, true)
+}
+
+/// A restored vault keeps the obligations of workspaces it does not have (they are not applied
+/// and cover nothing in this database): those refuse nothing.
+fn refuse_owed(source: &Connection) -> Result<(), StoreError> {
+    for ws in crate::ledger::owed_workspaces(source)? {
+        let here: bool = source
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ?1)",
+                [&ws],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if here {
+            return Err(crate::barrier::withheld());
+        }
+    }
+    Ok(())
+}
+
+/// `protect` false: only the pre-migration safety copy, which start-up needs BEFORE it can
+/// complete what is owed. It stays inside the vault, and restoring it applies the ledger.
+fn copy_database(
+    src: &Path,
+    dest: &Path,
+    busy: Duration,
+    protect: bool,
+) -> Result<BackupInfo, StoreError> {
     use rusqlite::backup::{Backup, StepResult};
     if let Some(dir) = src.parent() {
         refuse_interrupted_restore(&VaultPaths::new(dir))?;
@@ -434,6 +465,12 @@ pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<Backup
         ));
     }
     let source = open_reader(src, busy)?;
+    if protect {
+        refuse_owed(&source)?;
+    }
+    // taken BEFORE the copy: a redaction applied during it must count as later than the backup
+    let created_at_us = now_us();
+    let redactions = crate::ledger::redaction_rows(&source)?.len();
     let (schema, vault_id, norm) = (
         migrate::current_version(&source)?,
         meta_get(&source, "vault_id")?.unwrap_or_default(),
@@ -454,6 +491,21 @@ pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<Backup
         dst.pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get::<_, String>(0))
             .map_err(db_err)?;
     }
+    // recorded while the copy ran: this copy (made here, at a path that did not exist) goes
+    if protect {
+        let settled = refuse_owed(&source).and_then(|()| {
+            // applied as a whole while the copy ran: the copy may still hold the text
+            if crate::ledger::redaction_rows(&source)?.len() == redactions {
+                Ok(())
+            } else {
+                Err(crate::barrier::withheld())
+            }
+        });
+        if let Err(e) = settled {
+            let _ = std::fs::remove_file(dest);
+            return Err(e);
+        }
+    }
     let (sha, bytes) = (
         file_sha256(dest)?,
         std::fs::metadata(dest).map_or(0, |m| m.len()),
@@ -462,7 +514,7 @@ pub fn backup_database(src: &Path, dest: &Path, busy: Duration) -> Result<Backup
         format: "kaiwen-backup/1".into(),
         vault_id,
         schema_version: schema,
-        created_at_us: now_us(),
+        created_at_us,
         sha256: sha.clone(),
         bytes,
         search_normalization: norm,
@@ -1684,7 +1736,7 @@ pub fn upgrade_schema(
         let _ = std::fs::remove_file(d);
         let _ = std::fs::remove_file(manifest_path(d));
     };
-    if let Err(e) = backup_database(&paths.db(), &dest, Duration::from_secs(5)) {
+    if let Err(e) = copy_database(&paths.db(), &dest, Duration::from_secs(5), false) {
         cleanup(&dest);
         return Err(StoreError::Invalid(format!(
             "refusing to migrate: the pre-migration backup could not be created ({e}); the vault is unchanged"
