@@ -649,3 +649,205 @@ fn a_handoff_into_a_session_is_revalidated_like_a_compilation() {
     assert!(!format!("{h:?}").contains("zebra"), "{h:?}");
     assert_eq!(receipts(&v), i64::from(h.is_ok()));
 }
+
+/// The writer is held before its transaction; a receipt and then `act` are queued, in that order;
+/// then the writer goes on. Returns what each transaction contained, with the number of receipts
+/// that were already COMMITTED when it began.
+fn grouped(
+    v: &Vault,
+    compile: impl FnOnce() -> Result<String, ServiceError> + Send,
+    act: impl FnOnce() + Send,
+) -> (Result<String, ServiceError>, Vec<(Vec<&'static str>, i64)>) {
+    use std::sync::mpsc::channel;
+    let (held, is_held) = channel();
+    let (release, released) = channel::<()>();
+    let groups = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (log, path) = (groups.clone(), v.dir.path().join("vault.db"));
+    let mut first = true;
+    v.store.group_hook().set(Some(Box::new(move |names| {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM context_receipts", [], |r| r.get(0))
+            .unwrap();
+        log.lock().unwrap().push((names.to_vec(), n));
+        if std::mem::take(&mut first) {
+            held.send(()).unwrap();
+            released.recv().unwrap();
+        }
+    })));
+    let queued = |n: usize| {
+        while v.store.group_hook().queued() < n {
+            std::thread::yield_now();
+        }
+    };
+    let out = std::thread::scope(|s| {
+        let start = v.store.group_hook().queued();
+        s.spawn(|| v.svc.create_project(&v.owner, &v.ws, "holds the writer"));
+        is_held.recv().unwrap();
+        let package = s.spawn(compile);
+        queued(start + 2);
+        s.spawn(act);
+        queued(start + 3);
+        release.send(()).unwrap();
+        package.join().unwrap()
+    });
+    v.store.group_hook().set(None);
+    let groups = groups.lock().unwrap().clone();
+    (out, groups)
+}
+
+#[test]
+fn nothing_shares_the_transaction_that_records_a_receipt() {
+    use memory_core::abstention::KeepAll;
+    use memory_core::{DenseOnly, FusionOptions, HybridCompile};
+    for flow in ["lexical", "hybrid", "historical", "handoff"] {
+        for how in ["grant", "policy", "session", "redaction"] {
+            let v = Vault::new();
+            let id = add(&v, "open", "lantern zebra-marker", true);
+            v.index();
+            let i = input(&v, &v.agent, None);
+            let sid = i.session_id.clone();
+            let (c, _) = v
+                .svc
+                .create_checkpoint(
+                    &v.agent,
+                    &v.ws,
+                    &sid,
+                    memory_core::CheckpointInput {
+                        trigger: memory_core::event::CheckpointTrigger::Manual,
+                        privacy: None,
+                        body: memory_core::event::CheckpointBody {
+                            task: "task".into(),
+                            remaining: vec!["x".into()],
+                            ..Default::default()
+                        },
+                    },
+                )
+                .unwrap();
+            let plan = v
+                .svc
+                .redact(
+                    &v.owner,
+                    &v.ws,
+                    RedactionRequest {
+                        memory_ids: vec![id.clone()],
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap()
+                .0;
+            let compile = || match flow {
+                "lexical" => v.svc.compile_context(&v.agent, &v.ws, i).map(|c| c.text),
+                "historical" => as_of(&v, &v.agent, i).map(|c| c.text),
+                "hybrid" => v
+                    .svc
+                    .compile_context_hybrid(
+                        &v.agent,
+                        &v.ws,
+                        i,
+                        &HybridCompile {
+                            embedder: &v.query,
+                            options: FusionOptions::default(),
+                            dense_only: DenseOnly::Exclude,
+                            qualification: &KeepAll,
+                        },
+                    )
+                    .map(|c| c.text),
+                _ => v
+                    .svc
+                    .handoff_for(&v.agent, &v.ws, &c.id, None, Some((&sid, "resume")))
+                    .map(|h| h.text),
+            };
+            let act = || match how {
+                "grant" => v
+                    .svc
+                    .set_grant(&v.owner, &v.ws, &v.agent.id, Grant::default())
+                    .map(drop)
+                    .unwrap(),
+                "policy" => v
+                    .svc
+                    .set_sharing(&v.owner, &v.ws, &id, Privacy::LocalOnly)
+                    .map(drop)
+                    .unwrap(),
+                "session" => v
+                    .svc
+                    .reset_context(&v.agent, &v.ws, &sid)
+                    .map(drop)
+                    .unwrap(),
+                _ => v
+                    .svc
+                    .redact(
+                        &v.owner,
+                        &v.ws,
+                        RedactionRequest {
+                            memory_ids: vec![id.clone()],
+                            ..Default::default()
+                        },
+                        Some(&plan.token),
+                    )
+                    .map(drop)
+                    .unwrap(),
+            };
+            let (out, groups) = grouped(&v, compile, act);
+            out.unwrap_or_else(|e| panic!("{flow}/{how}: {e:?}"));
+            let name = match how {
+                "grant" => "set_grant",
+                "policy" => "set_policy",
+                "session" => "update_session",
+                _ => "redact",
+            };
+            // order kept, and the receipt was durable before the withdrawing command began
+            assert_eq!(
+                groups,
+                vec![
+                    (vec!["create_project"], 0),
+                    (vec!["save_receipt"], 0),
+                    (vec![name], 1),
+                ],
+                "{flow}/{how}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_receipt_queued_after_a_withdrawal_is_refused_and_other_writes_still_share_a_transaction() {
+    let v = Vault::new();
+    add(&v, "open", "lantern zebra-marker", true);
+    // the withdrawal is queued first: the receipt that follows sees it and records nothing
+    let i = input(&v, &v.agent, None);
+    let (out, groups) = {
+        let v = &v;
+        // `grouped` queues its first closure first
+        let withdrawn = || {
+            v.svc
+                .set_grant(&v.owner, &v.ws, &v.agent.id, Grant::default())
+                .map(|()| String::new())
+        };
+        let late = std::sync::Mutex::new(None);
+        let (r, g) = grouped(v, withdrawn, || {
+            *late.lock().unwrap() = Some(v.svc.compile_context(&v.agent, &v.ws, i).map(|c| c.text));
+        });
+        r.unwrap();
+        (late.into_inner().unwrap().unwrap(), g)
+    };
+    assert!(out.is_err());
+    assert_eq!(groups[1].0, ["set_grant"]);
+    assert_eq!(groups[2].0, ["save_receipt"]);
+    assert_eq!(receipts(&v), 0);
+    // two ordinary writes are still one group
+    let (r, groups) = grouped(
+        &v,
+        || {
+            v.svc
+                .set_grant(&v.owner, &v.ws, &v.agent.id, Grant::default())
+                .map(|()| String::new())
+        },
+        || {
+            v.svc.create_project(&v.owner, &v.ws, "second").unwrap();
+        },
+    );
+    r.unwrap();
+    assert_eq!(groups[1].0, ["set_grant", "create_project"]);
+}

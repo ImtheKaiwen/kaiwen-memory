@@ -101,6 +101,33 @@ pub(crate) fn exec_group(
     results
 }
 
+/// Whether a command must be alone in its transaction. A receipt's checks hold at its savepoint;
+/// its authorization is declared at the COMMIT. A later command of the same transaction could
+/// withdraw a grant, narrow the policy, move the session or record a redaction in between, and
+/// the package would be handed out after that became durable. Alone, nothing stands between.
+pub(crate) fn runs_alone(cmd: &WriteCommand) -> bool {
+    matches!(cmd, WriteCommand::M3(m)
+        if matches!(**m, memory_core::inbox::M3Command::SaveReceipt(..)))
+}
+
+/// Command names for the writer's test seam.
+pub(crate) fn name(cmd: &WriteCommand) -> &'static str {
+    use memory_core::inbox::M3Command as M;
+    match cmd {
+        WriteCommand::SetGrant { .. } => "set_grant",
+        WriteCommand::CreateProject { .. } => "create_project",
+        WriteCommand::Commit(_) => "commit",
+        WriteCommand::M3(m) => match &**m {
+            M::SaveReceipt(_) => "save_receipt",
+            M::SetPolicy { .. } => "set_policy",
+            M::UpdateSession { .. } => "update_session",
+            M::Redact { .. } => "redact",
+            _ => "m3",
+        },
+        _ => "other",
+    }
+}
+
 /// The workspace of a redaction the owner confirmed (it may pass its point of no return).
 fn confirmed_redaction(cmd: &WriteCommand) -> Option<&str> {
     match cmd {

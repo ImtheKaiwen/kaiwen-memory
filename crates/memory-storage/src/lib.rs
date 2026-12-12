@@ -283,6 +283,7 @@ pub struct SqliteStore {
     read_hook: ReadHook,
     receipt_hook: ReadHook,
     basis_hook: ReadHook,
+    group_hook: std::sync::Arc<GroupHook>,
     claim_hook: ReadHook,
     barrier: std::sync::Arc<barrier::Barrier>,
     schema_version: u32,
@@ -301,6 +302,33 @@ pub struct SqliteStore {
 /// concurrent change can be placed exactly there.
 #[derive(Default)]
 pub struct ReadHook(std::sync::Mutex<Option<Box<dyn FnMut() + Send>>>);
+
+/// What the writer is about to run in ONE transaction, by command name (tests only).
+type GroupFn = Box<dyn FnMut(&[&'static str]) + Send>;
+
+/// Test seam: sees every foreground and background group before its transaction begins, and may
+/// hold the writer there; `queued` counts the foreground commands admitted so far.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct GroupHook {
+    hook: Mutex<Option<GroupFn>>,
+    queued: std::sync::atomic::AtomicUsize,
+}
+
+impl GroupHook {
+    pub fn set(&self, hook: Option<GroupFn>) {
+        *self.hook.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+    pub fn queued(&self) -> usize {
+        self.queued.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn run(&self, jobs: &[Job]) {
+        if let Some(hook) = self.hook.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            let names: Vec<&'static str> = jobs.iter().map(|j| write::name(&j.cmd)).collect();
+            hook(&names);
+        }
+    }
+}
 
 impl ReadHook {
     pub fn set(&self, hook: Option<Box<dyn FnMut() + Send>>) {
@@ -339,6 +367,8 @@ impl SqliteStore {
         let barrier = std::sync::Arc::new(barrier::Barrier::default());
         barrier.settle(Ok(ledger::owed_workspaces(&conn)?), Default::default());
         let bar2 = barrier.clone();
+        let group_hook = std::sync::Arc::new(GroupHook::default());
+        let hook2 = group_hook.clone();
         let faults = Faults::default();
         let (tx, rx) = sync_channel::<Msg>(opts.queue_capacity.max(1));
         let background = std::sync::Arc::new(Background::default());
@@ -357,7 +387,7 @@ impl SqliteStore {
             .name("kaiwen-writer".into())
             .spawn(move || {
                 writer_loop(
-                    conn, &rx, &bg, cfg, group_max, delay, &f2, &p2, &probe2, &bar2,
+                    conn, &rx, &bg, cfg, group_max, delay, &f2, &p2, &probe2, &bar2, &hook2,
                 )
             })
             .map_err(|e| StoreError::Internal(e.to_string()))?;
@@ -394,6 +424,7 @@ impl SqliteStore {
             read_hook: ReadHook::default(),
             receipt_hook: ReadHook::default(),
             basis_hook: ReadHook::default(),
+            group_hook,
             claim_hook: ReadHook::default(),
             barrier,
             schema_version,
@@ -456,6 +487,11 @@ impl SqliteStore {
         &self.claim_hook
     }
 
+    #[doc(hidden)]
+    pub fn group_hook(&self) -> &GroupHook {
+        &self.group_hook
+    }
+
     /// Test seam: runs before each read of the redaction count (before the first content read of an
     /// answer made of several, and before its final check).
     #[doc(hidden)]
@@ -515,9 +551,11 @@ fn run_jobs(
     purges: &std::sync::atomic::AtomicU64,
     probe: &probe::Probe,
     barrier: &barrier::Barrier,
+    group_hook: &GroupHook,
     background: bool,
 ) {
     probe.lane(background);
+    group_hook.run(&jobs);
     for job in &jobs {
         let _ = job.taken.set(Instant::now());
     }
@@ -598,6 +636,7 @@ fn writer_loop(
     purges: &std::sync::atomic::AtomicU64,
     probe: &probe::Probe,
     barrier: &barrier::Barrier,
+    group_hook: &GroupHook,
 ) {
     let mut carry: Option<Job> = None;
     let mut last_background = Instant::now();
@@ -626,6 +665,7 @@ fn writer_loop(
                 purges,
                 probe,
                 barrier,
+                group_hook,
                 true,
             );
             last_background = Instant::now();
@@ -666,15 +706,21 @@ fn writer_loop(
             }
             continue;
         };
+        // a receipt is recorded in a transaction of its own, in its place in the queue: it neither
+        // gathers later commands nor joins earlier ones (the one job taken is carried over)
         let mut jobs = vec![first];
-        while jobs.len() < group_max {
+        while jobs.len() < group_max && !write::runs_alone(&jobs[0].cmd) {
             match try_foreground(rx) {
+                Ok(Some(j)) if write::runs_alone(&j.cmd) => {
+                    carry = Some(j);
+                    break;
+                }
                 Ok(Some(j)) => jobs.push(j),
                 Ok(None) | Err(()) => break,
             }
         }
         run_jobs(
-            &mut conn, jobs, cfg, delay, faults, purges, probe, barrier, false,
+            &mut conn, jobs, cfg, delay, faults, purges, probe, barrier, group_hook, false,
         );
         last_foreground = Instant::now();
     }
@@ -1250,7 +1296,12 @@ impl SqliteStore {
         let mut msg = Msg::Fg(job);
         loop {
             match sender.try_send(msg) {
-                Ok(()) => break,
+                Ok(()) => {
+                    self.group_hook
+                        .queued
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    break;
+                }
                 Err(TrySendError::Disconnected(_)) => {
                     return Err(StoreError::Internal("the store is shutting down".into()));
                 }
