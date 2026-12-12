@@ -33,6 +33,7 @@ pub fn scheduler_config(i: &IndexingSettings) -> Result<SchedulerConfig, String>
             profile,
             max_threads: i.max_threads,
             max_ram_mb: i.max_ram_mb,
+            ram_budget_mb: i.ram_budget_mb,
             allow_on_battery: i.allow_on_battery,
         },
         ..Default::default()

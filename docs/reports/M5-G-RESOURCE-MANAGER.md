@@ -47,3 +47,58 @@
 Honest limits: with the standard-library probes free disk is unknown, so unless the owner supplies a probe with a measured value (`IndexOptions.probe`) the worker stays in `LexicalFallback` (`DISK_UNKNOWN`); there is no GPU backend (a CPU backend of the same space is the only one); no real model is wired (the source is a trait, tested with the fake embedder); no REST/CLI surface exposes pause/status yet; thresholds remain uncalibrated placeholders. Tests: `m5g_scheduler.rs` (5, real store; a mutation disabling the shrink fails its test), `memory-daemon/tests/index_worker.rs` (3).
 
 **Slice 3b (same day): the real engine as the scheduler's source.** `memory_inference::source::LocalEmbedderSource` serves exactly the package it was opened on (the space cannot change), reads the space once and releases the weights at construction, reloads lazily through the engine, and `EmbedderSource::release` (new, default no-op) frees the weights on idle unload and shutdown. `LoadPlan.runtime_ram_mb` is the owner- or benchmark-MEASURED value or `None` (then the scheduler stays in lexical fallback; the weight-file size is not read as a measurement); `cpu_backend` is true only if the selected backend is a CPU one. Test: `the_scheduler_drives_the_local_engine_lazily_and_releases_its_weights_when_idle` (reference backend, synthetic package, no model file, no download). Still not done: a CLI or config switch that enables the worker, a status/pause API surface, calibrated thresholds, a measured model RAM for a real model.
+
+## WP-02: a usable local indexing subsystem (2026-12-12)
+
+**What works, end to end, with the real executable.** A build with `--features inference` (Candle CPU) runs the indexing worker inside the daemon when `config.json` enables it; the default build stays lexical-only and reports `failed / INFERENCE_NOT_BUILT` if indexing is configured. Nothing is downloaded or chosen: the owner names an installed package and the space created from it.
+
+```sh
+cargo build --release -p memory-cli --features inference
+kaiwen-memory index create-space --workspace <ws> --package <installed package dir>   # loads the model ONCE to read its identity
+kaiwen-memory stop    # then edit config.json, then: kaiwen-memory start
+kaiwen-memory index status | index pause | index resume
+kaiwen-memory index spaces --workspace <ws>  |  index activate --workspace <ws> --space <spc_...>
+kaiwen-memory resources --model-package-mb 466 --model-ram-mb 1162   # advice, measured probes
+```
+
+```json
+"indexing": {
+  "enabled": true,
+  "model_package": "C:\\models\\multilingual-e5-small-662428a3c657eae1",
+  "space_id": "spc_9a6298da5a0f2ce4c515253e7d267a2a",
+  "measured_runtime_ram_mb": 1162,
+  "ram_budget_mb": 2048,
+  "profile": null, "max_ram_mb": null, "max_threads": null, "allow_on_battery": false,
+  "batch": 16, "pause_ms": 0, "idle_unload_secs": 300, "pressure_unload_secs": 60, "poll_ms": 5000
+}
+```
+
+**Lifecycle.** `LocalEmbedderSource::lazy` reads only the manifest and package structure (no digest, no weight) and refuses a package whose declared parameters differ from the stored space (`SPACE_MISMATCH`); the scheduler's fit check (measured probes, `recommend` with the source's CPU backend, `model_fit`, `fallback`) runs before any weight is loaded; the first embed verifies the whole package and refuses any identity other than the stored space (`integrity_failed`). The model is released between batches only: after `idle_unload_secs` without due work, or `pressure_unload_secs` paused (owner or pressure) or in lexical fallback; `release` takes the engine's model lock, so it waits for an inference in progress (test). Status distinguishes `not_loaded` (source constructed), `loaded` and `active`, read without the model lock.
+
+**Scheduler fixes.** The pacing pause is a monotonic deadline (wake-ups cannot shorten it; mutation-checked); a sustained pause or pressure releases the model (mutation-checked); `IndexScheduler::start` returns the thread-creation error and the daemon reports `failed / SCHEDULER_START_FAILED`; an unreadable queue is `store_failed / STORE_ERROR` and retried after `poll`, never "empty" (mutation-checked); a daemon whose configured space is missing, whose source cannot be built or declares another space reports `failed` with the code and serves lexically.
+
+**Control.** `GET /v1/admin/indexing`, `POST /v1/admin/indexing/pause|resume` (vault owner or human administrator: `is_admin` and kind `user`; agents get 403); `GET|POST /v1/workspaces/{ws}/index/spaces`, `POST .../spaces/{id}/activate` (workspace administrator, user). The status holds no path, credential or machine detail. OpenAPI regenerated.
+
+**RAM budget.** New `ram_budget_mb` (owner grant): the budget is the grant but never more than the MEASURED free RAM minus 1 GB headroom (unknown free RAM gives 0); without it, a quarter of the free RAM. Unmeasured model RAM still never fits.
+
+**Platform probes (`memory_daemon::probes::Prober`).** Fixed read-only utilities, fixed paths and arguments, no shell, directories in environment variables, an 8 s timeout, a 10 s cache. Measured on this Windows 11 machine (12 threads): free RAM about 3.6 to 4.1 GB, free disk of the vault volume about 13.8 GB, power `on_battery = false` (battery present, on AC). **Load is unknown here**: `Win32_Processor.LoadPercentage` is empty and the `Win32_PerfFormattedData_PerfOS_Processor` class is absent on this machine, so the worker shrinks (`LOAD_UNKNOWN`: quarter batches, at least 100 ms between them). Linux: `/proc`, `df -Pk`, `/sys/class/power_supply`; macOS: `vm_stat`, `sysctl vm.loadavg`, `df -Pk`, `pmset -g batt` (compiled and unit-tested on CI, not run against a real Mac here). GPU, VRAM and SIMD stay unknown.
+
+**Real daemon validation** (`tools/measure/wp02_real_daemon.ps1`, data `docs/reports/data/wp02-real-daemon.json`, Windows 11, release build with `inference`, 6 synthetic TR/EN memories, sequential):
+
+| | E5 Small | Granite 97M R2 |
+| --- | --- | --- |
+| package on disk | 466 MB | 211 MB |
+| peak working set while creating the space (one load) | 1 162 MB | 831 MB |
+| daemon before load / after indexing (retained) / peak | 8.8 / 713.5 / 1 173 MB | 8.7 / 425.5 / 833 MB |
+| after idle unload | 17.5 MB | 18.4 MB |
+| fit refused before any load when RAM unmeasured | yes (`MODEL_RAM_NOT_MEASURED`, loads 0) | yes |
+| indexed 6 with batch 1 and 300 ms pause | 6.45 s (paced minimum 1.5 s) | 6.48 s |
+| idle unload, reload for new work | unloads 1, loads 2 | same |
+| pause: nothing stored while paused; resume | yes | yes |
+| restricted agent on status, pause, spaces | 403, 403, 403 | same |
+| stop and start: same space, pending 0, dead 0 | yes | yes |
+| package missing: `failed / PACKAGE_INVALID`, lexical recall works | yes | yes |
+
+Peak includes the verified package buffer read at load (weights are read once into memory and then materialised as tensors); the retained figure is what stays while the model is loaded.
+
+**Limits.** Load is unknown on this Windows machine (see above); thresholds remain uncalibrated placeholders; no GPU; a configured space must exist before the daemon starts (create it, then restart); the measured RAM is the owner's figure in `config.json` (the script shows how it was measured here), not measured by the daemon itself; macOS probes were not run on real hardware.

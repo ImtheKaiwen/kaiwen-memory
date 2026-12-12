@@ -14,11 +14,11 @@ Words are used strictly: **Proposed** (a design awaiting maintainer review), **A
 | ADR-0052 C-1 protected restore, C-2 redaction durability | Accepted as direction; implemented; merged (PR #23, #24); experimental |
 | ADR-0052 B retry identity | Accepted as direction; first two slices implemented and merged (PR #27, #33, #37); **not closed** |
 | ADR-0053 restore lineage and ledger anchoring | **Proposed** (design only, PR #40); not implemented |
-| M5-G resource manager (ADR-0037) | ADR Proposed; slices 1 and 2 merged (PR #41); governor (PR #55) and the opt-in daemon indexing scheduler (slice 3) implemented; no real model wired, no API surface; thresholds uncalibrated |
+| M5-G resource manager (ADR-0037) | ADR Proposed; WP-02 (draft PR, not merged): opt-in daemon indexing with a real local model, lazy lifecycle, admin control, platform probes; validated with E5 Small and Granite 97M R2 on Windows; thresholds uncalibrated; load unknown on the validation machine |
 | M5-H temporal graph | slice 1, the index migrations (15, 16), historical validity (caller-visible, marks filtered by visibility), restricted-caller commit visibility and dependency closure as of a commit implemented and merged (PRs #29, #38, #44, #46, #47); not exposed through any adapter; not used by retrieval; archive/revert history, expansion into retrieval, ablation and branch awareness not started |
 | M5-I branches (ADR-0054) | ADR Proposed; slice 1 only (identity, private access, grants, abandon; no overlay records, no merge, no API surface) |
 | M5-F3 abstention | contract only; provisional engineering targets recorded in the maintainer decisions; no rule, no production strategy |
-| M5-F hybrid compile | internal experimental path ([report](docs/reports/M5-F-HYBRID-COMPILE.md)); WP-01 (draft PR, not merged): roles and abstention per contract, authentic `dacc-5` replay evidence, functional runs over the real E5 Small and Granite 97M R2 engines, dense deadline and bounded query admission; not exposed through any adapter (a hard end-to-end deadline is still missing); no threshold or quality claim |
+| M5-F hybrid compile | WP-01 merged (PR #62, `9b0bdf6`, main CI 48897536179 green): **technically accepted with conditions** for continued internal experimental development. Open production gates: hard end-to-end deadline, independent v2 retrieval evaluation, production model and strategy selection, dense/hybrid adapter exposure |
 | M6, M7 | not started; direction recorded, no packages or toolchains acquired |
 | Windows writer timeout | **open, cause unknown**; four diagnostic runs used (reports); test fixtures of `m5a1_isolation` now run one at a time as a mitigation of the test's contention, not a fix |
 | Release | none; not production-ready |

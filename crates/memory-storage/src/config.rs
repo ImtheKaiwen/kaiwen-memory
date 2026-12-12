@@ -151,6 +151,9 @@ pub struct IndexingSettings {
     /// `lite`, `balanced`, `performance` or `ultra`; unset: recommended from the probes.
     pub profile: Option<String>,
     pub max_ram_mb: Option<u64>,
+    /// RAM the owner grants the worker, MB; bounded by the measured free RAM minus 1 GB headroom.
+    /// Unset: a quarter of the measured free RAM.
+    pub ram_budget_mb: Option<u64>,
     pub max_threads: Option<u32>,
     pub allow_on_battery: bool,
     /// Jobs per batch (a quarter of it under load).
@@ -174,6 +177,7 @@ impl Default for IndexingSettings {
             measured_runtime_ram_mb: None,
             profile: None,
             max_ram_mb: None,
+            ram_budget_mb: None,
             max_threads: None,
             allow_on_battery: false,
             batch: 16,
@@ -217,7 +221,10 @@ impl IndexingSettings {
         if !(50..=60_000).contains(&self.poll_ms) {
             return bad("poll_ms must be 50-60000");
         }
-        if self.measured_runtime_ram_mb == Some(0) || self.max_ram_mb == Some(0) {
+        if self.measured_runtime_ram_mb == Some(0)
+            || self.max_ram_mb == Some(0)
+            || self.ram_budget_mb == Some(0)
+        {
             return bad("memory sizes must be positive");
         }
         if self.enabled {

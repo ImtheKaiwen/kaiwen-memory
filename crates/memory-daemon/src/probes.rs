@@ -98,7 +98,8 @@ impl memory_core::index::Governor for ResourceGovernor {
 /// Meanings: `ram_available_mb` is the OS's free/available physical memory; `disk_free_mb` is the
 /// SMALLEST free space of the given directories' volumes (vault, model package); `load_percent` is
 /// the 1-minute load per logical CPU on Unix and the current processor utilisation
-/// (`Win32_Processor.LoadPercentage`) on Windows; `on_battery` is set only where a battery is
+/// (`Win32_Processor.LoadPercentage`, or the `_Total` processor time of
+/// `Win32_PerfFormattedData_PerfOS_Processor` where that is empty) on Windows; `on_battery` is set only where a battery is
 /// reported. GPU, VRAM and SIMD stay unknown.
 pub struct Prober {
     dirs: Vec<std::path::PathBuf>,
@@ -196,7 +197,14 @@ fn measure(dirs: &[std::path::PathBuf]) -> Probes {
 #[cfg(windows)]
 const WINDOWS_SCRIPT: &str = r#"$ErrorActionPreference='Stop'
 $os = Get-CimInstance -ClassName Win32_OperatingSystem
-$cpu = @(Get-CimInstance -ClassName Win32_Processor | ForEach-Object { $_.LoadPercentage })
+$cpu = @(Get-CimInstance -ClassName Win32_Processor | ForEach-Object { $_.LoadPercentage } | Where-Object { $_ -ne $null })
+if ($cpu.Count -eq 0) {
+  # optional: the performance-counter provider is not present on every machine
+  try {
+    $t = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
+    if ($t) { $cpu = @([int]$t.PercentProcessorTime) }
+  } catch { }
+}
 $bat = @(Get-CimInstance -ClassName Win32_Battery | ForEach-Object { [int]$_.BatteryStatus })
 $disks = @()
 foreach ($i in 0..3) {

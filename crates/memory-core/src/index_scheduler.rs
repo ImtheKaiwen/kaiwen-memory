@@ -429,16 +429,17 @@ fn run<S: IndexStore>(
         // (3) fit and same-space backend, from measured values only, BEFORE anything is loaded
         if loaded.is_none() {
             let plan = source.plan();
-            let rec = recommend(&probes, &cfg.settings, &cfg.thresholds);
+            // the budgets know what the source offers: a CPU backend of this space or not
+            let mut with_backend = probes.clone();
+            with_backend.cpu_backend = Some(plan.cpu_backend);
+            let rec = recommend(&with_backend, &cfg.settings, &cfg.thresholds);
             let fit = model_fit(
                 &rec.budgets,
-                &probes,
+                &with_backend,
                 plan.package_mb,
                 plan.runtime_ram_mb,
                 &cfg.thresholds,
             );
-            let mut with_backend = probes.clone();
-            with_backend.cpu_backend = Some(plan.cpu_backend);
             let fb = fallback(
                 false,
                 None,

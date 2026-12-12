@@ -140,6 +140,42 @@ fn budgets_respect_the_users_limits_and_keep_the_machine_usable() {
 }
 
 #[test]
+fn a_granted_ram_budget_never_exceeds_what_is_measured_free() {
+    let t = Thresholds::default();
+    let grant = |g: u64| Settings {
+        ram_budget_mb: Some(g),
+        ..Default::default()
+    };
+    // 4 GB available, 1 GB headroom: a 2 GB grant is honoured, a 10 GB one is cut to 3 GB
+    let p = machine(4_000, 8, None);
+    assert_eq!(recommend(&p, &grant(2_000), &t).budgets.ram_mb, 2_000);
+    assert_eq!(
+        recommend(&p, &grant(10_000), &t).budgets.ram_mb,
+        4_000 - 1_024
+    );
+    // unknown or tiny available RAM: nothing is granted, whatever the owner asked
+    assert_eq!(
+        recommend(&Probes::default(), &grant(2_000), &t)
+            .budgets
+            .ram_mb,
+        0
+    );
+    assert_eq!(
+        recommend(&machine(900, 8, None), &grant(2_000), &t)
+            .budgets
+            .ram_mb,
+        0
+    );
+    // max_ram_mb still caps the grant
+    let s = Settings {
+        ram_budget_mb: Some(2_000),
+        max_ram_mb: Some(1_500),
+        ..Default::default()
+    };
+    assert_eq!(recommend(&p, &s, &t).budgets.ram_mb, 1_500);
+}
+
+#[test]
 fn indexing_slows_or_pauses_and_never_speeds_up() {
     let t = Thresholds::default();
     let s = Settings::default();
