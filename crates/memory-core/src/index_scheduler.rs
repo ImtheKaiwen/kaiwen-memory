@@ -363,6 +363,12 @@ fn run<S: IndexStore>(
             g.status.unloads += 1;
         }
     };
+    // exponential, from `poll` up to MAX_LOAD_BACKOFF
+    let backoff = |failures: u32| {
+        cfg.poll
+            .saturating_mul(1u32 << failures.saturating_sub(1).min(16))
+            .min(MAX_LOAD_BACKOFF.max(cfg.poll))
+    };
     let blocked = |loaded: &mut Option<Loaded<S>>, since: &mut Option<Instant>| {
         let t = *since.get_or_insert_with(Instant::now);
         if loaded.is_some() && t.elapsed() >= cfg.pressure_unload {
@@ -514,8 +520,10 @@ fn run<S: IndexStore>(
                     let mut g = shared.lock();
                     g.held = true;
                     g.status.loads += 1;
-                    load_failures = 0;
+                    // a fresh model starts a fresh blocked interval; the failure count is reset
+                    // only by a batch that succeeds (a model that loads but cannot work backs off)
                     retry_load_at = None;
+                    blocked_since = None;
                 }
                 failed => {
                     // nothing was claimed: queued jobs are untouched. Retries back off, since each
@@ -529,11 +537,7 @@ fn run<S: IndexStore>(
                     };
                     load_failures = load_failures.saturating_add(1);
                     shared.set(SchedulerState::LoadFailed, vec![code]);
-                    let backoff = cfg
-                        .poll
-                        .saturating_mul(1u32 << (load_failures - 1).min(16))
-                        .min(MAX_LOAD_BACKOFF.max(cfg.poll));
-                    retry_load_at = Some(Instant::now() + backoff);
+                    retry_load_at = Some(Instant::now() + backoff(load_failures));
                     continue;
                 }
             }
@@ -572,6 +576,7 @@ fn run<S: IndexStore>(
             Ok(p) => {
                 // a batch ran: whatever blocked the scheduler is over
                 blocked_since = None;
+                load_failures = 0;
                 let mut g = shared.lock();
                 g.status.batches += 1;
                 g.status.claimed += p.claimed as u64;
@@ -601,7 +606,14 @@ fn run<S: IndexStore>(
                 // consecutive batch failures keep ONE blocked interval: a resident model is
                 // released after `pressure_unload` of them
                 shared.set(SchedulerState::StoreFailed, vec!["STORE_ERROR"]);
+                let held = loaded.is_some();
                 let d = blocked(&mut loaded, &mut blocked_since);
+                if held && loaded.is_none() {
+                    // released because the store keeps failing: reloading at once would verify
+                    // and load the whole package again only to fail; back off like a load failure
+                    load_failures = load_failures.saturating_add(1);
+                    retry_load_at = Some(Instant::now() + backoff(load_failures));
+                }
                 shared.wait(d);
             }
         }

@@ -290,7 +290,8 @@ fn wake_ups_never_shorten_the_pacing_pause_under_load() {
     stop.store(true, Ordering::SeqCst);
     spam.join().unwrap();
     // five more batches, each after a full pause, however often it was woken
-    assert!(took >= Duration::from_millis(5 * 100), "{took:?}");
+    // five pauses of 100 ms after the first batch, less the observation lag of `until`
+    assert!(took >= Duration::from_millis(4 * 100), "{took:?}");
     assert!(s.status().batches >= 6);
 }
 
@@ -476,7 +477,7 @@ fn sustained_batch_store_failures_release_a_resident_model() {
     let src = source(&v, fitting());
     let cfg = SchedulerConfig {
         idle_unload: Duration::from_secs(3600),
-        pressure_unload: Duration::from_millis(200),
+        pressure_unload: Duration::from_millis(50),
         ..fast()
     };
     let s = start(&v, src, Arc::new(Mutex::new(5)), cfg);
@@ -493,6 +494,12 @@ fn sustained_batch_store_failures_release_a_resident_model() {
         s.status().model == Residency::NotLoaded
     });
     assert_eq!(s.status().stored, 2);
+    // and it is not loaded again and again while the store keeps failing: reloads back off
+    let loads = s.status().loads;
+    std::thread::sleep(Duration::from_millis(2000));
+    let more = s.status().loads - loads;
+    // without the backoff: one reload every ~70 ms (about 28); with it: about 6
+    assert!(more <= 9, "{more} reloads in 2 s while every batch fails");
     v.sql("DROP TRIGGER wp02_no_claim");
     until("recovered", || s.status().stored == 3);
     assert_eq!(pending(&v), 0);
@@ -555,7 +562,8 @@ fn rapid_pause_and_resume_never_cut_the_pacing_pause() {
     stop.store(true, Ordering::SeqCst);
     toggler.join().unwrap();
     s.resume();
-    assert!(took >= Duration::from_millis(5 * 100), "{took:?}");
+    // five pauses of 100 ms after the first batch, less the observation lag of `until`
+    assert!(took >= Duration::from_millis(4 * 100), "{took:?}");
 }
 
 #[test]
