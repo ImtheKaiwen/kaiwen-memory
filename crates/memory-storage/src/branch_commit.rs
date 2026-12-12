@@ -53,11 +53,12 @@ pub(crate) fn remember(
     seq: u64,
     result_ref: Option<&str>,
     now: i64,
+    merge: bool,
 ) -> Result<(), StoreError> {
     if let Some(key) = key {
         c.execute(
-            "INSERT INTO branch_operations(workspace_id, principal_id, idempotency_key, branch_id, request_digest, result_seq, result_ref, created_at_us) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![ws, principal, key, branch, digest, seq as i64, result_ref, now],
+            "INSERT INTO branch_operations(workspace_id, principal_id, idempotency_key, branch_id, request_digest, result_seq, result_ref, created_at_us, kind) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![ws, principal, key, branch, digest, seq as i64, result_ref, now, if merge { "merge" } else { "commit" }],
         )
         .map_err(map_write)?;
     }
@@ -87,6 +88,18 @@ pub(crate) fn info(
     .optional()
     .map_err(db_err)?
     .ok_or(StoreError::NotFound)
+}
+
+/// The reference names a purged session or one of its events.
+pub(crate) fn purged(c: &Connection, ws: &str, reference: &str) -> Result<bool, StoreError> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM purged_sessions p WHERE p.workspace_id = ?1 AND ?2 = 'session:' || p.session_id)
+             OR EXISTS(SELECT 1 FROM events e JOIN purged_sessions p ON p.workspace_id = e.workspace_id AND p.session_id = e.session_id
+                       WHERE e.workspace_id = ?1 AND ?2 = 'event:' || e.id)",
+        params![ws, reference],
+        |r| r.get(0),
+    )
+    .map_err(db_err)
 }
 
 fn refuse_redacted(c: &Connection, ws: &str, id: &str) -> Result<(), StoreError> {
@@ -237,6 +250,7 @@ pub(crate) fn commit(
         seq,
         memory_id.as_deref().or(relation_id.as_deref()),
         m.now_us,
+        false,
     )?;
     faults.hit(Fault::AfterOperation)?;
     Ok(BranchOutcome::Committed {
@@ -299,16 +313,7 @@ fn insert_revision(
 ) -> Result<(), StoreError> {
     // like the evidence registry of main: nothing new may cite a purged session or its events
     for e in body.evidence.iter().filter(|e| !known.contains(e)) {
-        let purged: bool = c
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM purged_sessions p WHERE p.workspace_id = ?1 AND ?2 = 'session:' || p.session_id)
-                     OR EXISTS(SELECT 1 FROM events e JOIN purged_sessions p ON p.workspace_id = e.workspace_id AND p.session_id = e.session_id
-                               WHERE e.workspace_id = ?1 AND ?2 = 'event:' || e.id)",
-                params![m.workspace_id, e.reference],
-                |r| r.get(0),
-            )
-            .map_err(db_err)?;
-        if purged {
+        if purged(c, &m.workspace_id, &e.reference)? {
             return Err(StoreError::Invalid("session was purged".into()));
         }
     }

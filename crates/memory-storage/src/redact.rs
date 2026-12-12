@@ -867,9 +867,13 @@ fn redact_branches(c: &Connection, ws: &str, p: &Plan) -> Result<(), StoreError>
         )?;
         // a digest of a request that carried the text would let short texts be guessed
         exec(
-            "UPDATE branch_operations SET request_digest = 'redacted' WHERE workspace_id = ?1 AND (result_ref = ?2 OR EXISTS (
-                 SELECT 1 FROM branch_commit_memories x WHERE x.workspace_id = ?1 AND x.memory_id = ?2
-                   AND x.branch_id = branch_operations.branch_id AND x.seq = branch_operations.result_seq))",
+            "UPDATE branch_operations SET request_digest = 'redacted' WHERE workspace_id = ?1 AND (
+                 (kind = 'commit' AND EXISTS (
+                    SELECT 1 FROM branch_commit_memories x WHERE x.workspace_id = ?1 AND x.memory_id = ?2
+                      AND x.branch_id = branch_operations.branch_id AND x.seq = branch_operations.result_seq))
+                 OR (kind = 'merge' AND EXISTS (
+                    SELECT 1 FROM commit_changes x WHERE x.workspace_id = ?1 AND x.memory_id = ?2
+                      AND x.commit_seq = branch_operations.result_seq)))",
             &[&ws, m],
         )?;
     }

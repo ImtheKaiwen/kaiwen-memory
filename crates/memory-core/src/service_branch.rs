@@ -302,9 +302,8 @@ impl<S: Store> MemoryService<S> {
                 // the commit is durable: nothing read for the answer can turn it into an error
                 let at = Some(commit.seq);
                 let memory = memory_id.as_deref().and_then(|id| {
-                    self.branch_record(p, ws, branch, id, at)
-                        .ok()
-                        .map(Self::shown)
+                    let r = self.branch_record(p, ws, branch, id, at).ok()?;
+                    self.shown(p, ws, branch, at, r).ok()
                 });
                 let relation = relation_id.as_deref().and_then(|id| {
                     let q = BranchQuery::Commit { seq: commit.seq };
@@ -466,7 +465,8 @@ impl<S: Store> MemoryService<S> {
         let screened = self.screened(p);
         let _one_writer = screened.then(|| self.extraction_guard());
         if screened {
-            self.branch_record(p, ws, branch, id, None)?;
+            // the label the BRANCH shows it under: a record of the branch only has none on main
+            let label = self.branch_record(p, ws, branch, id, None)?.label;
             let mut texts: Vec<&str> = [patch.title.as_deref(), patch.content.as_deref()]
                 .into_iter()
                 .flatten()
@@ -478,7 +478,7 @@ impl<S: Store> MemoryService<S> {
                     .flatten()
                     .filter_map(|e| e.note.as_deref()),
             );
-            self.screen_revision(p, ws, id, None, &texts)?;
+            self.screen_labelled(p, ws, label, None, &texts)?;
         }
         let request = serde_json::json!({
             "kind": patch.kind, "title": patch.title, "content": patch.content,
@@ -729,7 +729,7 @@ impl<S: Store> MemoryService<S> {
         Ok(true)
     }
 
-    fn branch_record(
+    pub(super) fn branch_record(
         &self,
         p: &Principal,
         ws: &str,
@@ -752,12 +752,35 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
-    fn shown(r: BranchRecord) -> BranchMemory {
-        BranchMemory {
-            record: r.record,
+    /// The record with the validity THIS reader may be shown: a mark with a hidden cause does not
+    /// count for it, as in [`Self::branch_memories`].
+    fn shown(
+        &self,
+        p: &Principal,
+        ws: &str,
+        branch: &str,
+        at: Option<u64>,
+        r: BranchRecord,
+    ) -> Result<BranchMemory, E> {
+        let mut record = r.record;
+        let mut hidden = std::collections::BTreeSet::new();
+        for id in r.marks.iter().flat_map(|m| m.path.iter().chain(&m.trigger)) {
+            if *id != record.id && !hidden.contains(id) {
+                match self.branch_record(p, ws, branch, id, at) {
+                    Ok(_) => {}
+                    Err(E::NotFound) => {
+                        hidden.insert(id.clone());
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        record.validity = crate::graph::visible_validity(&r.marks, &|id| !hidden.contains(id));
+        Ok(BranchMemory {
+            record,
             on_branch: r.on_branch,
             redacted: r.redacted,
-        }
+        })
     }
 
     /// One record of the branch's effective state, at its head or at an earlier branch commit.
@@ -771,7 +794,8 @@ impl<S: Store> MemoryService<S> {
     ) -> Result<BranchMemory, E> {
         self.coherent(p, ws, || {
             let at = self.branch_at(p, ws, branch, at.unwrap_or("head"))?;
-            self.branch_record(p, ws, branch, id, at).map(Self::shown)
+            let r = self.branch_record(p, ws, branch, id, at)?;
+            self.shown(p, ws, branch, at, r)
         })
     }
 
@@ -867,12 +891,36 @@ impl<S: Store> MemoryService<S> {
         let q = BranchQuery::Revisions {
             memory_id: id.into(),
         };
-        let (r, reader) = self.branch_query(p, ws, branch, &q)?;
-        match r.data {
-            BranchData::Revisions(v, label) if reader.sees(label) && !v.is_empty() => Ok(v),
-            BranchData::Revisions(..) => Err(E::NotFound),
-            _ => Err(E::Internal("unexpected answer".into())),
-        }
+        self.coherent(p, ws, || {
+            let (r, reader) = self.branch_query(p, ws, branch, &q)?;
+            let (mut v, of_base) = match r.data {
+                BranchData::Revisions(v, n, label) if reader.sees(label) && !v.is_empty() => (v, n),
+                BranchData::Revisions(..) => return Err(E::NotFound),
+                _ => return Err(E::Internal("unexpected answer".into())),
+            };
+            if !reader.unrestricted() {
+                // a commit message may describe other records the commit touched, as on main
+                let vis = self.visibility(p, ws)?;
+                for (i, e) in v.iter_mut().enumerate() {
+                    let whole = if i < of_base {
+                        match self.store.get_commit(ws, e.commit.seq).map_err(map)? {
+                            Some(c) => self.commit_visible(&vis, &c)?,
+                            None => false,
+                        }
+                    } else {
+                        match self.branch_entry(p, ws, branch, e.commit.seq) {
+                            Ok(_) => true,
+                            Err(E::NotFound) => false,
+                            Err(e) => return Err(e),
+                        }
+                    };
+                    if !whole {
+                        e.commit.message.clear();
+                    }
+                }
+            }
+            Ok(v)
+        })
     }
 
     /// The branch's own commits, newest first; a commit that touches a hidden record is absent.

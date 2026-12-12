@@ -76,15 +76,16 @@ impl<S: Store> MemoryService<S> {
     ) -> Result<Option<u64>, E> {
         match pick {
             None => Ok(None),
+            // `head` is the newest commit this reader may see: the branch's own head number would
+            // tell a restricted reader that there are others after it
+            Some("head") => self
+                .branch_log(p, ws, branch, Some(1), None)?
+                .first()
+                .map(|e| Some(e.commit.seq))
+                .ok_or(E::NotFound),
             Some(x) => match self.branch_at(p, ws, branch, x)? {
-                Some(0) => Err(E::NotFound),
-                Some(n) => Ok(Some(n)),
-                None => Ok(Some(
-                    self.branch_query(p, ws, branch, &BranchQuery::Info)?
-                        .0
-                        .branch
-                        .head_seq,
-                )),
+                Some(0) | None => Err(E::NotFound),
+                n => Ok(n),
             },
         }
     }
@@ -220,11 +221,25 @@ impl<S: Store> MemoryService<S> {
             else {
                 return Err(E::invalid("value", "a value for a field conflict"));
             };
-            let rec = self.branch_memory(p, ws, branch, memory_id, None)?.record;
-            let mut body = rec.body;
+            let rec = self.branch_record(p, ws, branch, memory_id, None)?;
+            let (label, mut body) = (rec.label, rec.record.body);
+            let before = body.evidence.clone();
             set_field(&mut body, field, v).map_err(|m| E::invalid("value", &m))?;
             self.check_merged(ws, &body)?;
             self.check_evidence_authority(p, &body.evidence)?;
+            Self::check_links(p, &body.evidence, &before)?;
+            if self.screened(p) {
+                let _one_writer = self.extraction_guard();
+                let mut texts: Vec<&str> = match field.as_str() {
+                    "title" => vec![&body.title],
+                    "content" => vec![&body.content],
+                    _ => vec![],
+                };
+                if field == "evidence" {
+                    texts.extend(body.evidence.iter().filter_map(|e| e.note.as_deref()));
+                }
+                self.screen_labelled(p, ws, label, None, &texts)?;
+            }
             self.check_trust(
                 p,
                 grant,
@@ -298,12 +313,14 @@ impl<S: Store> MemoryService<S> {
         }
         let idem = self.idem(idem)?;
         let n = self.picked(p, ws, branch, pick)?;
+        let mut replay_only = true;
         if info.branch.state == crate::branch::BranchState::Open {
             let plan = self.merge_plan(p, ws, branch, n)?.0;
             if plan.token() == token {
                 for m in &plan.memories {
                     self.check_merged(ws, &m.body)?;
                 }
+                replay_only = false;
             }
         }
         // never a word about a branch: main's log has readers who may not know there is one
@@ -323,6 +340,7 @@ impl<S: Store> MemoryService<S> {
             request_digest: d,
             message,
             limits: self.limits.dependency,
+            replay_only,
             now_us: now_us(),
         })? {
             BranchOutcome::Merged {

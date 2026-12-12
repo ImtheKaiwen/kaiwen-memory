@@ -624,7 +624,7 @@ fn record_from(r: &Row, ws: &str, id: &str) -> rusqlite::Result<MemoryRecord> {
 
 /// Every stored revision of a record the branch shows at its commit: main's up to the base, then
 /// the branch's own.
-pub(crate) fn revisions(o: &Overlay, id: &str) -> Result<Vec<RevisionEntry>, StoreError> {
+pub(crate) fn revisions(o: &Overlay, id: &str) -> Result<(Vec<RevisionEntry>, usize), StoreError> {
     let mut out: Vec<RevisionEntry> = Vec::new();
     if let Some(base) = o.base_rev(id)? {
         out = crate::read::history(o.c, o.ws, id)?
@@ -632,6 +632,7 @@ pub(crate) fn revisions(o: &Overlay, id: &str) -> Result<Vec<RevisionEntry>, Sto
             .filter(|e| e.rev <= base)
             .collect();
     }
+    let of_base = out.len();
     let mut st = o
         .c
         .prepare_cached(&format!(
@@ -669,5 +670,5 @@ pub(crate) fn revisions(o: &Overlay, id: &str) -> Result<Vec<RevisionEntry>, Sto
     for r in rows {
         out.push(r.map_err(db_err)?);
     }
-    Ok(out)
+    Ok((out, of_base))
 }

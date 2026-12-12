@@ -183,8 +183,9 @@ pub enum BranchData {
     Info,
     Record(Option<Box<BranchRecord>>),
     Snapshot(HistoricalRead),
-    /// The base revision (if any), then the branch's own, oldest first, and the current label.
-    Revisions(Vec<RevisionEntry>, Privacy),
+    /// Revisions of the base, then the branch's own, oldest first; how many are of the base (their
+    /// commits are commits of main); and the current label.
+    Revisions(Vec<RevisionEntry>, usize, Privacy),
     Commits(Vec<BranchCommitEntry>),
     Resolved(Option<u64>),
     Plan(Box<MergePlan>),
@@ -269,6 +270,9 @@ pub enum BranchCommand {
         request_digest: String,
         message: String,
         limits: DependencyLimits,
+        /// The service could not validate what `token` names: only a finished request may be
+        /// answered, nothing new applied.
+        replay_only: bool,
         now_us: i64,
     },
 }

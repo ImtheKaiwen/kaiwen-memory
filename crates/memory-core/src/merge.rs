@@ -277,6 +277,15 @@ fn text(b: &RevisionBody) -> (&MemoryKind, &str, &str, &[Evidence]) {
     (&b.kind, &b.title, &b.content, &b.evidence)
 }
 
+fn text_of(b: &RevisionBody) -> (MemoryKind, String, String, Vec<Evidence>) {
+    (
+        b.kind,
+        b.title.clone(),
+        b.content.clone(),
+        b.evidence.clone(),
+    )
+}
+
 /// A record whose override needs an explicit decision (VERSION-CONTROL, "protected record").
 pub fn protected(b: &RevisionBody) -> bool {
     b.verification != Verification::Unverified
@@ -319,8 +328,11 @@ pub fn merge_bodies(
     // both sides changed (or both created) the record
     let archived = |b: &RevisionBody| b.status == Status::Archived;
     let archive_against_change = archived(ours) != archived(theirs);
-    let overrides_protected =
-        protected(ours) && text(ours) != text(theirs) && base.map(text) != Some(text(theirs));
+    // what a confirmation is about: the text, and the period it is said to hold
+    let substance = |b: &RevisionBody| (text_of(b), b.valid_from.clone(), b.valid_to.clone());
+    let overrides_protected = protected(ours)
+        && substance(ours) != substance(theirs)
+        && base.map(substance) != Some(substance(theirs));
     if archive_against_change || overrides_protected {
         return match decisions.get(WHOLE).map(|d| d.side) {
             Some(Side::Ours) => Ok((ours.clone(), whole(ours).1)),
@@ -549,6 +561,11 @@ mod tests {
         confirmed.verification = Verification::UserConfirmed;
         // main confirmed the record while the branch changed its text
         let (_, open) = run(Some(&base), &confirmed, &body("t", "branch"), &[]);
+        assert_eq!(open, [WHOLE]);
+        // the same for the period a confirmed statement is said to hold
+        let mut ended = base.clone();
+        ended.valid_to = Some("2026-01-01T00:00:00Z".into());
+        let (_, open) = run(Some(&base), &confirmed, &ended, &[]);
         assert_eq!(open, [WHOLE]);
         // both changed the text of a record confirmed on the branch: the combination is unverified
         let mut theirs = body("branch title", "c");

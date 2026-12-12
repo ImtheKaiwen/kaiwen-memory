@@ -79,6 +79,27 @@ fn decided(
     })
 }
 
+const PURGED: &str = "evidence_of_a_purged_session_left_out";
+
+/// Nothing on main may newly cite a purged session (its trigger refuses the row). A reference the
+/// branch took before the purge is left out, and the preview says so. True: something was.
+fn drop_purged(
+    c: &Connection,
+    ws: &str,
+    body: &mut RevisionBody,
+    known: &[Evidence],
+) -> Result<bool, StoreError> {
+    let n = body.evidence.len();
+    let mut kept = Vec::with_capacity(n);
+    for e in std::mem::take(&mut body.evidence) {
+        if known.contains(&e) || !crate::branch_commit::purged(c, ws, &e.reference)? {
+            kept.push(e);
+        }
+    }
+    body.evidence = kept;
+    Ok(body.evidence.len() != n)
+}
+
 struct Builder<'a> {
     c: &'a Connection,
     b: &'a Branch,
@@ -163,6 +184,7 @@ pub(crate) fn plan(c: &Connection, b: &Branch, pick: Option<u64>) -> Result<Merg
     let mut memories: Vec<MemoryMerge> = Vec::new();
     let mut skipped: BTreeMap<String, String> = BTreeMap::new();
     let mut reviews: BTreeSet<Review> = BTreeSet::new();
+    let mut notes: Vec<Skipped> = Vec::new();
     let mut labels: BTreeMap<String, Privacy> = BTreeMap::new();
     let ours_of = |id: &str| crate::read::get_memory(c, ws, id);
 
@@ -216,14 +238,21 @@ pub(crate) fn plan(c: &Connection, b: &Branch, pick: Option<u64>) -> Result<Merg
                     )
                     .map_err(db_err)?;
                 let label = narrower(t.label, creation_label(c, ws, &creator)?);
+                let mut body = theirs_body.clone();
+                if drop_purged(c, ws, &mut body, &[])? {
+                    notes.push(Skipped {
+                        memory_id: id.clone(),
+                        reason: PURGED.into(),
+                    });
+                }
                 memories.push(MemoryMerge {
                     memory_id: id.clone(),
                     create: true,
                     base_rev: None,
                     ours_rev: None,
                     theirs_rev: t.record.rev,
-                    fields: changed_fields(None, theirs_body),
-                    body: theirs_body.clone(),
+                    fields: changed_fields(None, &body),
+                    body,
                     label: (label != Privacy::LocalOnly).then_some(label),
                 });
             }
@@ -237,32 +266,36 @@ pub(crate) fn plan(c: &Connection, b: &Branch, pick: Option<u64>) -> Result<Merg
                 let merge = |d: &BTreeMap<String, Decision>| {
                     merge_bodies(base_body, &o.body, theirs_body, d).map_err(StoreError::Invalid)
                 };
-                let (_, open) = merge(&BTreeMap::new())?;
+                // a decision can make the record a conflict as a whole (a result nobody confirmed),
+                // which may itself be decided: repeat until nothing new is decided
                 let mut decisions = BTreeMap::new();
-                for (f, vb, vo, vt, choices) in open {
-                    let d = x.conflict(
-                        Subject::Field {
+                let mut body = loop {
+                    let (body, open) = merge(&decisions)?;
+                    let mut decided = false;
+                    for (f, vb, vo, vt, choices) in open {
+                        let subject = Subject::Field {
                             memory_id: id.clone(),
                             field: f.clone(),
-                        },
-                        basis.clone(),
-                        choices,
-                        [vb, vo, vt],
-                    )?;
-                    if let Some(d) = d {
-                        decisions.insert(f, d);
+                        };
+                        if x.conflicts.iter().any(|c| c.subject == subject) {
+                            continue;
+                        }
+                        if let Some(d) =
+                            x.conflict(subject, basis.clone(), choices, [vb, vo, vt])?
+                        {
+                            decisions.insert(f, d);
+                            decided = true;
+                        }
                     }
-                }
-                let (body, after) = merge(&decisions)?;
-                // a decision can make the record a conflict as a whole (an unconfirmed result)
-                for (f, vb, vo, vt, choices) in after {
-                    let subject = Subject::Field {
+                    if !decided {
+                        break body;
+                    }
+                };
+                if drop_purged(c, ws, &mut body, &o.body.evidence)? {
+                    notes.push(Skipped {
                         memory_id: id.clone(),
-                        field: f.clone(),
-                    };
-                    if !x.conflicts.iter().any(|c| c.subject == subject) {
-                        x.conflict(subject, basis.clone(), choices, [vb, vo, vt])?;
-                    }
+                        reason: PURGED.into(),
+                    });
                 }
                 if body != o.body {
                     memories.push(MemoryMerge {
@@ -311,6 +344,15 @@ pub(crate) fn plan(c: &Connection, b: &Branch, pick: Option<u64>) -> Result<Merg
             continue; // main removed it too, or never had it
         };
         let mut remove = active == *rid;
+        if !remove && (redacted(c, ws, &rel.src)? || redacted(c, ws, &rel.dst)?) {
+            // a conflict about a redacted record cannot be decided any more: main's relation stays
+            for id in [&rel.src, &rel.dst] {
+                if redacted(c, ws, id)? {
+                    skipped.insert(id.clone(), "redacted".into());
+                }
+            }
+            continue;
+        }
         if !remove {
             // main replaced it (a revalidation binds it to a newer revision) while the branch
             // removed it
@@ -380,8 +422,19 @@ pub(crate) fn plan(c: &Connection, b: &Branch, pick: Option<u64>) -> Result<Merg
             }
             continue;
         }
-        if main_relation(c, ws, r.kind, &r.src, &r.dst)?.is_some_and(|id| !gone.contains(&id)) {
-            continue; // the same relation on both sides
+        match main_relation(c, ws, r.kind, &r.src, &r.dst)? {
+            Some(id) if !gone.contains(&id) => continue, // the same relation on both sides
+            Some(_) => {}
+            // the parent snapshot had it (the branch took it away and put it back) and main
+            // removed it: removed on one side, unchanged on the other
+            None if parent
+                .relations_of(&r.src)?
+                .iter()
+                .any(|p| relation_key(p) == relation_key(r)) =>
+            {
+                continue;
+            }
+            None => {}
         }
         let (s, d) = (merged(&r.src)?, merged(&r.dst)?);
         let issue = match (&s, &d) {
@@ -479,6 +532,7 @@ pub(crate) fn plan(c: &Connection, b: &Branch, pick: Option<u64>) -> Result<Merg
         skipped: skipped
             .into_iter()
             .map(|(memory_id, reason)| Skipped { memory_id, reason })
+            .chain(notes)
             .collect(),
         reviews: reviews.into_iter().collect(),
         labels,
@@ -515,7 +569,7 @@ pub(crate) fn record_conflicts(
         let n = c
             .execute(
                 "UPDATE merge_conflicts SET basis = ?4, state = 'open', side = NULL, value_json = NULL, decided_by = NULL, decided_at_us = NULL
-                 WHERE workspace_id = ?1 AND branch_id = ?2 AND id = ?3 AND basis <> ?4 AND state IN ('open', 'proposed', 'resolved')",
+                 WHERE workspace_id = ?1 AND branch_id = ?2 AND id = ?3 AND basis <> ?4 AND state <> 'redacted'",
                 params![ws, b.id, x.id, x.basis],
             )
             .map_err(map_write)?;
@@ -623,6 +677,14 @@ pub(crate) fn decide(c: &Connection, cmd: &BranchCommand) -> Result<BranchOutcom
 
 // ------------------------------------------------------------------------------- applying
 
+fn stale_preview() -> StoreError {
+    blocked(
+        "STALE_PREVIEW",
+        "main, the branch, the policy, a redaction or a decision changed since the preview: preview again",
+        vec![],
+    )
+}
+
 pub(crate) fn apply(
     c: &Connection,
     cmd: &BranchCommand,
@@ -639,6 +701,7 @@ pub(crate) fn apply(
         request_digest,
         message,
         limits,
+        replay_only,
         now_us,
     } = cmd
     else {
@@ -664,14 +727,13 @@ pub(crate) fn apply(
         });
     }
     open(&b)?;
+    if *replay_only {
+        return Err(stale_preview());
+    }
     // recomputed HERE: both heads, the policy, the redactions, every change and every decision
     let p = plan(c, &b, *pick)?;
     if p.token() != *token {
-        return Err(blocked(
-            "STALE_PREVIEW",
-            "main, the branch, the policy, a redaction or a decision changed since the preview: preview again",
-            vec![],
-        ));
+        return Err(stale_preview());
     }
     if p.unresolved() > 0 {
         return Err(blocked(
@@ -763,6 +825,7 @@ pub(crate) fn apply(
         seq,
         None,
         *now_us,
+        true,
     )?;
     Ok(BranchOutcome::Merged {
         parents: crate::branch::merge_parents(c, ws, seq)?.ok_or(StoreError::NotFound)?,

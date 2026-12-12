@@ -263,7 +263,8 @@ pub(crate) fn read(
         }
         BranchQuery::Revisions { memory_id } => {
             let o = Overlay::new(c, &b, b.head_seq);
-            BranchData::Revisions(overlay::revisions(&o, memory_id)?, o.label(memory_id)?)
+            let (v, of_base) = overlay::revisions(&o, memory_id)?;
+            BranchData::Revisions(v, of_base, o.label(memory_id)?)
         }
         BranchQuery::Commits { before, limit } => {
             let top = before.map_or(b.head_seq, |n| n.saturating_sub(1).min(b.head_seq));

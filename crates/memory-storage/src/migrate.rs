@@ -372,7 +372,7 @@ mod tests {
             "3a4071aea3fe581984c783dcd0c3526dc14b4fe5433b8e301b4eb2948b45ec21",
             "4f8c934cca6ee64c8ab37b471dbe2aec1206fd533c005bfad7931031e70ba979",
             "4cc1f38504c99b3bbd746ed4b74c40ae102feaa52642ff85c9cfca1ebabdae2b",
-            "f6dc339a5f0d74c6b1de242d96d04214f6c8bceaf4c325e202b41017b5a9f94f",
+            "9dbdf2aa35aed759d6cf928fdbb82d37aa665a7fef81321d3ba15e055abbd265",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

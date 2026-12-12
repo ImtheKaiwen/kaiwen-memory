@@ -703,12 +703,24 @@ impl<S: Store> MemoryService<S> {
         session: Option<&str>,
         texts: &[&str],
     ) -> Result<(), E> {
+        let label = self.policy_view(ws)?.label(id);
+        self.screen_labelled(p, ws, label, session, texts)
+    }
+
+    /// [`Self::screen_revision`] for a record others may receive under `label`.
+    fn screen_labelled(
+        &self,
+        p: &Principal,
+        ws: &str,
+        label: Privacy,
+        session: Option<&str>,
+        texts: &[&str],
+    ) -> Result<(), E> {
         if texts.is_empty() {
             return Ok(());
         }
         self.refuse_recognised(p, ws, None, session, texts, false)?;
-        let policy = self.policy_view(ws)?;
-        if policy.label(id) != Privacy::LocalOnly && self.held(p, ws, session)? {
+        if label != Privacy::LocalOnly && self.held(p, ws, session)? {
             return Err(E::Blocked {
                 code: "REVIEW_REQUIRED",
                 message: "a statement of this conversation is waiting for the owner's review, so a record others receive is not changed from it".into(),

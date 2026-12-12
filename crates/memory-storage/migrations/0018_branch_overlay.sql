@@ -121,7 +121,8 @@ CREATE TABLE branch_operations (
     idempotency_key TEXT NOT NULL,
     branch_id       TEXT NOT NULL,
     request_digest  TEXT NOT NULL,
-    -- the branch commit, or the main commit of a merge
+    kind            TEXT NOT NULL CHECK (kind IN ('commit', 'merge')),
+    -- a commit number of the branch, or of main for a merge
     result_seq      INTEGER NOT NULL,
     result_ref      TEXT,
     created_at_us   INTEGER NOT NULL,
@@ -249,14 +250,16 @@ CREATE TRIGGER branch_operations_no_delete BEFORE DELETE ON branch_operations
 BEGIN SELECT RAISE(ABORT, 'operations is immutable'); END;
 CREATE TRIGGER branch_operations_immutable BEFORE UPDATE ON branch_operations
 WHEN NEW.request_digest <> 'redacted' OR NEW.workspace_id <> OLD.workspace_id OR NEW.principal_id <> OLD.principal_id
-  OR NEW.idempotency_key <> OLD.idempotency_key OR NEW.branch_id <> OLD.branch_id OR NEW.result_seq <> OLD.result_seq
+  OR NEW.idempotency_key <> OLD.idempotency_key OR NEW.branch_id <> OLD.branch_id OR NEW.kind <> OLD.kind OR NEW.result_seq <> OLD.result_seq
   OR NEW.result_ref IS NOT OLD.result_ref OR NEW.created_at_us <> OLD.created_at_us
 BEGIN SELECT RAISE(ABORT, 'operations is immutable'); END;
 
 CREATE TRIGGER merge_conflicts_no_delete BEFORE DELETE ON merge_conflicts
 BEGIN SELECT RAISE(ABORT, 'a conflict record is never deleted'); END;
 CREATE TRIGGER merge_conflicts_final BEFORE UPDATE ON merge_conflicts
-WHEN (OLD.state IN ('applied', 'redacted') AND NEW.state <> 'redacted') OR NEW.id <> OLD.id
+WHEN (OLD.state = 'redacted' AND NEW.state <> 'redacted')
+  -- an applied one is over, unless the sides moved and the same commit is picked again
+  OR (OLD.state = 'applied' AND NEW.state <> 'redacted' AND NEW.basis = OLD.basis) OR NEW.id <> OLD.id
   OR NEW.branch_id <> OLD.branch_id OR NEW.workspace_id <> OLD.workspace_id
   OR NEW.pick_seq <> OLD.pick_seq OR NEW.subject_json <> OLD.subject_json
 BEGIN SELECT RAISE(ABORT, 'a settled conflict cannot change'); END;
