@@ -650,6 +650,9 @@ fn a_handoff_into_a_session_is_revalidated_like_a_compilation() {
     assert_eq!(receipts(&v), i64::from(h.is_ok()));
 }
 
+/// Command names of one transaction, and the receipts committed before it began.
+type Groups = Vec<(Vec<&'static str>, i64)>;
+
 /// The writer is held before its transaction; a receipt and then `act` are queued, in that order;
 /// then the writer goes on. Returns what each transaction contained, with the number of receipts
 /// that were already COMMITTED when it began.
@@ -657,7 +660,7 @@ fn grouped(
     v: &Vault,
     compile: impl FnOnce() -> Result<String, ServiceError> + Send,
     act: impl FnOnce() + Send,
-) -> (Result<String, ServiceError>, Vec<(Vec<&'static str>, i64)>) {
+) -> (Result<String, ServiceError>, Groups) {
     use std::sync::mpsc::channel;
     let (held, is_held) = channel();
     let (release, released) = channel::<()>();
