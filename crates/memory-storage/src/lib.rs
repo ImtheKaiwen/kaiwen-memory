@@ -12,6 +12,7 @@ mod branch;
 pub mod config;
 mod dense;
 mod eligibility;
+mod history;
 mod inbox;
 mod index;
 pub mod ledger;
@@ -1350,6 +1351,36 @@ impl Store for SqliteStore {
         Ok((hits, revision))
     }
 
+    fn historical_snapshot(
+        &self,
+        workspace_id: &str,
+        seq: u64,
+        limits: &memory_core::history::HistoryLimits,
+    ) -> Result<memory_core::history::HistoricalRead, StoreError> {
+        self.read_hook.run();
+        let lease = self.readers.get()?;
+        // one read transaction: every row of the snapshot comes from the same WAL snapshot
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        let out = history::snapshot(&tx, workspace_id, seq, limits);
+        drop(tx);
+        out
+    }
+    fn bm25_over(
+        &self,
+        workspace_id: &str,
+        normalization: memory_core::search::Normalization,
+        docs: &[(String, String, String)],
+        clauses: &[memory_core::search::Clause],
+    ) -> Result<std::collections::HashMap<String, f64>, StoreError> {
+        history::bm25_over(workspace_id, normalization, docs, clauses)
+    }
+    fn redaction_targets(
+        &self,
+        workspace_id: &str,
+        ids: &[String],
+    ) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        history::redaction_targets(self.readers.get()?.conn(), workspace_id, ids)
+    }
     fn list_branches(
         &self,
         workspace_id: &str,

@@ -14,6 +14,7 @@ pub mod event;
 pub mod extract;
 pub mod fusion;
 pub mod graph;
+pub mod history;
 pub mod ids;
 pub mod inbox;
 pub mod index;
@@ -45,6 +46,7 @@ pub use service::{
     DenseOnly, FusedHit, FusedSearchResult, FusionChannel, FusionOptions, FusionRule,
     HybridCompile, OnIncompleteIndex,
 };
+pub use service::{HistoricalExpansion, HistoricalHit, HistoricalQuery, HistoricalSearch};
 pub use store::{
     BackupInfo, CommitOp, CommitOutcome, CommitRequest, ImpactResult, ListQuery, MemoryChange,
     NewEvidence, NewRelation, Store, StoreError, WriteCommand, WriteOutcome,

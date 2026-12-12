@@ -103,6 +103,14 @@ pub struct RetrievalBlock {
     /// Set when permissions narrowed since the compilation: ranks, `abstained` and
     /// `dense_complete` were removed from this view.
     pub withheld: Option<String>,
+    /// WP-03, historical compilation only: the commit of `main` the package describes (absent
+    /// for compilations of the present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_seq: Option<u64>,
+    /// WP-03: the graph expansion that was applied, e.g. `depth=1 nodes=20 edges=200` plus
+    /// ` truncated=max_nodes` when a limit cut it; absent when there was none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<String>,
 }
 
 impl RetrievalBlock {
@@ -248,6 +256,8 @@ pub struct Snapshot {
     pub unreported_pinned: bool,
     /// Fused retrieval candidates (experimental). `None`: the lexical compiler.
     pub fused: Option<FusedCandidates>,
+    /// WP-03: optional candidates that only graph expansion brought (reason `graph_neighbor`).
+    pub graph_expanded: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -696,9 +706,12 @@ pub fn select(spec: &CompileSpec, snap: &Snapshot) -> Result<Selection, CompileE
             continue;
         }
         let hit = scores.contains_key(&r.id) || snap.withheld_matches.contains(&r.id);
-        let Some(reason) = wanted(r, spec, hit) else {
+        let Some(mut reason) = wanted(r, spec, hit) else {
             continue;
         };
+        if reason == "query_match" && snap.graph_expanded.contains(&r.id) {
+            reason = "graph_neighbor";
+        }
         if !is_current(r) && !historical {
             // a pinned record that cannot be delivered makes the package incomplete
             if r.body.pinned && r.body.status == Status::Active {

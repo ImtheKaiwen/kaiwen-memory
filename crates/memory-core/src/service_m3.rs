@@ -229,7 +229,7 @@ fn derived(prefix: &str, parts: &[&str]) -> String {
     format!("{prefix}_{}", &sha256_hex(joined.as_bytes())[..32])
 }
 
-fn grant_label(g: Grant) -> String {
+pub(super) fn grant_label(g: Grant) -> String {
     [
         (g.read, 'r'),
         (g.write, 'w'),
@@ -314,7 +314,7 @@ fn permanent(e: &E) -> bool {
 }
 
 impl<S: Store> MemoryService<S> {
-    fn m3(&self, cmd: M3Command) -> Result<M3Outcome, E> {
+    pub(super) fn m3(&self, cmd: M3Command) -> Result<M3Outcome, E> {
         match self
             .store
             .submit(WriteCommand::M3(Box::new(cmd)))
@@ -325,7 +325,7 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
-    fn project_in(&self, ws: &str, project: Option<&str>) -> Result<(), E> {
+    pub(super) fn project_in(&self, ws: &str, project: Option<&str>) -> Result<(), E> {
         if let Some(pid) = project
             && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
         {
@@ -337,7 +337,7 @@ impl<S: Store> MemoryService<S> {
         Ok(())
     }
 
-    fn own_session(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
+    pub(super) fn own_session(&self, p: &Principal, ws: &str, id: &str) -> Result<Session, E> {
         if !is_valid_id(id) {
             return Err(E::NotFound);
         }

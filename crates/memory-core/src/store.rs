@@ -364,6 +364,31 @@ pub trait Store:
         before_seq: Option<u64>,
         limit: usize,
     ) -> Result<Vec<CommitSummary>, StoreError>;
+    /// WP-03: the workspace as of commit `seq` of `main`, in ONE read transaction (revisions,
+    /// relations, validity marks, current redaction targets, the current sharing policy with
+    /// every label). Refused (`TooLarge`) rather than cut when it exceeds `limits`.
+    fn historical_snapshot(
+        &self,
+        workspace_id: &str,
+        seq: u64,
+        limits: &crate::history::HistoryLimits,
+    ) -> Result<crate::history::HistoricalRead, StoreError>;
+    /// BM25 of the index (same tokenizer, normalisation, column weights and formula) over
+    /// exactly `docs` (`(id, title, content)`), the whole corpus as far as statistics go. Reads
+    /// nothing from the vault.
+    fn bm25_over(
+        &self,
+        workspace_id: &str,
+        normalization: crate::search::Normalization,
+        docs: &[(String, String, String)],
+        clauses: &[crate::search::Clause],
+    ) -> Result<std::collections::HashMap<String, f64>, StoreError>;
+    /// Which of `ids` a redaction targets now.
+    fn redaction_targets(
+        &self,
+        workspace_id: &str,
+        ids: &[String],
+    ) -> Result<std::collections::BTreeSet<String>, StoreError>;
     /// Every branch of a workspace, any state. The service filters by who may see them.
     fn list_branches(&self, workspace_id: &str) -> Result<Vec<crate::branch::Branch>, StoreError>;
     fn get_branch(
