@@ -133,7 +133,7 @@ impl<S: Store> MemoryService<S> {
         &self,
         p: &Principal,
         snap: &HistoricalSnapshot,
-        project: Option<&str>,
+        scope: ProjectScope,
         historical: bool,
     ) -> Result<(View, Destination), E> {
         let dest = super::m3::destination(p, &snap.policy, None)?;
@@ -144,13 +144,14 @@ impl<S: Store> MemoryService<S> {
             .filter(|id| user || dest.permits(snap.policy.label(id)))
             .cloned()
             .collect();
-        let scope = ProjectScope::Shared(project.map(str::to_string));
+        // the scopes of the present: search (`All` / `Only`) and the compiler (`Shared`)
         let in_scope = |r: &HistRecord| match &scope {
+            ProjectScope::All => true,
+            ProjectScope::Only(p) => r.project_id.as_deref() == Some(p.as_str()),
             ProjectScope::Shared(Some(p)) => {
                 r.project_id.is_none() || r.project_id.as_deref() == Some(p.as_str())
             }
             ProjectScope::Shared(None) => r.project_id.is_none(),
-            _ => true,
         };
         let see = |id: &str| sees.contains(id);
         let elig = eligibility(snap, &see, &in_scope, historical);
@@ -176,15 +177,17 @@ impl<S: Store> MemoryService<S> {
         returned: &[String],
     ) -> Result<bool, E> {
         self.access(p, ws, Need::Read)?;
-        let now = self.store.sharing_routes(ws).map_err(map)?;
-        if now.revision != snap.policy.revision {
-            return Ok(false);
-        }
-        Ok(self
+        if !self
             .store
             .redaction_targets(ws, returned)
             .map_err(map)?
-            .is_empty())
+            .is_empty()
+        {
+            return Ok(false);
+        }
+        // read last: a policy change during any of the reads above is seen here
+        let now = self.store.sharing_routes(ws).map_err(map)?;
+        Ok(now.revision == snap.policy.revision)
     }
 
     /// Exact historical lexical search: BM25 computed over the reader's ELIGIBLE universe at the
@@ -208,8 +211,11 @@ impl<S: Store> MemoryService<S> {
         let (seq, disclosed) = self.resolve_history(ws, &vis, &q.as_of)?;
         for _ in 0..HISTORY_TRIES {
             let snap = self.read_history(ws, seq, &q.limits)?;
-            let (view, _) =
-                self.history_view(p, &snap, q.project_id.as_deref(), q.include_historical)?;
+            let scope = q
+                .project_id
+                .clone()
+                .map_or(ProjectScope::All, ProjectScope::Only);
+            let (view, _) = self.history_view(p, &snap, scope, q.include_historical)?;
             let ranked = self.rank_history(ws, &snap, &view, &q.query)?;
             let hits: Vec<HistoricalHit> = ranked
                 .iter()
@@ -338,7 +344,8 @@ impl<S: Store> MemoryService<S> {
         let historical = input.include_historical && input.profile == Profile::Detailed;
         for _ in 0..HISTORY_TRIES {
             let snap = self.read_history(ws, seq, limits)?;
-            let (view, dest) = self.history_view(p, &snap, project.as_deref(), historical)?;
+            let (view, dest) =
+                self.history_view(p, &snap, ProjectScope::Shared(project.clone()), historical)?;
             let hit_limit = if input.profile == Profile::Detailed {
                 60
             } else {

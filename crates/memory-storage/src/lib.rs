@@ -13,6 +13,11 @@ pub mod config;
 mod dense;
 mod eligibility;
 mod history;
+/// The SQL of the historical snapshot (exposed for the query-plan test only).
+#[doc(hidden)]
+pub mod history_sql {
+    pub use crate::history::{MARKS_AT_SQL, RECORDS_AS_OF_SQL, RELATIONS_AS_OF_SQL};
+}
 mod inbox;
 mod index;
 pub mod ledger;
@@ -1379,6 +1384,7 @@ impl Store for SqliteStore {
         workspace_id: &str,
         ids: &[String],
     ) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        self.read_hook.run();
         history::redaction_targets(self.readers.get()?.conn(), workspace_id, ids)
     }
     fn list_branches(
