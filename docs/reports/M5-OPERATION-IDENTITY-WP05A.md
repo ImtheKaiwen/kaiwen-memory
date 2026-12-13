@@ -37,9 +37,8 @@ Five things are kept apart:
 | A repeat with | Answer |
 | --- | --- |
 | the same request, under the same current authorization | the stored result; nothing is written |
-| another canonical payload | `OPERATION_ID_CONFLICT`, also when the service refuses before the writer is reached (for example a record hidden since) |
+| another canonical payload, an invalid one included | `OPERATION_ID_CONFLICT`, also when the service refuses before the writer is reached (for example a record hidden since) |
 | the same identity under another tool (only a forged claim can do this; the adapter's identity includes the tool) | `OPERATION_ID_CONFLICT` |
-| a request that is not valid at all (no canonical form) | its own validation error |
 | the same id in another conversation or session | `OPERATION_ID_OTHER_CONVERSATION` |
 | the same id after consent was granted again | `OPERATION_ID_EARLIER_AUTHORIZATION` |
 | the same canonical request, whose result the caller may not read any more | `OPERATION_ALREADY_COMMITTED`: that it was recorded, and nothing else |
@@ -108,9 +107,9 @@ No blocking or high finding; consent authority, ordering, identity, atomicity an
 - A recovery could be turned into a read (`action=latest` on a checkpoint) and reported success. It is refused.
 - An operation refused at its first attempt and sent again kept the state `refused` and could be retired as finished. It is in doubt again until answered.
 - An accepted batch was reported as committed. The owner is now shown what became of it (`committed`, `accepted`, `quarantined`, ...), and the refusal says "recorded".
-- A call that failed its own validation, or never reached the daemon, stayed in doubt and used capacity. A write is now recorded only when its request is complete; one that never left the process is settled (`outcome: not_sent`), so the same id may be tried again.
+- A call that failed its own validation, or never reached the daemon, stayed in doubt and used capacity. A write is now recorded only when its request is complete and nothing else can fail before it is sent; one that never left the process is settled (`outcome: not_sent`), so the same id may be tried again.
 - Redaction left payload digests in the adapter's journal. A redaction or purge through the CLI now removes them for finished operations, and for operations in doubt whose digest the vault removed.
-- A committed write whose answer is too large for the MCP result was answered as a plain error. It now says `RESULT_TOO_LARGE`, `outcome: committed`, with its id.
+- A committed write whose answer is too large for the MCP result was answered as a plain error. It now says `RESULT_TOO_LARGE` with `outcome: committed` (a batch: `accepted`) and its id.
 - One id used in two workspaces could not be recovered. `--workspace` names it.
 
 Not changed (low):
@@ -122,8 +121,9 @@ The review also named weak tests. Four were strengthened: isolation is now asser
 
 ## Final corrections (2026-12-13)
 
-- **F01.** A repeat whose result the service refused before the writer was reached (the record hidden since) was answered `OPERATION_ALREADY_COMMITTED` whatever its payload. The operation methods now compute the canonical digest exactly as the writer does and compare it with the stored one in one snapshot with the consent check: same → recorded, different → conflict, redacted → recorded, invalid request → its own error. Tests over SQLite and over HTTP against the real daemon.
+- **F01.** A repeat whose result the service refused before the writer was reached (the record hidden since) was answered `OPERATION_ALREADY_COMMITTED` whatever its payload. The operation methods now compute the canonical digest exactly as the writer does and compare it with the stored one in one snapshot with the consent check: same → recorded, different → conflict, redacted → recorded. The digest is computed from the request alone, without validation or reading state, so a repeat stays recognisable after its project, grant or session changed, and an invalid request is a different request (a conflict). Tests over SQLite and over HTTP against the real daemon.
 - **F02.** The report claimed a conflict for "another tool"; the adapter's identity includes the tool, so the same `operation_id` under another tool is a different operation. The text now says so; tested in the adapter, and the vault's refusal of a forged claim naming another tool is tested.
+- **Final review** (one bounded read-only pass over everything after the first review): no blocking or high finding. Corrected: two medium findings, a repeat of a create or batch losing its answer when current state no longer validated it (the digest is now computed from the request alone), and the journals being cleaned before a purged conversation was blocked; and four low findings (a batch's oversized answer said `committed`, a batch whose session could not be found was recorded, a retried refused write that fails again was reported as unknown, cleaning held the journal lock during HTTP requests).
 - **Journal `/1`:** completed, expired and pending identities stay protected after the upgrade: a pending one repeats under its authorization, and none can be repeated under a later one (tested).
 
 ## Production-readiness blocker: consent is not a universal agent-write boundary

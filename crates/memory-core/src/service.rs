@@ -784,17 +784,12 @@ impl<S: Store> MemoryService<S> {
         self.check_evidence_authority(p, &req.evidence)?;
         Self::check_links(p, &req.evidence, &[])?;
         self.check_validity(&req.valid_from, &req.valid_to)?;
-        let importance = req.importance.unwrap_or(50);
-        if importance > 100 {
+        if req.importance.is_some_and(|i| i > 100) {
             return Err(E::invalid("importance", "0-100"));
         }
-        let kind = req.kind.unwrap_or(match p.kind {
-            PrincipalKind::User => MemoryKind::Note,
-            PrincipalKind::Agent => MemoryKind::Observation,
-        });
-        let verification = req.verification.unwrap_or(Verification::Unverified);
-        self.check_trust(p, grant, kind, verification, &req.evidence)?;
-        if let Some(pid) = &req.project_id
+        let body = Self::canonical_body(p, req);
+        self.check_trust(p, grant, body.kind, body.verification, &body.evidence)?;
+        if let Some(pid) = &body.project_id
             && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
         {
             return Err(E::invalid(
@@ -802,20 +797,29 @@ impl<S: Store> MemoryService<S> {
                 "unknown project in this workspace",
             ));
         }
-        Ok(RevisionBody {
+        Ok(body)
+    }
+
+    /// The body a request asks for, with its defaults: no validation and no state read, so that a
+    /// repeat can be compared with what was recorded whatever has changed since.
+    pub(crate) fn canonical_body(p: &Principal, req: NewMemory) -> RevisionBody {
+        RevisionBody {
             project_id: req.project_id,
-            kind,
+            kind: req.kind.unwrap_or(match p.kind {
+                PrincipalKind::User => MemoryKind::Note,
+                PrincipalKind::Agent => MemoryKind::Observation,
+            }),
             title: req.title.trim().to_string(),
             content: req.content,
             status: Status::Active,
-            importance,
+            importance: req.importance.unwrap_or(50),
             pinned: req.pinned.unwrap_or(false),
-            verification,
+            verification: req.verification.unwrap_or(Verification::Unverified),
             source_kind: Self::source(p),
             evidence: req.evidence,
             valid_from: req.valid_from,
             valid_to: req.valid_to,
-        })
+        }
     }
 
     pub fn create_memory(

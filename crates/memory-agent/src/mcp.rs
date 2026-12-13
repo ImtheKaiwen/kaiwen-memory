@@ -384,7 +384,8 @@ impl Server {
             message: r.message(),
             body: Value::Null,
         })?;
-        op.fresh = began == Began::Fresh;
+        // a write that was refused is known not to have happened: this attempt is the only one
+        op.fresh = matches!(began, Began::Fresh | Began::Retry(State::Refused));
         Ok(op)
     }
 
@@ -540,7 +541,9 @@ impl Server {
                 id(a, "memory_id")?
             )),
             "memory_batch" => {
-                // the event carries the identity of the operation, so it is recorded first
+                // the event carries the identity of the operation, so it is recorded first, once
+                // nothing else can fail before it is sent
+                let session = self.session()?;
                 self.record_operation()?;
                 let event = json!({
                     "protocol": "kaiwen.event/0.1",
@@ -549,7 +552,7 @@ impl Server {
                         .as_ref()
                         .map(|o| o.context.key()),
                     "event_type": "ASSISTANT_MESSAGE_CAPTURED",
-                    "session_id": self.session()?,
+                    "session_id": session,
                     "project_id": project,
                     "client": {"type": self.api.layout.client.as_str()},
                     "source": {"kind": "mcp", "ref": "memory_batch"},
@@ -662,11 +665,13 @@ impl Server {
                             v["binding"] = json!(binding);
                         }
                         // a durable write must not look like a failed one
+                        let name_is_batch = name == "memory_batch";
                         match self.op.as_ref().and_then(|o| o.name.as_deref()) {
                             Some(name) if v.to_string().len() > MAX_RESULT_BYTES => tool_result(
-                                &json!({"error": {"code": "RESULT_TOO_LARGE", "outcome": "committed",
+                                &json!({"error": {"code": "RESULT_TOO_LARGE",
+                                    "outcome": if name_is_batch { "accepted" } else { "committed" },
                                     "operation_id": name,
-                                    "message": "the write was committed; its result is too large to return here. Do not repeat it"}}),
+                                    "message": "the write was recorded; its result is too large to return here. Do not repeat it"}}),
                                 true,
                             ),
                             _ => tool_result(&v, false),

@@ -407,7 +407,7 @@ impl OperationReads for SqliteStore {
         ws: &str,
         principal_id: &str,
         op: &OperationContext,
-        digest: Option<&str>,
+        digest: &str,
     ) -> Result<Option<Comparison>, StoreError> {
         let lease = self.readers.get()?;
         let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
@@ -420,9 +420,8 @@ impl OperationReads for SqliteStore {
         };
         Ok(Some(match digest {
             _ if s.digest == "redacted" => Comparison::Redacted,
-            None => Comparison::Unknown,
-            Some(d) if d == s.digest => Comparison::Same,
-            Some(_) => Comparison::Different,
+            d if d == s.digest => Comparison::Same,
+            _ => Comparison::Different,
         }))
     }
 }

@@ -1010,13 +1010,10 @@ fn a_different_request_under_a_completed_identity_is_a_conflict_even_when_its_re
         answer(edit("zebra more", 0).map(drop)),
         "OPERATION_ID_CONFLICT"
     );
-    // a request that is not valid has no canonical form: it keeps its own error
+    // an invalid request is a different request too: it is never mistaken for the recorded one
     let first = c.op("memory_remember", 1, &g);
     let r = s.create_memory_operation(agent, ws, new("", "zebra"), Some(&c.session), &first);
-    assert!(
-        answer(r.map(drop)).starts_with("InvalidArgument"),
-        "invalid stays invalid"
-    );
+    assert_eq!(answer(r.map(drop)), "OPERATION_ID_CONFLICT");
     // relation: the same, with an end hidden
     assert_eq!(
         answer(link(RelationKind::RelatedTo).map(drop)),
@@ -1103,4 +1100,43 @@ fn an_identity_belongs_to_one_tool() {
         matches!(r, Err(ServiceError::InvalidArgument { .. })),
         "{r:?}"
     );
+}
+
+/// The digest of a repeat is computed from the request alone: a create with a project, evidence
+/// and defaults is recognised after its record was hidden, and another one is a conflict.
+#[test]
+fn a_repeated_create_is_recognised_from_its_request_alone() {
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let op = c.op("memory_remember", 1, &g);
+    let req = |text: &str| NewMemory {
+        project_id: Some(v.project.clone()),
+        evidence: vec![Evidence {
+            kind: "url".into(),
+            reference: "https://example.invalid/x".into(),
+            note: None,
+        }],
+        ..new("  t  ", text)
+    };
+    let s = Some(op.session_id.as_str());
+    let first = v
+        .svc
+        .create_memory_operation(&v.agent, &v.ws, req("zebra"), s, &op)
+        .unwrap();
+    v.svc
+        .set_sharing(&v.owner, &v.ws, &first.value.id, Privacy::LocalOnly)
+        .unwrap();
+    let state = c.state();
+    let again = v
+        .svc
+        .create_memory_operation(&v.agent, &v.ws, req("zebra"), s, &op)
+        .unwrap_err();
+    assert_eq!(code(&again), ALREADY_COMMITTED);
+    let other = v
+        .svc
+        .create_memory_operation(&v.agent, &v.ws, req("other"), s, &op)
+        .unwrap_err();
+    assert_eq!(code(&other), "OPERATION_ID_CONFLICT");
+    assert_eq!(c.state(), state);
 }

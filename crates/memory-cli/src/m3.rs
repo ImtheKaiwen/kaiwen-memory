@@ -660,10 +660,11 @@ fn purge_body(dry_run: bool, confirm: Option<&str>) -> R<Value> {
 /// Also blocks the client conversations on this machine, whichever command redacted them.
 fn report_redaction(ctx: &Ctx, ws: &str, r: &Value) -> R {
     if r["dry_run"] != json!(true) {
-        crate::agent::scrub_journals(ctx, ws)?;
+        // the purged conversations are blocked first, whatever happens to the journals
         for id in r["sessions"].as_array().into_iter().flatten() {
             crate::agent::block_purged(ctx, s(id))?;
         }
+        crate::agent::scrub_journals(ctx, ws)?;
     }
     ctx.print(r, || {
         let warning = if r["unidentified_sessions"]

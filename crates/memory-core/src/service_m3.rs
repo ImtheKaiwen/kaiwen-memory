@@ -28,6 +28,25 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 const MAX_BATCH: usize = 100;
+
+/// The digest an event is recognised by, and its stored (redacted) payload. No validation and no
+/// state read, so that a repeat can be compared with what was recorded whatever has changed since.
+pub(super) fn event_digest(i: &EventInput) -> (String, serde_json::Value) {
+    let mut payload = i.payload.clone();
+    redact_json(&mut payload);
+    let privacy = i.privacy.unwrap_or(Privacy::LocalOnly);
+    let sha = sha256_hex(
+        serde_json::json!({
+            "type": i.event_type.as_str(), "session": i.session_id, "project": i.project_id,
+            "client": [&i.client_type, &i.client_version], "ts": i.event_ts,
+            "source": [&i.source_kind, &i.source_ref, i.source_offset.map(|o| o.to_string())],
+            "privacy": privacy.as_str(), "payload": payload,
+        })
+        .to_string()
+        .as_bytes(),
+    );
+    (sha, payload)
+}
 const MAX_CHUNKS_PER_CALL: usize = 20;
 
 #[derive(Clone, Debug)]
@@ -564,12 +583,7 @@ impl<S: Store> MemoryService<S> {
 
     // ------------------------------------------------------------------ event inbox
 
-    pub(super) fn event_record(
-        &self,
-        p: &Principal,
-        ws: &str,
-        i: EventInput,
-    ) -> Result<EventRecord, E> {
+    fn event_record(&self, p: &Principal, ws: &str, i: EventInput) -> Result<EventRecord, E> {
         if i.protocol != PROTOCOL {
             return Err(E::invalid("protocol", "unsupported event protocol"));
         }
@@ -616,19 +630,8 @@ impl<S: Store> MemoryService<S> {
                 "event payload exceeds {MAX_EVENT_PAYLOAD_BYTES} bytes"
             )));
         }
-        let mut payload = i.payload;
-        redact_json(&mut payload);
+        let (sha, payload) = event_digest(&i);
         let privacy = i.privacy.unwrap_or(Privacy::LocalOnly);
-        let sha = sha256_hex(
-            serde_json::json!({
-                "type": i.event_type.as_str(), "session": i.session_id, "project": i.project_id,
-                "client": [&i.client_type, &i.client_version], "ts": i.event_ts,
-                "source": [&i.source_kind, &i.source_ref, i.source_offset.map(|o| o.to_string())],
-                "privacy": privacy.as_str(), "payload": payload,
-            })
-            .to_string()
-            .as_bytes(),
-        );
         let now = now_us();
         Ok(EventRecord {
             workspace_id: ws.into(),

@@ -217,8 +217,6 @@ pub enum Comparison {
     Different,
     /// The stored digest was removed by a redaction: nothing can be compared, nothing is rebuilt.
     Redacted,
-    /// The request is not valid, so it has no canonical digest.
-    Unknown,
 }
 
 pub trait OperationReads {
@@ -244,7 +242,7 @@ pub trait OperationReads {
         ws: &str,
         principal_id: &str,
         op: &OperationContext,
-        digest: Option<&str>,
+        digest: &str,
     ) -> Result<Option<Comparison>, StoreError>;
 }
 

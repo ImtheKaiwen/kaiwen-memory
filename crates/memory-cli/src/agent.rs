@@ -572,12 +572,19 @@ pub fn scrub_journals(ctx: &Ctx, ws: &str) -> R {
         if !layout.profile().exists() {
             continue;
         }
-        let redacted = |e: &journal::Entry| {
-            ctx.api("GET", &operation_path(e, client), None, None)
-                .is_ok_and(|v| v["redacted"] == json!(true))
-        };
+        // asked before the journal is locked, so that MCP writes do not wait for these requests
+        let (entries, _) = journal::inspect(&layout).map_err(err1)?;
+        let redacted: Vec<String> = (entries.iter())
+            .filter(|o| o.workspace_id == ws && o.state == journal::State::Pending)
+            .filter_map(|o| journal::recorded(&layout, &o.operation, Some(ws)).ok())
+            .filter(|e| {
+                ctx.api("GET", &operation_path(e, client), None, None)
+                    .is_ok_and(|v| v["redacted"] == json!(true))
+            })
+            .map(|e| e.id)
+            .collect();
         journal::scrub(&layout, ws, |e| {
-            e.state != journal::State::Pending || redacted(e)
+            e.state != journal::State::Pending || redacted.contains(&e.id)
         })
         .map_err(|e| {
             err1(format!(

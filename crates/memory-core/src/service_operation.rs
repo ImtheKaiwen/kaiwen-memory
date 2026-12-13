@@ -27,17 +27,16 @@ impl<S: Store> MemoryService<S> {
 
     /// A refusal of a request whose operation is durable is answered as the writer would answer a
     /// repeat: the same canonical request learns that it was recorded, and no more (the refusal
-    /// itself, a hidden record, is not repeated); a different one is a conflict; an invalid one
-    /// keeps its own error. Only for the caller whose consent and access are current: anyone else
-    /// gets the refusal unchanged, which says nothing about the operation. `digest`: the canonical
-    /// digest of this request, computed exactly as the writer computes it; `None` if the request
-    /// is not valid.
+    /// itself, a hidden record, is not repeated); a different one, an invalid one included, is a
+    /// conflict. Only for the caller whose consent and access are current: anyone else gets the
+    /// refusal unchanged, which says nothing about the operation. `digest`: the canonical digest
+    /// of this request, computed from the request alone exactly as the writer computes it.
     fn settled_operation<T>(
         &self,
         p: &Principal,
         ws: &str,
         op: &OperationContext,
-        digest: Option<&str>,
+        digest: &str,
         r: Result<T, E>,
     ) -> Result<T, E> {
         let about_the_result = match &r {
@@ -82,7 +81,7 @@ impl<S: Store> MemoryService<S> {
                 "OPERATION_ID_CONFLICT",
                 "this operation completed with a different request: nothing was written. Repeat the original arguments, or use a new operation_id",
             )),
-            Some(Comparison::Unknown) | None => r,
+            None => r,
         }
     }
 
@@ -95,12 +94,11 @@ impl<S: Store> MemoryService<S> {
         op: &OperationContext,
     ) -> Result<Written<MemoryRecord>, E> {
         Self::fits(op, "memory_remember", origin_session)?;
-        // the digest `create_memory_from` gives the writer, from the same validated body
-        let d = (self.access(p, ws, Need::Write).ok())
-            .and_then(|grant| self.new_body(p, grant, ws, req.clone()).ok())
-            .map(|body| digest("create", ws, &body));
+        // the digest `create_memory_from` gives the writer: from the request alone, so that what
+        // changed since (a project, a grant) cannot hide that this repeat is the recorded one
+        let d = digest("create", ws, &Self::canonical_body(p, req.clone()));
         let r = self.create_memory_from(p, ws, req, op, origin_session);
-        self.settled_operation(p, ws, op, d.as_deref(), r)
+        self.settled_operation(p, ws, op, &d, r)
     }
 
     pub fn update_memory_operation(
@@ -119,7 +117,7 @@ impl<S: Store> MemoryService<S> {
             &serde_json::json!({"id": id, "expected": patch.expected_revision, "req": super::patch_request(&patch)}),
         );
         let r = self.update_memory_from(p, ws, id, patch, op, origin_session);
-        self.settled_operation(p, ws, op, Some(&d), r)
+        self.settled_operation(p, ws, op, &d, r)
     }
 
     pub fn add_relation_operation(
@@ -132,7 +130,7 @@ impl<S: Store> MemoryService<S> {
         Self::fits(op, "memory_link", None)?;
         let d = super::relation_digest(ws, &input);
         let r = self.add_relation(p, ws, input, op);
-        self.settled_operation(p, ws, op, Some(&d), r)
+        self.settled_operation(p, ws, op, &d, r)
     }
 
     /// One event carrying a batch. `Ok` means durably accepted; its commit checks the consent
@@ -152,11 +150,9 @@ impl<S: Store> MemoryService<S> {
         if input.idempotency_key != op.key() {
             return Err(E::invalid("idempotency_key", "must be the operation's key"));
         }
-        let d = (self.access(p, ws, Need::Write).ok())
-            .and_then(|_| self.event_record(p, ws, input.clone()).ok())
-            .map(|e| e.payload_sha256);
+        let d = super::m3::event_digest(&input).0;
         let r = self.submit_events_as(p, ws, vec![input], Some(op));
-        self.settled_operation(p, ws, op, d.as_deref(), r)
+        self.settled_operation(p, ws, op, &d, r)
     }
 
     /// The operation, not the content, decides whether this save already happened.
@@ -201,7 +197,7 @@ impl<S: Store> MemoryService<S> {
                 Some((op.clone(), request_digest.clone())),
             )
         };
-        self.settled_operation(p, ws, op, Some(&request_digest), r)
+        self.settled_operation(p, ws, op, &request_digest, r)
     }
 
     // ------------------------------------------------------------------------ the owner

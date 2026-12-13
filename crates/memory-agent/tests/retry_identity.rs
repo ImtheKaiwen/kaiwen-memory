@@ -1172,3 +1172,16 @@ fn an_operation_in_doubt_expires_into_a_refused_identity() {
     assert!(all.is_empty());
     assert_eq!(usage.tombstones, 1, "only the caller-chosen id needs one");
 }
+
+/// A write refused at its first attempt is known not to have happened: if it is tried again and
+/// that attempt never leaves the process either, it is still not in doubt.
+#[test]
+fn a_refused_write_tried_again_without_reaching_the_daemon_is_not_in_doubt() {
+    let c = case();
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 400);
+    let _ = send(&c, &remember("op-again"), "toolu_again00001");
+    std::fs::remove_file(c.layout.data_dir.join("runtime.json")).unwrap();
+    let out = send(&c, &remember("op-again"), "toolu_again00002");
+    assert_eq!(detail(&out)["outcome"], "not_sent", "{out}");
+    assert!(c.pending().is_empty());
+}
