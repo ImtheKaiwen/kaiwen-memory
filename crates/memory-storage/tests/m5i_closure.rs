@@ -333,7 +333,9 @@ fn a_pick_of_a_record_whose_support_was_redacted_applies_and_flags_it() {
     let b = w.fork(&v.owner, "b");
     w.update(&v.owner, &b, &mid, 1, "rests on the support, said better");
     redact(&v, &[&x]);
+    // main already knows: the redaction flagged the dependent, and the pick keeps the flag
     let p = s.merge_preview(&v.owner, ws, &b, Some("1")).unwrap();
+    assert!(p.skipped.is_empty() && p.reviews.is_empty(), "{p:?}");
     s.apply_merge(&v.owner, ws, &b, Some("1"), &p.token.unwrap(), None, None)
         .unwrap();
     let m = s.get_memory(&v.owner, ws, &mid).unwrap();
@@ -361,6 +363,8 @@ fn an_owed_redaction_stops_a_previewed_merge_and_pick() {
         s.redact(&v.owner, ws, r.clone(), Some(&plan.token))
             .unwrap_err();
         let state = fingerprint(&v);
+        let e = s.merge_preview(&v.owner, ws, &b, pick).unwrap_err();
+        assert_eq!(code(&e), "REDACTION_PENDING", "{e:?}");
         let e = s
             .apply_merge(&v.owner, ws, &b, pick, &t, None, None)
             .unwrap_err();
@@ -379,5 +383,79 @@ fn an_owed_redaction_stops_a_previewed_merge_and_pick() {
             s.get_memory(&v.owner, ws, &x).unwrap().body.content,
             "[redacted]"
         );
+    }
+}
+
+/// What rests on a flagged record is flagged whether or not the merge also edits that record, and
+/// whatever its dependency is bound to.
+#[test]
+fn a_lost_support_is_passed_on_through_an_edited_dependent() {
+    for (track, edited) in [
+        (Track::Revision, true),
+        (Track::Identity, true),
+        (Track::Revision, false),
+        (Track::Identity, false),
+    ] {
+        let v = Vault::new();
+        let w = Work::new(&v, "work");
+        let (s, ws) = (&v.svc, v.ws.as_str());
+        let x = shared(&v, "x", "support");
+        let mid = shared(&v, "mid", "rests on the support");
+        let far = shared(&v, "far", "rests on mid");
+        let b = w.fork(&v.owner, "b");
+        if edited {
+            w.update(&v.owner, &b, &mid, 1, "said better");
+        }
+        w.depends(&v.owner, &b, &mid, &x);
+        // bound to the newest revision of mid, or to none: an edit alone does not reach it
+        let input = RelationInput {
+            kind: RelationKind::DependsOn,
+            src: far.clone(),
+            dst: mid.clone(),
+            track,
+        };
+        s.branch_add_relation(&v.owner, ws, &b, input, None)
+            .unwrap();
+        redact(&v, &[&x]);
+        merge(&v, &b);
+        for id in [&mid, &far] {
+            let m = s.get_memory(&v.owner, ws, id).unwrap();
+            let name = m.body.title;
+            assert_eq!(
+                m.validity,
+                Validity::NeedsReview,
+                "{name} {track:?} {edited}"
+            );
+        }
+    }
+}
+
+/// A merge that edits a support AND its dependent flags the dependent, as the branch did.
+#[test]
+fn a_dependent_edited_in_the_same_merge_as_its_support_is_flagged() {
+    let v = Vault::new();
+    let w = Work::new(&v, "work");
+    let (s, ws) = (&v.svc, v.ws.as_str());
+    let (x, mid) = (shared(&v, "x", "support"), shared(&v, "mid", "rests"));
+    let far = shared(&v, "far", "rests on mid by identity");
+    v.relate(RelationKind::DependsOn, &mid, &x);
+    let input = RelationInput {
+        kind: RelationKind::DependsOn,
+        src: far.clone(),
+        dst: mid.clone(),
+        track: Track::Identity,
+    };
+    s.add_relation(&v.owner, ws, input, None).unwrap();
+    let b = w.fork(&v.owner, "b");
+    w.update(&v.owner, &b, &mid, 1, "rests, said better");
+    w.update(&v.owner, &b, &x, 1, "support, changed");
+    for id in [&mid, &far] {
+        let m = s.branch_memory(&v.owner, ws, &b, id, None).unwrap();
+        assert_eq!(m.record.validity, Validity::NeedsReview);
+    }
+    merge(&v, &b);
+    for id in [&mid, &far] {
+        let m = s.get_memory(&v.owner, ws, id).unwrap();
+        assert_eq!(m.validity, Validity::NeedsReview, "{}", m.body.title);
     }
 }

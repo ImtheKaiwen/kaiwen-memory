@@ -200,11 +200,28 @@ pub fn plan(
     let mut queue: VecDeque<(String, Cause, u32, Vec<String>)> = VecDeque::new();
     let mut nodes: HashMap<String, VisitedNode> = HashMap::new();
     let mut edges_seen: Vec<(String, Option<u64>, String)> = Vec::new();
+    // One commit can give a memory several causes. A plain change only reaches dependents bound to
+    // an older revision; every other cause reaches all of them, so it wins.
+    let changed_only = |id: &str| {
+        seeds
+            .iter()
+            .filter(|s| s.memory_id == id)
+            .all(|s| matches!(s.cause, Cause::Changed { .. }))
+    };
+    let mut seeded: HashSet<&str> = HashSet::new();
     for s in seeds {
-        if seen.insert(s.memory_id.clone()) {
-            queue.push_back((s.memory_id.clone(), s.cause, 0, vec![s.memory_id.clone()]));
+        let changed = matches!(s.cause, Cause::Changed { .. });
+        if changed != changed_only(&s.memory_id) || !seeded.insert(&s.memory_id) {
+            continue;
         }
+        // a memory that only changed may itself rest on another seed: it is not `seen`, so that it
+        // can still be flagged (and then passes that on)
+        if !changed {
+            seen.insert(s.memory_id.clone());
+        }
+        queue.push_back((s.memory_id.clone(), s.cause, 0, vec![s.memory_id.clone()]));
     }
+    let only_changed = seeded.iter().filter(|id| !seen.contains(**id)).count();
     let seed_ids: Vec<String> = seeds.iter().map(|s| s.memory_id.clone()).collect();
     'bfs: while let Some((node, cause, depth, path)) = queue.pop_front() {
         let mut deps = g.dependents(&node)?;
@@ -222,7 +239,8 @@ pub fn plan(
                 out.unaffected.push((node.clone(), e.dependent.clone()));
                 continue;
             }
-            if seen.contains(&e.dependent) {
+            // (a record never flags itself, should a cycle exist)
+            if seen.contains(&e.dependent) || path.contains(&e.dependent) {
                 continue;
             }
             let Some(state) = g.node(&e.dependent)? else {
@@ -233,7 +251,7 @@ pub fn plan(
                 continue;
             }
             let next_depth = depth + 1;
-            if next_depth as usize > lim.max_depth || seen.len() >= lim.max_nodes {
+            if next_depth as usize > lim.max_depth || seen.len() + only_changed >= lim.max_nodes {
                 if enforce {
                     return Err(PlanError::Overflow {
                         visited: seen.len(),

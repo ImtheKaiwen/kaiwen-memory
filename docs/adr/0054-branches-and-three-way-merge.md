@@ -90,6 +90,6 @@ Leaving a redacted record out of a merge, instead of refusing every merge that c
 
 1. Redacted content and its identity lineage never return; a skipped record is never replaced with another revision of itself.
 2. The human maintainer sees every skipped record in the preview. The token binds the skipped set and the resulting review marks; a redaction after the preview makes it stale.
-3. What rested on a skipped record is evaluated by the existing dependency engine: it is marked `needs_review` in the merge commit, and so is what rests on it in turn.
+3. What rested on a skipped record is evaluated by the existing dependency engine: it is marked `needs_review` in the merge commit, and so is what rests on it in turn, also when the same merge edits it. The mark belongs to the merge commit: if the only thing left of the branch (or of a picked commit, which holds one operation) is the dropped dependency, there is nothing to merge and main, which never had that dependency, is not marked.
 4. An owed redaction stays fail-closed: no preview and no application until it is complete.
 5. A restricted caller is told neither the identity nor the number of skipped records it may not see.

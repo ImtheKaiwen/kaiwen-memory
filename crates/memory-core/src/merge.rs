@@ -176,7 +176,8 @@ pub struct Skipped {
     pub reason: String,
 }
 
-/// A dependent that must be reviewed on main after the merge.
+/// A record whose support did not come along as the branch had it: the merge marks it for review,
+/// and the dependency engine then marks what rests on it in turn (not listed here).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Review {
     pub memory_id: String,

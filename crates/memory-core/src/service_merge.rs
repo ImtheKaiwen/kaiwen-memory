@@ -29,7 +29,8 @@ pub struct MergePreview {
     pub conflicts: Vec<Conflict>,
     /// Branch content that does not enter main, with the reason.
     pub skipped: Vec<Skipped>,
-    /// Records of main that will need review after the merge.
+    /// Records the merge marks for review because a support did not come along. What rests on
+    /// them, or on any changed record, is marked by the dependency engine when the merge applies.
     pub reviews: Vec<Review>,
     /// No conflict the reader may see is undecided.
     pub ready: bool,
