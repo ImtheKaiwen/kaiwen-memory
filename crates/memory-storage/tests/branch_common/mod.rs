@@ -263,7 +263,7 @@ pub fn fingerprint(v: &Vault) -> Vec<(String, i64)> {
         "SELECT COUNT(*) FROM branches WHERE state = 'open'",
         "SELECT COUNT(*) FROM merge_conflicts WHERE state = 'open'",
         "SELECT SUM(commit_head) FROM workspaces",
-        "SELECT SUM(rev) FROM current_state",
+        "SELECT COALESCE(SUM(rev), 0) FROM current_state",
     ] {
         out.push((q.to_string(), v.sql_scalar(q)));
     }

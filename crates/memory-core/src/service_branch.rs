@@ -298,6 +298,33 @@ impl<S: Store> MemoryService<S> {
                 memory_id,
                 relation_id,
                 replayed,
+            } if replayed => self.coherent(p, ws, || {
+                // written by an earlier request: what it wrote is disclosed like any other commit
+                // of the branch, under the authorization of NOW, or not at all (ADR-0052 A.6:
+                // `NotFound`, as on main). The operation stays recorded; nothing is written.
+                let e = self.branch_entry(p, ws, branch, commit.seq)?;
+                let memory = match &memory_id {
+                    Some(id) => {
+                        let at = Some(commit.seq);
+                        let r = self.branch_record(p, ws, branch, id, at)?;
+                        Some(self.shown(p, ws, branch, at, r)?)
+                    }
+                    None => None,
+                };
+                Ok(BranchWritten {
+                    relation: (e.relations_added.into_iter())
+                        .find(|r| Some(&r.id) == relation_id.as_ref()),
+                    commit: e.commit,
+                    memory_id: memory_id.clone(),
+                    memory,
+                    replayed,
+                })
+            }),
+            BranchOutcome::Committed {
+                commit,
+                memory_id,
+                relation_id,
+                replayed,
             } => {
                 // the commit is durable: nothing read for the answer can turn it into an error
                 let at = Some(commit.seq);
