@@ -1,6 +1,6 @@
 # ADR-0052 part B: consent authority, operation identity and recovery (WP-05A)
 
-> **Status:** implemented on `feat/wp05a-operations`, draft PR, not merged · **Date:** 2026-12-13 · Design: [ADR-0052](../adr/0052-atomic-write-and-retry-contract.md), section B and its implementation status. Builds on [slice 1](M5-MCP-OPERATION-IDENTITY-B.md) and [slice 2](M5-OPERATION-JOURNAL-B2.md); where they differ, this report holds. Experimental; not a production acceptance.
+> **Status:** technically accepted by the maintainer for internal experimental development (2026-12-13, PR #66); **not production accepted** (see the production-readiness blocker) · **Date:** 2026-12-13 · Design: [ADR-0052](../adr/0052-atomic-write-and-retry-contract.md), section B and its implementation status. Builds on [slice 1](M5-MCP-OPERATION-IDENTITY-B.md) and [slice 2](M5-OPERATION-JOURNAL-B2.md); where they differ, this report holds. Experimental; not a production acceptance.
 
 ## Who decides
 
