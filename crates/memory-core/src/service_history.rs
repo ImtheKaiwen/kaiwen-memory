@@ -310,6 +310,63 @@ impl<S: Store> MemoryService<S> {
         })
     }
 
+    /// The same exact search over the effective state of a BRANCH (`q.as_of`: `head`, `base`, or
+    /// a branch commit the caller may see). Main is never searched instead, and nothing is
+    /// indexed.
+    pub fn branch_search(
+        &self,
+        p: &Principal,
+        ws: &str,
+        branch: &str,
+        q: &HistoricalQuery,
+    ) -> Result<HistoricalSearch, E> {
+        self.access(p, ws, Need::Read)?;
+        if q.query.trim().is_empty() || q.query.chars().count() > self.limits.max_query_chars {
+            return Err(E::invalid("query", "1 to the maximum query length"));
+        }
+        if !(1..=100).contains(&q.limit) {
+            return Err(E::invalid("limit", "1-100"));
+        }
+        self.project_in(ws, q.project_id.as_deref())?;
+        self.coherent(p, ws, || {
+            let at = self.branch_at(p, ws, branch, &q.as_of)?;
+            let (snap, _, reader) = self.branch_snapshot(p, ws, branch, at)?;
+            let scope = q
+                .project_id
+                .clone()
+                .map_or(ProjectScope::All, ProjectScope::Only);
+            let (view, _) = self.history_view(p, &snap, scope, q.include_historical, None)?;
+            Self::within_limits(&view, &q.limits)?;
+            let hits: Vec<HistoricalHit> = self
+                .rank_history(ws, &snap, &view, &q.query)?
+                .into_iter()
+                .take(q.limit)
+                .map(|(id, score)| {
+                    let r = &snap.records[&id];
+                    HistoricalHit {
+                        memory_id: id,
+                        rev: r.rev,
+                        title: r.title.clone(),
+                        content: r.content.clone(),
+                        project_id: r.project_id.clone(),
+                        validity: canonical_validity(&r.marks),
+                        score,
+                    }
+                })
+                .collect();
+            let ids: Vec<String> = hits.iter().map(|h| h.memory_id.clone()).collect();
+            if !self.history_still_valid(p, ws, &snap, &ids)? {
+                return Err(super::m3::stale());
+            }
+            Ok(HistoricalSearch {
+                // a branch commit number, told only to a reader who may count them
+                as_of_seq: reader.unrestricted().then_some(snap.id.seq),
+                hits,
+                ranked: view.usable.len(),
+            })
+        })
+    }
+
     /// Matches among the usable records, best first.
     fn rank_history(
         &self,

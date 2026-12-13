@@ -41,9 +41,9 @@ evidence: [ev-user-decision]
 
 v0.1: commit, log, show, diff (structured fields and links), blame (author/evidence by revision), tag (authorized immutable ref), revert (new inverse commit with preconditions and impact analysis). Revert never restores erased data, bypasses policy, or overwrites later conflicting edits. Diff/impact preview is non-mutating and revalidated on commit. No force reset/push exposed to agents.
 
-v0.2 (design: [ADR-0054](adr/0054-branches-and-three-way-merge.md), Proposed): branch references, branch-specific projection and index visibility, as-of queries, merge base and three-way merge. Branches inherit only data authorized in their scope; experimental data is not visible in main by default. Historical queries apply current privacy constraints and report gaps due to erase. Reuse immutable revisions instead of copying entire vaults. Benchmark historical snapshots and branch projection cost.
+v0.2 (design: [ADR-0054](adr/0054-branches-and-three-way-merge.md); implemented internally, not exposed, see the [report](reports/M5-I-BRANCH-MERGE.md)): branch references, branch-specific projection and index visibility, as-of queries, merge base and three-way merge. Branches inherit only data authorized in their scope; experimental data is not visible in main by default. Historical queries apply current privacy constraints and report gaps due to erase. Reuse immutable revisions instead of copying entire vaults. Benchmark historical snapshots and branch projection cost.
 
-## Three-way merge policy (later)
+## Three-way merge policy
 
 Compare base/current/incoming by object and typed field. Identical edits deduplicate; distinct objects or independent fields may merge after domain validation. Same-field disagreement, delete-vs-edit, protected record override, evidence/validity conflict or incompatible relationships require explicit resolution. Never equate embedding similarity with semantic identity. Recheck both branch heads and authorization at merge commit. Merge has two parents and records resolution; if heads move, recompute. No automatic policy downgrade or cross-workspace merge. v0.1 stale same-object writes conservatively fail.
 
@@ -61,6 +61,6 @@ History/diff accurately reproduce changes; independent writers preserve both edi
 
 Every structured change (memory revision, evidence, relation, validity marks) is one commit; non-memory effects are recorded as ordered `commit_events` so `show` can explain a commit completely. Revert never edits history: the reverted revisions stay and the new revision is op `revert`.
 
-**Deferred (M5):** branches and merge, cherry-pick, bisect, arbitrary historical (as-of) retrieval and branch-aware relations. History reads show revisions of one memory; there is no query "the whole workspace as of commit N" yet.
+**Deferred at M2; since implemented internally in M5:** historical (as-of) retrieval ([report](reports/M5-H-ASOF-GRAPH-SLICE1.md)), and branches, merge, cherry-pick and bisect ([report](reports/M5-I-BRANCH-MERGE.md)). No adapter offers them. History reads show revisions of one memory; there is no query "the whole workspace as of commit N" yet.
 
 Examples: `kaiwen-memory log --workspace W --memory M`, `kaiwen-memory diff M --from 1 --to 3`, `kaiwen-memory revert M --to 1 --expected-revision 3`, `kaiwen-memory revert --commit <id>` (refused with the list of memories that changed later). Details: [DEPENDENCY-ENGINE](DEPENDENCY-ENGINE.md), [ADR-0021](adr/0021-version-evidence-relation-and-validity-model.md), [M1/M2 guide](M1-GUIDE.md).
