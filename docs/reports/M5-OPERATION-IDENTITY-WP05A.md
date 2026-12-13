@@ -14,7 +14,7 @@ Every write of the MCP contract (`memory_remember`, `memory_update`, `memory_lin
 
 Otherwise `CONSENT_NOT_CURRENT`: nothing is written, and nothing is said about the operation.
 
-**Order of events.** Grant, revocation, commit and replay all go through the one writer, so the order of commits is the order of events. A command that carries an operation is alone in its SQLite transaction (the WP-03 rule for receipts): no withdrawal can become durable together with the write or the stored result it authorizes. `consent revoke` tells the vault first, then removes the local copy, then waits for calls in flight; when it returns nothing of the old authorization is on its way. If the vault cannot be reached the local copy goes anyway, the command fails, and repeating it finishes the revocation.
+**Order of events.** Grant, revocation, commit and replay all go through the one writer, so the order of commits is the order of events. A command that carries an operation is alone in its SQLite transaction (the WP-03 rule for receipts): no withdrawal can become durable together with the write or the stored result it authorizes. (The later commit of an accepted batch is checked in its own transaction, which may hold other commands; it discloses nothing.) `consent revoke` tells the vault first, then removes the local copy, then waits for calls in flight; when it returns nothing of the old authorization is on its way. If the vault cannot be reached the local copy goes anyway, the command fails, and repeating it finishes the revocation.
 
 A batch is accepted durably and committed a little later: its consent is checked at **both** moments. Accepted under a consent that has ended by then, it is quarantined, not committed.
 
@@ -51,7 +51,7 @@ kaiwen-memory consent operations claude-code --pending
 ```
 
 ```powershell
-kaiwen-memory consent operations claude-code 3f9c1a2b7d40
+kaiwen-memory consent operations claude-code 3f9c1a2b7d40 --workspace ws_example
 ```
 
 ```powershell
@@ -66,6 +66,7 @@ Format `/2` (a `/1` file is read and upgraded; an older build refuses the new on
 
 - **Recovery metadata** expires after 30 days (provisional, configurable). If the 5,000 entries are used up, finished ones are retired early, oldest first; an operation of unknown outcome never is.
 - **Protection of the identity** does not expire. A caller-chosen id leaves a tombstone. A generated id needs none: an id with the reserved prefix is refused (`OPERATION_ID_UNKNOWN`) unless the journal still holds it, so ordinary use does not consume tombstones.
+- A call that never left the process is not in doubt (`not_sent`), and one that fails its own validation is not recorded.
 - 50,000 tombstones. When there is no safe room, new identities are refused (`OPERATION_JOURNAL_UNAVAILABLE`) and nothing is forgotten.
 - **Changed:** an unreadable or vanished journal now stops **every** MCP write, not only those that name an id, because every write must be recorded first. Reads go on. Nothing is repaired automatically.
 
@@ -80,7 +81,7 @@ Synthetic data, no model, no live agent.
 | Where | What |
 | --- | --- |
 | `wp05_operations.rs` (real SQLite) | registry authority; false claims of every kind; one result per operation; identity reuse; atomicity under faults; eight concurrent attempts; withdrawals ordered before the operation inside the writer (15 combinations), and after it; batches at both moments; hidden, redacted, purged and owed results; restore |
-| `retry_identity.rs` (real adapter, fake daemon) | recorded before dispatch (the file is read when the request arrives); generated ids; conflicts; corrupt, vanished, newer and full journal; compaction; format 1; recovery refusals |
+| `retry_identity.rs` (real adapter, fake daemon) | recorded before dispatch (the file is read when the request arrives); generated ids; conflicts; corrupt, vanished, newer and full journal; compaction; format 1; recovery refusals (read, external source, other payload); calls never sent; oversized answers; scrubbing |
 | `m4_e2e.rs` (real binary and daemon) | restart, lost answers, batch and checkpoint repeats, daemon down; **the adapter process killed** after its record is on disk, once before the daemon has the request and once after it committed, then recovered exactly once, also across a daemon restart; a forged local authorization; the agent token against the registry; a revoked local file put back |
 | `migration.rs` | 18 → 19, row counts of every other table unchanged |
 
@@ -88,13 +89,22 @@ The killed process is ordinary process termination, synchronised by a gate in fr
 
 ## Independent review (read-only, one pass, at `6275a42`)
 
-No blocking or high finding; consent authority, identity, atomicity and ordering were found sound. Corrected: a recovery of a checkpoint save given `action=latest` read instead of writing and reported success; a refused operation that was sent again kept the state `refused`. **Still open, to be corrected before acceptance:**
+No blocking or high finding; consent authority, ordering, identity, atomicity and the reserved key prefix were found sound. Every finding of medium severity was corrected, with tests:
 
-1. (medium) A batch that was only *accepted* is shown as `committed` by `consent operations` and `consent recover`; it can still be quarantined, and a redacted unprocessed event answers `OPERATION_ALREADY_COMMITTED`.
-2. (medium) A call that fails locally after it was recorded (malformed id, unknown action, daemon known to be down) stays `pending`, blocks its id and uses capacity.
-3. (medium/low) Redaction and purge do not scrub the payload digests in the adapter's journal; they stay until the retention ends.
-4. (medium/low) A committed write whose answer exceeds the MCP result limit is answered as a plain error without its operation id.
-5. (low) A different, invalid payload under a completed id can be answered `OPERATION_ALREADY_COMMITTED` instead of a conflict; the commit of a batch may share a transaction with a later revocation (serial order holds); one id used in two workspaces cannot be recovered by the CLI; some tests are weaker than their names (listed in the PR).
+- A recovery could be turned into a read (`action=latest` on a checkpoint) and reported success. It is refused.
+- An operation refused at its first attempt and sent again kept the state `refused` and could be retired as finished. It is in doubt again until answered.
+- An accepted batch was reported as committed. The owner is now shown what became of it (`committed`, `accepted`, `quarantined`, ...), and the refusal says "recorded".
+- A call that failed its own validation, or never reached the daemon, stayed in doubt and used capacity. A write is now recorded only when its request is complete; one that never left the process is settled (`outcome: not_sent`), so the same id may be tried again.
+- Redaction left payload digests in the adapter's journal. A redaction or purge through the CLI now removes them for finished operations, and for operations in doubt whose digest the vault removed.
+- A committed write whose answer is too large for the MCP result was answered as a plain error. It now says `RESULT_TOO_LARGE`, `outcome: committed`, with its id.
+- One id used in two workspaces could not be recovered. `--workspace` names it.
+
+Not changed (low):
+
+- After a direct HTTP request with a different payload under a completed id, the answer can be `OPERATION_ALREADY_COMMITTED` instead of a conflict. The adapter refuses this before sending, and nothing extra is disclosed.
+- The commit of an accepted batch may share a transaction with a later revocation. The order of commits stays serial, and it discloses nothing.
+
+The review also named weak tests. Four were strengthened: isolation is now asserted in the other order too, restore checks digest scrubbing, recovery covers the external-source mark and a read, and the refused-then-unknown sequence is tested. Still weak: an unknown session is refused by the service before the writer is reached. The writer's own session check is tested with a session of another conversation. Journal cleaning after a CLI redaction is unit-tested, not end to end.
 
 ## Limits
 
@@ -105,3 +115,7 @@ No blocking or high finding; consent authority, identity, atomicity and ordering
 5. `memory_context` records a receipt and is not a logical operation.
 6. Each MCP write costs two journal rewrites and its own SQLite transaction. Not measured.
 7. Not tested with a live agent client.
+
+## Verification
+
+Full workspace on the final version: **909 passed, 0 failed, 15 ignored** (`cargo test --workspace --locked`); `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo doc -D warnings` and the OpenAPI contract check are clean. The review corrections were not reviewed again.

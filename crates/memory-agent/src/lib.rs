@@ -183,6 +183,9 @@ pub fn resolve_root<'a>(profile: &'a Profile, cwd: &Path) -> Option<&'a Root> {
 pub enum ApiError {
     /// Nothing is known to have been stored: retry later.
     Unavailable(String),
+    /// The request never left this process (no daemon, no address, no credential, no
+    /// connection): certainly nothing was stored.
+    NotSent(String),
     Refused {
         status: u16,
         code: String,
@@ -194,20 +197,20 @@ pub enum ApiError {
 impl ApiError {
     pub fn code(&self) -> &str {
         match self {
-            Self::Unavailable(_) => "DAEMON_UNAVAILABLE",
+            Self::Unavailable(_) | Self::NotSent(_) => "DAEMON_UNAVAILABLE",
             Self::Refused { code, .. } => code,
         }
     }
     pub fn message(&self) -> &str {
         match self {
-            Self::Unavailable(m) => m,
+            Self::Unavailable(m) | Self::NotSent(m) => m,
             Self::Refused { message, .. } => message,
         }
     }
     /// Worth retrying with the same idempotency key.
     pub fn transient(&self) -> bool {
         match self {
-            Self::Unavailable(_) => true,
+            Self::Unavailable(_) | Self::NotSent(_) => true,
             Self::Refused { status, .. } => *status == 429 || *status == 401 || *status >= 500,
         }
     }
@@ -225,7 +228,7 @@ pub struct Api {
 
 impl Api {
     fn client(&self) -> Result<Client, ApiError> {
-        let down = |m: &str| ApiError::Unavailable(m.to_string());
+        let down = |m: &str| ApiError::NotSent(m.to_string());
         if !(self.daemon_alive)(&self.layout.data_dir) {
             return Err(down("the Kaiwen Memory daemon is not running"));
         }
@@ -267,8 +270,7 @@ impl Api {
         body: &Value,
         op: &OperationContext,
     ) -> Result<Value, ApiError> {
-        let context =
-            serde_json::to_string(op).map_err(|e| ApiError::Unavailable(e.to_string()))?;
+        let context = serde_json::to_string(op).map_err(|e| ApiError::NotSent(e.to_string()))?;
         let key = op.key();
         let extra = [
             ("Idempotency-Key", key.as_str()),
@@ -287,7 +289,12 @@ impl Api {
         let r = self
             .client()?
             .send(method, path, body, extra)
-            .map_err(ApiError::Unavailable)?;
+            .map_err(
+                |e| match e.starts_with(memory_daemon::client::NOT_CONNECTED) {
+                    true => ApiError::NotSent(e),
+                    false => ApiError::Unavailable(e),
+                },
+            )?;
         let j = r.json();
         if r.status < 400 {
             return Ok(j);

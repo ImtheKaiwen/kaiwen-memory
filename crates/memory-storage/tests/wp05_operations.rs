@@ -645,12 +645,13 @@ fn an_operation_ahead_of_a_revocation_commits() {
     let c = Case::new();
     let g = c.allow();
     let op = c.op("memory_remember", 1, &g);
-    let (done, _) = in_order_seen(
+    let ((), groups) = in_order_seen(
         &c.v,
         || drop(c.remember("zebra", &op).unwrap()),
         || c.revoke(),
     );
-    let () = done;
+    let group = groups.iter().find(|g| g.contains(&"commit")).unwrap();
+    assert_eq!(group.len(), 1, "{groups:?}");
     let status =
         c.v.svc
             .operation_status(
@@ -691,13 +692,25 @@ fn an_accepted_batch_is_not_committed_after_its_consent_ended() {
             c.v.svc
                 .get_event(&c.v.owner, &c.v.ws, &ack.event_id)
                 .unwrap();
+        let v = &c.v;
+        let id = format!("{:032x}", 1);
+        let status = || {
+            v.svc
+                .operation_status(&v.owner, &v.ws, &v.agent.id, &id, CLIENT, CONVERSATION)
+                .unwrap()
+                .result_state
+                .unwrap()
+        };
         if how == "kept" {
             assert_eq!(
                 (e.state, c.state()[0]),
                 (EventState::Processed, commits + 1)
             );
+            assert_eq!(status(), "committed");
             continue;
         }
+        // accepted is not committed: the owner is told what became of it
+        assert_eq!(status(), "quarantined");
         assert_eq!(
             (e.state, c.state()[0]),
             (EventState::Quarantined, commits),
@@ -881,4 +894,68 @@ fn a_restored_vault_holds_the_operations_of_its_backup_and_no_consent() {
         0
     );
     assert_eq!(n("SELECT COUNT(*) FROM logical_operations"), 1);
+}
+
+/// A redaction made after the backup reaches the restored copy's operation records too.
+#[test]
+fn a_restore_applies_later_redactions_to_operation_digests() {
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let m = c
+        .remember("zebra", &c.op("memory_remember", 1, &g))
+        .unwrap()
+        .value
+        .id;
+    let dir = memory_storage::VaultPaths::new(v.dir.path()).backups();
+    std::fs::create_dir_all(&dir).unwrap();
+    let backup = dir.join("before.kwbackup");
+    v.svc.backup(&v.owner, &backup).unwrap();
+    redact(v, &[&m]);
+    v.store.close();
+    let t = tempfile::TempDir::new().unwrap();
+    let target = t.path().join("restored");
+    memory_storage::restore_protected(
+        &memory_storage::RestoreRequest {
+            backup: &backup,
+            target: &target,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &memory_storage::InitOptions::default(),
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(target.join("vault.db")).unwrap();
+    let digest: String = db
+        .query_row("SELECT request_digest FROM logical_operations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(digest, "redacted");
+}
+
+/// The owner sees a redacted operation as such, so that journals can drop their digest too.
+#[test]
+fn the_status_of_an_operation_says_whether_its_digest_was_redacted() {
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let m = c
+        .remember("zebra", &c.op("memory_remember", 1, &g))
+        .unwrap()
+        .value
+        .id;
+    let id = format!("{:032x}", 1);
+    let status = || {
+        v.svc
+            .operation_status(&v.owner, &v.ws, &v.agent.id, &id, CLIENT, CONVERSATION)
+            .unwrap()
+    };
+    let s = status();
+    assert_eq!(
+        (s.result_state.as_deref(), s.record.unwrap().redacted),
+        (Some("committed"), false)
+    );
+    redact(v, &[&m]);
+    assert!(status().record.unwrap().redacted);
 }

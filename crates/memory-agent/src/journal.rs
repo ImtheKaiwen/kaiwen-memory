@@ -496,18 +496,47 @@ pub fn inspect(layout: &Layout) -> Result<(Vec<InspectView>, Usage), String> {
     Ok((views.collect(), usage))
 }
 
-/// The one recorded operation whose id starts with `which` (at least eight characters), for the
-/// owner's recovery. Read only.
-pub fn recorded(layout: &Layout, which: &str) -> Result<Entry, String> {
+/// The one recorded operation whose id starts with `which` (at least eight characters), in
+/// `workspace` if one is named, for the owner's recovery. Read only.
+pub fn recorded(layout: &Layout, which: &str, workspace: Option<&str>) -> Result<Entry, String> {
     if which.len() < 8 {
         return Err("give at least eight characters of the operation".into());
     }
     let _lock = lock(layout).map_err(|e| e.to_string())?;
-    let mut hits = (load(layout)?.entries.into_iter())
-        .filter(|e| e.id.starts_with(which) && e.state != State::Expired);
+    let mut hits = (load(layout)?.entries.into_iter()).filter(|e| {
+        e.id.starts_with(which)
+            && e.state != State::Expired
+            && workspace.is_none_or(|w| e.workspace_id == w)
+    });
     match (hits.next(), hits.next()) {
         (Some(e), None) => Ok(e),
         (None, _) => Err("no such operation on record (it may have expired)".into()),
+        (Some(a), Some(b)) if a.id == b.id => Err(
+            "this operation was used in more than one workspace: name it with --workspace".into(),
+        ),
         _ => Err("more than one operation matches: give the whole id".into()),
     }
+}
+
+/// After a redaction: the payload digests of `workspace` for which `drop` says so are removed, so
+/// that a short redacted text cannot be confirmed against them. Such an entry can then be repeated
+/// with no request at all (`OPERATION_ID_CONFLICT`); its identity stays. Returns how many.
+pub fn scrub(
+    layout: &Layout,
+    workspace: &str,
+    drop: impl Fn(&Entry) -> bool,
+) -> Result<usize, String> {
+    let _lock = lock(layout).map_err(|e| e.to_string())?;
+    let mut f = load(layout)?;
+    let mut n = 0;
+    for e in &mut f.entries {
+        if e.workspace_id == workspace && !e.payload_digest.is_empty() && drop(e) {
+            e.payload_digest.clear();
+            n += 1;
+        }
+    }
+    if n > 0 {
+        store(layout, &f)?;
+    }
+    Ok(n)
 }

@@ -205,8 +205,11 @@ pub struct Server {
     bound: Option<(String, String)>,
     /// Authorization lock of the call whose response is not yet written.
     held: Option<std::fs::File>,
-    /// The logical operation of the write being handled.
+    /// The logical operation of the write being handled, once it is recorded.
     op: Option<Operation>,
+    /// The write being handled, until its request is complete and it is recorded: a call that
+    /// fails its own validation leaves no record.
+    planned: Option<(String, Map<String, Value>, Option<String>)>,
     /// Set by [`recover`]: the recorded identity to repeat, instead of one named by the arguments.
     recorded: Option<String>,
     /// Journal retention in days (provisional default, configurable).
@@ -259,6 +262,7 @@ impl Server {
             bound: None,
             held: None,
             op: None,
+            planned: None,
             recorded: None,
             retention_days: crate::journal::DEFAULT_RETENTION_DAYS,
         }
@@ -275,8 +279,9 @@ impl Server {
         self.api.call("GET", &path, None, None)
     }
 
-    fn send(&self, method: &str, path: &str, body: Value) -> Result<Value, ApiError> {
+    fn send(&mut self, method: &str, path: &str, body: Value) -> Result<Value, ApiError> {
         let path = format!("/v1/workspaces/{}{path}", self.root.workspace_id);
+        self.record_operation()?;
         let Some(op) = &self.op else {
             // a read, or a receipt: nothing to repeat
             let key = format!("mcp-{}", unique_id());
@@ -287,11 +292,12 @@ impl Server {
             Ok(_) => Some(State::Done),
             // durable, whatever the caller may still be shown of it
             Err(e) if e.code() == memory_core::operation::ALREADY_COMMITTED => Some(State::Done),
-            // refused at its first attempt: nothing was written. After an attempt of unknown
-            // outcome a refusal says nothing about THAT one, so the entry stays pending.
+            // refused at its first attempt, or never sent: nothing was written. After an attempt
+            // of unknown outcome this says nothing about THAT one, so the entry stays pending.
             Err(ApiError::Refused { status, .. }) if op.fresh && (400..500).contains(status) => {
                 Some(State::Refused)
             }
+            Err(ApiError::NotSent(_)) if op.fresh => Some(State::Refused),
             Err(_) => None,
         };
         if let Some(state) = state {
@@ -299,6 +305,14 @@ impl Server {
             journal::finish(&self.api.layout, self.scope(op), &op.context.id, state, now);
         }
         outcome
+    }
+
+    /// The planned write, recorded now: its request is complete and about to be sent.
+    fn record_operation(&mut self) -> Result<(), ApiError> {
+        if let Some((tool, args, named)) = self.planned.take() {
+            self.op = Some(self.start_operation(&tool, &args, named.as_deref())?);
+        }
+        Ok(())
     }
 
     fn scope<'a>(&'a self, op: &'a Operation) -> journal::Scope<'a> {
@@ -374,15 +388,22 @@ impl Server {
         Ok(op)
     }
 
-    /// For the caller of a write whose outcome is not known: which operation it was.
-    fn unknown_outcome(&self, e: &ApiError) -> Option<&str> {
-        let unknown = match e {
-            ApiError::Unavailable(_) => true,
-            ApiError::Refused { status, code, .. } => {
-                *status >= 500 && !code.starts_with("OPERATION_")
+    /// For the caller of a write that may be repeated: which operation it was, and what is known
+    /// about its outcome.
+    fn outcome(&self, e: &ApiError) -> Option<(&str, &'static str)> {
+        let op = self.op.as_ref()?;
+        let outcome = match e {
+            ApiError::Unavailable(_) => "unknown",
+            ApiError::NotSent(_) if op.fresh => "not_sent",
+            ApiError::NotSent(_) => "unknown",
+            ApiError::Refused { status, code, .. }
+                if *status >= 500 && !code.starts_with("OPERATION_") =>
+            {
+                "unknown"
             }
+            ApiError::Refused { .. } => return None,
         };
-        self.op.as_ref().filter(|_| unknown)?.name.as_deref()
+        Some((op.name.as_deref()?, outcome))
     }
 
     fn session(&self) -> Result<String, ApiError> {
@@ -440,9 +461,8 @@ impl Server {
                 no_read_access()
             });
         }
-        if operation {
-            self.op = Some(self.start_operation(name, a, named)?);
-        }
+        // recorded when its request is complete, right before it is sent
+        self.planned = operation.then(|| (name.to_string(), a.clone(), named.map(str::to_string)));
         match name {
             "memory_recall" => {
                 let mut b = pick(a, &["query", "limit"]);
@@ -520,6 +540,8 @@ impl Server {
                 id(a, "memory_id")?
             )),
             "memory_batch" => {
+                // the event carries the identity of the operation, so it is recorded first
+                self.record_operation()?;
                 let event = json!({
                     "protocol": "kaiwen.event/0.1",
                     "idempotency_key": self
@@ -590,6 +612,7 @@ impl Server {
     pub fn handle(&mut self, msg: &Value) -> Option<Value> {
         self.held = None;
         self.op = None;
+        self.planned = None;
         let Some(method) = msg["method"].as_str() else {
             return (msg.get("result").is_none() && msg.get("error").is_none())
                 .then(|| error(Value::Null, -32600, "invalid request"));
@@ -638,7 +661,16 @@ impl Server {
                         if v.is_object() {
                             v["binding"] = json!(binding);
                         }
-                        tool_result(&v, false)
+                        // a durable write must not look like a failed one
+                        match self.op.as_ref().and_then(|o| o.name.as_deref()) {
+                            Some(name) if v.to_string().len() > MAX_RESULT_BYTES => tool_result(
+                                &json!({"error": {"code": "RESULT_TOO_LARGE", "outcome": "committed",
+                                    "operation_id": name,
+                                    "message": "the write was committed; its result is too large to return here. Do not repeat it"}}),
+                                true,
+                            ),
+                            _ => tool_result(&v, false),
+                        }
                     }
                     Err(e) => {
                         let mut detail = json!({"code": e.code(), "message": e.message()});
@@ -649,12 +681,15 @@ impl Server {
                                 }
                             }
                         }
-                        if let Some(name) = self.unknown_outcome(&e) {
-                            detail["outcome"] = json!("unknown");
+                        if let Some((name, outcome)) = self.outcome(&e) {
+                            detail["outcome"] = json!(outcome);
                             detail["operation_id"] = json!(name);
-                            detail["hint"] = json!(
-                                "the write may have happened: repeat this call with this operation_id and the same arguments; without it, a repeat is a second write"
-                            );
+                            detail["hint"] = json!(match outcome {
+                                "not_sent" =>
+                                    "nothing was written: to try again, repeat this call with this operation_id and the same arguments",
+                                _ =>
+                                    "the write may have happened: repeat this call with this operation_id and the same arguments; without it, a repeat is a second write",
+                            });
                         }
                         tool_result(&json!({"error": detail}), true)
                     }
@@ -677,7 +712,7 @@ pub fn recover(
 ) -> Result<Value, ApiError> {
     check_args(&entry.tool, args).map_err(invalid)?;
     // a tool that also reads must not turn a recovery into a read
-    let save = entry.tool == "memory_checkpoint" && args.get("action") != Some(&json!("latest"));
+    let save = entry.tool == "memory_checkpoint" && args.get("action") == Some(&json!("save"));
     if !is_operation(&entry.tool, save) {
         return Err(invalid("the request is not the recorded write".into()));
     }

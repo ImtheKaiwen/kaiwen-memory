@@ -62,7 +62,7 @@ impl<S: Store> MemoryService<S> {
         {
             return Err(E::Blocked {
                 code: ALREADY_COMMITTED,
-                message: "this operation was committed earlier; its result can no longer be shown here. Nothing was written again".into(),
+                message: "this operation was recorded earlier (a batch: accepted); its result can no longer be shown here. Nothing was written again".into(),
                 items: vec![],
             });
         }
@@ -257,8 +257,24 @@ impl<S: Store> MemoryService<S> {
         conversation: &str,
     ) -> Result<OperationStatus, E> {
         self.user_admin(p, ws)?;
+        let record = self.store.operation(ws, principal_id, id).map_err(map)?;
+        let result_state = match &record {
+            None => None,
+            Some(r) => Some(match r.result {
+                crate::operation::OperationResult::Commit => "committed".into(),
+                crate::operation::OperationResult::Checkpoint => "saved".into(),
+                crate::operation::OperationResult::Event => {
+                    match self.store.get_event(ws, &r.result_ref).map_err(map)? {
+                        None => "gone".into(),
+                        Some(e) if e.processed_commit_seq.is_some() => "committed".into(),
+                        Some(e) => e.state.as_str().into(),
+                    }
+                }
+            }),
+        };
         Ok(OperationStatus {
-            record: self.store.operation(ws, principal_id, id).map_err(map)?,
+            result_state,
+            record,
             current_generation: self
                 .store
                 .current_consents(ws)

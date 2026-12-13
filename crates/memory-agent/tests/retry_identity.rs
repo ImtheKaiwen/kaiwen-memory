@@ -914,7 +914,7 @@ fn recovery_repeats_the_recorded_request_and_bypasses_nothing() {
         daemon_alive: |_| true,
     };
     let recover = |a: &Value| {
-        let entry = memory_agent::journal::recorded(&c.layout, &id[..12]).unwrap();
+        let entry = memory_agent::journal::recorded(&c.layout, &id[..12], None).unwrap();
         mcp::recover(api(), c.root.clone(), &entry, a.as_object().unwrap())
     };
     let seen = {
@@ -968,4 +968,138 @@ fn consent_is_local_only_after_the_vault_recorded_it_and_gone_even_if_it_cannot_
     assert_eq!(consent::unconfirmed(&c.layout).len(), 1);
     consent::revoke_as(&c.layout, &c.code, |_| Ok(())).unwrap();
     assert!(consent::unconfirmed(&c.layout).is_empty());
+}
+
+/// A call that never leaves this process leaves nothing in doubt.
+#[test]
+fn a_call_that_is_never_sent_is_not_left_pending() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    // fails its own validation: not even recorded, so the id stays free for the corrected call
+    let bad = json!({"memory_id": "not/an id", "expected_revision": 1, "content": "x", "operation_id": "op-v"});
+    c.announce("memory_update", &bad, "toolu_never0001");
+    let out = c.call("memory_update", &bad, "toolu_never0001");
+    assert_eq!(detail(&out)["code"], "INVALID_ARGUMENT", "{out}");
+    let (all, _) = memory_agent::journal::inspect(&c.layout).unwrap();
+    assert!(all.is_empty());
+    let good = json!({"memory_id": "mem_1", "expected_revision": 1, "content": "x", "operation_id": "op-v"});
+    c.announce("memory_update", &good, "toolu_never0002");
+    let out = c.call("memory_update", &good, "toolu_never0002");
+    assert!(detail(&out).is_null(), "{out}");
+    assert_eq!(writes(&seen, "/memories/mem_1").len(), 1);
+    // no daemon at all: recorded, refused at once, and the caller may try the same id again
+    std::fs::remove_file(c.layout.data_dir.join("runtime.json")).unwrap();
+    let out = send(&c, &remember("op-down"), "toolu_never0003");
+    assert_eq!(detail(&out)["outcome"], "not_sent", "{out}");
+    assert_eq!(detail(&out)["operation_id"], "op-down");
+    assert!(c.pending().is_empty());
+}
+
+#[test]
+fn a_committed_write_whose_answer_does_not_fit_is_not_reported_as_failed() {
+    let c = case();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write(
+        c.layout.data_dir.join("runtime.json"),
+        json!({"address": listener.local_addr().unwrap().to_string()}).to_string(),
+    )
+    .unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            // the whole request, then the answer
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let body = json!({"id": "mem_1", "content": "x".repeat(70_000)}).to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 201 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let out = send(&c, &remember("op-big"), "toolu_big0000001");
+    let e = detail(&out);
+    assert_eq!(
+        (e["code"].as_str(), e["outcome"].as_str()),
+        (Some("RESULT_TOO_LARGE"), Some("committed")),
+        "{out}"
+    );
+    assert_eq!(e["operation_id"], "op-big");
+    assert!(c.pending().is_empty());
+}
+
+#[test]
+#[allow(clippy::result_large_err)]
+fn recovery_is_a_write_and_respects_the_external_source_mark() {
+    let c = case();
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let cp = json!({"action": "save", "task": "t", "remaining": ["r"]});
+    c.announce("memory_checkpoint", &cp, "toolu_cprecov001");
+    let _ = c.call("memory_checkpoint", &cp, "toolu_cprecov001");
+    let id = c.pending()[0].operation.clone();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let api = Api {
+        layout: c.layout.clone(),
+        timeout: Duration::from_secs(10),
+        daemon_alive: |_| true,
+    };
+    let entry = memory_agent::journal::recorded(&c.layout, &id, None).unwrap();
+    let go = |a: &Value| mcp::recover(api.clone(), c.root.clone(), &entry, a.as_object().unwrap());
+    // a read through the same tool is not the recorded write
+    assert_eq!(
+        go(&json!({"action": "latest"})).unwrap_err().code(),
+        "INVALID_ARGUMENT"
+    );
+    // after external content entered the conversation nothing of it is written, recovered or not
+    let mark = c.layout.sessions().join("external").join(&c.code);
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    std::fs::write(&mark, b"").unwrap();
+    assert_eq!(go(&cp).unwrap_err().code(), "CAPTURE_NOT_AUTHORIZED");
+    assert!(seen.lock().unwrap().is_empty());
+    std::fs::remove_file(&mark).unwrap();
+    go(&cp).unwrap();
+    assert_eq!(writes(&seen, "/checkpoints").len(), 1);
+}
+
+#[test]
+fn digests_can_be_scrubbed_and_one_id_in_two_workspaces_is_named_by_workspace() {
+    let c = case();
+    let gen_ = c.generation();
+    let now = memory_core::time::now_us();
+    let id = logical_id("memory_remember", "op-two");
+    let here = c.journal_scope(&gen_);
+    let there = Scope {
+        workspace_id: "ws_other",
+        ..here
+    };
+    for s in [here, there] {
+        begin(&c.layout, s, attempt(&id, Origin::Caller), now, 30).unwrap();
+    }
+    let e = memory_agent::journal::recorded(&c.layout, &id, None).unwrap_err();
+    assert!(e.contains("--workspace"), "{e}");
+    let one = memory_agent::journal::recorded(&c.layout, &id, Some("ws_other")).unwrap();
+    assert_eq!(one.workspace_id, "ws_other");
+    // a scrubbed entry keeps its identity; no request matches it any more
+    let n = memory_agent::journal::scrub(&c.layout, "ws_synthetic", |_| true).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(
+        begin(&c.layout, here, attempt(&id, Origin::Caller), now, 30),
+        Err(Refusal::Conflict)
+    );
+    assert!(matches!(
+        begin(&c.layout, there, attempt(&id, Origin::Caller), now, 30),
+        Ok(Began::Retry(_))
+    ));
 }

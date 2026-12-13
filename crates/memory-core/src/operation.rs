@@ -193,6 +193,8 @@ pub struct OperationRecord {
     pub result: OperationResult,
     pub result_ref: String,
     pub created_at_us: i64,
+    /// Its request digest was removed by a redaction: it can be named, never compared.
+    pub redacted: bool,
 }
 
 /// The state of one operation as its owner may inspect it.
@@ -200,6 +202,10 @@ pub struct OperationRecord {
 pub struct OperationStatus {
     /// `None`: the vault has no completed operation with this identity.
     pub record: Option<OperationRecord>,
+    /// What became of the result: `committed` (a commit), `saved` (a checkpoint), or the state of
+    /// an accepted batch event (`accepted`, `processing`, `committed`, `processed` without a
+    /// commit, `quarantined`, `rejected`, or `gone`).
+    pub result_state: Option<String>,
     /// The generation that is current for the conversation asked about, if any.
     pub current_generation: Option<String>,
 }

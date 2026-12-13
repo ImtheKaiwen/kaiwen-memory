@@ -1951,7 +1951,9 @@ fn a_lost_response_a_retried_batch_and_a_down_daemon_never_double_write() {
         "toolu-e2e-down-01",
     );
     assert!(down.0, "{}", down.1);
-    assert_eq!(pending(), 1);
+    // nothing left this process: not in doubt, and the caller is told so
+    assert!(down.1.contains("not_sent"), "{}", down.1);
+    assert_eq!(pending(), 0);
     v.start();
     point_at_proxy(&proxy);
     assert_eq!(stored("MARK-DOWN"), 0, "nothing reached the daemon");
@@ -2191,7 +2193,10 @@ fn a_killed_adapter_leaves_an_operation_the_owner_can_recover_exactly_once() {
         // the owner sees what is in doubt, and what the vault knows about it
         let seen = inspect(&op[..12]);
         assert_eq!(seen["state"], "pending", "{seen}");
-        assert_eq!(seen["vault"]["committed"], committed, "{seen}");
+        assert_eq!(seen["vault"]["recorded"], committed, "{seen}");
+        if committed {
+            assert_eq!(seen["vault"]["state"], "committed", "{seen}");
+        }
         assert_eq!(seen["authorization"], "current");
         assert!(!seen.to_string().contains(marker));
         // other arguments are refused before anything is sent
@@ -2229,7 +2234,7 @@ fn a_killed_adapter_leaves_an_operation_the_owner_can_recover_exactly_once() {
     let r = recover(&op, &cp);
     assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
     let answer: Value = serde_json::from_str(r.stdout.trim()).unwrap();
-    assert_eq!(answer["already_committed"], true);
+    assert_eq!(answer["already_recorded"], true);
     assert_eq!(answer["result"]["created"], false);
     assert_eq!(
         v.w(&["checkpoint", "list"])["items"]

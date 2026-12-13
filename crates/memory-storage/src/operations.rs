@@ -102,6 +102,7 @@ fn stored(
                     })?,
                     result_ref: r.get(7)?,
                     created_at_us: r.get(8)?,
+                    redacted: r.get::<_, String>(5)? == "redacted",
                 },
                 digest: r.get(5)?,
             })
@@ -161,7 +162,7 @@ pub(crate) fn admit(
 pub(crate) fn already_committed() -> StoreError {
     blocked(
         ALREADY_COMMITTED,
-        "this operation was committed earlier; its result can no longer be shown here. Nothing was written again",
+        "this operation was recorded earlier (a batch: accepted); its result can no longer be shown here. Nothing was written again",
         vec![],
     )
 }

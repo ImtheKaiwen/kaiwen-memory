@@ -1088,8 +1088,14 @@ pub struct ConsentList {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OperationStatusDto {
     pub operation_id: String,
-    /// The vault holds the completed operation. False: nothing was committed under this identity.
-    pub committed: bool,
+    /// The vault recorded the operation (with its commit, checkpoint or accepted batch). False:
+    /// nothing was written under this identity.
+    pub recorded: bool,
+    /// committed, saved, or the state of an accepted batch (accepted, processing, processed,
+    /// quarantined, rejected, gone). Only `committed` and `saved` mean the content is in memory.
+    pub state: Option<String>,
+    /// The request digest was removed by a redaction.
+    pub redacted: bool,
     pub tool: Option<String>,
     pub session_id: Option<String>,
     pub generation: Option<String>,
@@ -1106,7 +1112,9 @@ impl OperationStatusDto {
         let r = s.record.as_ref();
         Self {
             operation_id: id.into(),
-            committed: r.is_some(),
+            recorded: r.is_some(),
+            state: s.result_state.clone(),
+            redacted: r.is_some_and(|r| r.redacted),
             tool: r.map(|r| r.context.tool.clone()),
             session_id: r.map(|r| r.context.session_id.clone()),
             generation: r.map(|r| r.context.generation.clone()),

@@ -9485,13 +9485,10 @@
         "description": "One logical operation as its owner may inspect it: identities, no content and no digest.",
         "required": [
           "operation_id",
-          "committed"
+          "recorded",
+          "redacted"
         ],
         "properties": {
-          "committed": {
-            "type": "boolean",
-            "description": "The vault holds the completed operation. False: nothing was committed under this identity."
-          },
           "committed_at": {
             "type": [
               "string",
@@ -9514,6 +9511,14 @@
           "operation_id": {
             "type": "string"
           },
+          "recorded": {
+            "type": "boolean",
+            "description": "The vault recorded the operation (with its commit, checkpoint or accepted batch). False:\nnothing was written under this identity."
+          },
+          "redacted": {
+            "type": "boolean",
+            "description": "The request digest was removed by a redaction."
+          },
           "result": {
             "type": [
               "string",
@@ -9532,6 +9537,13 @@
               "string",
               "null"
             ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "committed, saved, or the state of an accepted batch (accepted, processing, processed,\nquarantined, rejected, gone). Only `committed` and `saved` mean the content is in memory."
           },
           "tool": {
             "type": [

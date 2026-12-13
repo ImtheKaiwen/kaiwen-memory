@@ -563,6 +563,31 @@ pub fn conversations_for(ctx: &Ctx, session_id: &str, named: Option<&str>) -> Ve
     all
 }
 
+/// After a redaction or purge: no adapter journal keeps the digest of a request whose content may
+/// be what was redacted. Finished operations lose theirs at once (they are not repeated); one in
+/// doubt only if the vault says its own digest went, since without one it cannot be repeated.
+pub fn scrub_journals(ctx: &Ctx, ws: &str) -> R {
+    for client in [ClientKind::ClaudeCode, ClientKind::Codex] {
+        let layout = Layout::new(&ctx.dir, client);
+        if !layout.profile().exists() {
+            continue;
+        }
+        let redacted = |e: &journal::Entry| {
+            ctx.api("GET", &operation_path(e, client), None, None)
+                .is_ok_and(|v| v["redacted"] == json!(true))
+        };
+        journal::scrub(&layout, ws, |e| {
+            e.state != journal::State::Pending || redacted(e)
+        })
+        .map_err(|e| {
+            err1(format!(
+                "redacted, but an operation journal could not be cleaned: {e}"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 /// After a purge: the client conversation can never be allowed again and its queued events go.
 pub fn block_purged(ctx: &Ctx, session_id: &str) -> R {
     for client in [ClientKind::ClaudeCode, ClientKind::Codex] {
@@ -628,9 +653,15 @@ fn source<'a>(p: &'a crate::args::Parsed, usage: &str) -> Result<Option<&'a str>
 /// Repeat the request of a recorded operation under its recorded identity. The owner's credential
 /// opens it; the write itself is the agent's, with the agent's credential and permissions, and is
 /// checked like its first attempt.
-fn recover(ctx: &Ctx, client: ClientKind, which: &str, from: Option<&str>) -> R {
+fn recover(
+    ctx: &Ctx,
+    client: ClientKind,
+    which: &str,
+    workspace: Option<&str>,
+    from: Option<&str>,
+) -> R {
     let layout = Layout::new(&ctx.dir, client);
-    let entry = journal::recorded(&layout, which).map_err(err1)?;
+    let entry = journal::recorded(&layout, which, workspace).map_err(err1)?;
     let profile = layout.load_profile().map_err(err1)?;
     if entry.principal_id != profile.principal_id {
         return fail("that operation belongs to an earlier connection of this client");
@@ -659,7 +690,7 @@ fn recover(ctx: &Ctx, client: ClientKind, which: &str, from: Option<&str>) -> R 
         return fail("the directory of that conversation is not connected any more");
     };
     let args = read_request(from)?;
-    let before = status["committed"] == json!(true);
+    let before = status["recorded"] == json!(true);
     match mcp::recover(
         api(ctx, client, Duration::from_secs(15)),
         root.clone(),
@@ -668,15 +699,19 @@ fn recover(ctx: &Ctx, client: ClientKind, which: &str, from: Option<&str>) -> R 
     ) {
         Ok(v) => {
             ctx.print(
-                &json!({"operation": entry.id, "tool": entry.tool, "already_committed": before, "result": v}),
+                &json!({"operation": entry.id, "tool": entry.tool, "already_recorded": before, "result": v}),
                 || {
+                    let now = match entry.tool.as_str() {
+                        "memory_batch" => "accepted now; it is committed when it is processed",
+                        _ => "committed now",
+                    };
                     format!(
                         "{}: {} ({})",
                         &entry.id[..12],
                         if before {
-                            "had been committed; nothing was written again"
+                            "had been recorded; nothing was written again"
                         } else {
-                            "committed now"
+                            now
                         },
                         entry.tool
                     )
@@ -691,7 +726,7 @@ fn recover(ctx: &Ctx, client: ClientKind, which: &str, from: Option<&str>) -> R 
 /// The owner decides which client sessions are captured. Looking at it needs no daemon; a decision
 /// is recorded by the vault, as the owner, before it counts here.
 pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "consent list claude-code|codex | consent allow claude-code|codex SESSION [--read-only|--capture-only] | consent revoke claude-code|codex SESSION | consent operations claude-code|codex [OPERATION] [--pending] | consent recover claude-code|codex OPERATION (--file F | --stdin)";
+    const U: &str = "consent list claude-code|codex | consent allow claude-code|codex SESSION [--read-only|--capture-only] | consent revoke claude-code|codex SESSION | consent operations claude-code|codex [OPERATION] [--pending] [--workspace W] | consent recover claude-code|codex OPERATION [--workspace W] (--file F | --stdin)";
     let p = parse(
         a,
         &spec(&[
@@ -700,6 +735,7 @@ pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
             ("pending", false),
             ("file", true),
             ("stdin", false),
+            ("workspace", true),
         ]),
     )?;
     let action = p.positional.first().cloned().unwrap_or_default();
@@ -776,7 +812,7 @@ pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
             });
         }
         ("operations", Some(which)) => {
-            let e = journal::recorded(&layout, which).map_err(err1)?;
+            let e = journal::recorded(&layout, which, p.get("workspace")).map_err(err1)?;
             let vault = ctx.api("GET", &operation_path(&e, client), None, None)?;
             let current = vault["current_generation"] == json!(e.generation)
                 && locally_current(&layout, &e.conversation, &e.generation);
@@ -791,10 +827,9 @@ pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
                     "{}  {}\nvault: {}\nauthorization: {}",
                     &e.id[..12],
                     e.tool,
-                    match v["vault"]["committed"] == json!(true) {
-                        true => "committed",
-                        false => "nothing was committed under this operation",
-                    },
+                    v["vault"]["state"]
+                        .as_str()
+                        .unwrap_or("nothing was written under this operation"),
                     match current {
                         true => "current: the same request can be repeated with `consent recover`",
                         false => "ended: it cannot be repeated",
@@ -802,7 +837,9 @@ pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
                 )
             });
         }
-        ("recover", Some(which)) => recover(ctx, client, which, source(&p, U)?)?,
+        ("recover", Some(which)) => {
+            recover(ctx, client, which, p.get("workspace"), source(&p, U)?)?
+        }
         ("allow" | "revoke", Some(which)) => {
             let principal =
                 || -> Result<String, String> { Ok(layout.load_profile()?.principal_id) };
