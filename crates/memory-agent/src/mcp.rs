@@ -676,6 +676,11 @@ pub fn recover(
     args: &Map<String, Value>,
 ) -> Result<Value, ApiError> {
     check_args(&entry.tool, args).map_err(invalid)?;
+    // a tool that also reads must not turn a recovery into a read
+    let save = entry.tool == "memory_checkpoint" && args.get("action") != Some(&json!("latest"));
+    if !is_operation(&entry.tool, save) {
+        return Err(invalid("the request is not the recorded write".into()));
+    }
     if operation_id(args)?.is_some_and(|n| journal::logical_id(&entry.tool, n) != entry.id) {
         return Err(invalid(
             "the operation_id in the request is not the one of this operation".into(),

@@ -1,6 +1,6 @@
 # M5-I: branches, three-way merge, conflicts, cherry-pick and bisect (WP-04)
 
-> **Status:** implemented on `feat/wp04-branches`, draft PR, not merged · **Date:** 2026-12-13 · Design: [ADR-0054](../adr/0054-branches-and-three-way-merge.md) (option B) · Internal and experimental: no CLI, REST, MCP or SDK surface offers branches. This is not a production acceptance of M5-I.
+> **Status:** technically accepted by the maintainer for internal experimental development, merged (PR #65, `284eda5`) · **Date:** 2026-12-13 · Design: [ADR-0054](../adr/0054-branches-and-three-way-merge.md) (option B) · Internal and experimental: no CLI, REST, MCP or SDK surface offers branches. This is not a production acceptance of M5-I.
 
 ## What works
 

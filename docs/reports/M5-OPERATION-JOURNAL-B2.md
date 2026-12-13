@@ -1,5 +1,7 @@
 # M5 Part B, slice 2: durable adapter operation journal
 
+> Historical. Continued and partly replaced by [WP-05A](M5-OPERATION-IDENTITY-WP05A.md).
+
 > **Status:** implemented on a branch, experimental. Part B is **not closed** (see "Not done").
 
 ## What changed

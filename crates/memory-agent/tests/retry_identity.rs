@@ -750,6 +750,13 @@ fn a_refusal_settles_only_an_operation_whose_every_attempt_is_known() {
     let out = send(&c, &remember("op-r1"), "toolu_settle0001");
     assert!(detail(&out)["outcome"].is_null(), "{out}");
     assert!(c.pending().is_empty());
+    // tried again after the refusal, with an unknown outcome: in doubt, not "refused"
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-r1"), "toolu_settle0006");
+    assert_eq!(c.pending().len(), 1);
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-r1"), "toolu_settle0007");
+    assert!(c.pending().is_empty());
     // unknown first, refused later: the first attempt may still have written
     let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
     let _ = send(&c, &remember("op-r2"), "toolu_settle0002");

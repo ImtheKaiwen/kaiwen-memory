@@ -374,7 +374,7 @@ pub fn begin(
     let _lock = lock(layout).map_err(|e| Refusal::Unavailable(e.to_string()))?;
     let mut f = load(layout).map_err(Refusal::Unavailable)?;
     let mut changed = f.compact(now_us, retention_days);
-    let known = f.entries.iter().find(|e| {
+    let known = f.entries.iter_mut().find(|e| {
         e.id == a.id && e.workspace_id == scope.workspace_id && e.principal_id == scope.principal_id
     });
     let verdict = if f.tombstones.iter().any(|t| t == a.id) {
@@ -391,7 +391,14 @@ pub fn begin(
         } else if e.payload_digest != a.payload_digest || e.tool != a.tool {
             Err(Refusal::Conflict)
         } else {
-            Ok(Began::Retry(e.state))
+            let was = e.state;
+            if was == State::Refused {
+                // sent again: its outcome is unknown until this attempt is answered
+                e.state = State::Pending;
+                e.updated_us = now_us;
+                changed = true;
+            }
+            Ok(Began::Retry(was))
         }
     } else if a.origin == Origin::Recorded {
         Err(Refusal::Unknown)
