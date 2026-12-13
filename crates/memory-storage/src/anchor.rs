@@ -119,7 +119,9 @@ pub fn authority_path(root: &Path, vault_id: &str) -> PathBuf {
 /// The path with every existing prefix resolved (symbolic links, junctions, `..`), so that two
 /// spellings of one place compare equal. A component that does not exist yet is appended as is.
 fn resolved(p: &Path) -> PathBuf {
-    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    // `..` and `.` are folded first: a component that does not exist (`x/..`) cannot be resolved
+    // by the platform, and leaving it in place would let `vault/x/../a` look outside `vault`
+    let abs = lexical(&std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let mut rest = Vec::new();
     let mut cur = abs.as_path();
     loop {
@@ -138,6 +140,21 @@ fn resolved(p: &Path) -> PathBuf {
             _ => return abs,
         }
     }
+}
+
+fn lexical(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// An anchor kept inside the vault directory is copied and restored together
