@@ -210,6 +210,17 @@ pub struct OperationStatus {
     pub current_generation: Option<String>,
 }
 
+/// How a request compares with the completed operation it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    Same,
+    Different,
+    /// The stored digest was removed by a redaction: nothing can be compared, nothing is rebuilt.
+    Redacted,
+    /// The request is not valid, so it has no canonical digest.
+    Unknown,
+}
+
 pub trait OperationReads {
     fn current_consents(&self, ws: &str) -> Result<Vec<ConsentGrant>, StoreError>;
     fn operation(
@@ -226,6 +237,15 @@ pub trait OperationReads {
         principal_id: &str,
         op: &OperationContext,
     ) -> Result<bool, StoreError>;
+    /// [`Self::operation_completed`], and how `digest` compares with the stored one. `None`:
+    /// not completed with this context, or its consent is not current.
+    fn operation_compared(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        op: &OperationContext,
+        digest: Option<&str>,
+    ) -> Result<Option<Comparison>, StoreError>;
 }
 
 /// What a consent grant is asked for.

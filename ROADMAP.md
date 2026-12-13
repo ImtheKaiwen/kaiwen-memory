@@ -65,7 +65,7 @@ Tracked, not implemented. Scheduling is a maintainer decision except where a gat
 |---|---|---|
 | Security boundary improvements | adapter, vault and agent run as one operating-system user | **mandatory before production release** |
 | Independent MCP and privacy security review (includes ADR-0028 MCP validation, ADR-0039/0040) | none done | **mandatory before production release** |
-| Service-side enforcement of conversation authorization | enforced by the adapter only | **mandatory before production release** (security boundary) |
+| Service-side enforcement of conversation authorization | WP-05A: the vault issues consent and checks it for every write of the MCP operation contract; agent HTTP writes without a claim and hook capture are still authorized by the adapter only ([proposed correction](docs/reports/M5-OPERATION-IDENTITY-WP05A.md#production-readiness-blocker-consent-is-not-a-universal-agent-write-boundary)) | **mandatory before production release** (security boundary) |
 | Semantic duplicate detection and improved multilingual retrieval | lexical only | not scheduled; relates to the M5 plan |
 | Improved automatic extraction quality | conservative Turkish and English rules; real-world recall unknown | not scheduled |
 | Review and disclosure coverage for tags and reverts | not screened by ADR-0040 | not scheduled |

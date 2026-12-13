@@ -667,11 +667,7 @@ impl<S: Store> MemoryService<S> {
                 ));
             }
         }
-        let dg = digest(
-            "relation_add",
-            ws,
-            &serde_json::json!({"kind": input.kind.as_str(), "src": src, "dst": dst, "track": format!("{:?}", input.track)}),
-        );
+        let dg = super::relation_digest(ws, &input);
         let ops = vec![CommitOp::AddRelation(NewRelation {
             id: new_id("rel"),
             kind: input.kind,

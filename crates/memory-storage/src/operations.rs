@@ -402,4 +402,27 @@ impl OperationReads for SqliteStore {
         Ok(consent_holds(&tx, ws, principal_id, op)?
             && stored(&tx, ws, principal_id, &op.id)?.is_some_and(|s| s.record.context == *op))
     }
+    fn operation_compared(
+        &self,
+        ws: &str,
+        principal_id: &str,
+        op: &OperationContext,
+        digest: Option<&str>,
+    ) -> Result<Option<Comparison>, StoreError> {
+        let lease = self.readers.get()?;
+        let tx = lease.conn().unchecked_transaction().map_err(db_err)?;
+        if !consent_holds(&tx, ws, principal_id, op)? {
+            return Ok(None);
+        }
+        let Some(s) = stored(&tx, ws, principal_id, &op.id)?.filter(|s| s.record.context == *op)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(match digest {
+            _ if s.digest == "redacted" => Comparison::Redacted,
+            None => Comparison::Unknown,
+            Some(d) if d == s.digest => Comparison::Same,
+            Some(_) => Comparison::Different,
+        }))
+    }
 }

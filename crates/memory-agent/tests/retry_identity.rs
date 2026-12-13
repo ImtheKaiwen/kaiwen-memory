@@ -875,9 +875,10 @@ fn a_journal_of_the_first_format_keeps_its_identities() {
     let c = case();
     let gen_ = c.generation();
     let now = memory_core::time::now_us();
-    let (live, dead) = (
+    let (live, dead, doubt) = (
         logical_id("memory_remember", "old-live"),
         logical_id("memory_remember", "old-dead"),
+        logical_id("memory_remember", "old-doubt"),
     );
     let entry = |family: &str, state: &str| {
         json!({"key": "mcpop-x", "family": family, "tool": "memory_remember", "workspace_id": "ws_synthetic",
@@ -885,7 +886,7 @@ fn a_journal_of_the_first_format_keeps_its_identities() {
             "payload_digest": "d", "state": state, "created_us": now, "updated_us": now})
     };
     std::fs::create_dir_all(c.journal_file().parent().unwrap()).unwrap();
-    let file = json!({"format": "kaiwen.operation-journal/1", "entries": [entry(&live, "done"), entry(&dead, "expired")]});
+    let file = json!({"format": "kaiwen.operation-journal/1", "entries": [entry(&live, "done"), entry(&dead, "expired"), entry(&doubt, "pending")]});
     std::fs::write(c.journal_file(), file.to_string()).unwrap();
     let go = |id: &str| {
         let s = c.journal_scope(&gen_);
@@ -893,6 +894,19 @@ fn a_journal_of_the_first_format_keeps_its_identities() {
     };
     assert_eq!(go(&live), Ok(Began::Retry(State::Done)));
     assert_eq!(go(&dead), Err(Refusal::Expired));
+    // still in doubt: the same authorization may repeat it, a later one may not
+    assert_eq!(go(&doubt), Ok(Began::Retry(State::Pending)));
+    let later = Scope {
+        generation: "a-later-generation",
+        ..c.journal_scope(&gen_)
+    };
+    for id in [&live, &doubt] {
+        let a = attempt(id, Origin::Caller);
+        assert_eq!(
+            begin(&c.layout, later, a, now, 30),
+            Err(Refusal::EarlierAuthorization)
+        );
+    }
     assert!(
         std::fs::read_to_string(c.journal_file())
             .unwrap()
@@ -1102,4 +1116,59 @@ fn digests_can_be_scrubbed_and_one_id_in_two_workspaces_is_named_by_workspace() 
         begin(&c.layout, there, attempt(&id, Origin::Caller), now, 30),
         Ok(Began::Retry(_))
     ));
+}
+
+/// F02: the tool is part of the identity the adapter derives.
+#[test]
+fn one_caller_id_under_two_tools_is_two_operations() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-shared"), "toolu_tools00001");
+    let link =
+        json!({"kind": "related_to", "src": "mem_a", "dst": "mem_b", "operation_id": "op-shared"});
+    c.announce("memory_link", &link, "toolu_tools00002");
+    let out = c.call("memory_link", &link, "toolu_tools00002");
+    assert!(detail(&out).is_null(), "{out}");
+    let (a, b) = (
+        &writes(&seen, "/memories")[0],
+        &writes(&seen, "/relations")[0],
+    );
+    assert_ne!(a.operation["id"], b.operation["id"]);
+    assert_eq!(
+        a.operation["id"],
+        json!(logical_id("memory_remember", "op-shared"))
+    );
+    assert_eq!(
+        b.operation["id"],
+        json!(logical_id("memory_link", "op-shared"))
+    );
+}
+
+/// Expiry of an operation whose outcome is unknown: after the retention its recovery metadata goes
+/// like any other's, and its identity stays refused.
+#[test]
+fn an_operation_in_doubt_expires_into_a_refused_identity() {
+    let c = case();
+    let gen_ = c.generation();
+    let s = c.journal_scope(&gen_);
+    let t0 = 2_000 * DAY;
+    let (mine, made) = (
+        logical_id("memory_remember", "doubt"),
+        logical_id("memory_remember", "auto-x"),
+    );
+    begin(&c.layout, s, attempt(&mine, Origin::Caller), t0, 30).unwrap();
+    begin(&c.layout, s, attempt(&made, Origin::Generated), t0, 30).unwrap();
+    assert_eq!(c.pending().len(), 2);
+    let later = t0 + 31 * DAY;
+    assert_eq!(
+        begin(&c.layout, s, attempt(&mine, Origin::Caller), later, 30),
+        Err(Refusal::Expired)
+    );
+    assert_eq!(
+        begin(&c.layout, s, attempt(&made, Origin::Recorded), later, 30),
+        Err(Refusal::Unknown)
+    );
+    let (all, usage) = memory_agent::journal::inspect(&c.layout).unwrap();
+    assert!(all.is_empty());
+    assert_eq!(usage.tombstones, 1, "only the caller-chosen id needs one");
 }

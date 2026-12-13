@@ -22,17 +22,30 @@ A batch is accepted durably and committed a little later: its consent is checked
 
 Three identities stay apart: the JSON-RPC request id, the native tool-call id (one-time authorization binding, used once), and the logical operation.
 
-- The logical identity is a digest of tool and `operation_id`, unique per workspace and principal. Conversation, session and generation are attributes of it, not part of the key, so none of them can turn a used identity into a new write.
+Five things are kept apart:
+
+| | What it is |
+| --- | --- |
+| caller-supplied `operation_id` | the caller's name for one intended write; never stored, never sent to the vault |
+| tool namespace | the adapter derives the identity from tool **and** `operation_id`: the same `operation_id` under two tools is two operations (tested) |
+| logical identity | that digest (32 hex); the vault treats it as opaque and holds it to its tool |
+| scope | unique per workspace and principal |
+| bindings | conversation, session and consent generation are recorded with it and must match; they are not part of the key, so none of them can turn a used identity into a new write |
 - The caller may choose the `operation_id`. Otherwise the adapter generates one (`auto-...`). Either way it is in the journal, flushed, **before** the request is sent. Identical payloads without a common id are separate writes; nothing is inferred.
 - A completed operation is recorded in `logical_operations` in the transaction of its result (commit, checkpoint or accepted event), for good.
 
 | A repeat with | Answer |
 | --- | --- |
 | the same request, under the same current authorization | the stored result; nothing is written |
-| another payload or tool | `OPERATION_ID_CONFLICT` |
+| another canonical payload | `OPERATION_ID_CONFLICT`, also when the service refuses before the writer is reached (for example a record hidden since) |
+| the same identity under another tool (only a forged claim can do this; the adapter's identity includes the tool) | `OPERATION_ID_CONFLICT` |
+| a request that is not valid at all (no canonical form) | its own validation error |
 | the same id in another conversation or session | `OPERATION_ID_OTHER_CONVERSATION` |
 | the same id after consent was granted again | `OPERATION_ID_EARLIER_AUTHORIZATION` |
-| a result the caller may not read any more (hidden, redacted) | `OPERATION_ALREADY_COMMITTED`: that it is durable, and nothing else |
+| the same canonical request, whose result the caller may not read any more | `OPERATION_ALREADY_COMMITTED`: that it was recorded, and nothing else |
+| any request, once the stored digest was redacted | `OPERATION_ALREADY_COMMITTED`: nothing can be compared, and the digest is not rebuilt |
+
+These answers go only to the caller whose consent and access are current and whose claim matches the recorded conversation, session and generation. Anyone else gets an ordinary refusal that says nothing about the operation.
 
 The last answer is a deliberate addition to ADR-0052 A.6, which answers `NotFound`. It goes only to the caller that completed the operation, under the same current consent, and names no record, revision or reason. It exists so that a durable write is not mistaken for a failed one and repeated under a new id.
 
@@ -64,10 +77,11 @@ The first lists what is in doubt; the second asks the vault whether it committed
 
 Format `/2` (a `/1` file is read and upgraded; an older build refuses the new one). An entry holds the logical id, tool, workspace, principal, conversation, session, generation, payload digest, state and times. Never content, arguments, results, credentials or the `operation_id`.
 
-- **Recovery metadata** expires after 30 days (provisional, configurable). If the 5,000 entries are used up, finished ones are retired early, oldest first; an operation of unknown outcome never is.
+- **Recovery metadata** expires 30 days (provisional, configurable) after the entry last changed, **whatever its state, an operation of unknown outcome included**. After that it can no longer be listed or recovered from the journal; its identity stays refused (a tombstone, or for a generated id the reserved prefix), and the vault still knows whether it committed. If the 5,000 entries are used up, finished ones are retired early, oldest first; an operation of unknown outcome never is.
 - **Protection of the identity** does not expire. A caller-chosen id leaves a tombstone. A generated id needs none: an id with the reserved prefix is refused (`OPERATION_ID_UNKNOWN`) unless the journal still holds it, so ordinary use does not consume tombstones.
 - A call that never left the process is not in doubt (`not_sent`), and one that fails its own validation is not recorded.
 - 50,000 tombstones. When there is no safe room, new identities are refused (`OPERATION_JOURNAL_UNAVAILABLE`) and nothing is forgotten.
+- **Redaction cleaning has two supported entry points only:** `redact` and `session purge` of the CLI. A redaction through the HTTP API by any other client does not clean the adapters' journals; their digests then stay until the retention ends.
 - **Changed:** an unreadable or vanished journal now stops **every** MCP write, not only those that name an id, because every write must be recorded first. Reads go on. Nothing is repaired automatically.
 
 ## Migration and compatibility
@@ -106,9 +120,35 @@ Not changed (low):
 
 The review also named weak tests. Four were strengthened: isolation is now asserted in the other order too, restore checks digest scrubbing, recovery covers the external-source mark and a read, and the refused-then-unknown sequence is tested. Still weak: an unknown session is refused by the service before the writer is reached. The writer's own session check is tested with a session of another conversation. Journal cleaning after a CLI redaction is unit-tested, not end to end.
 
+## Final corrections (2026-12-13)
+
+- **F01.** A repeat whose result the service refused before the writer was reached (the record hidden since) was answered `OPERATION_ALREADY_COMMITTED` whatever its payload. The operation methods now compute the canonical digest exactly as the writer does and compare it with the stored one in one snapshot with the consent check: same → recorded, different → conflict, redacted → recorded, invalid request → its own error. Tests over SQLite and over HTTP against the real daemon.
+- **F02.** The report claimed a conflict for "another tool"; the adapter's identity includes the tool, so the same `operation_id` under another tool is a different operation. The text now says so; tested in the adapter, and the vault's refusal of a forged claim naming another tool is tested.
+- **Journal `/1`:** completed, expired and pending identities stay protected after the upgrade: a pending one repeats under its authorization, and none can be repeated under a later one (tested).
+
+## Production-readiness blocker: consent is not a universal agent-write boundary
+
+The vault-side consent check covers the MCP operation contract only:
+
+- An agent's HTTP credential can write outside that contract (`POST /memories`, `/relations`, `/events`, `/checkpoints` without an operation claim).
+- Hook capture is authorized by the adapter's local files alone.
+
+So the registry is **not** an agent-write authorization boundary, and nothing here is production-grade consent enforcement. **This blocks production readiness.**
+
+Smallest correction proposed (not implemented):
+
+1. The vault refuses every content write by an **agent** principal that carries no claim of a current consent generation. Users are not affected.
+2. The hooks' events are covered by sending the claim the spool already stores (consent code and generation) with the session. The vault checks it at acceptance and again at commit, exactly as for a batch.
+
+Dependencies:
+
+- an agent write path for anything that is not a conversation (an SDK or scheduled agent would need a consent of its own, or a principal kind outside this rule);
+- a migration window in which older adapters fail closed;
+- the adapter's processes keep running as the owner's operating-system user, so a local process can still read the credential. That is the existing "security boundary improvements" item of the roadmap, and needs a separate decision.
+
 ## Limits
 
-1. Consent is enforced for requests of the MCP operation contract. The agent token stays an ordinary write credential for the HTTP API: a program of the same OS user that holds it can write without the contract, as before. What hooks capture is authorized by the adapter's files alone.
+1. **Production blocker (above):** consent is enforced for requests of the MCP operation contract only.
 2. On Windows the journal's rename is not flushed to the directory: after a power loss the newest entry can be missing. A completed operation is then still recognised by the vault; one that never arrived is simply not listed.
 3. A damaged journal has no repair command: the owner restores the file. Smallest next step: rebuild it from the vault's completed identities, with everything else treated as used. The same source could replace tombstones if 50,000 are ever not enough.
 4. Adapter and vault are separate files: a vault restored from an older backup has forgotten later operations. The adapter's journal, if kept, still refuses them. Lineage between copies is ADR-0053, not implemented.

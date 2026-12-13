@@ -564,7 +564,12 @@ impl<S: Store> MemoryService<S> {
 
     // ------------------------------------------------------------------ event inbox
 
-    fn event_record(&self, p: &Principal, ws: &str, i: EventInput) -> Result<EventRecord, E> {
+    pub(super) fn event_record(
+        &self,
+        p: &Principal,
+        ws: &str,
+        i: EventInput,
+    ) -> Result<EventRecord, E> {
         if i.protocol != PROTOCOL {
             return Err(E::invalid("protocol", "unsupported event protocol"));
         }

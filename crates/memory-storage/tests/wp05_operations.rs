@@ -959,3 +959,148 @@ fn the_status_of_an_operation_says_whether_its_digest_was_redacted() {
     redact(v, &[&m]);
     assert!(status().record.unwrap().redacted);
 }
+
+// ------------------------------------------------- F01: a different request is a conflict
+
+/// The service refuses before the writer is reached (the record is hidden now). Even then the same
+/// canonical request is told only that it was recorded, a different one is a conflict, an invalid
+/// one keeps its own error, and a caller without current consent learns nothing.
+#[test]
+fn a_different_request_under_a_completed_identity_is_a_conflict_even_when_its_result_is_hidden() {
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let (s, ws, agent) = (&v.svc, v.ws.as_str(), &v.agent);
+    let m = c
+        .remember("zebra", &c.op("memory_remember", 1, &g))
+        .unwrap()
+        .value
+        .id;
+    let z = shared(v, "z", "z");
+    let up = c.op("memory_update", 2, &g);
+    let edit = |text: &str, rev: u64| {
+        s.update_memory_operation(agent, ws, &m, patch(rev, text), None, &up)
+    };
+    edit("zebra more", 1).unwrap();
+    let ln = c.op("memory_link", 3, &g);
+    let link = |kind: RelationKind| {
+        let input = RelationInput {
+            kind,
+            src: m.clone(),
+            dst: z.clone(),
+            track: Track::Identity,
+        };
+        s.add_relation_operation(agent, ws, input, &ln)
+    };
+    link(RelationKind::RelatedTo).unwrap();
+    s.set_sharing(&v.owner, ws, &m, Privacy::LocalOnly).unwrap();
+    let state = c.state();
+    let answer = |r: Result<(), ServiceError>| match r.unwrap_err() {
+        ServiceError::Blocked { code, .. } => code.to_string(),
+        e => format!("{e:?}"),
+    };
+    // update: refused by the service (hidden), never reaching the writer
+    assert_eq!(answer(edit("zebra more", 1).map(drop)), ALREADY_COMMITTED);
+    assert_eq!(
+        answer(edit("something else", 1).map(drop)),
+        "OPERATION_ID_CONFLICT"
+    );
+    // another expected revision is another request
+    assert_eq!(
+        answer(edit("zebra more", 0).map(drop)),
+        "OPERATION_ID_CONFLICT"
+    );
+    // a request that is not valid has no canonical form: it keeps its own error
+    let first = c.op("memory_remember", 1, &g);
+    let r = s.create_memory_operation(agent, ws, new("", "zebra"), Some(&c.session), &first);
+    assert!(
+        answer(r.map(drop)).starts_with("InvalidArgument"),
+        "invalid stays invalid"
+    );
+    // relation: the same, with an end hidden
+    assert_eq!(
+        answer(link(RelationKind::RelatedTo).map(drop)),
+        ALREADY_COMMITTED
+    );
+    assert_eq!(
+        answer(link(RelationKind::Supports).map(drop)),
+        "OPERATION_ID_CONFLICT"
+    );
+    // a caller without current consent learns nothing of either
+    c.revoke();
+    for r in [
+        edit("zebra more", 1).map(drop),
+        edit("something else", 1).map(drop),
+    ] {
+        let a = answer(r);
+        assert!(!a.starts_with("OPERATION_"), "{a}");
+    }
+    let g2 = c.allow();
+    let up2 = OperationContext {
+        generation: g2,
+        ..up.clone()
+    };
+    let r = s.update_memory_operation(agent, ws, &m, patch(1, "something else"), None, &up2);
+    assert_eq!(
+        answer(r.map(drop)),
+        "NotFound",
+        "another authorization: nothing about it either"
+    );
+    assert_eq!(c.state(), state, "nothing was written");
+}
+
+/// Once the stored digest is redacted nothing can be compared, and nothing is rebuilt.
+#[test]
+fn a_redacted_digest_is_never_compared() {
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let (s, ws, agent) = (&v.svc, v.ws.as_str(), &v.agent);
+    let m = c
+        .remember("zebra", &c.op("memory_remember", 1, &g))
+        .unwrap()
+        .value
+        .id;
+    let up = c.op("memory_update", 2, &g);
+    s.update_memory_operation(agent, ws, &m, patch(1, "zebra more"), None, &up)
+        .unwrap();
+    redact(v, &[&m]);
+    let state = c.state();
+    for text in ["zebra more", "something else"] {
+        let e = s
+            .update_memory_operation(agent, ws, &m, patch(1, text), None, &up)
+            .unwrap_err();
+        assert_eq!(code(&e), ALREADY_COMMITTED, "{text}");
+    }
+    assert_eq!(c.state(), state);
+}
+
+// -------------------------------------------------- F02: the tool is part of the identity
+
+/// The adapter derives the identity from tool and caller id, so one caller id under two tools is
+/// two identities. The vault holds an identity to its tool: a claim naming it with another tool
+/// (only a forged one can) is a conflict.
+#[test]
+fn an_identity_belongs_to_one_tool() {
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let op = c.op("memory_remember", 1, &g);
+    c.remember("zebra", &op).unwrap();
+    let forged = OperationContext {
+        tool: "memory_checkpoint".into(),
+        ..op.clone()
+    };
+    let state = c.state();
+    let e = c.checkpoint("zebra", &forged).unwrap_err();
+    assert_eq!(code(&e), "OPERATION_ID_CONFLICT");
+    assert_eq!(c.state(), state);
+    // and a request that does not fit the tool it claims is refused before anything else
+    let r = v
+        .svc
+        .create_memory_operation(&v.agent, &v.ws, new("t", "x"), None, &forged);
+    assert!(
+        matches!(r, Err(ServiceError::InvalidArgument { .. })),
+        "{r:?}"
+    );
+}

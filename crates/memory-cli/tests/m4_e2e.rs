@@ -2421,3 +2421,83 @@ fn consent_is_decided_by_the_vault_whatever_the_local_files_say() {
         "{list}"
     );
 }
+
+/// F01 over the real daemon: a direct HTTP repeat of a completed operation whose result the agent
+/// may no longer read. The same canonical request is told it was recorded; another one is a
+/// conflict; nothing is written either way.
+#[test]
+fn a_direct_repeat_with_another_payload_is_a_conflict_even_when_the_result_is_hidden() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    assert_eq!(v.connect("claude-code", &project, &flags).code, 0);
+    v.allow("claude-code", "c", &project);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let call = |name: &'static str, args: Value, id: &str| {
+        rt.block_on(async {
+            let m = mcp(&v, "claude-code", &project).await;
+            announce(&v, "claude-code", &project, "c", name, &args, id);
+            let r = tool_as(&m, name, args, Some(id)).await;
+            m.cancel().await.unwrap();
+            r
+        })
+    };
+    let made = call(
+        "memory_remember",
+        json!({"title": "t", "content": "content MARK-F01", "operation_id": "op-f01-a"}),
+        "toolu-f01-0001",
+    );
+    let memory = s(&parsed(&made)["memory"]["id"]);
+    let edit = json!({"memory_id": memory, "expected_revision": 1, "content": "content MARK-F01 edited", "operation_id": "op-f01-u"});
+    assert!(!call("memory_update", edit, "toolu-f01-0002").0);
+    // the owner hides the record from the agent
+    v.w(&["sharing", "label", &memory, "local_only"]);
+    // the agent repeats the update directly, under the recorded claim
+    let journal = json_file(
+        &v.dir()
+            .join("integrations/journal/claude-code/operations.json"),
+    );
+    let e = journal["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["tool"] == "memory_update")
+        .unwrap()
+        .clone();
+    let claim = json!({"id": e["id"], "tool": "memory_update", "client": "claude-code",
+        "conversation": e["conversation"], "session_id": e["session_id"], "generation": e["generation"]})
+    .to_string();
+    let key = format!("mcpop-{}", s(&e["id"]));
+    let token = read(&v.dir().join("credentials/claude-code.token"));
+    let addr = s(&json_file(&v.dir().join("runtime.json"))["address"])
+        .parse()
+        .unwrap();
+    let agent = memory_daemon::client::Client::new(addr, Some(token.trim().to_string()));
+    let path = format!("/v1/workspaces/{}/memories/{memory}", v.ws);
+    let headers = [
+        ("Kaiwen-Operation", claim.as_str()),
+        ("Idempotency-Key", key.as_str()),
+    ];
+    let revisions = || {
+        v.w(&["history", &memory])["items"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    let before = revisions();
+    assert_eq!(before, 2);
+    for (content, code) in [
+        ("content MARK-F01 edited", "OPERATION_ALREADY_COMMITTED"),
+        ("content MARK-F01 other", "OPERATION_ID_CONFLICT"),
+    ] {
+        let body = json!({"expected_revision": 1, "content": content, "origin_session_id": e["session_id"]});
+        let r = agent.send("PATCH", &path, Some(&body), &headers).unwrap();
+        let j = r.json();
+        assert_eq!(
+            (r.status, s(&j["error"]["code"])),
+            (409, code.to_string()),
+            "{j}"
+        );
+        assert!(!j.to_string().contains("MARK-F01"), "{j}");
+    }
+    assert_eq!(revisions(), before, "nothing was written");
+}

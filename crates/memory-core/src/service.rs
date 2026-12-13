@@ -182,6 +182,28 @@ fn digest<T: Serialize>(op: &str, ws: &str, v: &T) -> String {
     )
 }
 
+/// What of a patch its request digest covers.
+pub(crate) fn patch_request(patch: &MemoryPatch) -> serde_json::Value {
+    serde_json::json!({
+        "kind": patch.kind.map(MemoryKind::as_str), "title": patch.title, "content": patch.content, "importance": patch.importance,
+        "pinned": patch.pinned, "verification": patch.verification.map(Verification::as_str), "evidence": patch.evidence.as_ref().map(|e| e.iter().map(|x| (&x.kind, &x.reference, &x.note)).collect::<Vec<_>>()),
+        "valid_from": patch.valid_from, "valid_to": patch.valid_to,
+    })
+}
+
+/// The request digest of a relation: a symmetric kind is stored with the smaller id first.
+pub(crate) fn relation_digest(ws: &str, input: &RelationInput) -> String {
+    let (mut src, mut dst) = (input.src.as_str(), input.dst.as_str());
+    if input.kind.is_symmetric() && src > dst {
+        std::mem::swap(&mut src, &mut dst);
+    }
+    digest(
+        "relation_add",
+        ws,
+        &serde_json::json!({"kind": input.kind.as_str(), "src": src, "dst": dst, "track": format!("{:?}", input.track)}),
+    )
+}
+
 /// Memory kinds an agent principal may NOT author or modify: they carry user authority.
 fn user_authority(kind: MemoryKind) -> bool {
     matches!(
@@ -1255,11 +1277,7 @@ impl<S: Store> MemoryService<S> {
             );
             self.screen_revision(p, ws, id, origin_session, &texts)?;
         }
-        let req = serde_json::json!({
-            "kind": patch.kind.map(MemoryKind::as_str), "title": patch.title, "content": patch.content, "importance": patch.importance,
-            "pinned": patch.pinned, "verification": patch.verification.map(Verification::as_str), "evidence": patch.evidence.as_ref().map(|e| e.iter().map(|x| (&x.kind, &x.reference, &x.note)).collect::<Vec<_>>()),
-            "valid_from": patch.valid_from, "valid_to": patch.valid_to,
-        });
+        let req = patch_request(&patch);
         let (expected, message, token) = (
             patch.expected_revision,
             patch.message.clone(),

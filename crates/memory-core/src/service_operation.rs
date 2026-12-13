@@ -9,7 +9,7 @@ use super::*;
 use crate::event::Checkpoint;
 use crate::inbox::{M3Command, M3Outcome};
 use crate::operation::{
-    ALREADY_COMMITTED, ConsentCommand, ConsentGrant, ConsentOutcome, ConsentRequest,
+    ALREADY_COMMITTED, Comparison, ConsentCommand, ConsentGrant, ConsentOutcome, ConsentRequest,
     OperationContext, OperationStatus,
 };
 
@@ -25,14 +25,19 @@ impl<S: Store> MemoryService<S> {
         Ok(())
     }
 
-    /// A refusal of a request whose operation is durable says THAT, and no more: the caller must
-    /// not take it for "nothing was written" and write again under a new identity. The refusal
-    /// itself (the record is hidden now, was changed, was archived) is not repeated.
+    /// A refusal of a request whose operation is durable is answered as the writer would answer a
+    /// repeat: the same canonical request learns that it was recorded, and no more (the refusal
+    /// itself, a hidden record, is not repeated); a different one is a conflict; an invalid one
+    /// keeps its own error. Only for the caller whose consent and access are current: anyone else
+    /// gets the refusal unchanged, which says nothing about the operation. `digest`: the canonical
+    /// digest of this request, computed exactly as the writer computes it; `None` if the request
+    /// is not valid.
     fn settled_operation<T>(
         &self,
         p: &Principal,
         ws: &str,
         op: &OperationContext,
+        digest: Option<&str>,
         r: Result<T, E>,
     ) -> Result<T, E> {
         let about_the_result = match &r {
@@ -56,17 +61,29 @@ impl<S: Store> MemoryService<S> {
             }
             _ => false,
         };
-        if about_the_result
-            && self.access(p, ws, Need::Write).is_ok()
-            && self.store.operation_completed(ws, &p.id, op).map_err(map)?
-        {
-            return Err(E::Blocked {
-                code: ALREADY_COMMITTED,
-                message: "this operation was recorded earlier (a batch: accepted); its result can no longer be shown here. Nothing was written again".into(),
-                items: vec![],
-            });
+        if !about_the_result || self.access(p, ws, Need::Write).is_err() {
+            return r;
         }
-        r
+        let blocked = |code, message: &str| E::Blocked {
+            code,
+            message: message.into(),
+            items: vec![],
+        };
+        match self
+            .store
+            .operation_compared(ws, &p.id, op, digest)
+            .map_err(map)?
+        {
+            Some(Comparison::Same | Comparison::Redacted) => Err(blocked(
+                ALREADY_COMMITTED,
+                "this operation was recorded earlier (a batch: accepted); its result can no longer be shown here. Nothing was written again",
+            )),
+            Some(Comparison::Different) => Err(blocked(
+                "OPERATION_ID_CONFLICT",
+                "this operation completed with a different request: nothing was written. Repeat the original arguments, or use a new operation_id",
+            )),
+            Some(Comparison::Unknown) | None => r,
+        }
     }
 
     pub fn create_memory_operation(
@@ -78,8 +95,12 @@ impl<S: Store> MemoryService<S> {
         op: &OperationContext,
     ) -> Result<Written<MemoryRecord>, E> {
         Self::fits(op, "memory_remember", origin_session)?;
+        // the digest `create_memory_from` gives the writer, from the same validated body
+        let d = (self.access(p, ws, Need::Write).ok())
+            .and_then(|grant| self.new_body(p, grant, ws, req.clone()).ok())
+            .map(|body| digest("create", ws, &body));
         let r = self.create_memory_from(p, ws, req, op, origin_session);
-        self.settled_operation(p, ws, op, r)
+        self.settled_operation(p, ws, op, d.as_deref(), r)
     }
 
     pub fn update_memory_operation(
@@ -92,8 +113,13 @@ impl<S: Store> MemoryService<S> {
         op: &OperationContext,
     ) -> Result<Written<MemoryRecord>, E> {
         Self::fits(op, "memory_update", origin_session)?;
+        let d = digest(
+            "update memory",
+            ws,
+            &serde_json::json!({"id": id, "expected": patch.expected_revision, "req": super::patch_request(&patch)}),
+        );
         let r = self.update_memory_from(p, ws, id, patch, op, origin_session);
-        self.settled_operation(p, ws, op, r)
+        self.settled_operation(p, ws, op, Some(&d), r)
     }
 
     pub fn add_relation_operation(
@@ -104,8 +130,9 @@ impl<S: Store> MemoryService<S> {
         op: &OperationContext,
     ) -> Result<Written<Relation>, E> {
         Self::fits(op, "memory_link", None)?;
+        let d = super::relation_digest(ws, &input);
         let r = self.add_relation(p, ws, input, op);
-        self.settled_operation(p, ws, op, r)
+        self.settled_operation(p, ws, op, Some(&d), r)
     }
 
     /// One event carrying a batch. `Ok` means durably accepted; its commit checks the consent
@@ -125,8 +152,11 @@ impl<S: Store> MemoryService<S> {
         if input.idempotency_key != op.key() {
             return Err(E::invalid("idempotency_key", "must be the operation's key"));
         }
+        let d = (self.access(p, ws, Need::Write).ok())
+            .and_then(|_| self.event_record(p, ws, input.clone()).ok())
+            .map(|e| e.payload_sha256);
         let r = self.submit_events_as(p, ws, vec![input], Some(op));
-        self.settled_operation(p, ws, op, r)
+        self.settled_operation(p, ws, op, d.as_deref(), r)
     }
 
     /// The operation, not the content, decides whether this save already happened.
@@ -153,7 +183,7 @@ impl<S: Store> MemoryService<S> {
                 workspace_id: ws.into(),
                 principal_id: p.id.clone(),
                 operation: op.clone(),
-                request_digest,
+                request_digest: request_digest.clone(),
             })
             .and_then(|o| match o {
                 M3Outcome::Checkpoint {
@@ -163,9 +193,15 @@ impl<S: Store> MemoryService<S> {
                 _ => Err(E::Internal("unexpected outcome".into())),
             })
         } else {
-            self.save_checkpoint(p, ws, session_id, input, Some((op.clone(), request_digest)))
+            self.save_checkpoint(
+                p,
+                ws,
+                session_id,
+                input,
+                Some((op.clone(), request_digest.clone())),
+            )
         };
-        self.settled_operation(p, ws, op, r)
+        self.settled_operation(p, ws, op, Some(&request_digest), r)
     }
 
     // ------------------------------------------------------------------------ the owner
