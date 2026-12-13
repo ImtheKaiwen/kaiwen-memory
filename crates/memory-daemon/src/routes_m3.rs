@@ -4,6 +4,7 @@
 use super::{Outcome, parse_json, qget, query_params, to_value};
 use memory_core::event::EventState;
 use memory_core::model::Principal;
+use memory_core::operation::OperationContext;
 use memory_core::{MemoryService, ServiceError};
 use memory_protocol::*;
 use memory_storage::SqliteStore;
@@ -25,7 +26,7 @@ pub(super) fn known(segs: &[&str]) -> bool {
             "v1",
             "workspaces",
             _,
-            "events" | "capture" | "sessions" | "checkpoints" | "sharing" | "context"
+            "events" | "capture" | "sessions" | "checkpoints" | "sharing" | "context" | "consents"
         ] | [
             "v1",
             "workspaces",
@@ -42,6 +43,8 @@ pub(super) fn known(segs: &[&str]) -> bool {
                 "resume" | "end" | "reset-context"
             ]
             | ["v1", "workspaces", _, "checkpoints", _, "handoff"]
+            | ["v1", "workspaces", _, "consents", "revoke"]
+            | ["v1", "workspaces", _, "operations", _]
             | [
                 "v1",
                 "workspaces",
@@ -54,6 +57,7 @@ pub(super) fn known(segs: &[&str]) -> bool {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn route(
     svc: &MemoryService<SqliteStore>,
     p: &Principal,
@@ -61,6 +65,7 @@ pub(super) fn route(
     segs: &[&str],
     query: &str,
     body: &[u8],
+    operation: Option<&OperationContext>,
     template: &mut String,
 ) -> Option<Outcome> {
     let ["v1", "workspaces", ws, rest @ ..] = segs else {
@@ -72,7 +77,18 @@ pub(super) fn route(
             "events",
             Box::new(move || {
                 let r: SubmitEventsRequest = parse_json(body)?;
-                let acks = svc.submit_events(p, ws, r.into_core()?)?;
+                let mut events = r.into_core()?;
+                let acks = match operation {
+                    None => svc.submit_events(p, ws, events)?,
+                    Some(op) if events.len() == 1 => {
+                        svc.submit_event_operation(p, ws, events.remove(0), op)?
+                    }
+                    Some(_) => {
+                        return Err(
+                            ServiceError::invalid("events", "an operation is one event").into()
+                        );
+                    }
+                };
                 let events = acks.iter().map(Into::into).collect();
                 to_value(201, &SubmitEventsResponse { events })
             }),
@@ -246,7 +262,10 @@ pub(super) fn route(
             Box::new(move || {
                 let r: CreateCheckpointRequest = parse_json(body)?;
                 let (session, input) = r.into_core()?;
-                let (c, created) = svc.create_checkpoint(p, ws, &session, input)?;
+                let (c, created) = match operation {
+                    Some(op) => svc.create_checkpoint_operation(p, ws, &session, input, op)?,
+                    None => svc.create_checkpoint(p, ws, &session, input)?,
+                };
                 to_value(
                     if created { 201 } else { 200 },
                     &CheckpointCreatedDto {
@@ -306,6 +325,62 @@ pub(super) fn route(
                 let delivery = r.session_id.as_deref().map(|s| (s, purpose));
                 let h = svc.handoff_for(p, ws, id, r.destination.as_deref(), delivery)?;
                 to_value(200, &HandoffDto::from(&h))
+            }),
+        ),
+        ("POST", ["consents"]) => (
+            "consents",
+            Box::new(move || {
+                let r: GrantConsentRequest = parse_json(body)?;
+                let g = svc.grant_consent(
+                    p,
+                    ws,
+                    memory_core::operation::ConsentRequest {
+                        principal_id: r.principal_id,
+                        client: r.client,
+                        conversation: r.conversation,
+                        capture: r.capture,
+                        read: r.read,
+                    },
+                )?;
+                to_value(201, &ConsentDto::from(&g))
+            }),
+        ),
+        ("POST", ["consents", "revoke"]) => (
+            "consents/revoke",
+            Box::new(move || {
+                let r: RevokeConsentRequest = parse_json(body)?;
+                let revoked =
+                    svc.revoke_consent(p, ws, &r.principal_id, &r.client, &r.conversation)?;
+                to_value(200, &ConsentRevokedDto { revoked })
+            }),
+        ),
+        ("GET", ["consents"]) => (
+            "consents",
+            Box::new(move || {
+                query_params(query, &[])?;
+                let items = svc
+                    .current_consents(p, ws)?
+                    .iter()
+                    .map(Into::into)
+                    .collect();
+                to_value(200, &ConsentList { items })
+            }),
+        ),
+        ("GET", ["operations", id]) => (
+            "operations/{operation_id}",
+            Box::new(move || {
+                let q = query_params(query, &["principal_id", "client", "conversation"])?;
+                let need =
+                    |k: &str| qget(&q, k).ok_or_else(|| ServiceError::invalid(k, "required"));
+                let s = svc.operation_status(
+                    p,
+                    ws,
+                    need("principal_id")?,
+                    id,
+                    need("client")?,
+                    need("conversation")?,
+                )?;
+                to_value(200, &OperationStatusDto::new(id, &s))
             }),
         ),
         ("GET", ["sharing"]) => (

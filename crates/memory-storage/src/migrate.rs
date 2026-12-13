@@ -97,6 +97,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "branch_overlay",
         include_str!("../migrations/0018_branch_overlay.sql"),
     ),
+    (
+        19,
+        "operation_consent",
+        include_str!("../migrations/0019_operation_consent.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {
@@ -373,6 +378,7 @@ mod tests {
             "4f8c934cca6ee64c8ab37b471dbe2aec1206fd533c005bfad7931031e70ba979",
             "4cc1f38504c99b3bbd746ed4b74c40ae102feaa52642ff85c9cfca1ebabdae2b",
             "9dbdf2aa35aed759d6cf928fdbb82d37aa665a7fef81321d3ba15e055abbd265",
+            "16cf28e05573e3fc3dff57d327562deda814b41c4e72efc065bca1d9d3a2faf9",
         ];
         assert_eq!(released.len(), MIGRATIONS.len());
         for ((version, _, sql), expected) in MIGRATIONS.iter().zip(released) {

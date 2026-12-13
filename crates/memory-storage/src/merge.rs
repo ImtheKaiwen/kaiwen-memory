@@ -766,6 +766,7 @@ pub(crate) fn apply(
         expect_impact: None,
         limits: *limits,
         initial_label: None,
+        operation: None,
     };
     let labels: Vec<(String, Privacy)> = p
         .memories

@@ -1022,3 +1022,106 @@ impl From<&Replay> for ReplayDto {
         }
     }
 }
+
+// ----------------------------------------------------------------- consent and operations
+
+/// The owner allows one client conversation. The vault issues the generation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GrantConsentRequest {
+    /// The agent principal the conversation acts as.
+    pub principal_id: String,
+    pub client: String,
+    /// Opaque hexadecimal identifier of the client conversation.
+    pub conversation: String,
+    pub capture: bool,
+    pub read: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevokeConsentRequest {
+    pub principal_id: String,
+    pub client: String,
+    pub conversation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConsentRevokedDto {
+    /// False: no generation was current.
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConsentDto {
+    pub principal_id: String,
+    pub client: String,
+    pub conversation: String,
+    pub generation: String,
+    pub capture: bool,
+    pub read: bool,
+    pub granted_by: String,
+    pub granted_at: String,
+}
+
+impl From<&memory_core::operation::ConsentGrant> for ConsentDto {
+    fn from(g: &memory_core::operation::ConsentGrant) -> Self {
+        Self {
+            principal_id: g.principal_id.clone(),
+            client: g.client.clone(),
+            conversation: g.conversation.clone(),
+            generation: g.generation.clone(),
+            capture: g.capture,
+            read: g.read,
+            granted_by: g.granted_by.clone(),
+            granted_at: ts(g.granted_at_us),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConsentList {
+    pub items: Vec<ConsentDto>,
+}
+
+/// One logical operation as its owner may inspect it: identities, no content and no digest.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OperationStatusDto {
+    pub operation_id: String,
+    /// The vault recorded the operation (with its commit, checkpoint or accepted batch). False:
+    /// nothing was written under this identity.
+    pub recorded: bool,
+    /// committed, saved, or the state of an accepted batch (accepted, processing, processed,
+    /// quarantined, rejected, gone). Only `committed` and `saved` mean the content is in memory.
+    pub state: Option<String>,
+    /// The request digest was removed by a redaction.
+    pub redacted: bool,
+    pub tool: Option<String>,
+    pub session_id: Option<String>,
+    pub generation: Option<String>,
+    /// commit, checkpoint or event.
+    pub result: Option<String>,
+    pub result_ref: Option<String>,
+    pub committed_at: Option<String>,
+    /// The generation that is current for the conversation now; absent if none is.
+    pub current_generation: Option<String>,
+}
+
+impl OperationStatusDto {
+    pub fn new(id: &str, s: &memory_core::operation::OperationStatus) -> Self {
+        let r = s.record.as_ref();
+        Self {
+            operation_id: id.into(),
+            recorded: r.is_some(),
+            state: s.result_state.clone(),
+            redacted: r.is_some_and(|r| r.redacted),
+            tool: r.map(|r| r.context.tool.clone()),
+            session_id: r.map(|r| r.context.session_id.clone()),
+            generation: r.map(|r| r.context.generation.clone()),
+            result: r.map(|r| r.result.as_str().into()),
+            result_ref: r.map(|r| r.result_ref.clone()),
+            committed_at: r.map(|r| ts(r.created_at_us)),
+            current_generation: s.current_generation.clone(),
+        }
+    }
+}

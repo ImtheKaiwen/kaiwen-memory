@@ -24,6 +24,7 @@ mod routes_m3;
 
 use memory_core::ids::new_id;
 use memory_core::model::Principal;
+use memory_core::operation::OperationContext;
 use memory_core::{MemoryService, ServiceError, StoreError};
 use memory_protocol::*;
 use memory_storage::{SqliteStore, StoreOptions, VaultConfig, VaultPaths, acquire_daemon_lock};
@@ -761,6 +762,35 @@ fn guard(
             "Content-Type must be application/json",
         ));
     }
+    // 4. a logical operation of the MCP contract: a claim, verified by the writer. It is taken only
+    // by the writes of that contract, and never mixed with another idempotency key.
+    let idem = req.header("Idempotency-Key");
+    let operation = match req.header(memory_core::operation::HEADER) {
+        None => None,
+        Some(h) => {
+            let bad = |m: &str| ServiceError::invalid(memory_core::operation::HEADER, m);
+            let op = OperationContext::parse(h).map_err(bad)?;
+            let takes = matches!(
+                (method, segs.as_slice()),
+                (
+                    "POST",
+                    [
+                        "v1",
+                        "workspaces",
+                        _,
+                        "memories" | "relations" | "checkpoints" | "events"
+                    ]
+                ) | ("PATCH", ["v1", "workspaces", _, "memories", _])
+            );
+            if !takes {
+                return Err(bad("this route takes no logical operation").into());
+            }
+            if idem.is_some_and(|k| k != op.key()) {
+                return Err(bad("a different Idempotency-Key was given").into());
+            }
+            Some(op)
+        }
+    };
     route(
         shared,
         principal.as_ref(),
@@ -768,7 +798,8 @@ fn guard(
         &segs,
         query,
         &req.body,
-        req.header("Idempotency-Key"),
+        idem,
+        operation.as_ref(),
         template,
     )
 }
@@ -938,6 +969,7 @@ fn route(
     query: &str,
     body: &[u8],
     idem: Option<&str>,
+    operation: Option<&OperationContext>,
     template: &mut String,
 ) -> Outcome {
     let svc = &shared.svc;
@@ -948,7 +980,8 @@ fn route(
         return to_value(200, &HealthDto::from(&h));
     };
     let no_query = |q: &str| query_params(q, &[]).map(|_| ());
-    if let Some(outcome) = routes_m3::route(svc, p, method, segs, query, body, template) {
+    if let Some(outcome) = routes_m3::route(svc, p, method, segs, query, body, operation, template)
+    {
         return outcome;
     }
     let mut set = |t: &str| *template = t.to_string();
@@ -984,7 +1017,11 @@ fn route(
             set("/v1/workspaces/{workspace_id}/memories");
             let r: CreateMemoryRequest = parse_json(body)?;
             let origin = r.origin_session_id.clone();
-            let w = svc.create_memory_from(p, ws, r.into_core()?, idem, origin.as_deref())?;
+            let (req, origin) = (r.into_core()?, origin.as_deref());
+            let w = match operation {
+                Some(op) => svc.create_memory_operation(p, ws, req, origin, op)?,
+                None => svc.create_memory_from(p, ws, req, idem, origin)?,
+            };
             to_value(
                 if w.replayed { 200 } else { 201 },
                 &MemoryWriteResponse::from(&w),
@@ -1035,7 +1072,11 @@ fn route(
             let r: UpdateMemoryRequest = parse_json(body)?;
             let origin = r.origin_session_id.clone();
             let patch = r.into_core()?;
-            let w = svc.update_memory_from(p, ws, id, patch, idem, origin.as_deref())?;
+            let origin = origin.as_deref();
+            let w = match operation {
+                Some(op) => svc.update_memory_operation(p, ws, id, patch, origin, op)?,
+                None => svc.update_memory_from(p, ws, id, patch, idem, origin)?,
+            };
             to_value(200, &MemoryWriteResponse::from(&w))
         }
         ("POST", ["v1", "workspaces", ws, "memories", id, "archive"]) => {
@@ -1246,7 +1287,10 @@ fn route(
         ("POST", ["v1", "workspaces", ws, "relations"]) => {
             set("/v1/workspaces/{workspace_id}/relations");
             let r: RelationRequest = parse_json(body)?;
-            let w = svc.add_relation(p, ws, r.into_core()?, idem)?;
+            let w = match operation {
+                Some(op) => svc.add_relation_operation(p, ws, r.into_core()?, op)?,
+                None => svc.add_relation(p, ws, r.into_core()?, idem)?,
+            };
             to_value(
                 if w.replayed { 200 } else { 201 },
                 &RelationWriteResponse {

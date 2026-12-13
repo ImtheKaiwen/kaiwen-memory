@@ -1,12 +1,11 @@
-//! The first four tests CHARACTERISE the behaviour WITHOUT an `operation_id` (finding B; still the
-//! behaviour when none is given: no implicit retry or deduplication). The tests after them cover the
-//! caller-chosen `operation_id` contract (ADR-0052 B). Design evidence for the atomic write and retry contract: what idempotency key the
-//! MCP adapter gives a write, and what a retry of the same logical write looks like to the daemon.
-//! A fake loopback daemon records `Idempotency-Key` and the body of every request, so the scenarios
-//! are deterministic. Synthetic data only. These tests CHARACTERISE the current behaviour; they do
-//! not assert the proposed contract (docs/adr/0052-atomic-write-and-retry-contract.md).
+//! ADR-0052 part B on the adapter's side: which identity each write gets, when it is recorded, and
+//! which attempts never leave this machine. A fake loopback daemon records the headers and body of
+//! every request, so the scenarios are deterministic. What the vault does with an identity is
+//! tested in `memory-storage/tests/wp05_operations.rs` and, end to end, in
+//! `memory-cli/tests/m4_e2e.rs`. Synthetic data only.
 
-use memory_agent::binding::{Scope, claim};
+use memory_agent::binding::{self, claim};
+use memory_agent::journal::{Attempt, Began, Origin, Refusal, Scope, State, begin, logical_id};
 use memory_agent::{Api, ClientKind, Layout, Root, consent, mcp};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Cursor, Read, Write};
@@ -19,7 +18,10 @@ use tempfile::TempDir;
 struct Seen {
     request: String,
     key: Option<String>,
+    operation: Value,
     body: Value,
+    /// The journal as it was on disk when the request arrived.
+    journal: String,
 }
 
 /// Answers every request with `status`; records what it was sent.
@@ -32,6 +34,7 @@ fn fake_daemon(dir: &std::path::Path, status: u16) -> Arc<Mutex<Vec<Seen>>> {
     .unwrap();
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
     let log = seen.clone();
+    let journal = dir.join("integrations/journal/claude-code/operations.json");
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
@@ -39,7 +42,7 @@ fn fake_daemon(dir: &std::path::Path, status: u16) -> Arc<Mutex<Vec<Seen>>> {
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             let request = line.split(' ').take(2).collect::<Vec<_>>().join(" ");
-            let (mut length, mut key) = (0, None);
+            let (mut length, mut key, mut operation) = (0, None, Value::Null);
             loop {
                 let mut header = String::new();
                 reader.read_line(&mut header).unwrap();
@@ -53,6 +56,9 @@ fn fake_daemon(dir: &std::path::Path, status: u16) -> Arc<Mutex<Vec<Seen>>> {
                     if k.eq_ignore_ascii_case("idempotency-key") {
                         key = Some(v.trim().to_string());
                     }
+                    if k.eq_ignore_ascii_case("kaiwen-operation") {
+                        operation = serde_json::from_str(v.trim()).unwrap();
+                    }
                 }
             }
             let mut raw = vec![0; length];
@@ -60,7 +66,9 @@ fn fake_daemon(dir: &std::path::Path, status: u16) -> Arc<Mutex<Vec<Seen>>> {
             log.lock().unwrap().push(Seen {
                 request,
                 key,
+                operation,
                 body: serde_json::from_slice(&raw).unwrap_or(Value::Null),
+                journal: std::fs::read_to_string(&journal).unwrap_or_default(),
             });
             let body = if status < 400 {
                 json!({"id": "mem_synthetic", "results": []})
@@ -110,7 +118,7 @@ fn case() -> Case {
 
 impl Case {
     fn announce(&self, tool: &str, args: &Value, call_id: &str) {
-        let scope = Scope {
+        let scope = binding::Scope {
             workspace_id: "ws_synthetic",
             project_id: None,
             principal_id: "pr_synthetic",
@@ -128,7 +136,7 @@ impl Case {
     }
 
     fn announce_as(&self, tool: &str, args: &Value, call_id: &str, token: &str, session: &str) {
-        let scope = Scope {
+        let scope = binding::Scope {
             workspace_id: "ws_synthetic",
             project_id: None,
             principal_id: "pr_synthetic",
@@ -149,13 +157,27 @@ impl Case {
         self.token.split_once(':').unwrap().1.to_string()
     }
 
-    fn journal_scope<'a>(&'a self, generation: &'a str) -> memory_agent::journal::Scope<'a> {
-        memory_agent::journal::Scope {
+    fn journal_scope<'a>(&'a self, generation: &'a str) -> Scope<'a> {
+        Scope {
             workspace_id: "ws_synthetic",
             principal_id: "pr_synthetic",
             session_id: "ses_synthetic",
+            conversation: &self.code,
             generation,
         }
+    }
+
+    /// The recorded operations that still wait for an outcome.
+    fn pending(&self) -> Vec<memory_agent::journal::InspectView> {
+        let (all, _) = memory_agent::journal::inspect(&self.layout).unwrap();
+        all.into_iter()
+            .filter(|o| o.state == memory_agent::journal::State::Pending)
+            .collect()
+    }
+
+    fn journal_file(&self) -> std::path::PathBuf {
+        let dir = self.layout.data_dir.join("integrations/journal");
+        dir.join("claude-code/operations.json")
     }
 
     /// One `tools/call` in a fresh server process (a restart between calls changes nothing the
@@ -261,7 +283,7 @@ fn the_key_is_neither_scoped_nor_derived_from_anything_the_caller_can_repeat() {
     let sent = writes(&seen, "/memories");
     assert!(
         sent.iter()
-            .all(|s| s.key.as_deref().is_some_and(|k| k.starts_with("mcp-")))
+            .all(|s| s.key.as_deref().is_some_and(|k| k.starts_with("mcpop-")))
     );
     assert_ne!(sent[0].key, sent[1].key);
 }
@@ -289,14 +311,15 @@ fn the_same_operation_id_gives_the_same_key_across_call_ids_and_processes() {
     );
     // the operation id is a header-level identity, never stored content
     assert!(!sent[0].body.to_string().contains("op-1"));
+    let id = logical_id("memory_remember", "op-1");
+    assert_eq!(sent[0].key, Some(format!("mcpop-{id}")));
+    // the claim the vault checks: the whole scope, the same for every attempt
     assert_eq!(
-        sent[0].key,
-        Some(mcp::operation_key(
-            "memory_remember",
-            "ses_synthetic",
-            "op-1"
-        ))
+        sent[0].operation,
+        json!({"id": id, "tool": "memory_remember", "client": "claude-code",
+            "conversation": c.code, "session_id": "ses_synthetic", "generation": c.generation()})
     );
+    assert_eq!(sent[0].operation, sent[1].operation);
 }
 
 #[test]
@@ -323,13 +346,8 @@ fn another_operation_id_or_another_tool_is_another_write() {
         "no silent deduplication without a named identity: {keys:?}"
     );
     assert_ne!(
-        mcp::operation_key("memory_remember", "ses_synthetic", "op-a"),
-        mcp::operation_key("memory_link", "ses_synthetic", "op-a")
-    );
-    assert_ne!(
-        mcp::operation_key("memory_remember", "ses_synthetic", "op-a"),
-        mcp::operation_key("memory_remember", "ses_other", "op-a"),
-        "the same id in another conversation is another write"
+        logical_id("memory_remember", "op-a"),
+        logical_id("memory_link", "op-a")
     );
 }
 
@@ -371,13 +389,11 @@ fn operation_id_is_accepted_only_where_something_is_written() {
     c.announce("memory_recall", &read, "toolu_read00001");
     let out = c.call("memory_recall", &read, "toolu_read00001");
     assert!(out["error"].is_object(), "{out}");
-    // checkpoints have no daemon-side idempotency, so they do not take one at all
-    for (action, id) in [("latest", "toolu_latest0001"), ("save", "toolu_save000001")] {
-        let a = json!({"action": action, "operation_id": "op-l"});
-        c.announce("memory_checkpoint", &a, id);
-        let out = c.call("memory_checkpoint", &a, id);
-        assert!(out["error"].is_object(), "{action}: {out}");
-    }
+    // reading the latest checkpoint is not a write; saving one is
+    let a = json!({"action": "latest", "operation_id": "op-l"});
+    c.announce("memory_checkpoint", &a, "toolu_latest0001");
+    let out = c.call("memory_checkpoint", &a, "toolu_latest0001");
+    assert!(out.to_string().contains("INVALID_ARGUMENT"), "{out}");
     assert!(
         seen.lock().unwrap().is_empty(),
         "nothing reached the daemon"
@@ -452,8 +468,7 @@ fn the_journal_records_the_identity_and_the_outcome_without_content() {
     let c = case();
     let seen = fake_daemon(c.layout.data_dir.as_path(), 503); // unknown outcome
     let _ = send(&c, &remember("op-j1"), "toolu_journal001");
-    let gen_ = c.generation();
-    let p = memory_agent::journal::pending(&c.layout, c.journal_scope(&gen_)).unwrap();
+    let p = c.pending();
     assert_eq!(p.len(), 1, "an unknown outcome stays pending");
     assert_eq!(p[0].tool, "memory_remember");
     // a retry of the same request is allowed and reaches the daemon again under the same key
@@ -462,13 +477,7 @@ fn the_journal_records_the_identity_and_the_outcome_without_content() {
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].key, sent[1].key);
     // the file holds identities and digests only
-    let file = std::fs::read_dir(c.layout.data_dir.join("integrations/journal"))
-        .unwrap()
-        .flatten()
-        .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
-        .find(|f| f.file_name() == "operations.json")
-        .unwrap();
-    let text = std::fs::read_to_string(file.path()).unwrap();
+    let text = std::fs::read_to_string(c.journal_file()).unwrap();
     for forbidden in ["op-j1", "zzsecretcontent", "decision", "synthetic-token"] {
         assert!(
             !text.contains(forbidden),
@@ -482,12 +491,7 @@ fn a_finished_operation_is_no_longer_pending() {
     let c = case();
     let _seen = fake_daemon(c.layout.data_dir.as_path(), 200);
     let _ = send(&c, &remember("op-j2"), "toolu_journal003");
-    let gen_ = c.generation();
-    assert!(
-        memory_agent::journal::pending(&c.layout, c.journal_scope(&gen_))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(c.pending().is_empty());
 }
 
 #[test]
@@ -538,13 +542,6 @@ fn an_id_from_an_earlier_authorization_never_becomes_a_new_write() {
         1,
         "nothing was sent under the new generation"
     );
-    // the old pending operation is not listed under the new authorization
-    let new_gen = again.token().split_once(':').unwrap().1.to_string();
-    assert!(
-        memory_agent::journal::pending(&c.layout, c.journal_scope(&new_gen))
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[test]
@@ -569,230 +566,122 @@ fn an_id_used_in_another_conversation_is_refused() {
 }
 
 #[test]
-fn a_corrupt_journal_refuses_named_operations_and_nothing_else() {
+fn a_corrupt_or_vanished_journal_stops_every_write_and_is_not_repaired() {
     let c = case();
     let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
     let _ = send(&c, &remember("op-j6"), "toolu_journal011");
-    let dir = c.layout.data_dir.join("integrations/journal");
-    let file = std::fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
-        .find(|f| f.file_name() == "operations.json")
-        .unwrap()
-        .path();
-    std::fs::write(&file, b"{ not json").unwrap();
-    let out = send(&c, &remember("op-j6"), "toolu_journal012");
-    assert!(
-        out.to_string().contains("OPERATION_JOURNAL_UNAVAILABLE"),
-        "{out}"
-    );
-    assert_eq!(writes(&seen, "/memories").len(), 1, "nothing was sent");
-    // the file is not repaired or replaced behind the user's back
-    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
-    // a write that names no operation id does not depend on the journal
+    let file = c.journal_file();
+    let good = std::fs::read(&file).unwrap();
     let plain = json!({"title": "t", "content": "c"});
-    let _ = send(&c, &plain, "toolu_journal013");
-    assert_eq!(writes(&seen, "/memories").len(), 2);
+    let mut n = 0;
+    let mut refused = |why: &str| {
+        for args in [&remember("op-j6"), &plain] {
+            n += 1;
+            let out = send(&c, args, &format!("toolu_broken{n:04}"));
+            assert!(
+                out.to_string().contains("OPERATION_JOURNAL_UNAVAILABLE"),
+                "{why}: {out}"
+            );
+        }
+        assert_eq!(
+            writes(&seen, "/memories").len(),
+            1,
+            "{why}: nothing was sent"
+        );
+    };
+    std::fs::write(&file, b"{ not json").unwrap();
+    refused("corrupt");
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
+    std::fs::write(&file, b"{\"format\":\"kaiwen.operation-journal/9\"}").unwrap();
+    refused("a newer format");
+    std::fs::remove_file(&file).unwrap();
+    refused("vanished");
+    // reading memory does not depend on it
+    let read = json!({"query": "x"});
+    c.announce("memory_recall", &read, "toolu_read00002");
+    assert!(
+        !c.call("memory_recall", &read, "toolu_read00002")
+            .to_string()
+            .contains("JOURNAL")
+    );
+    // the original file restores the identities
+    std::fs::write(&file, good).unwrap();
+    let out = send(&c, &remember("op-j6"), "toolu_journal012");
+    assert!(out["result"]["isError"] == json!(false), "{out}");
+    let sent = writes(&seen, "/memories");
+    assert_eq!(sent[0].key, sent[1].key);
+}
+
+const DAY: i64 = 86_400_000_000;
+
+fn attempt<'a>(id: &'a str, origin: Origin) -> Attempt<'a> {
+    Attempt {
+        id,
+        origin,
+        tool: "memory_remember",
+        payload_digest: "d",
+    }
 }
 
 #[test]
 fn an_expired_record_keeps_refusing_the_id() {
-    use memory_agent::journal::{Refusal, Scope, begin};
     let c = case();
     let gen_ = c.generation();
-    let key = mcp::operation_key("memory_remember", "ses_synthetic", "op-j7");
-    let fam = memory_agent::journal::family("memory_remember", "op-j7");
-    let scope = |session: &'static str| Scope {
-        workspace_id: "ws_synthetic",
-        principal_id: "pr_synthetic",
-        session_id: session,
-        generation: &gen_,
+    let here = c.journal_scope(&gen_);
+    let other = Scope {
+        session_id: "ses_other",
+        ..here
     };
-    let day = 86_400_000_000i64;
-    let t0 = 1_000 * day;
-    begin(
-        &c.layout,
-        scope("ses_synthetic"),
-        &key,
-        &fam,
-        "memory_remember",
-        "d",
-        t0,
-        30,
-    )
-    .unwrap();
+    let id = logical_id("memory_remember", "op-j7");
+    let go =
+        |s: Scope, at: i64, days: u64| begin(&c.layout, s, attempt(&id, Origin::Caller), at, days);
+    let t0 = 1_000 * DAY;
+    go(here, t0, 30).unwrap();
     // a retry inside the retention is still the same identity
-    assert!(
-        begin(
-            &c.layout,
-            scope("ses_synthetic"),
-            &key,
-            &fam,
-            "memory_remember",
-            "d",
-            t0 + 29 * day,
-            30
-        )
-        .is_ok()
-    );
-    // past the retention it is a tombstone: never a fresh write, in any conversation
-    for (session, at) in [
-        ("ses_synthetic", t0 + 31 * day),
-        ("ses_other", t0 + 32 * day),
-        ("ses_synthetic", t0 + 400 * day),
-    ] {
-        let r = begin(
-            &c.layout,
-            scope(session),
-            &key,
-            &fam,
-            "memory_remember",
-            "d",
-            at,
-            30,
-        );
-        assert_eq!(r, Err(Refusal::Expired), "{session}");
+    assert!(matches!(
+        go(here, t0 + 29 * DAY, 30),
+        Ok(Began::Retry(State::Pending))
+    ));
+    // past it, only the identity remains: never a fresh write, in any conversation, ever
+    for (s, at) in [(here, 31), (other, 32), (here, 400), (here, 4_000)] {
+        assert_eq!(go(s, t0 + at * DAY, 30), Err(Refusal::Expired));
     }
-    // a retention of 0 is raised to the floor: an entry is not expired a moment after it is made
-    let key2 = mcp::operation_key("memory_remember", "ses_synthetic", "op-j7b");
-    let fam2 = memory_agent::journal::family("memory_remember", "op-j7b");
-    begin(
-        &c.layout,
-        scope("ses_synthetic"),
-        &key2,
-        &fam2,
-        "memory_remember",
-        "d",
-        t0,
-        0,
-    )
-    .unwrap();
-    assert!(
-        begin(
-            &c.layout,
-            scope("ses_synthetic"),
-            &key2,
-            &fam2,
-            "memory_remember",
-            "d",
-            t0 + 1_000_000,
-            0
-        )
-        .is_ok()
-    );
-}
-
-#[test]
-fn a_vanished_journal_is_not_an_empty_one_and_done_is_never_downgraded() {
-    let c = case();
-    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
-    let _ = send(&c, &remember("op-j11"), "toolu_journal019");
-    let dir = c.layout.data_dir.join("integrations/journal");
-    let file = std::fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
-        .find(|f| f.file_name() == "operations.json")
-        .unwrap()
-        .path();
-    std::fs::remove_file(&file).unwrap();
-    let out = send(&c, &remember("op-j11"), "toolu_journal020");
-    assert!(
-        out.to_string().contains("OPERATION_JOURNAL_UNAVAILABLE"),
-        "{out}"
-    );
+    let (live, usage) = memory_agent::journal::inspect(&c.layout).unwrap();
     assert_eq!(
-        writes(&seen, "/memories").len(),
-        1,
-        "nothing was sent after the journal vanished"
+        (live.len(), usage.tombstones),
+        (0, 1),
+        "recovery metadata went"
     );
+    // a retention of 0 is raised to the floor: an entry is not expired a moment after it is made
+    let id2 = logical_id("memory_remember", "op-j7b");
+    let a = attempt(&id2, Origin::Caller);
+    begin(&c.layout, here, a, t0, 0).unwrap();
+    assert!(begin(&c.layout, here, a, t0 + 1_000_000, 0).is_ok());
 }
 
 #[test]
 fn concurrent_attempts_leave_one_consistent_record() {
     let c = case();
-    let key = mcp::operation_key("memory_remember", "ses_synthetic", "op-j8");
-    let fam = memory_agent::journal::family("memory_remember", "op-j8");
+    let id = logical_id("memory_remember", "op-j8");
     let gen_ = c.generation();
-    let layout = c.layout.clone();
-    let handles: Vec<_> = (0..8)
-        .map(|_| {
-            let (layout, key, fam, gen_) = (layout.clone(), key.clone(), fam.clone(), gen_.clone());
-            std::thread::spawn(move || {
-                memory_agent::journal::begin(
-                    &layout,
-                    memory_agent::journal::Scope {
-                        workspace_id: "ws_synthetic",
-                        principal_id: "pr_synthetic",
-                        session_id: "ses_synthetic",
-                        generation: &gen_,
-                    },
-                    &key,
-                    &fam,
-                    "memory_remember",
-                    "digest",
-                    memory_core::time::now_us(),
-                    30,
-                )
+    let results: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    let a = attempt(&id, Origin::Caller);
+                    let now = memory_core::time::now_us();
+                    begin(&c.layout, c.journal_scope(&gen_), a, now, 30).unwrap()
+                })
             })
-        })
-        .collect();
-    let results: Vec<_> = handles
-        .into_iter()
-        .map(|h| h.join().unwrap().unwrap())
-        .collect();
-    use memory_agent::journal::Began;
+            .collect();
+        all.into_iter().map(|h| h.join().unwrap()).collect()
+    });
     assert_eq!(
         results.iter().filter(|r| **r == Began::Fresh).count(),
         1,
         "{results:?}"
     );
-    assert_eq!(
-        memory_agent::journal::pending(&c.layout, c.journal_scope(&gen_))
-            .unwrap()
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn the_pending_view_is_limited_to_the_asking_scope() {
-    let c = case();
-    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
-    let _ = send(&c, &remember("op-j9"), "toolu_journal017");
-    let gen_ = c.generation();
-    let mine = c.journal_scope(&gen_);
-    assert_eq!(
-        memory_agent::journal::pending(&c.layout, mine)
-            .unwrap()
-            .len(),
-        1
-    );
-    for other in [
-        memory_agent::journal::Scope {
-            workspace_id: "ws_other",
-            ..mine
-        },
-        memory_agent::journal::Scope {
-            principal_id: "pr_other",
-            ..mine
-        },
-        memory_agent::journal::Scope {
-            session_id: "ses_other",
-            ..mine
-        },
-        memory_agent::journal::Scope {
-            generation: "other-generation",
-            ..mine
-        },
-    ] {
-        assert!(
-            memory_agent::journal::pending(&c.layout, other)
-                .unwrap()
-                .is_empty()
-        );
-    }
+    assert_eq!(c.pending().len(), 1);
 }
 
 #[test]
@@ -801,10 +690,498 @@ fn the_owner_can_inspect_operations_read_only() {
     let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
     let _ = send(&c, &remember("op-j10"), "toolu_journal018");
     let v = memory_agent::journal::inspect(&c.layout).unwrap();
-    assert_eq!(v.len(), 1);
-    assert_eq!(v[0].state, memory_agent::journal::State::Pending);
-    let text = serde_json::to_string(&v).unwrap();
+    assert_eq!((v.0.len(), v.0[0].state), (1, State::Pending));
+    let text = serde_json::to_string(&v.0).unwrap();
     assert!(!text.contains("op-j10") && !text.contains("zzsecretcontent"));
     // inspecting changes nothing
     assert_eq!(memory_agent::journal::inspect(&c.layout).unwrap(), v);
+}
+
+// ---------------------------------------------------------------------------------------------
+// WP-05A: generated identities, outcomes, capacity, recovery.
+
+fn detail(out: &Value) -> Value {
+    out["result"]["structuredContent"]["error"].clone()
+}
+
+#[test]
+fn a_write_without_an_id_is_recorded_under_a_generated_one_before_it_is_sent() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let plain = json!({"title": "decision", "content": "zzsecretcontent"});
+    let out = send(&c, &plain, "toolu_auto000001");
+    let sent = writes(&seen, "/memories");
+    let id = sent[0].operation["id"].as_str().unwrap();
+    assert!(
+        sent[0].journal.contains(id),
+        "on disk BEFORE the request arrived"
+    );
+    assert!(sent[0].journal.contains("pending"));
+    // the caller is told which operation is in doubt, and can repeat exactly that one
+    let e = detail(&out);
+    assert_eq!(e["outcome"], "unknown", "{out}");
+    let name = e["operation_id"].as_str().unwrap().to_string();
+    assert!(name.starts_with("auto-") && !sent[0].journal.contains(&name));
+    let mut again = plain.clone();
+    again["operation_id"] = json!(name);
+    let _ = send(&c, &again, "toolu_auto000002");
+    let sent = writes(&seen, "/memories");
+    assert_eq!((sent.len(), &sent[0].key), (2, &sent[1].key));
+    // with other arguments it is refused, and an id nobody was given starts nothing
+    let mut other = again.clone();
+    other["content"] = json!("something else");
+    let out = send(&c, &other, "toolu_auto000003");
+    assert_eq!(detail(&out)["code"], "OPERATION_ID_CONFLICT");
+    other["operation_id"] = json!("auto-op_00000000000000000000000000000000");
+    let out = send(&c, &other, "toolu_auto000004");
+    assert_eq!(detail(&out)["code"], "OPERATION_ID_UNKNOWN");
+    assert_eq!(writes(&seen, "/memories").len(), 2);
+    // the same payload without an id is a separate write, never inferred to be a retry
+    let _ = send(&c, &plain, "toolu_auto000005");
+    let sent = writes(&seen, "/memories");
+    assert_ne!(sent[0].key, sent[2].key);
+}
+
+#[test]
+fn a_refusal_settles_only_an_operation_whose_every_attempt_is_known() {
+    let c = case();
+    // refused at the first attempt: nothing was written
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 400);
+    let out = send(&c, &remember("op-r1"), "toolu_settle0001");
+    assert!(detail(&out)["outcome"].is_null(), "{out}");
+    assert!(c.pending().is_empty());
+    // tried again after the refusal, with an unknown outcome: in doubt, not "refused"
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-r1"), "toolu_settle0006");
+    assert_eq!(c.pending().len(), 1);
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-r1"), "toolu_settle0007");
+    assert!(c.pending().is_empty());
+    // unknown first, refused later: the first attempt may still have written
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-r2"), "toolu_settle0002");
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 400);
+    let _ = send(&c, &remember("op-r2"), "toolu_settle0003");
+    assert_eq!(c.pending().len(), 1);
+    // and answered: done, whatever a later attempt meets
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-r2"), "toolu_settle0004");
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let _ = send(&c, &remember("op-r2"), "toolu_settle0005");
+    assert!(c.pending().is_empty());
+}
+
+#[test]
+fn a_checkpoint_save_is_an_operation() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let args = json!({"action": "save", "task": "t", "remaining": ["r"], "operation_id": "cp-1"});
+    for id in ["toolu_cp00000001", "toolu_cp00000002"] {
+        c.announce("memory_checkpoint", &args, id);
+        let _ = c.call("memory_checkpoint", &args, id);
+    }
+    let sent = writes(&seen, "/checkpoints");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].operation, sent[1].operation);
+    assert_eq!(sent[0].operation["tool"], "memory_checkpoint");
+    assert_eq!(sent[0].operation["session_id"], sent[0].body["session_id"]);
+}
+
+/// Fills the journal file directly: entries in one state, some of them generated.
+fn fill(c: &Case, entries: usize, state: &str, generated: bool, tombstones: usize) {
+    let gen_ = c.generation();
+    let list: Vec<Value> = (0..entries)
+        .map(|i| {
+            json!({"id": format!("{i:032x}"), "tool": "memory_remember", "workspace_id": "ws_synthetic",
+                "principal_id": "pr_synthetic", "conversation": c.code, "session_id": "ses_synthetic",
+                "generation": gen_, "payload_digest": "d", "state": state, "generated": generated,
+                "created_us": i, "updated_us": memory_core::time::now_us()})
+        })
+        .collect();
+    let dead: Vec<String> = (0..tombstones)
+        .map(|i| format!("{:032x}", 1 << 40 | i))
+        .collect();
+    std::fs::create_dir_all(c.journal_file().parent().unwrap()).unwrap();
+    let file = json!({"format": "kaiwen.operation-journal/2", "entries": list, "tombstones": dead});
+    std::fs::write(c.journal_file(), file.to_string()).unwrap();
+}
+
+#[test]
+fn a_full_journal_drops_finished_metadata_never_an_identity() {
+    use memory_agent::journal::{MAX_ENTRIES, MAX_TOMBSTONES};
+    let c = case();
+    let gen_ = c.generation();
+    let now = memory_core::time::now_us();
+    let go =
+        |id: &str, o: Origin| begin(&c.layout, c.journal_scope(&gen_), attempt(id, o), now, 30);
+    let new = |n: usize| logical_id("memory_remember", &format!("new-{n}"));
+    let usage = || memory_agent::journal::inspect(&c.layout).unwrap().1;
+    let first = format!("{:032x}", 0);
+
+    // every outcome unknown: nothing may go, so nothing new starts
+    fill(&c, MAX_ENTRIES, "pending", false, 0);
+    for o in [Origin::Caller, Origin::Generated] {
+        assert!(
+            matches!(go(&new(1), o), Err(Refusal::Unavailable(_))),
+            "{o:?}"
+        );
+    }
+    assert!(
+        matches!(go(&first, Origin::Caller), Ok(Began::Retry(_))),
+        "a recorded one goes on"
+    );
+
+    // finished, caller-chosen: the oldest becomes a tombstone and stays refused
+    fill(&c, MAX_ENTRIES, "done", false, 0);
+    assert_eq!(go(&new(2), Origin::Caller), Ok(Began::Fresh));
+    assert_eq!((usage().entries, usage().tombstones), (MAX_ENTRIES, 1));
+    assert_eq!(go(&first, Origin::Caller), Err(Refusal::Expired));
+
+    // finished, generated: no tombstone is needed, the id cannot come back as a new write
+    fill(&c, MAX_ENTRIES, "done", true, 0);
+    assert_eq!(go(&new(3), Origin::Generated), Ok(Began::Fresh));
+    assert_eq!(usage().tombstones, 0);
+    assert_eq!(go(&first, Origin::Recorded), Err(Refusal::Unknown));
+
+    // no room for another tombstone: caller-chosen ids stop, nothing is forgotten
+    fill(&c, MAX_ENTRIES, "done", false, MAX_TOMBSTONES);
+    assert!(matches!(
+        go(&new(4), Origin::Caller),
+        Err(Refusal::Unavailable(_))
+    ));
+    assert!(matches!(
+        go(&new(4), Origin::Generated),
+        Err(Refusal::Unavailable(_))
+    ));
+    assert!(matches!(
+        go(&first, Origin::Caller),
+        Ok(Began::Retry(State::Done))
+    ));
+    fill(&c, 1, "done", true, MAX_TOMBSTONES);
+    assert!(matches!(
+        go(&new(5), Origin::Caller),
+        Err(Refusal::Unavailable(_))
+    ));
+    assert_eq!(
+        go(&new(5), Origin::Generated),
+        Ok(Began::Fresh),
+        "generated ids need no tombstone"
+    );
+    assert_eq!(usage().tombstones, MAX_TOMBSTONES);
+}
+
+#[test]
+fn a_journal_of_the_first_format_keeps_its_identities() {
+    let c = case();
+    let gen_ = c.generation();
+    let now = memory_core::time::now_us();
+    let (live, dead, doubt) = (
+        logical_id("memory_remember", "old-live"),
+        logical_id("memory_remember", "old-dead"),
+        logical_id("memory_remember", "old-doubt"),
+    );
+    let entry = |family: &str, state: &str| {
+        json!({"key": "mcpop-x", "family": family, "tool": "memory_remember", "workspace_id": "ws_synthetic",
+            "principal_id": "pr_synthetic", "session_id": "ses_synthetic", "generation": gen_,
+            "payload_digest": "d", "state": state, "created_us": now, "updated_us": now})
+    };
+    std::fs::create_dir_all(c.journal_file().parent().unwrap()).unwrap();
+    let file = json!({"format": "kaiwen.operation-journal/1", "entries": [entry(&live, "done"), entry(&dead, "expired"), entry(&doubt, "pending")]});
+    std::fs::write(c.journal_file(), file.to_string()).unwrap();
+    let go = |id: &str| {
+        let s = c.journal_scope(&gen_);
+        begin(&c.layout, s, attempt(id, Origin::Caller), now, 30)
+    };
+    assert_eq!(go(&live), Ok(Began::Retry(State::Done)));
+    assert_eq!(go(&dead), Err(Refusal::Expired));
+    // still in doubt: the same authorization may repeat it, a later one may not
+    assert_eq!(go(&doubt), Ok(Began::Retry(State::Pending)));
+    let later = Scope {
+        generation: "a-later-generation",
+        ..c.journal_scope(&gen_)
+    };
+    for id in [&live, &doubt] {
+        let a = attempt(id, Origin::Caller);
+        assert_eq!(
+            begin(&c.layout, later, a, now, 30),
+            Err(Refusal::EarlierAuthorization)
+        );
+    }
+    assert!(
+        std::fs::read_to_string(c.journal_file())
+            .unwrap()
+            .contains("operation-journal/2")
+    );
+}
+
+#[test]
+#[allow(clippy::result_large_err)]
+fn recovery_repeats_the_recorded_request_and_bypasses_nothing() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let args = json!({"title": "decision", "content": "zzsecretcontent"});
+    let _ = send(&c, &args, "toolu_recover001");
+    let id = c.pending()[0].operation.clone();
+    let api = || Api {
+        layout: c.layout.clone(),
+        timeout: Duration::from_secs(10),
+        daemon_alive: |_| true,
+    };
+    let recover = |a: &Value| {
+        let entry = memory_agent::journal::recorded(&c.layout, &id[..12], None).unwrap();
+        mcp::recover(api(), c.root.clone(), &entry, a.as_object().unwrap())
+    };
+    let seen = {
+        drop(seen);
+        fake_daemon(c.layout.data_dir.as_path(), 200)
+    };
+    let sent = || writes(&seen, "/memories").len();
+    // another payload, another tool's payload, another operation's id
+    for (bad, code) in [
+        (
+            json!({"title": "decision", "content": "other"}),
+            "OPERATION_ID_CONFLICT",
+        ),
+        (json!({"query": "x"}), "INVALID_ARGUMENT"),
+        (
+            json!({"title": "decision", "content": "zzsecretcontent", "operation_id": "mine"}),
+            "INVALID_ARGUMENT",
+        ),
+    ] {
+        assert_eq!(recover(&bad).unwrap_err().code(), code);
+    }
+    assert_eq!(sent(), 0);
+    recover(&args).unwrap();
+    assert_eq!(writes(&seen, "/memories")[0].operation["id"], json!(id));
+    assert!(c.pending().is_empty());
+    // a completed operation may be repeated (the vault replays it) and stays what it is
+    recover(&args).unwrap();
+    assert_eq!(sent(), 2);
+    // no consent, no recovery; a new consent does not adopt it either
+    consent::revoke(&c.layout, &c.code).unwrap();
+    assert_eq!(recover(&args).unwrap_err().code(), "CAPTURE_NOT_AUTHORIZED");
+    let code = consent::note_pending(&c.layout, "ws_synthetic", "conversation");
+    consent::allow(&c.layout, &code, true, true).unwrap();
+    assert_eq!(recover(&args).unwrap_err().code(), "CAPTURE_NOT_AUTHORIZED");
+    assert_eq!(sent(), 2);
+}
+
+/// The vault decides first, the local copy follows; neither side alone authorizes.
+#[test]
+fn consent_is_local_only_after_the_vault_recorded_it_and_gone_even_if_it_cannot_be_told() {
+    let c = case();
+    let before = consent::current(&c.layout, &c.code).unwrap();
+    let e = consent::allow_as(&c.layout, &c.code, true, true, |_| Err("down".into()));
+    assert!(e.is_err());
+    assert_eq!(consent::current(&c.layout, &c.code), Some(before));
+    let new = consent::allow_as(&c.layout, &c.code, true, false, |_| Ok("cg_1".into())).unwrap();
+    assert_eq!(new.token(), format!("{}:cg_1", c.code));
+    // the vault cannot be reached: gone here at once, noted, and finished by repeating
+    assert!(consent::revoke_as(&c.layout, &c.code, |_| Err("down".into())).is_err());
+    assert_eq!(consent::current(&c.layout, &c.code), None);
+    assert_eq!(consent::unconfirmed(&c.layout).len(), 1);
+    consent::revoke_as(&c.layout, &c.code, |_| Ok(())).unwrap();
+    assert!(consent::unconfirmed(&c.layout).is_empty());
+}
+
+/// A call that never leaves this process leaves nothing in doubt.
+#[test]
+fn a_call_that_is_never_sent_is_not_left_pending() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    // fails its own validation: not even recorded, so the id stays free for the corrected call
+    let bad = json!({"memory_id": "not/an id", "expected_revision": 1, "content": "x", "operation_id": "op-v"});
+    c.announce("memory_update", &bad, "toolu_never0001");
+    let out = c.call("memory_update", &bad, "toolu_never0001");
+    assert_eq!(detail(&out)["code"], "INVALID_ARGUMENT", "{out}");
+    let (all, _) = memory_agent::journal::inspect(&c.layout).unwrap();
+    assert!(all.is_empty());
+    let good = json!({"memory_id": "mem_1", "expected_revision": 1, "content": "x", "operation_id": "op-v"});
+    c.announce("memory_update", &good, "toolu_never0002");
+    let out = c.call("memory_update", &good, "toolu_never0002");
+    assert!(detail(&out).is_null(), "{out}");
+    assert_eq!(writes(&seen, "/memories/mem_1").len(), 1);
+    // no daemon at all: recorded, refused at once, and the caller may try the same id again
+    std::fs::remove_file(c.layout.data_dir.join("runtime.json")).unwrap();
+    let out = send(&c, &remember("op-down"), "toolu_never0003");
+    assert_eq!(detail(&out)["outcome"], "not_sent", "{out}");
+    assert_eq!(detail(&out)["operation_id"], "op-down");
+    assert!(c.pending().is_empty());
+}
+
+#[test]
+fn a_committed_write_whose_answer_does_not_fit_is_not_reported_as_failed() {
+    let c = case();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write(
+        c.layout.data_dir.join("runtime.json"),
+        json!({"address": listener.local_addr().unwrap().to_string()}).to_string(),
+    )
+    .unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            // the whole request, then the answer
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let body = json!({"id": "mem_1", "content": "x".repeat(70_000)}).to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 201 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let out = send(&c, &remember("op-big"), "toolu_big0000001");
+    let e = detail(&out);
+    assert_eq!(
+        (e["code"].as_str(), e["outcome"].as_str()),
+        (Some("RESULT_TOO_LARGE"), Some("committed")),
+        "{out}"
+    );
+    assert_eq!(e["operation_id"], "op-big");
+    assert!(c.pending().is_empty());
+}
+
+#[test]
+#[allow(clippy::result_large_err)]
+fn recovery_is_a_write_and_respects_the_external_source_mark() {
+    let c = case();
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 503);
+    let cp = json!({"action": "save", "task": "t", "remaining": ["r"]});
+    c.announce("memory_checkpoint", &cp, "toolu_cprecov001");
+    let _ = c.call("memory_checkpoint", &cp, "toolu_cprecov001");
+    let id = c.pending()[0].operation.clone();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let api = Api {
+        layout: c.layout.clone(),
+        timeout: Duration::from_secs(10),
+        daemon_alive: |_| true,
+    };
+    let entry = memory_agent::journal::recorded(&c.layout, &id, None).unwrap();
+    let go = |a: &Value| mcp::recover(api.clone(), c.root.clone(), &entry, a.as_object().unwrap());
+    // a read through the same tool is not the recorded write
+    assert_eq!(
+        go(&json!({"action": "latest"})).unwrap_err().code(),
+        "INVALID_ARGUMENT"
+    );
+    // after external content entered the conversation nothing of it is written, recovered or not
+    let mark = c.layout.sessions().join("external").join(&c.code);
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    std::fs::write(&mark, b"").unwrap();
+    assert_eq!(go(&cp).unwrap_err().code(), "CAPTURE_NOT_AUTHORIZED");
+    assert!(seen.lock().unwrap().is_empty());
+    std::fs::remove_file(&mark).unwrap();
+    go(&cp).unwrap();
+    assert_eq!(writes(&seen, "/checkpoints").len(), 1);
+}
+
+#[test]
+fn digests_can_be_scrubbed_and_one_id_in_two_workspaces_is_named_by_workspace() {
+    let c = case();
+    let gen_ = c.generation();
+    let now = memory_core::time::now_us();
+    let id = logical_id("memory_remember", "op-two");
+    let here = c.journal_scope(&gen_);
+    let there = Scope {
+        workspace_id: "ws_other",
+        ..here
+    };
+    for s in [here, there] {
+        begin(&c.layout, s, attempt(&id, Origin::Caller), now, 30).unwrap();
+    }
+    let e = memory_agent::journal::recorded(&c.layout, &id, None).unwrap_err();
+    assert!(e.contains("--workspace"), "{e}");
+    let one = memory_agent::journal::recorded(&c.layout, &id, Some("ws_other")).unwrap();
+    assert_eq!(one.workspace_id, "ws_other");
+    // a scrubbed entry keeps its identity; no request matches it any more
+    let n = memory_agent::journal::scrub(&c.layout, "ws_synthetic", |_| true).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(
+        begin(&c.layout, here, attempt(&id, Origin::Caller), now, 30),
+        Err(Refusal::Conflict)
+    );
+    assert!(matches!(
+        begin(&c.layout, there, attempt(&id, Origin::Caller), now, 30),
+        Ok(Began::Retry(_))
+    ));
+}
+
+/// F02: the tool is part of the identity the adapter derives.
+#[test]
+fn one_caller_id_under_two_tools_is_two_operations() {
+    let c = case();
+    let seen = fake_daemon(c.layout.data_dir.as_path(), 200);
+    let _ = send(&c, &remember("op-shared"), "toolu_tools00001");
+    let link =
+        json!({"kind": "related_to", "src": "mem_a", "dst": "mem_b", "operation_id": "op-shared"});
+    c.announce("memory_link", &link, "toolu_tools00002");
+    let out = c.call("memory_link", &link, "toolu_tools00002");
+    assert!(detail(&out).is_null(), "{out}");
+    let (a, b) = (
+        &writes(&seen, "/memories")[0],
+        &writes(&seen, "/relations")[0],
+    );
+    assert_ne!(a.operation["id"], b.operation["id"]);
+    assert_eq!(
+        a.operation["id"],
+        json!(logical_id("memory_remember", "op-shared"))
+    );
+    assert_eq!(
+        b.operation["id"],
+        json!(logical_id("memory_link", "op-shared"))
+    );
+}
+
+/// Expiry of an operation whose outcome is unknown: after the retention its recovery metadata goes
+/// like any other's, and its identity stays refused.
+#[test]
+fn an_operation_in_doubt_expires_into_a_refused_identity() {
+    let c = case();
+    let gen_ = c.generation();
+    let s = c.journal_scope(&gen_);
+    let t0 = 2_000 * DAY;
+    let (mine, made) = (
+        logical_id("memory_remember", "doubt"),
+        logical_id("memory_remember", "auto-x"),
+    );
+    begin(&c.layout, s, attempt(&mine, Origin::Caller), t0, 30).unwrap();
+    begin(&c.layout, s, attempt(&made, Origin::Generated), t0, 30).unwrap();
+    assert_eq!(c.pending().len(), 2);
+    let later = t0 + 31 * DAY;
+    assert_eq!(
+        begin(&c.layout, s, attempt(&mine, Origin::Caller), later, 30),
+        Err(Refusal::Expired)
+    );
+    assert_eq!(
+        begin(&c.layout, s, attempt(&made, Origin::Recorded), later, 30),
+        Err(Refusal::Unknown)
+    );
+    let (all, usage) = memory_agent::journal::inspect(&c.layout).unwrap();
+    assert!(all.is_empty());
+    assert_eq!(usage.tombstones, 1, "only the caller-chosen id needs one");
+}
+
+/// A write refused at its first attempt is known not to have happened: if it is tried again and
+/// that attempt never leaves the process either, it is still not in doubt.
+#[test]
+fn a_refused_write_tried_again_without_reaching_the_daemon_is_not_in_doubt() {
+    let c = case();
+    let _seen = fake_daemon(c.layout.data_dir.as_path(), 400);
+    let _ = send(&c, &remember("op-again"), "toolu_again00001");
+    std::fs::remove_file(c.layout.data_dir.join("runtime.json")).unwrap();
+    let out = send(&c, &remember("op-again"), "toolu_again00002");
+    assert_eq!(detail(&out)["outcome"], "not_sent", "{out}");
+    assert!(c.pending().is_empty());
 }

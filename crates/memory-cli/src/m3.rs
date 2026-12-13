@@ -327,7 +327,7 @@ pub fn cmd_session(ctx: &Ctx, a: &[String]) -> R {
                 p.get("conversation")
             ));
             let r = ctx.api("POST", &format!("{base}/{id}/purge"), Some(body), None)?;
-            return report_redaction(ctx, &r);
+            return report_redaction(ctx, ws, &r);
         }
         "get" | "resume" | "end" | "reset" => {
             arity(&p, 2, U)?;
@@ -658,11 +658,13 @@ fn purge_body(dry_run: bool, confirm: Option<&str>) -> R<Value> {
 }
 
 /// Also blocks the client conversations on this machine, whichever command redacted them.
-fn report_redaction(ctx: &Ctx, r: &Value) -> R {
+fn report_redaction(ctx: &Ctx, ws: &str, r: &Value) -> R {
     if r["dry_run"] != json!(true) {
+        // the purged conversations are blocked first, whatever happens to the journals
         for id in r["sessions"].as_array().into_iter().flatten() {
             crate::agent::block_purged(ctx, s(id))?;
         }
+        crate::agent::scrub_journals(ctx, ws)?;
     }
     ctx.print(r, || {
         let warning = if r["unidentified_sessions"]
@@ -744,5 +746,5 @@ pub fn cmd_redact(ctx: &Ctx, a: &[String]) -> R {
         Some(body),
         None,
     )?;
-    report_redaction(ctx, &r)
+    report_redaction(ctx, ws, &r)
 }

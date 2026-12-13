@@ -1,6 +1,6 @@
 # ADR-0052: Atomic initial label, logical operation identity and redaction completion
 
-> **Status:** Accepted as the architectural direction, subject to the corrections below (maintainer, 2026-12-09). Implementation: **A is accepted and implemented (PR #21, merge 6dcaba1) with the residual boundaries listed in its [report](../reports/M5-ATOMIC-LABEL-IMPLEMENTATION.md): other write paths, transport-credential lifetime and adapter-side consent are not rechecked at commit.** C: implementation design proposed in [M5-REDACTION-DURABILITY-DESIGN](../reports/M5-REDACTION-DURABILITY-DESIGN.md), not authorized. B: not yet. Order: A, then C, then B. All three must be resolved before production readiness. · **Date:** 2026-12-09
+> **Status:** Accepted as the architectural direction, subject to the corrections below (maintainer, 2026-12-09). Implementation: **A is accepted and implemented (PR #21, merge 6dcaba1) with the residual boundaries listed in its [report](../reports/M5-ATOMIC-LABEL-IMPLEMENTATION.md): other write paths, transport-credential lifetime and adapter-side consent are not rechecked at commit.** C: implementation design proposed in [M5-REDACTION-DURABILITY-DESIGN](../reports/M5-REDACTION-DURABILITY-DESIGN.md), not authorized. B: implemented in slices and completed in WP-05A ([report](../reports/M5-OPERATION-IDENTITY-WP05A.md), PR #66): technically accepted for internal experimental development (2026-12-13); the consent boundary below remains a production-readiness blocker. Order: A, then C, then B. All three must be resolved before production readiness. · **Date:** 2026-12-09
 >
 > Evidence: [M5-ATOMIC-WRITE-FINDINGS](../reports/M5-ATOMIC-WRITE-FINDINGS.md). The tests `atomic_label.rs`, `retry_identity.rs` and `redaction_completion.rs` of this ADR's PR are **characterisations of existing defects, not desired permanent behaviour**; each is replaced by a regression test of the corrected behaviour when its fix lands.
 
@@ -44,6 +44,19 @@ Three identifiers stay distinct: the **transport request id** (JSON-RPC `id`, pe
 6. **Journal:** bounded entries and age; one file per conversation with exclusive creation and atomic replacement; safe under concurrent adapter processes; crash-safe (write, fsync, rename, directory sync where the platform supports it); discarded on revocation.
 7. **Batches and events keep their semantics:** an event is deduplicated by its own `idempotency_key`; batch items derive item keys from the operation identity and index, so a partial success replays item-wise.
 8. No automatic unkeyed retry is introduced.
+
+#### Implementation status and authorized changes to part B (WP-05A, 2026-12-13)
+
+The maintainer authorized a vault-side consent registry, canonical checkpoint identity and a CLI recovery. [Report](../reports/M5-OPERATION-IDENTITY-WP05A.md).
+
+* **Consent (replaces A.4 and the limit in A.3 for MCP writes).** The vault issues and holds the consent generation; only a human workspace administrator changes it; the writer checks the claimed generation in the transaction of the write or replay, which runs alone. The adapter's files only withhold.
+* **Scope (B.3).** Tool and operation id identify the operation within workspace and principal. Conversation, session and consent generation are recorded with it and must match; they are not part of the key, so a change of one refuses the attempt instead of making a new write.
+* **Journal (B.6).** It is not discarded on revocation: that would forget identities. Every write is recorded, under a generated id if the caller named none. Recovery metadata expires, the protection of an identity does not.
+* **Batches (B.7).** A batch is one operation and one event; consent is checked when it is accepted and again when it commits.
+* **Namespace.** The adapter derives the identity from tool and caller `operation_id`: one caller id under two tools is two operations. The vault holds an identity to its tool; a claim naming another tool is a conflict.
+* **Payload conflict.** A different canonical payload under a completed identity is `OPERATION_ID_CONFLICT`, also where the service refuses before the writer; a redacted digest is never compared or rebuilt.
+* **Production blocker (open).** Consent is checked for the MCP operation contract only: an agent credential can write over plain HTTP without a claim, and hook capture rests on the adapter's files. The registry is therefore not an agent-write authorization boundary. Smallest correction proposed: the vault refuses every content write of an agent principal without a claim of a current generation, and hook events carry the claim their spool already stores; see the [report](../reports/M5-OPERATION-IDENTITY-WP05A.md#production-readiness-blocker-consent-is-not-a-universal-agent-write-boundary). Not implemented.
+* **Repeat of a durable operation whose result is hidden (addition to A.6).** `OPERATION_ALREADY_COMMITTED`, to the caller that completed it under the same current consent, with no record, revision or reason. For requests outside the operation contract `NotFound` stays.
 
 ### C. Redaction durability and protected restoration (design only; not authorized)
 

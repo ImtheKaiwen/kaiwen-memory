@@ -137,6 +137,10 @@ pub struct CommitRequest {
     /// Set for records an agent creates (ADR-0052). `None`: no label row is written.
     #[serde(default)]
     pub initial_label: Option<InitialLabel>,
+    /// The logical operation this commit completes (ADR-0052 B): its consent and identity are
+    /// checked, and its record written, in the commit's own transaction.
+    #[serde(default)]
+    pub operation: Option<crate::operation::OperationContext>,
 }
 
 /// The initial sharing label of the records a commit creates, decided by the writer INSIDE the
@@ -242,6 +246,7 @@ pub enum WriteCommand {
     M3(Box<crate::inbox::M3Command>),
     Index(Box<crate::index::IndexCommand>),
     Branch(crate::branch::BranchCommand),
+    Consent(crate::operation::ConsentCommand),
 }
 
 impl WriteCommand {
@@ -257,6 +262,7 @@ impl WriteCommand {
             WriteCommand::M3(m) => m.workspace_hint(),
             WriteCommand::Index(i) => i.workspace_hint(),
             WriteCommand::Branch(b) => Some(b.workspace_id()),
+            WriteCommand::Consent(c) => Some(c.workspace_id()),
             _ => None,
         }
     }
@@ -269,6 +275,7 @@ pub enum WriteOutcome {
     M3(crate::inbox::M3Outcome),
     Index(crate::index::IndexOutcome),
     Branch(crate::branch::BranchOutcome),
+    Consent(crate::operation::ConsentOutcome),
     Workspace(Workspace),
     Project(Project),
     Principal(Principal),
@@ -305,7 +312,12 @@ pub struct BackupInfo {
 }
 
 pub trait Store:
-    crate::inbox::InboxReads + crate::index::IndexStore + Send + Sync + 'static
+    crate::inbox::InboxReads
+    + crate::index::IndexStore
+    + crate::operation::OperationReads
+    + Send
+    + Sync
+    + 'static
 {
     /// Fold the write-ahead log into the database and empty it. `false`: a reader kept it busy.
     fn truncate_wal(&self) -> Result<bool, StoreError>;

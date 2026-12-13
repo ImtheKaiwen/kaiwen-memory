@@ -95,7 +95,7 @@ Not supported: context deltas from hooks; delivery confirmation; the MCP 2026-07
 
 ## Capture authorization (M4-R2)
 
-Hooks do nothing for a session until the owner runs `consent allow`. MCP writes need an authorized session proven by the client's call id in `_meta`; reads work unbound and say `binding: unbound`. Tool events carry name and sizes only unless the tool is listed with `--capture-tool-content`.
+Hooks do nothing for a session until the owner runs `consent allow`, which the vault records (the daemon must run); every MCP write is checked against that record when it commits. MCP writes need an authorized session proven by the client's call id in `_meta`; reads work unbound and say `binding: unbound`. Tool events carry name and sizes only unless the tool is listed with `--capture-tool-content`.
 
 ## Extraction from user messages (ADR-0039, M4-R5)
 

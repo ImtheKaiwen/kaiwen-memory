@@ -312,7 +312,7 @@ impl<S: Store> MemoryService<S> {
                 "only a human administrator of the workspace applies a merge into main".into(),
             ));
         }
-        let idem = self.idem(idem)?;
+        let idem = self.idem(idem)?.key;
         let n = self.picked(p, ws, branch, pick)?;
         let mut replay_only = true;
         if info.branch.state == crate::branch::BranchState::Open {

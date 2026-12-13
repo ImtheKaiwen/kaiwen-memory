@@ -604,12 +604,12 @@ impl<S: Store> MemoryService<S> {
 
     // ------------------------------------------------------------------ relations
 
-    pub fn add_relation(
+    pub fn add_relation<'a>(
         &self,
         p: &Principal,
         ws: &str,
         input: RelationInput,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
     ) -> Result<Written<Relation>, E> {
         self.access(p, ws, Need::Write)?;
         let idem = self.idem(idem)?;
@@ -667,11 +667,7 @@ impl<S: Store> MemoryService<S> {
                 ));
             }
         }
-        let dg = digest(
-            "relation_add",
-            ws,
-            &serde_json::json!({"kind": input.kind.as_str(), "src": src, "dst": dst, "track": format!("{:?}", input.track)}),
-        );
+        let dg = super::relation_digest(ws, &input);
         let ops = vec![CommitOp::AddRelation(NewRelation {
             id: new_id("rel"),
             kind: input.kind,

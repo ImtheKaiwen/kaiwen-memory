@@ -25,6 +25,9 @@ impl HttpResponse {
     }
 }
 
+/// How a failure to connect begins: nothing of the request was sent.
+pub const NOT_CONNECTED: &str = "cannot connect to the daemon";
+
 #[derive(Clone)]
 pub struct Client {
     pub addr: SocketAddr,
@@ -64,7 +67,7 @@ impl Client {
         json: bool,
     ) -> Result<HttpResponse, String> {
         let mut s = TcpStream::connect_timeout(&self.addr, Duration::from_secs(5))
-            .map_err(|e| format!("cannot connect to the daemon at {}: {e}", self.addr))?;
+            .map_err(|e| format!("{NOT_CONNECTED} at {}: {e}", self.addr))?;
         s.set_read_timeout(Some(self.timeout)).ok();
         s.set_write_timeout(Some(self.timeout)).ok();
         let mut head = format!("{method} {path} HTTP/1.1\r\n");

@@ -1878,6 +1878,255 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/consents": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Current consents (user administrator).",
+        "operationId": "list_consents",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Allow one client conversation: a new consent generation (user administrator).",
+        "operationId": "grant_consent",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantConsentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/consents/revoke": {
+      "post": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "End the current consent of one client conversation (user administrator).",
+        "operationId": "revoke_consent",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeConsentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRevokedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/context": {
       "post": {
         "tags": [
@@ -4679,6 +4928,119 @@
         ]
       }
     },
+    "/v1/workspaces/{workspace_id}/operations/{operation_id}": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Whether a logical operation completed (user administrator). Identities only.",
+        "operationId": "operation_status",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "path",
+            "description": "logical operation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "principal_id",
+            "in": "query",
+            "description": "principal that started it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client",
+            "in": "query",
+            "description": "client name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "conversation",
+            "in": "query",
+            "description": "conversation identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationStatusDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{workspace_id}/projects": {
       "get": {
         "tags": [
@@ -7294,6 +7656,71 @@
           }
         }
       },
+      "ConsentDto": {
+        "type": "object",
+        "required": [
+          "principal_id",
+          "client",
+          "conversation",
+          "generation",
+          "capture",
+          "read",
+          "granted_by",
+          "granted_at"
+        ],
+        "properties": {
+          "capture": {
+            "type": "boolean"
+          },
+          "client": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "string"
+          },
+          "granted_at": {
+            "type": "string"
+          },
+          "granted_by": {
+            "type": "string"
+          },
+          "principal_id": {
+            "type": "string"
+          },
+          "read": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConsentList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsentDto"
+            }
+          }
+        }
+      },
+      "ConsentRevokedDto": {
+        "type": "object",
+        "required": [
+          "revoked"
+        ],
+        "properties": {
+          "revoked": {
+            "type": "boolean",
+            "description": "False: no generation was current."
+          }
+        }
+      },
       "ContextItemDto": {
         "type": "object",
         "required": [
@@ -8292,6 +8719,37 @@
           }
         }
       },
+      "GrantConsentRequest": {
+        "type": "object",
+        "description": "The owner allows one client conversation. The vault issues the generation.",
+        "required": [
+          "principal_id",
+          "client",
+          "conversation",
+          "capture",
+          "read"
+        ],
+        "properties": {
+          "capture": {
+            "type": "boolean"
+          },
+          "client": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string",
+            "description": "Opaque hexadecimal identifier of the client conversation."
+          },
+          "principal_id": {
+            "type": "string",
+            "description": "The agent principal the conversation acts as."
+          },
+          "read": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "HandoffDto": {
         "type": "object",
         "required": [
@@ -9019,6 +9477,79 @@
               "$ref": "#/components/schemas/ValidityChangeDto"
             },
             "description": "Validity transitions the dependency engine made in the same commit."
+          }
+        }
+      },
+      "OperationStatusDto": {
+        "type": "object",
+        "description": "One logical operation as its owner may inspect it: identities, no content and no digest.",
+        "required": [
+          "operation_id",
+          "recorded",
+          "redacted"
+        ],
+        "properties": {
+          "committed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_generation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The generation that is current for the conversation now; absent if none is."
+          },
+          "generation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "recorded": {
+            "type": "boolean",
+            "description": "The vault recorded the operation (with its commit, checkpoint or accepted batch). False:\nnothing was written under this identity."
+          },
+          "redacted": {
+            "type": "boolean",
+            "description": "The request digest was removed by a redaction."
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "commit, checkpoint or event."
+          },
+          "result_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "committed, saved, or the state of an accepted batch (accepted, processing, processed,\nquarantined, rejected, gone). Only `committed` and `saved` mean the content is in memory."
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -9960,6 +10491,26 @@
           }
         }
       },
+      "RevokeConsentRequest": {
+        "type": "object",
+        "required": [
+          "principal_id",
+          "client",
+          "conversation"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string"
+          },
+          "principal_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "RotateTokenResponse": {
         "type": "object",
         "required": [
@@ -10848,6 +11399,9 @@
     },
     {
       "name": "context"
+    },
+    {
+      "name": "consent"
     }
   ]
 }

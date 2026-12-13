@@ -164,6 +164,10 @@ impl Vault {
         );
         self.ok(&["consent", "allow", client, native]);
     }
+    /// The decision alone, for a conversation already known here.
+    fn allow_again(&self, client: &str, native: &str) {
+        self.ok(&["consent", "allow", client, native]);
+    }
     fn events(&self) -> Vec<Value> {
         self.w(&["event", "list", "--limit", "200"])["items"]
             .as_array()
@@ -1101,12 +1105,24 @@ fn events_queued_before_a_revoke_are_not_delivered_after_a_new_allow() {
         .collect();
     assert_eq!(queued.len(), 1);
     let kept = std::fs::read(&queued[0]).unwrap();
-    v.ok(&["consent", "revoke", "claude-code", "c"]);
+    // without the daemon the vault cannot confirm it, but here it counts at once
+    let r = run(&v.dir(), &["consent", "revoke", "claude-code", "c"], None);
+    assert!(
+        r.code != 0 && r.stderr.contains("did not confirm"),
+        "{}",
+        r.stderr
+    );
+    assert!(!queued[0].exists());
     say("while revoked");
+    // and nothing is allowed that the vault did not record
+    assert_ne!(
+        run(&v.dir(), &["consent", "allow", "claude-code", "c"], None).code,
+        0
+    );
+    v.start();
     v.ok(&["consent", "allow", "claude-code", "c"]);
     // even if the file survived the revoke (or was written by a hook racing it)
     std::fs::write(&queued[0], kept).unwrap();
-    v.start();
     say("fresh");
     let all = format!("{:?}", v.events());
     assert!(all.contains("fresh"), "{all}");
@@ -1652,7 +1668,7 @@ fn operation_ids_hold_end_to_end_against_the_real_daemon() {
         "{text}"
     );
 
-    // 8. a damaged journal stops operation-id writes and nothing else; it is not repaired
+    // 8. a damaged journal stops every write; it is not repaired
     let journal = v
         .dir()
         .join("integrations/journal/claude-code/operations.json");
@@ -1672,11 +1688,11 @@ fn operation_ids_hold_end_to_end_against_the_real_daemon() {
         "toolu-e2e-call-10",
     );
     assert!(
-        !plain.0,
-        "a write without an operation_id is independent: {}",
+        plain.0 && plain.1.contains("OPERATION_JOURNAL_UNAVAILABLE"),
+        "a write without an id needs its record too: {}",
         plain.1
     );
-    assert_eq!(stored("MARK-G"), 1);
+    assert_eq!(stored("MARK-G"), 0);
 
     // 9. a vanished journal is not an empty one
     std::fs::remove_file(&journal).unwrap();
@@ -1935,7 +1951,9 @@ fn a_lost_response_a_retried_batch_and_a_down_daemon_never_double_write() {
         "toolu-e2e-down-01",
     );
     assert!(down.0, "{}", down.1);
-    assert_eq!(pending(), 1);
+    // nothing left this process: not in doubt, and the caller is told so
+    assert!(down.1.contains("not_sent"), "{}", down.1);
+    assert_eq!(pending(), 0);
     v.start();
     point_at_proxy(&proxy);
     assert_eq!(stored("MARK-DOWN"), 0, "nothing reached the daemon");
@@ -1948,13 +1966,24 @@ fn a_lost_response_a_retried_batch_and_a_down_daemon_never_double_write() {
     assert_eq!(stored("MARK-DOWN"), 1);
     assert_eq!(pending(), 0);
 
-    // 4. a checkpoint saved and the answer lost: the retry is the same checkpoint, not a second
-    // (`memory_checkpoint` takes no operation_id: a checkpoint is identified by its content)
+    // 4. a checkpoint saved and the answer lost: the retry is the same checkpoint, not a second,
+    // even after a newer one was saved meanwhile (content alone would not recognise it)
     let cp = json!({"action": "save", "task": "wire the codec", "remaining": ["fuzz test"],
-        "next_action": "write the fuzz test"});
+        "next_action": "write the fuzz test", "operation_id": "op-cp"});
     proxy.lose_next_response("/checkpoints");
     let lost = attempt("memory_checkpoint", cp.clone(), "toolu-e2e-cp-01");
     assert!(lost.0, "{}", lost.1);
+    let newer = json!({"action": "save", "task": "something newer", "remaining": ["else"]});
+    let n = attempt("memory_checkpoint", newer, "toolu-e2e-cp-03");
+    assert!(!n.0, "{}", n.1);
+    let other =
+        json!({"action": "save", "task": "other", "remaining": ["x"], "operation_id": "op-cp"});
+    let refused = attempt("memory_checkpoint", other, "toolu-e2e-cp-04");
+    assert!(
+        refused.0 && refused.1.contains("OPERATION_ID_CONFLICT"),
+        "{}",
+        refused.1
+    );
     let retry = attempt("memory_checkpoint", cp, "toolu-e2e-cp-02");
     assert!(!retry.0, "{}", retry.1);
     let answer: Value = serde_json::from_str(&retry.1).unwrap();
@@ -1962,4 +1991,513 @@ fn a_lost_response_a_retried_batch_and_a_down_daemon_never_double_write() {
         answer["created"], false,
         "the first attempt had stored it: {answer}"
     );
+    let all = v.w(&["checkpoint", "list"]);
+    assert_eq!(all["items"].as_array().unwrap().len(), 2, "{all}");
+}
+
+// ------------------------------------------------------------- WP-05A: interrupted processes
+
+/// A gate in front of the real daemon, for one request: it says when the request has fully
+/// arrived (so the adapter has recorded and sent it), and then waits to be told what to do.
+struct Gate {
+    address: String,
+    /// Armed with a part of the request line; consumed by the first match.
+    armed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    arrived: std::sync::mpsc::Receiver<Vec<u8>>,
+    /// `true`: hand the request to the daemon, then report that it answered.
+    decide: std::sync::mpsc::Sender<bool>,
+    handled: std::sync::mpsc::Receiver<()>,
+}
+
+impl Gate {
+    fn start(real: String) -> Gate {
+        use std::sync::mpsc::channel;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let armed = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let (arrive, arrived) = channel();
+        let (decide, decision) = channel::<bool>();
+        let (done, handled) = channel();
+        let want = armed.clone();
+        let decision = std::sync::Arc::new(std::sync::Mutex::new(decision));
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (want, arrive, decision, done, real) = (
+                    want.clone(),
+                    arrive.clone(),
+                    decision.clone(),
+                    done.clone(),
+                    real.clone(),
+                );
+                std::thread::spawn(move || {
+                    let mut client = stream;
+                    let request = read_http(&mut client);
+                    if request.is_empty() {
+                        return;
+                    }
+                    let head = String::from_utf8_lossy(&request).to_string();
+                    let line = head.lines().next().unwrap_or_default();
+                    let held = {
+                        let mut w = want.lock().unwrap();
+                        let hit = w.as_ref().is_some_and(|w| line.contains(w.as_str()));
+                        if hit {
+                            *w = None;
+                        }
+                        hit
+                    };
+                    if held {
+                        arrive.send(request.clone()).unwrap();
+                        if !decision.lock().unwrap().recv().unwrap_or(false) {
+                            return; // never reaches the daemon
+                        }
+                    }
+                    let request: Vec<String> = head
+                        .split("\r\n")
+                        .map(|l| match l.to_ascii_lowercase().starts_with("host:") {
+                            true => format!("Host: {real}"),
+                            false => l.to_string(),
+                        })
+                        .collect();
+                    let mut daemon = std::net::TcpStream::connect(&real).unwrap();
+                    daemon.write_all(request.join("\r\n").as_bytes()).unwrap();
+                    let response = read_http(&mut daemon);
+                    if held {
+                        done.send(()).unwrap();
+                    }
+                    let _ = client.write_all(&response);
+                });
+            }
+        });
+        Gate {
+            address,
+            armed,
+            arrived,
+            decide,
+            handled,
+        }
+    }
+}
+
+/// The MCP server as a plain child process that a test can kill.
+fn mcp_child(v: &Vault, project: &Path, args: &Value, name: &str, id: &str) -> std::process::Child {
+    let mut child = Command::new(BIN)
+        .args(["mcp-serve", "claude-code", "--dir"])
+        .arg(v.dir())
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .current_dir(project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params":
+        {"name": name, "arguments": args, "_meta": {"claudecode/toolUseId": id}}});
+    writeln!(child.stdin.as_mut().unwrap(), "{call}").unwrap();
+    child
+}
+
+/// The adapter PROCESS is terminated after its record is on disk: once before the daemon has the
+/// request, once after the daemon committed it. Ordinary process termination, not power loss. The
+/// owner then recovers each operation with the original arguments, and the daemon is restarted in
+/// between.
+#[test]
+fn a_killed_adapter_leaves_an_operation_the_owner_can_recover_exactly_once() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    assert_eq!(v.connect("claude-code", &project, &flags).code, 0);
+    v.allow("claude-code", "c", &project);
+    let runtime = v.dir().join("runtime.json");
+    let direct = read(&runtime);
+    let address = s(&json_file(&runtime)["address"]);
+    let gate = Gate::start(address);
+    let through_gate = || {
+        let mut r: Value = serde_json::from_str(&direct).unwrap();
+        r["address"] = json!(gate.address);
+        std::fs::write(&runtime, r.to_string()).unwrap();
+    };
+    let wait = std::time::Duration::from_secs(20);
+    let stored = |marker: &str| {
+        v.w(&["list", "--limit", "200"])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| s(&m["content"]).contains(marker))
+            .count()
+    };
+    let pending = || {
+        v.ok(&["consent", "operations", "claude-code", "--pending"])["operations"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    // `committed`: whether the daemon gets to handle the request before the adapter is killed
+    let interrupted = |args: &Value, name: &str, path: &str, id: &str, committed: bool| -> String {
+        announce(&v, "claude-code", &project, "c", name, args, id);
+        through_gate();
+        *gate.armed.lock().unwrap() = Some(path.to_string());
+        let mut child = mcp_child(&v, &project, args, name, id);
+        let request = gate
+            .arrived
+            .recv_timeout(wait)
+            .expect("the request was sent");
+        // the record was on disk before the request left
+        let text = String::from_utf8_lossy(&request).to_string();
+        let claim = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Kaiwen-Operation: "))
+            .unwrap();
+        let operation = s(&serde_json::from_str::<Value>(claim).unwrap()["id"]);
+        let journal = read(
+            &v.dir()
+                .join("integrations/journal/claude-code/operations.json"),
+        );
+        assert!(journal.contains(&operation));
+        if committed {
+            gate.decide.send(true).unwrap();
+            gate.handled
+                .recv_timeout(wait)
+                .expect("the daemon answered");
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        if !committed {
+            gate.decide.send(false).unwrap();
+        }
+        std::fs::write(&runtime, &direct).unwrap();
+        operation
+    };
+    let recover = |operation: &str, args: &Value| {
+        run(
+            &v.dir(),
+            &[
+                "consent",
+                "recover",
+                "claude-code",
+                operation,
+                "--stdin",
+                "--json",
+            ],
+            Some(&args.to_string()),
+        )
+    };
+    let inspect = |operation: &str| v.ok(&["consent", "operations", "claude-code", operation]);
+
+    for (committed, marker) in [(false, "MARK-BEFORE"), (true, "MARK-AFTER")] {
+        // no operation_id: the adapter generated and recorded the identity
+        let args = json!({"title": "synthetic", "content": format!("content {marker}")});
+        let id = format!("toolu-kill-{marker}");
+        let op = interrupted(&args, "memory_remember", "/memories", &id, committed);
+        assert_eq!(stored(marker), usize::from(committed));
+        assert_eq!(pending().len(), 1);
+        // the owner sees what is in doubt, and what the vault knows about it
+        let seen = inspect(&op[..12]);
+        assert_eq!(seen["state"], "pending", "{seen}");
+        assert_eq!(seen["vault"]["recorded"], committed, "{seen}");
+        if committed {
+            assert_eq!(seen["vault"]["state"], "committed", "{seen}");
+        }
+        assert_eq!(seen["authorization"], "current");
+        assert!(!seen.to_string().contains(marker));
+        // other arguments are refused before anything is sent
+        let wrong = recover(
+            &op,
+            &json!({"title": "synthetic", "content": "content MARK-WRONG"}),
+        );
+        assert!(
+            wrong.code != 0 && wrong.stderr.contains("OPERATION_ID_CONFLICT"),
+            "{}",
+            wrong.stderr
+        );
+        // the original ones: written once, whether or not it had been
+        for _ in 0..2 {
+            let r = recover(&op, &args);
+            assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+            assert_eq!(stored(marker), 1, "{marker}");
+        }
+        assert!(pending().is_empty());
+        assert_eq!(inspect(&op)["state"], "done");
+    }
+    assert_eq!(stored("MARK-WRONG"), 0);
+
+    // a checkpoint whose answer never arrived, across a restart of the daemon
+    let cp = json!({"action": "save", "task": "synthetic task", "remaining": ["more"]});
+    let op = interrupted(
+        &cp,
+        "memory_checkpoint",
+        "/checkpoints",
+        "toolu-kill-cp-1",
+        true,
+    );
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    v.start();
+    let r = recover(&op, &cp);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+    let answer: Value = serde_json::from_str(r.stdout.trim()).unwrap();
+    assert_eq!(answer["already_recorded"], true);
+    assert_eq!(answer["result"]["created"], false);
+    assert_eq!(
+        v.w(&["checkpoint", "list"])["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+/// The vault, not the adapter's files, decides: a forged local authorization writes nothing, an
+/// agent token cannot advance the registry, and a revocation counts even if the local copy is put
+/// back. Recovery is refused with the authorization.
+#[test]
+fn consent_is_decided_by_the_vault_whatever_the_local_files_say() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    assert_eq!(v.connect("claude-code", &project, &flags).code, 0);
+    v.allow("claude-code", "c", &project);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let write = |marker: &str, op: &str, id: &str| {
+        let args =
+            json!({"title": "t", "content": format!("content {marker}"), "operation_id": op});
+        rt.block_on(async {
+            let m = mcp(&v, "claude-code", &project).await;
+            announce(
+                &v,
+                "claude-code",
+                &project,
+                "c",
+                "memory_remember",
+                &args,
+                id,
+            );
+            let r = tool_as(&m, "memory_remember", args, Some(id)).await;
+            m.cancel().await.unwrap();
+            r
+        })
+    };
+    let stored = |marker: &str| {
+        v.w(&["list", "--limit", "200"])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| s(&m["content"]).contains(marker))
+            .count()
+    };
+    let a = write("MARK-A", "op-a", "toolu-vault-0001");
+    assert!(!a.0, "{}", a.1);
+
+    // the agent's own credential against the registry
+    let profile = json_file(&v.dir().join("integrations/claude-code.json"));
+    let token = read(&v.dir().join("credentials/claude-code.token"));
+    let sessions = v.dir().join("integrations/sessions/claude-code/authorized");
+    let file = std::fs::read_dir(&sessions)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let good = read(&file);
+    let entry: Value = serde_json::from_str(&good).unwrap();
+    let addr = s(&json_file(&v.dir().join("runtime.json"))["address"])
+        .parse()
+        .unwrap();
+    let agent = memory_daemon::client::Client::new(addr, Some(token.trim().to_string()));
+    let scope = json!({"principal_id": profile["principal_id"], "client": "claude-code", "conversation": entry["code"]});
+    let mut grant = scope.clone();
+    grant["capture"] = json!(true);
+    grant["read"] = json!(true);
+    let base = format!("/v1/workspaces/{}", v.ws);
+    for (path, body) in [("consents", &grant), ("consents/revoke", &scope)] {
+        let r = agent
+            .send("POST", &format!("{base}/{path}"), Some(body), &[])
+            .unwrap();
+        assert_eq!(r.status, 403, "{path}");
+    }
+    assert_eq!(
+        agent
+            .send("GET", &format!("{base}/consents"), None, &[])
+            .unwrap()
+            .status,
+        403
+    );
+
+    // the operation header is a strict contract, and its keys are not open to other requests
+    let body = json!({"title": "t", "content": "content MARK-RAW"});
+    let claim = json!({"id": "0123456789abcdef0123456789abcdef", "tool": "memory_remember", "client": "claude-code",
+        "conversation": entry["code"], "session_id": "ses_unknown", "generation": entry["generation"]}).to_string();
+    let memories = format!("{base}/memories");
+    let op = ("Kaiwen-Operation", claim.as_str());
+    let reserved = ("Idempotency-Key", "mcpop-0123456789abcdef0123456789abcdef");
+    for (method, path, headers, status) in [
+        (
+            "POST",
+            memories.clone(),
+            vec![("Kaiwen-Operation", "{}")],
+            400,
+        ),
+        (
+            "POST",
+            memories.clone(),
+            vec![op, ("Idempotency-Key", "another")],
+            400,
+        ),
+        ("POST", memories.clone(), vec![reserved], 400),
+        ("POST", format!("{base}/search"), vec![op], 400),
+        ("POST", memories.clone(), vec![op, reserved], 403),
+    ] {
+        let r = agent.send(method, &path, Some(&body), &headers).unwrap();
+        assert_eq!(r.status, status, "{path} {headers:?} {:?}", r.json());
+    }
+    assert_eq!(stored("MARK-RAW"), 0);
+
+    // a local file that names a generation of its own
+    let mut forged = entry.clone();
+    forged["generation"] = json!("forged-generation");
+    std::fs::write(&file, forged.to_string()).unwrap();
+    let f = write("MARK-FORGED", "op-forged", "toolu-vault-0002");
+    assert!(f.0 && f.1.contains("CONSENT_NOT_CURRENT"), "{}", f.1);
+    std::fs::write(&file, &good).unwrap();
+    let b = write("MARK-B", "op-b", "toolu-vault-0003");
+    assert!(!b.0, "{}", b.1);
+
+    // revoked, and the old local file put back: neither a write nor an old result nor a recovery
+    v.ok(&["consent", "revoke", "claude-code", "c"]);
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(&file, &good).unwrap();
+    for (marker, op, id) in [
+        ("MARK-C", "op-c", "toolu-vault-0004"),
+        ("MARK-A", "op-a", "toolu-vault-0005"),
+    ] {
+        let r = write(marker, op, id);
+        assert!(r.0 && r.1.contains("CONSENT_NOT_CURRENT"), "{}", r.1);
+        assert!(!r.1.contains("mem_"), "{}", r.1);
+    }
+    assert_eq!(
+        (stored("MARK-FORGED"), stored("MARK-C"), stored("MARK-A")),
+        (0, 0, 1)
+    );
+    let ops = v.ok(&["consent", "operations", "claude-code"])["operations"].clone();
+    let op = s(&ops[0]["operation"]);
+    assert_eq!(
+        v.ok(&["consent", "operations", "claude-code", &op])["authorization"],
+        "ended"
+    );
+    let args = json!({"title": "t", "content": "content MARK-A"}).to_string();
+    let r = run(
+        &v.dir(),
+        &["consent", "recover", "claude-code", &op, "--stdin"],
+        Some(&args),
+    );
+    assert!(
+        r.code != 0 && r.stderr.contains("has ended"),
+        "{}",
+        r.stderr
+    );
+
+    // without the daemon a decision is not recorded, and a revocation is finished later
+    v.allow_again("claude-code", "c");
+    assert_eq!(run(&v.dir(), &["stop"], None).code, 0);
+    let r = run(&v.dir(), &["consent", "revoke", "claude-code", "c"], None);
+    assert!(
+        r.code != 0 && r.stderr.contains("did not confirm"),
+        "{}",
+        r.stderr
+    );
+    assert!(!file.exists());
+    v.start();
+    let list = v.ok(&["consent", "list", "claude-code"]);
+    assert_eq!(
+        list["revocation_unconfirmed"].as_array().unwrap().len(),
+        1,
+        "{list}"
+    );
+    v.ok(&["consent", "revoke", "claude-code", "c"]);
+    let list = v.ok(&["consent", "list", "claude-code"]);
+    assert!(
+        list["revocation_unconfirmed"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{list}"
+    );
+}
+
+/// F01 over the real daemon: a direct HTTP repeat of a completed operation whose result the agent
+/// may no longer read. The same canonical request is told it was recorded; another one is a
+/// conflict; nothing is written either way.
+#[test]
+fn a_direct_repeat_with_another_payload_is_a_conflict_even_when_the_result_is_hidden() {
+    let v = Vault::new();
+    let project = v.project("p");
+    let flags = ["--trust", "trusted", "--share-new", "shareable"];
+    assert_eq!(v.connect("claude-code", &project, &flags).code, 0);
+    v.allow("claude-code", "c", &project);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let call = |name: &'static str, args: Value, id: &str| {
+        rt.block_on(async {
+            let m = mcp(&v, "claude-code", &project).await;
+            announce(&v, "claude-code", &project, "c", name, &args, id);
+            let r = tool_as(&m, name, args, Some(id)).await;
+            m.cancel().await.unwrap();
+            r
+        })
+    };
+    let made = call(
+        "memory_remember",
+        json!({"title": "t", "content": "content MARK-F01", "operation_id": "op-f01-a"}),
+        "toolu-f01-0001",
+    );
+    let memory = s(&parsed(&made)["memory"]["id"]);
+    let edit = json!({"memory_id": memory, "expected_revision": 1, "content": "content MARK-F01 edited", "operation_id": "op-f01-u"});
+    assert!(!call("memory_update", edit, "toolu-f01-0002").0);
+    // the owner hides the record from the agent
+    v.w(&["sharing", "label", &memory, "local_only"]);
+    // the agent repeats the update directly, under the recorded claim
+    let journal = json_file(
+        &v.dir()
+            .join("integrations/journal/claude-code/operations.json"),
+    );
+    let e = journal["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["tool"] == "memory_update")
+        .unwrap()
+        .clone();
+    let claim = json!({"id": e["id"], "tool": "memory_update", "client": "claude-code",
+        "conversation": e["conversation"], "session_id": e["session_id"], "generation": e["generation"]})
+    .to_string();
+    let key = format!("mcpop-{}", s(&e["id"]));
+    let token = read(&v.dir().join("credentials/claude-code.token"));
+    let addr = s(&json_file(&v.dir().join("runtime.json"))["address"])
+        .parse()
+        .unwrap();
+    let agent = memory_daemon::client::Client::new(addr, Some(token.trim().to_string()));
+    let path = format!("/v1/workspaces/{}/memories/{memory}", v.ws);
+    let headers = [
+        ("Kaiwen-Operation", claim.as_str()),
+        ("Idempotency-Key", key.as_str()),
+    ];
+    let revisions = || {
+        v.w(&["history", &memory])["items"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    let before = revisions();
+    assert_eq!(before, 2);
+    for (content, code) in [
+        ("content MARK-F01 edited", "OPERATION_ALREADY_COMMITTED"),
+        ("content MARK-F01 other", "OPERATION_ID_CONFLICT"),
+    ] {
+        let body = json!({"expected_revision": 1, "content": content, "origin_session_id": e["session_id"]});
+        let r = agent.send("PATCH", &path, Some(&body), &headers).unwrap();
+        let j = r.json();
+        assert_eq!(
+            (r.status, s(&j["error"]["code"])),
+            (409, code.to_string()),
+            "{j}"
+        );
+        assert!(!j.to_string().contains("MARK-F01"), "{j}");
+    }
+    assert_eq!(revisions(), before, "nothing was written");
 }

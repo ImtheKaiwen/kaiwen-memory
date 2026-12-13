@@ -332,6 +332,7 @@ fn direct(v: &Vault, cap: Privacy, gate: u64, key: &str) -> Result<(), memory_co
             gate,
             needs_read: false,
         }),
+        operation: None,
     };
     v.store.submit(WriteCommand::Commit(req)).map(|_| ())
 }
@@ -689,6 +690,7 @@ fn direct_read(v: &Vault, gate: u64, key: &str) -> Result<(), memory_core::Store
             gate,
             needs_read: true,
         }),
+        operation: None,
     };
     v.store.submit(WriteCommand::Commit(req)).map(|_| ())
 }
@@ -899,6 +901,7 @@ fn dependent_batch(
             gate,
             needs_read: false,
         }),
+        operation: None,
     }
 }
 

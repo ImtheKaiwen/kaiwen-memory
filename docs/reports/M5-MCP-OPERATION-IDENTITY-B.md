@@ -1,5 +1,7 @@
 # ADR-0052 part B: MCP logical operation identity (slice 1)
 
+> Historical. Continued and partly replaced by [WP-05A](M5-OPERATION-IDENTITY-WP05A.md).
+
 > **Status:** implemented as a first vertical slice, 2026-12-10; independent review pending. Requirements: ADR-0052 B.
 
 ## What exists now

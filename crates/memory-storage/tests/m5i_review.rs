@@ -54,6 +54,7 @@ fn history_on_a_branch_blanks_the_messages_of_commits_the_reader_may_not_see() {
             expect_impact: None,
             limits: Default::default(),
             initial_label: None,
+            operation: None,
         }))
         .unwrap();
     let b = w.fork(&v.owner, "b");

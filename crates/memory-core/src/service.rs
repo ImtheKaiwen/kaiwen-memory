@@ -7,6 +7,7 @@ use crate::error::ServiceError as E;
 use crate::event::Privacy;
 use crate::ids::{is_valid_id, new_id, new_token, sha256_hex, token_hash};
 use crate::model::*;
+use crate::operation::{Identity, KEY_PREFIX, Retry};
 use crate::review::{self, DependencyReview};
 use crate::search::{Eligibility, ProjectScope, SearchConfig, query_clauses};
 use crate::store::*;
@@ -181,6 +182,28 @@ fn digest<T: Serialize>(op: &str, ws: &str, v: &T) -> String {
     )
 }
 
+/// What of a patch its request digest covers.
+pub(crate) fn patch_request(patch: &MemoryPatch) -> serde_json::Value {
+    serde_json::json!({
+        "kind": patch.kind.map(MemoryKind::as_str), "title": patch.title, "content": patch.content, "importance": patch.importance,
+        "pinned": patch.pinned, "verification": patch.verification.map(Verification::as_str), "evidence": patch.evidence.as_ref().map(|e| e.iter().map(|x| (&x.kind, &x.reference, &x.note)).collect::<Vec<_>>()),
+        "valid_from": patch.valid_from, "valid_to": patch.valid_to,
+    })
+}
+
+/// The request digest of a relation: a symmetric kind is stored with the smaller id first.
+pub(crate) fn relation_digest(ws: &str, input: &RelationInput) -> String {
+    let (mut src, mut dst) = (input.src.as_str(), input.dst.as_str());
+    if input.kind.is_symmetric() && src > dst {
+        std::mem::swap(&mut src, &mut dst);
+    }
+    digest(
+        "relation_add",
+        ws,
+        &serde_json::json!({"kind": input.kind.as_str(), "src": src, "dst": dst, "track": format!("{:?}", input.track)}),
+    )
+}
+
 /// Memory kinds an agent principal may NOT author or modify: they carry user authority.
 fn user_authority(kind: MemoryKind) -> bool {
     matches!(
@@ -280,7 +303,23 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
-    fn idem(&self, key: Option<&str>) -> Result<Option<String>, E> {
+    /// Keys of logical operations are taken only with their operation (ADR-0052 B): a stored
+    /// result must not be reachable around the consent check.
+    fn idem<'a>(&self, retry: impl Into<Retry<'a>>) -> Result<Identity, E> {
+        match retry.into() {
+            Retry::Operation(op) => Ok(Identity {
+                key: Some(op.key()),
+                operation: Some(op.clone()),
+            }),
+            Retry::Key(k) if k.is_some_and(|k| k.starts_with(KEY_PREFIX)) => Err(E::invalid(
+                "Idempotency-Key",
+                "this prefix is reserved for logical operations",
+            )),
+            Retry::Key(k) => self.plain_idem(k).map(Into::into),
+        }
+    }
+
+    fn plain_idem(&self, key: Option<&str>) -> Result<Option<String>, E> {
         match key {
             None => Ok(None),
             Some(k)
@@ -563,16 +602,17 @@ impl<S: Store> MemoryService<S> {
         &self,
         p: &Principal,
         ws: &str,
-        idem: Option<String>,
+        idem: impl Into<Identity>,
         digest: String,
         message: String,
         ops: Vec<CommitOp>,
         expect_impact: Option<String>,
     ) -> CommitRequest {
+        let Identity { key, operation } = idem.into();
         CommitRequest {
             workspace_id: ws.into(),
             principal_id: p.id.clone(),
-            idempotency_key: idem,
+            idempotency_key: key,
             request_digest: digest,
             message,
             now_us: now_us(),
@@ -580,6 +620,7 @@ impl<S: Store> MemoryService<S> {
             expect_impact,
             limits: self.limits.dependency,
             initial_label: None,
+            operation,
         }
     }
 
@@ -743,17 +784,12 @@ impl<S: Store> MemoryService<S> {
         self.check_evidence_authority(p, &req.evidence)?;
         Self::check_links(p, &req.evidence, &[])?;
         self.check_validity(&req.valid_from, &req.valid_to)?;
-        let importance = req.importance.unwrap_or(50);
-        if importance > 100 {
+        if req.importance.is_some_and(|i| i > 100) {
             return Err(E::invalid("importance", "0-100"));
         }
-        let kind = req.kind.unwrap_or(match p.kind {
-            PrincipalKind::User => MemoryKind::Note,
-            PrincipalKind::Agent => MemoryKind::Observation,
-        });
-        let verification = req.verification.unwrap_or(Verification::Unverified);
-        self.check_trust(p, grant, kind, verification, &req.evidence)?;
-        if let Some(pid) = &req.project_id
+        let body = Self::canonical_body(p, req);
+        self.check_trust(p, grant, body.kind, body.verification, &body.evidence)?;
+        if let Some(pid) = &body.project_id
             && (!is_valid_id(pid) || self.store.project(ws, pid).map_err(map)?.is_none())
         {
             return Err(E::invalid(
@@ -761,20 +797,29 @@ impl<S: Store> MemoryService<S> {
                 "unknown project in this workspace",
             ));
         }
-        Ok(RevisionBody {
+        Ok(body)
+    }
+
+    /// The body a request asks for, with its defaults: no validation and no state read, so that a
+    /// repeat can be compared with what was recorded whatever has changed since.
+    pub(crate) fn canonical_body(p: &Principal, req: NewMemory) -> RevisionBody {
+        RevisionBody {
             project_id: req.project_id,
-            kind,
+            kind: req.kind.unwrap_or(match p.kind {
+                PrincipalKind::User => MemoryKind::Note,
+                PrincipalKind::Agent => MemoryKind::Observation,
+            }),
             title: req.title.trim().to_string(),
             content: req.content,
             status: Status::Active,
-            importance,
+            importance: req.importance.unwrap_or(50),
             pinned: req.pinned.unwrap_or(false),
-            verification,
+            verification: req.verification.unwrap_or(Verification::Unverified),
             source_kind: Self::source(p),
             evidence: req.evidence,
             valid_from: req.valid_from,
             valid_to: req.valid_to,
-        })
+        }
     }
 
     pub fn create_memory(
@@ -788,12 +833,12 @@ impl<S: Store> MemoryService<S> {
     }
 
     /// [`Self::create_memory`], linked to the session the record came from.
-    pub fn create_memory_from(
+    pub fn create_memory_from<'a>(
         &self,
         p: &Principal,
         ws: &str,
         req: NewMemory,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
         origin_session: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
         let grant = self.access(p, ws, Need::Write)?;
@@ -1051,13 +1096,13 @@ impl<S: Store> MemoryService<S> {
     /// Shared by update/archive/revert/revalidate: one atomic commit for one memory. `build`
     /// returns the new body and the evidence references to register for the NEW revision.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn mutate_with(
+    pub(crate) fn mutate_with<'a>(
         &self,
         p: &Principal,
         ws: &str,
         id: &str,
         expected: u64,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
         message: &Option<String>,
         default_msg: &str,
         op: ChangeOp,
@@ -1198,15 +1243,16 @@ impl<S: Store> MemoryService<S> {
     }
 
     /// [`Self::update_memory`], linking the new revision to the session it came from.
-    pub fn update_memory_from(
+    pub fn update_memory_from<'a>(
         &self,
         p: &Principal,
         ws: &str,
         id: &str,
         patch: MemoryPatch,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
         origin_session: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
+        let idem: Retry = idem.into();
         let origin = origin_session
             .map(|sid| self.origin(p, ws, sid))
             .transpose()?;
@@ -1218,7 +1264,7 @@ impl<S: Store> MemoryService<S> {
         }
         let screened = self.screened(p);
         let _one_writer = screened.then(|| self.extraction_guard());
-        if screened && !self.replayed(p, ws, idem)? {
+        if screened && !self.replayed(p, ws, self.idem(idem)?.as_deref())? {
             // authorization first: a refusal must not say anything to a caller without it
             self.access(p, ws, Need::Write)?;
             self.visibility(p, ws)?.require(id)?;
@@ -1235,11 +1281,7 @@ impl<S: Store> MemoryService<S> {
             );
             self.screen_revision(p, ws, id, origin_session, &texts)?;
         }
-        let req = serde_json::json!({
-            "kind": patch.kind.map(MemoryKind::as_str), "title": patch.title, "content": patch.content, "importance": patch.importance,
-            "pinned": patch.pinned, "verification": patch.verification.map(Verification::as_str), "evidence": patch.evidence.as_ref().map(|e| e.iter().map(|x| (&x.kind, &x.reference, &x.note)).collect::<Vec<_>>()),
-            "valid_from": patch.valid_from, "valid_to": patch.valid_to,
-        });
+        let req = patch_request(&patch);
         let (expected, message, token) = (
             patch.expected_revision,
             patch.message.clone(),
@@ -1506,6 +1548,9 @@ mod m2;
 
 #[path = "service_m3.rs"]
 mod m3;
+
+#[path = "service_operation.rs"]
+mod operation_svc;
 
 pub use bisect_svc::{
     BisectOutcome, BisectRequest, BisectResult, BisectSnapshot, Order, SnapshotPredicate, Verdict,

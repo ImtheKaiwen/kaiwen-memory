@@ -11,6 +11,7 @@ use memory_core::StoreError;
 use memory_core::event::{CheckpointBody, RECOVERY_CHECKPOINT_TASK};
 use memory_core::ids::sha256_hex;
 use memory_core::inbox::{RedactionReport, RedactionRequest, RedactionSpec};
+use memory_core::operation::{KEY_PREFIX, OperationResult};
 use memory_core::search::SearchConfig;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -630,6 +631,7 @@ fn apply(
             "INSERT OR IGNORE INTO blocked_conversations VALUES (?1, ?2, ?3)",
             &[&ws, r, &now_us],
         )?;
+        crate::operations::purge_conversation(c, ws, r, now_us)?;
     }
     for s in &spec.sessions {
         exec(
@@ -650,6 +652,7 @@ fn apply(
             "UPDATE events SET payload_json = NULL, payload_sha256 = '', source_ref = 'purged', client_version = NULL, reason = 'purged' WHERE workspace_id = ?1 AND id = ?2",
             &[&ws, e],
         )?;
+        crate::operations::scrub_digest(c, ws, OperationResult::Event, e)?;
     }
     for (column, refs) in [("event_id", &spec.events), ("memory_id", &spec.memories)] {
         for r in refs {
@@ -674,6 +677,7 @@ fn apply(
             "UPDATE checkpoints SET body_json = ?3, digest_sha256 = ?4 WHERE workspace_id = ?1 AND id = ?2",
             &[&ws, x, &blank, &digest],
         )?;
+        crate::operations::scrub_digest(c, ws, OperationResult::Checkpoint, x)?;
     }
     let marker_sha = sha256_hex(MARKER.as_bytes());
     for m in &spec.memories {
@@ -753,6 +757,9 @@ fn apply(
             "UPDATE operations SET result_json = ?4, request_digest = 'redacted' WHERE workspace_id = ?1 AND principal_id = ?2 AND idempotency_key = ?3",
             &[&ws, &principal, &idempotency, &scrubbed(&result)?],
         )?;
+        if let Some(op) = idempotency.strip_prefix(KEY_PREFIX) {
+            crate::operations::scrub_operation(c, ws, principal, op)?;
+        }
     }
     redact_branches(c, ws, p)?;
     for (n, t) in spec.tags.iter().enumerate() {
