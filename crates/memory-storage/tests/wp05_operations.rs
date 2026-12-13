@@ -1140,3 +1140,106 @@ fn a_repeated_create_is_recognised_from_its_request_alone() {
     assert_eq!(code(&other), "OPERATION_ID_CONFLICT");
     assert_eq!(c.state(), state);
 }
+
+/// WP-05B (ADR-0053): a restore starts without consent, an earlier generation stays refused, and
+/// every identity the reference completed (before or after the backup) is never a fresh write in
+/// the restored vault, including a checkpoint's.
+#[test]
+fn a_restored_vault_never_writes_an_identity_its_reference_completed() {
+    use memory_storage::{InitOptions, RestoreRequest, VaultPaths, backup_database};
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let in_backup = c.op("memory_remember", 1, &g);
+    c.remember("one", &in_backup).unwrap();
+    let bk = VaultPaths::new(v.dir.path()).backups().join("b1");
+    backup_database(
+        &VaultPaths::new(v.dir.path()).db(),
+        &bk,
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    let after = c.op("memory_remember", 2, &g);
+    c.remember("two", &after).unwrap();
+    let cp = c.op("memory_checkpoint", 3, &g);
+    c.checkpoint("task", &cp).unwrap();
+    let t = tempfile::TempDir::new().unwrap();
+    let target = t.path().join("restored");
+    let (r, p) = memory_storage::restore_protected(
+        &RestoreRequest {
+            backup: &bk,
+            target: &target,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .unwrap();
+    assert!(p.retired_operations >= 2, "{}", p.retired_operations);
+    let cfg = memory_storage::VaultConfig::default();
+    let store = std::sync::Arc::new(
+        memory_storage::SqliteStore::open(
+            memory_storage::StoreOptions::new(&r.paths.dir, &cfg).unwrap(),
+        )
+        .unwrap(),
+    );
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
+    let owner = svc.authenticate(&r.owner_token).unwrap();
+    let count = || {
+        rusqlite::Connection::open(r.paths.db())
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM logical_operations", [], |x| {
+                x.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    // the restored consent is not current: the earlier generation authorizes nothing
+    let e = svc
+        .create_memory_operation(
+            &v.agent,
+            &v.ws,
+            new("t", "x"),
+            Some(&c.session),
+            &c.op("memory_remember", 9, &g),
+        )
+        .unwrap_err();
+    assert_eq!(code(&e), "CONSENT_NOT_CURRENT");
+    // a new generation, granted by the owner of the restored vault
+    let g2 = svc
+        .grant_consent(&owner, &v.ws, request(v, CONVERSATION))
+        .unwrap()
+        .generation;
+    let before = count();
+    for (tool, n) in [
+        ("memory_remember", 1),
+        ("memory_remember", 2),
+        ("memory_checkpoint", 3),
+    ] {
+        let op = c.op(tool, n, &g2);
+        let e = if tool == "memory_checkpoint" {
+            svc.create_checkpoint_operation(&v.agent, &v.ws, &c.session, save("task"), &op)
+                .map(|_| ())
+                .unwrap_err()
+        } else {
+            svc.create_memory_operation(&v.agent, &v.ws, new("t", "x"), Some(&c.session), &op)
+                .map(|_| ())
+                .unwrap_err()
+        };
+        assert_eq!(code(&e), "OPERATION_ID_EARLIER_AUTHORIZATION", "{tool} {n}");
+    }
+    assert_eq!(count(), before, "nothing was written");
+    // an identity nobody used is an ordinary write
+    svc.create_memory_operation(
+        &v.agent,
+        &v.ws,
+        new("t", "x"),
+        Some(&c.session),
+        &c.op("memory_remember", 4, &g2),
+    )
+    .unwrap();
+    store.close();
+}

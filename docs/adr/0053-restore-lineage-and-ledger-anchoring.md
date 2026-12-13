@@ -1,6 +1,4 @@
-# ADR-0053: Restore lineage identity and ledger-head anchoring
-
-> **Status:** **Proposed** (2026-12-10). Design only: nothing here is implemented, accepted or authorized. Acceptance needs maintainer review. Implementation, when authorized, is a separate change with its own tests.
+> **Status:** **Proposed** (2026-12-10); approved by the maintainer as the architectural direction of WP-05B (2026-12-13), **not accepted**, not production-ready. **Implemented in WP-05B (draft PR, not merged):** see "Implemented contract" below and the [report](../reports/M5-RESTORE-LINEAGE-WP05B.md). Acceptance needs maintainer review.
 >
 > Context: ADR-0052 part C (C-1 protected restore with a required live-vault freshness reference, C-2 redaction durability), merged and still experimental. The maintainer decisions of 2026-12-10 ([record](../MAINTAINER-DECISIONS-2026-12-10.md)) ask for restore lineage identities and a ledger anchor that does not live only in the ledger file or the database.
 
@@ -105,3 +103,15 @@ The prepared obligation is irreversible and is not reclassified because the anch
 1. Default anchor location per platform and whether a second default location (another volume) should be offered during `init`.
 2. Whether `anchor_degraded` should also refuse other operations (for example backup export) or only protected restore.
 3. Whether the owner receipt should be mandatory at `backup` time.
+
+## Implemented contract (WP-05B, 2026-12-13)
+
+Reconciled with the code; where it differs from the proposal above, this section governs.
+
+* **Identity:** as proposed; stored in `vault_lineage` (migration 20) and meta, and in an `established` ledger record (a new record kind; `restored` is unchanged so old hashes stay valid). A vault made before schema 20 gets a `legacy` lineage at its first start.
+* **Authority:** a vault-level reference `<anchor root>/<vault_id>/authority.json` naming one lineage, written only by `init`, by an explicit owner `lineage select` (a vault without one; evidence needed when other lineages are known) and by adoption. A protected restore requires the reference vault to be that lineage (`LINEAGE_NOT_AUTHORITATIVE`, `AUTHORITY_UNRESOLVED`).
+* **Anchor:** per lineage, `<anchor root>/<vault_id>/<lineage_id>.anchor.json`, plus optional owner locations (`lineage add-anchor`). A missing ledger is `LEDGER_ROLLED_BACK` (never rebuilt from the database), `ANCHOR_INVALID` is added for a file of another establishment or a database/ledger identity mismatch. Lost and degraded do **not** refuse the start (privacy actions stay available); rolled back and invalid do.
+* **Open questions answered (direction of 2026-12-13):** (1) per-user default location, owner-configured extra locations optional, not offered by `init`; (2) `anchor_degraded` refuses protected restore **and** protected backup export; inspection, redaction and recovery stay available; (3) the owner receipt is optional, never mandatory at backup time.
+* **Adoption:** direct verified children only; obligations recorded as `prepared` and anchored before they are applied; authority switched last; diverged histories are not merged.
+* **Operation identities:** restore and adoption retire the reference's logical operation identities in `operation_tombstones`; the purge-ledger anchor is not an anchor of the canonical operation history.
+* **Not claimed:** joint rollback of every local reference, an unanchored prepared tail lost with all its evidence, physical independence of distinct paths, power-loss durability, freshness from a receipt.

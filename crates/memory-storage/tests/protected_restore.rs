@@ -233,7 +233,10 @@ fn a_valid_protected_restore_reports_exactly_what_it_verified() {
         .unwrap()
         .unwrap();
     assert_eq!(rl.seq(), p.restored_ledger_seq);
-    assert!(matches!(rl.records.last().unwrap().body, Body::Restored(_)));
+    // ... then the new child lineage's identity and anchor (ADR-0053)
+    let n = rl.records.len();
+    assert!(matches!(rl.records[n - 2].body, Body::Restored(_)));
+    assert!(matches!(rl.records[n - 1].body, Body::Established(_)));
     assert!(rl.obligations().unwrap().contains_key(&l.ids.0));
     assert!(rl.obligations().unwrap().contains_key(&l.ids.1));
     // not a half-made vault: the marker is gone and it opens
@@ -333,11 +336,7 @@ fn tampered_or_malformed_ledgers_are_refused_and_never_rewritten() {
         .replacen("\"at_us\":", "\"at_us\":1", 1);
     cases.push(("a record edited", join(&edited)));
     let mut kind = owned.clone();
-    kind[1] = kind[1].replacen("\"prepared\"", "\"mystery\"", 1).replacen(
-        "\"applied\"",
-        "\"mystery\"",
-        1,
-    );
+    kind[1] = kind[1].replacen("\"kind\":\"", "\"kind\":\"mystery_", 1);
     cases.push(("unknown kind", join(&kind)));
     let mut extra = owned.clone();
     extra[1] = extra[1].replacen("{\"", "{\"extra\":1,\"", 1);
@@ -643,21 +642,9 @@ fn simultaneous_restores_into_one_target_have_exactly_one_winner() {
 #[test]
 fn a_failed_ledger_replacement_changes_nothing_and_leaves_no_vault() {
     for fault in [LedgerFault::BeforeTemp, LedgerFault::AfterTemp] {
-        // 1. the live ledger cannot be brought up to the database
-        let l = lineage();
-        let live_file = purge_ledger_path(l.v.path());
-        std::fs::remove_file(&live_file).unwrap();
-        inject_ledger_fault(l.v.path(), Some(fault));
-        let target = TempDir::new().unwrap();
-        let e = restore(&l.backup, target.path(), l.v.path(), None).unwrap_err();
-        assert!(e.to_string().contains("injected fault"), "{fault:?}: {e}");
-        assert!(is_empty_dir(target.path()), "{fault:?}");
-        inject_ledger_fault(l.v.path(), None);
-        // the next attempt (fault consumed) succeeds and the ledger is whole and verifiable
-        let (_, p) = restore(&l.backup, target.path(), l.v.path(), None).unwrap();
-        assert_eq!(p.live_redaction_count, 2);
-        assert!(l.v.ledger().seq() >= 2);
-
+        // 1. (the live ledger can no longer be deleted to force its rewrite: a missing ledger is
+        //    LEDGER_ROLLED_BACK under ADR-0053; a failed live-ledger write during a redaction is
+        //    covered in wp05b_lineage.rs)
         // 2. the restored vault's own ledger cannot be written: nothing accessible remains
         let l = lineage();
         let root = TempDir::new().unwrap();
@@ -786,6 +773,9 @@ fn a_redaction_by_a_principal_the_backup_lacks_leaves_an_openable_restore() {
             .close();
     }
     assert!(ledger_status(target.path()).unwrap().behind == 0);
+    // once its owner adopts it (ADR-0053): a restored copy is not the vault in use by itself
+    v._store.close();
+    memory_storage::lineage::adopt(target.path(), v.path()).unwrap();
     let t2 = TempDir::new().unwrap();
     let (_, p2) = restore(&backup, t2.path(), target.path(), None).unwrap();
     assert!(p2.reference_is_restored_copy, "and it says so");

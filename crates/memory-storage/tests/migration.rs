@@ -28,6 +28,7 @@ fn m1_vault() -> (TempDir, String, serde_json::Value) {
     let f = fixture();
     std::fs::copy(f.join("vault.db.fixture"), d.path().join("vault.db")).unwrap();
     std::fs::copy(f.join("config.json"), d.path().join("config.json")).unwrap();
+    fresh_vault_id(d.path());
     let token = std::fs::read_to_string(f.join("owner.token"))
         .unwrap()
         .trim()
@@ -35,6 +36,18 @@ fn m1_vault() -> (TempDir, String, serde_json::Value) {
     let ids: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(f.join("ids.json")).unwrap()).unwrap();
     (d, token, ids)
+}
+
+/// Every copy of a fixture is its own vault (ADR-0053 anchors are kept per `vault_id` outside the
+/// directory: copies sharing one would be lineages of one vault, across tests and runs).
+fn fresh_vault_id(dir: &Path) {
+    Connection::open(dir.join("vault.db"))
+        .unwrap()
+        .execute(
+            "UPDATE meta SET value = 'vault_' || lower(hex(randomblob(16))) WHERE key = 'vault_id'",
+            [],
+        )
+        .unwrap();
 }
 
 fn version(dir: &Path) -> u32 {
@@ -167,7 +180,9 @@ fn an_m1_vault_is_backed_up_verified_and_migrated_with_all_data_intact() {
     // idempotent: reopening neither migrates nor backs up again
     open(d.path()).unwrap();
     assert_eq!(backups(d.path()).len(), 1);
-    // the backup is restorable: a real restore opens, holds the M1 data and works
+    // the backup is restorable: a real restore opens, holds the M1 data and works. A vault from
+    // before schema 20 is the one in use only once its owner says so (ADR-0053)
+    memory_storage::lineage::select(d.path(), None).unwrap();
     let target = TempDir::new().unwrap();
     let restored = restore_protected(
         &RestoreRequest {
@@ -597,6 +612,7 @@ fn m2_vault() -> (TempDir, String, serde_json::Value) {
     let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/m2-vault");
     std::fs::copy(f.join("vault.db.fixture"), d.path().join("vault.db")).unwrap();
     std::fs::copy(f.join("config.json"), d.path().join("config.json")).unwrap();
+    fresh_vault_id(d.path());
     let token = std::fs::read_to_string(f.join("owner.token"))
         .unwrap()
         .trim()
@@ -670,6 +686,7 @@ fn an_m2_vault_is_migrated_to_m3_and_backup_restore_carries_events_and_receipts(
     let out = TempDir::new().unwrap();
     let file = out.path().join("m3.kwbackup");
     svc.backup(&owner, &file).unwrap();
+    memory_storage::lineage::select(d.path(), None).unwrap();
     let target = TempDir::new().unwrap();
     let restored = restore_protected(
         &RestoreRequest {
@@ -1087,7 +1104,7 @@ fn a_schema_13_vault_with_redactions_gains_the_audit_columns_and_is_completed_at
     drop(svc);
     store.close();
     assert_eq!(version(d.path()), migrate::latest());
-    assert_eq!(migrate::latest(), 19);
+    assert_eq!(migrate::latest(), 20);
     // the record itself is untouched; the audit is completed by the start
     assert_eq!(
         number(
@@ -1196,7 +1213,7 @@ fn a_schema_18_vault_gains_the_consent_registry_and_changes_nothing_else() {
     upgrade_schema(&VaultPaths::new(d.path()), &mut conn, &MIGRATIONS[..18]).unwrap();
     let rows = |c: &Connection| -> Vec<(String, i64)> {
         let names: Vec<String> = c
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('schema_migrations', 'consent_grants', 'logical_operations') AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('schema_migrations', 'consent_grants', 'logical_operations', 'vault_lineage', 'anchor_events', 'operation_tombstones') AND name NOT LIKE 'sqlite_%' ORDER BY name")
             .unwrap()
             .query_map([], |r| r.get(0))
             .unwrap()
@@ -1233,4 +1250,92 @@ fn a_schema_18_vault_gains_the_consent_registry_and_changes_nothing_else() {
         number(d.path(), "SELECT COUNT(*) FROM pragma_foreign_key_check"),
         0
     );
+}
+
+/// WP-05B: a vault made before schema 20 gets a `legacy` lineage and a baseline anchor at its
+/// first start, an interrupted establishment is completed (never mistaken for a loss), and the
+/// authority stays unresolved until the owner selects it explicitly.
+#[test]
+fn a_schema_19_vault_gets_a_legacy_lineage_a_baseline_anchor_and_no_authority_by_itself() {
+    use memory_storage::anchor::{
+        self, AnchorFault, AnchorState, AuthorityState, inject_anchor_fault,
+    };
+    use memory_storage::ledger::{self, Body};
+    let (d, _token, _) = m1_vault();
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    upgrade_schema(&VaultPaths::new(d.path()), &mut conn, &MIGRATIONS[..19]).unwrap();
+    drop(conn);
+    let start = || {
+        let cfg = VaultConfig::default();
+        SqliteStore::open(StoreOptions::new(d.path(), &cfg).unwrap()).map(|s| s.close())
+    };
+    for f in [
+        AnchorFault::AfterAnchorBeforeMarker,
+        AnchorFault::AfterMarkerBeforeDatabase,
+    ] {
+        inject_anchor_fault(d.path(), Some(f));
+        assert!(start().is_err(), "{f:?}");
+        inject_anchor_fault(d.path(), None);
+        let s = anchor::status(d.path()).unwrap();
+        assert!(
+            !matches!(s.state, AnchorState::Lost(_) | AnchorState::RolledBack(_)),
+            "an interrupted establishment is not a loss: {:?}",
+            s.state
+        );
+    }
+    start().unwrap();
+    start().unwrap();
+    let s = anchor::status(d.path()).unwrap();
+    let id = s.identity.clone().unwrap();
+    assert_eq!(id.origin, "legacy");
+    assert_eq!(s.state, AnchorState::Consistent);
+    assert_eq!(
+        s.authority,
+        AuthorityState::Unresolved,
+        "never selected by itself"
+    );
+    assert_eq!(
+        s.refusal(true)
+            .map(|e| format!("{e:?}").contains("AUTHORITY_UNRESOLVED")),
+        Some(true)
+    );
+    let l = ledger::read_file(&ledger::ledger_path(d.path()), &id.vault_id)
+        .unwrap()
+        .unwrap();
+    let established = l
+        .records
+        .iter()
+        .filter(|r| matches!(r.body, Body::Established(_)))
+        .count();
+    assert_eq!(
+        established, 1,
+        "one establishment, even after two interruptions"
+    );
+    // the owner selects it explicitly; a second legacy copy cannot override it afterwards
+    assert_eq!(
+        memory_storage::lineage::select(d.path(), None)
+            .unwrap()
+            .authority,
+        AuthorityState::Authoritative
+    );
+    let copy = TempDir::new().unwrap();
+    for f in ["vault.db", "config.json"] {
+        std::fs::copy(d.path().join(f), copy.path().join(f)).unwrap();
+    }
+    // the copy keeps the identity rows; make it a second pre-20 incarnation of the same vault
+    let c = Connection::open(copy.path().join("vault.db")).unwrap();
+    c.execute(
+        "DELETE FROM meta WHERE key IN ('lineage_id', 'instance_id')",
+        [],
+    )
+    .unwrap();
+    drop(c);
+    let cfg = VaultConfig::default();
+    SqliteStore::open(StoreOptions::new(copy.path(), &cfg).unwrap())
+        .unwrap()
+        .close();
+    let s2 = anchor::status(copy.path()).unwrap();
+    assert!(matches!(s2.authority, AuthorityState::NotAuthoritative(_)));
+    let e = memory_storage::lineage::select(copy.path(), None).unwrap_err();
+    assert!(format!("{e:?}").contains("AUTHORITY_CONFLICT"), "{e:?}");
 }

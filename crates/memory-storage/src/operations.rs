@@ -127,6 +127,15 @@ pub(crate) fn admit(
         return Err(no_consent());
     }
     let Some(s) = stored(c, ws, principal, &op.id)? else {
+        // ADR-0053: completed in another lineage (the reference of a restore, the superseded
+        // authority of an adoption) and unknown here: never a fresh write
+        if retired(c, ws, principal, &op.id)? {
+            return Err(blocked(
+                "OPERATION_ID_EARLIER_AUTHORIZATION",
+                "this operation was completed under an earlier authorization (in another line of this vault's history): nothing was written. A new write needs a new operation_id",
+                vec![],
+            ));
+        }
         return Ok(None);
     };
     let was = &s.record.context;
@@ -156,6 +165,26 @@ pub(crate) fn admit(
         );
     }
     Ok(Some(s.record))
+}
+
+/// An identity retired by a restore or an adoption (`operation_tombstones`, schema 20).
+fn retired(c: &Connection, ws: &str, principal: &str, id: &str) -> Result<bool, StoreError> {
+    let present: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'operation_tombstones')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    if !present {
+        return Ok(false);
+    }
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM operation_tombstones WHERE workspace_id = ?1 AND principal_id = ?2 AND operation_id = ?3)",
+        rusqlite::params![ws, principal, id],
+        |r| r.get(0),
+    )
+    .map_err(db_err)
 }
 
 /// The operation is durable, its result may no longer be shown to the caller. Says no more.

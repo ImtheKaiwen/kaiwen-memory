@@ -305,10 +305,18 @@ fn a_stale_missing_truncated_or_foreign_ledger_never_restores_silently() {
     std::fs::copy(purge_ledger_path(here), &stale).unwrap();
     f.redact(&ws, &second);
     assert!(protected(&backup, here, Some(&stale)).is_err(), "stale");
-    // a lost ledger file is rebuilt from the vault before it is used
+    // a lost ledger file is no longer rebuilt from the vault: its anchor (ADR-0053) shows that
+    // records are missing, and nothing is restored against it
+    let kept = elsewhere.path().join("kept.jsonl");
+    std::fs::copy(purge_ledger_path(here), &kept).unwrap();
     std::fs::remove_file(purge_ledger_path(here)).unwrap();
-    protected(&backup, here, None).unwrap();
-    assert!(purge_ledger_path(here).is_file());
+    let e = protected(&backup, here, None).unwrap_err();
+    assert!(format!("{e:?}").contains("LEDGER_ROLLED_BACK"), "{e:?}");
+    assert!(
+        !purge_ledger_path(here).is_file(),
+        "never re-created as if empty"
+    );
+    std::fs::copy(&kept, purge_ledger_path(here)).unwrap();
 
     let truncated = elsewhere.path().join("truncated.json");
     let text = f.ledger();
@@ -359,8 +367,11 @@ fn a_truncated_ledger_stops_the_vault_from_opening_and_leftovers_are_cleared() {
     assert!(!leftover.exists() && f.ledger().contains(&id));
     std::fs::write(&path, "{half").unwrap();
     assert!(open().is_err());
-    // moved aside by the owner, it is rebuilt from the database
-    std::fs::rename(&path, f.dir.path().join("purge-ledger.broken")).unwrap();
-    open().unwrap().close();
-    assert!(f.ledger().contains(&id));
+    // moved aside, it is NOT rebuilt from the database any more: the anchor (ADR-0053) shows
+    // that the ledger is missing records, so the start is refused until it is put back
+    let aside = f.dir.path().join("purge-ledger.broken");
+    std::fs::rename(&path, &aside).unwrap();
+    let e = open().err().unwrap();
+    assert!(format!("{e:?}").contains("LEDGER_ROLLED_BACK"), "{e:?}");
+    assert!(!path.exists());
 }

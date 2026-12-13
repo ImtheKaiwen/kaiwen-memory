@@ -1,0 +1,5 @@
+# Development only (ADR-0053): `cargo test` and `cargo run` in this repository keep ledger anchors
+# inside the build directory, so the test suite never writes into a real user profile. An installed
+# binary uses the per-user directory (`%LOCALAPPDATA%\Kaiwen\Anchors` and equivalents).
+[env]
+KAIWEN_ANCHOR_DIR = { value = "target/test-anchors", relative = true }
