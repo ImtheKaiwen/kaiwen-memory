@@ -604,12 +604,12 @@ impl<S: Store> MemoryService<S> {
 
     // ------------------------------------------------------------------ relations
 
-    pub fn add_relation(
+    pub fn add_relation<'a>(
         &self,
         p: &Principal,
         ws: &str,
         input: RelationInput,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
     ) -> Result<Written<Relation>, E> {
         self.access(p, ws, Need::Write)?;
         let idem = self.idem(idem)?;

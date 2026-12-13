@@ -5,6 +5,7 @@ use crate::capture::Cursor;
 use crate::context::{DeliveryState, Receipt, Snapshot};
 use crate::event::*;
 use crate::model::Principal;
+use crate::operation::OperationContext;
 use crate::store::{CommitRequest, StoreError};
 
 #[derive(Clone, Debug)]
@@ -108,6 +109,8 @@ pub struct CheckpointDraft {
     pub digest_sha256: String,
     pub body: CheckpointBody,
     pub now_us: i64,
+    /// The logical operation that saves it, with the digest of its request (ADR-0052 B).
+    pub operation: Option<(OperationContext, String)>,
 }
 
 /// What the compiler's decisions rested on besides the receipt itself. The writer compares it with
@@ -145,6 +148,8 @@ pub enum M3Command {
         events: Vec<EventRecord>,
         cursor: Option<CursorAdvance>,
         limits: EventLimits,
+        /// The logical operation the (single) event is.
+        operation: Option<OperationContext>,
     },
     /// accepted -> processing (attempts + 1), oldest first.
     ClaimEvents {
@@ -214,6 +219,13 @@ pub enum M3Command {
         now_us: i64,
     },
     CreateCheckpoint(CheckpointDraft),
+    /// The checkpoint a completed operation saved. Writes nothing.
+    ReplayCheckpoint {
+        workspace_id: String,
+        principal_id: String,
+        operation: OperationContext,
+        request_digest: String,
+    },
     SetPolicy {
         workspace_id: String,
         subject_kind: &'static str,
@@ -242,6 +254,7 @@ impl M3Command {
             | M3Command::Redact { workspace_id, .. }
             | M3Command::UpdateSession { workspace_id, .. }
             | M3Command::SetPolicy { workspace_id, .. }
+            | M3Command::ReplayCheckpoint { workspace_id, .. }
             | M3Command::SetReceiptState { workspace_id, .. } => Some(workspace_id),
             _ => None,
         }

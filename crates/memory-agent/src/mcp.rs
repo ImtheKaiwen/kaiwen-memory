@@ -4,7 +4,9 @@
 //! configuration and no tool takes a path, a command, a destination or a permission.
 
 use crate::consent::{Access, guard, permits};
+use crate::journal::{self, Attempt, Began, GENERATED, Origin, State};
 use crate::{Api, ApiError, Root, unique_id};
+use memory_core::operation::OperationContext;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io::{BufRead, Read, Write};
@@ -32,7 +34,7 @@ pub fn tools() -> Vec<Value> {
     let n = json!({"type": "integer", "minimum": 0});
     let list = json!({"type": "array", "items": {"type": "string"}, "maxItems": 20});
     let kind = json!({"type": "string", "enum": ["observation", "proposal", "note", "reference"]});
-    let op = json!({"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._:-]+$", "description": "Optional. One id for ONE intended write, chosen by you before the first attempt. If the outcome is unknown (timeout, lost response, restart), repeat the call with the SAME operation_id and the SAME arguments: it is applied at most once and the stored result is returned. A different operation_id is a new, separate write. Never reuse an id for a different write."});
+    let op = json!({"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._:-]+$", "description": "Optional. One id for ONE intended write, chosen by you before the first attempt. If the outcome is unknown (timeout, lost response, restart), repeat the call with the SAME operation_id and the SAME arguments: it is applied at most once and the stored result is returned. Without one, an error with outcome=unknown returns the generated operation_id to repeat with. A call without an operation_id, or with another one, is a new, separate write. Never reuse an id for a different write."});
     let reference = schema(
         &["memory_id", "revision"],
         json!({"memory_id": s, "revision": n}),
@@ -92,7 +94,7 @@ pub fn tools() -> Vec<Value> {
             "action=save stores resumable progress; action=latest returns the most recent checkpoint prepared for you.",
             schema(
                 &["action"],
-                json!({"action": {"type": "string", "enum": ["save", "latest"]}, "task": s, "completed": list, "remaining": list, "blockers": list, "next_action": s, "decisions": {"type": "array", "maxItems": 20, "items": reference}}),
+                json!({"action": {"type": "string", "enum": ["save", "latest"]}, "task": s, "completed": list, "remaining": list, "blockers": list, "next_action": s, "decisions": {"type": "array", "maxItems": 20, "items": reference}, "operation_id": op}),
             ),
         ),
         tool(
@@ -203,29 +205,32 @@ pub struct Server {
     bound: Option<(String, String)>,
     /// Authorization lock of the call whose response is not yet written.
     held: Option<std::fs::File>,
-    /// Idempotency key of the call being handled, derived from a caller-chosen `operation_id`.
-    op_key: Option<String>,
-    /// The validated `operation_id` of the call being handled, before the conversation is known.
-    op_id: Option<String>,
+    /// The logical operation of the write being handled.
+    op: Option<Operation>,
+    /// Set by [`recover`]: the recorded identity to repeat, instead of one named by the arguments.
+    recorded: Option<String>,
     /// Journal retention in days (provisional default, configurable).
     retention_days: u64,
 }
 
-/// The idempotency key of one logical write. It depends only on the tool, the authorized
-/// conversation (its session) and the caller's `operation_id`, never on a transport request id, a
-/// native tool-call id or the process, so a retry after a lost response or a restart presents the
-/// same key, while the same id in another conversation is another write. The daemon scopes the
-/// key by workspace and authenticated principal and answers a different payload under it with
-/// `IDEMPOTENCY_MISMATCH`.
-pub fn operation_key(tool: &str, session_id: &str, operation_id: &str) -> String {
-    let text = format!(
-        "kaiwen-mcp-operation/2
-{tool}
-{session_id}
-{operation_id}"
-    );
-    let h = memory_core::ids::sha256_hex(text.as_bytes());
-    format!("mcpop-{}", &h[..32])
+/// One logical write in flight. Its identity depends only on the tool and the operation id, never
+/// on a transport request id, a native tool-call id, the process, the session or the
+/// authorization: those are ATTRIBUTES of the operation, and an attempt that differs in one of
+/// them is refused, here by the journal and again by the vault.
+struct Operation {
+    context: OperationContext,
+    /// What the caller repeats the call with. `None`: recovered by the owner.
+    name: Option<String>,
+    /// This is the only attempt there ever was.
+    fresh: bool,
+}
+
+/// The tools that write something for good.
+fn is_operation(name: &str, save: bool) -> bool {
+    save || matches!(
+        name,
+        "memory_remember" | "memory_update" | "memory_link" | "memory_batch"
+    )
 }
 
 fn operation_id(args: &Map<String, Value>) -> Result<Option<&str>, ApiError> {
@@ -253,8 +258,8 @@ impl Server {
             principal_id,
             bound: None,
             held: None,
-            op_key: None,
-            op_id: None,
+            op: None,
+            recorded: None,
             retention_days: crate::journal::DEFAULT_RETENTION_DAYS,
         }
     }
@@ -272,46 +277,112 @@ impl Server {
 
     fn send(&self, method: &str, path: &str, body: Value) -> Result<Value, ApiError> {
         let path = format!("/v1/workspaces/{}{path}", self.root.workspace_id);
-        // no operation_id: a fresh key, so nothing is ever retried or deduplicated implicitly
-        let key = self
-            .op_key
-            .clone()
-            .unwrap_or_else(|| format!("mcp-{}", unique_id()));
-        let hinted = self.op_key.is_some();
-        let outcome = self.api.call(method, &path, Some(&body), Some(&key));
-        if hinted {
-            // 2xx: done. A definitive refusal (4xx): refused. Anything else is an unknown outcome
-            // and the entry stays pending.
-            let state = match &outcome {
-                Ok(_) => Some(crate::journal::State::Done),
-                Err(ApiError::Refused { status, .. })
-                    if (400..500).contains(status) && ![408, 409, 425, 429].contains(status) =>
-                {
-                    Some(crate::journal::State::Refused)
-                }
-                Err(_) => None,
-            };
-            if let Some(state) = state {
-                crate::journal::finish(&self.api.layout, &key, state, memory_core::time::now_us());
+        let Some(op) = &self.op else {
+            // a read, or a receipt: nothing to repeat
+            let key = format!("mcp-{}", unique_id());
+            return self.api.call(method, &path, Some(&body), Some(&key));
+        };
+        let outcome = self.api.call_operation(method, &path, &body, &op.context);
+        let state = match &outcome {
+            Ok(_) => Some(State::Done),
+            // durable, whatever the caller may still be shown of it
+            Err(e) if e.code() == memory_core::operation::ALREADY_COMMITTED => Some(State::Done),
+            // refused at its first attempt: nothing was written. After an attempt of unknown
+            // outcome a refusal says nothing about THAT one, so the entry stays pending.
+            Err(ApiError::Refused { status, .. }) if op.fresh && (400..500).contains(status) => {
+                Some(State::Refused)
             }
+            Err(_) => None,
+        };
+        if let Some(state) = state {
+            let now = memory_core::time::now_us();
+            journal::finish(&self.api.layout, self.scope(op), &op.context.id, state, now);
         }
         outcome
-            .map_err(|e| match e {
-                ApiError::Refused {
-                    status,
-                    code,
-                    message,
-                    body,
-                } if hinted && code == "IDEMPOTENCY_MISMATCH" => ApiError::Refused {
-                    status,
-                    code,
-                    message: format!(
-                        "{message}. This operation_id was already used for a different write: choose a new operation_id for a different write, or repeat the original arguments"
-                    ),
-                    body,
-                },
-                other => other,
-            })
+    }
+
+    fn scope<'a>(&'a self, op: &'a Operation) -> journal::Scope<'a> {
+        journal::Scope {
+            workspace_id: &self.root.workspace_id,
+            principal_id: &self.principal_id,
+            conversation: &op.context.conversation,
+            session_id: &op.context.session_id,
+            generation: &op.context.generation,
+        }
+    }
+
+    /// Give this write its identity and have it on disk BEFORE anything is sent. A refusal here
+    /// sends nothing.
+    fn start_operation(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        named: Option<&str>,
+    ) -> Result<Operation, ApiError> {
+        let (session, consent) = self.bound.clone().ok_or_else(not_authorized)?;
+        let (conversation, generation) = consent.split_once(':').ok_or_else(not_authorized)?;
+        let (id, name, origin) = match (&self.recorded, named) {
+            (Some(id), _) => (id.clone(), None, Origin::Recorded),
+            (None, Some(n)) if n.starts_with(GENERATED) => (
+                journal::logical_id(tool, n),
+                Some(n.to_string()),
+                Origin::Recorded,
+            ),
+            (None, Some(n)) => (
+                journal::logical_id(tool, n),
+                Some(n.to_string()),
+                Origin::Caller,
+            ),
+            (None, None) => {
+                let n = format!("{GENERATED}{}", memory_core::ids::new_id("op"));
+                (journal::logical_id(tool, &n), Some(n), Origin::Generated)
+            }
+        };
+        let mut payload = args.clone();
+        payload.remove("operation_id");
+        let mut op = Operation {
+            context: OperationContext {
+                id,
+                tool: tool.into(),
+                client: self.api.layout.client.as_str().into(),
+                conversation: conversation.into(),
+                session_id: session,
+                generation: generation.into(),
+            },
+            name,
+            fresh: false,
+        };
+        let began = journal::begin(
+            &self.api.layout,
+            self.scope(&op),
+            Attempt {
+                id: &op.context.id,
+                origin,
+                tool,
+                payload_digest: &journal::canonical_digest(&Value::Object(payload)),
+            },
+            memory_core::time::now_us(),
+            self.retention_days,
+        )
+        .map_err(|r| ApiError::Refused {
+            status: r.status(),
+            code: r.code().into(),
+            message: r.message(),
+            body: Value::Null,
+        })?;
+        op.fresh = began == Began::Fresh;
+        Ok(op)
+    }
+
+    /// For the caller of a write whose outcome is not known: which operation it was.
+    fn unknown_outcome(&self, e: &ApiError) -> Option<&str> {
+        let unknown = match e {
+            ApiError::Unavailable(_) => true,
+            ApiError::Refused { status, code, .. } => {
+                *status >= 500 && !code.starts_with("OPERATION_")
+            }
+        };
+        self.op.as_ref().filter(|_| unknown)?.name.as_deref()
     }
 
     fn session(&self) -> Result<String, ApiError> {
@@ -329,13 +400,11 @@ impl Server {
         let save = name == "memory_checkpoint" && a.get("action") != Some(&json!("latest"));
         let writes = save || WRITES.contains(&name);
         // validated before anything is sent; only a write that stores something may carry one
-        self.op_key = None;
-        self.op_id = None;
-        if let Some(op) = operation_id(a)? {
-            if !writes {
-                return Err(invalid("operation_id applies to writes only".into()));
-            }
-            self.op_id = Some(op.to_string());
+        self.op = None;
+        let operation = is_operation(name, save);
+        let named = operation_id(a)?;
+        if named.is_some() && !operation {
+            return Err(invalid("operation_id applies to writes only".into()));
         }
         let access = if writes {
             Access::Capture
@@ -371,41 +440,8 @@ impl Server {
                 no_read_access()
             });
         }
-        // scoped by the conversation the call is bound to
-        if let Some(op) = self.op_id.take() {
-            let session = self.session()?;
-            let key = operation_key(name, &session, &op);
-            // recorded durably BEFORE anything is sent; a refusal here sends nothing
-            let generation = self
-                .bound
-                .as_ref()
-                .and_then(|b| b.1.split_once(':'))
-                .map_or("", |(_, g)| g);
-            let mut payload = a.clone();
-            payload.remove("operation_id");
-            let scope = crate::journal::Scope {
-                workspace_id: &self.root.workspace_id,
-                principal_id: &self.principal_id,
-                session_id: &session,
-                generation,
-            };
-            crate::journal::begin(
-                &self.api.layout,
-                scope,
-                &key,
-                &crate::journal::family(name, &op),
-                name,
-                &crate::journal::canonical_digest(&Value::Object(payload)),
-                memory_core::time::now_us(),
-                self.retention_days,
-            )
-            .map_err(|r| ApiError::Refused {
-                status: r.status(),
-                code: r.code().into(),
-                message: r.message(),
-                body: Value::Null,
-            })?;
-            self.op_key = Some(key);
+        if operation {
+            self.op = Some(self.start_operation(name, a, named)?);
         }
         match name {
             "memory_recall" => {
@@ -487,9 +523,9 @@ impl Server {
                 let event = json!({
                     "protocol": "kaiwen.event/0.1",
                     "idempotency_key": self
-                        .op_key
-                        .clone()
-                        .unwrap_or_else(|| format!("mcp-{}", unique_id())),
+                        .op
+                        .as_ref()
+                        .map(|o| o.context.key()),
                     "event_type": "ASSISTANT_MESSAGE_CAPTURED",
                     "session_id": self.session()?,
                     "project_id": project,
@@ -553,7 +589,7 @@ impl Server {
     /// The response to one message, or `None` for notifications and responses.
     pub fn handle(&mut self, msg: &Value) -> Option<Value> {
         self.held = None;
-        self.op_key = None;
+        self.op = None;
         let Some(method) = msg["method"].as_str() else {
             return (msg.get("result").is_none() && msg.get("error").is_none())
                 .then(|| error(Value::Null, -32600, "invalid request"));
@@ -613,6 +649,13 @@ impl Server {
                                 }
                             }
                         }
+                        if let Some(name) = self.unknown_outcome(&e) {
+                            detail["outcome"] = json!("unknown");
+                            detail["operation_id"] = json!(name);
+                            detail["hint"] = json!(
+                                "the write may have happened: repeat this call with this operation_id and the same arguments; without it, a repeat is a second write"
+                            );
+                        }
                         tool_result(&json!({"error": detail}), true)
                     }
                 }
@@ -621,6 +664,30 @@ impl Server {
         };
         Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
+}
+
+/// Send the request of a recorded operation again, for the owner. The caller supplies the original
+/// arguments: the journal has only their digest, and refuses any others. Conversation, session,
+/// consent, capture permission and the external-source mark are checked as for the first attempt.
+pub fn recover(
+    api: Api,
+    root: Root,
+    entry: &journal::Entry,
+    args: &Map<String, Value>,
+) -> Result<Value, ApiError> {
+    check_args(&entry.tool, args).map_err(invalid)?;
+    if operation_id(args)?.is_some_and(|n| journal::logical_id(&entry.tool, n) != entry.id) {
+        return Err(invalid(
+            "the operation_id in the request is not the one of this operation".into(),
+        ));
+    }
+    let mut server = Server::new(api, root, entry.principal_id.clone());
+    server.bound = Some((
+        entry.session_id.clone(),
+        format!("{}:{}", entry.conversation, entry.generation),
+    ));
+    server.recorded = Some(entry.id.clone());
+    server.call(&entry.tool, args)
 }
 
 fn tool_result(v: &Value, is_error: bool) -> Value {

@@ -12,6 +12,7 @@ pub mod mcp;
 pub mod spool;
 pub mod transcript;
 
+use memory_core::operation::OperationContext;
 use memory_daemon::client::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -255,9 +256,37 @@ impl Api {
             .map(|k| ("Idempotency-Key", k))
             .into_iter()
             .collect();
+        self.exchange(method, path, body, &extra)
+    }
+
+    /// A write of the MCP contract. The context is a claim the vault verifies when it writes.
+    pub fn call_operation(
+        &self,
+        method: &str,
+        path: &str,
+        body: &Value,
+        op: &OperationContext,
+    ) -> Result<Value, ApiError> {
+        let context =
+            serde_json::to_string(op).map_err(|e| ApiError::Unavailable(e.to_string()))?;
+        let key = op.key();
+        let extra = [
+            ("Idempotency-Key", key.as_str()),
+            (memory_core::operation::HEADER, context.as_str()),
+        ];
+        self.exchange(method, path, Some(body), &extra)
+    }
+
+    fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        extra: &[(&str, &str)],
+    ) -> Result<Value, ApiError> {
         let r = self
             .client()?
-            .send(method, path, body, &extra)
+            .send(method, path, body, extra)
             .map_err(ApiError::Unavailable)?;
         let j = r.json();
         if r.status < 400 {

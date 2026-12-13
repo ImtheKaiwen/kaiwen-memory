@@ -963,6 +963,8 @@ fn restore_reserved(
             params![owner, token_hash(&token)],
         )
         .map_err(db_err)?;
+        // nor is consent: a generation revoked since the backup was made would be current again
+        crate::operations::revoke_all(&tx, memory_core::time::now_us())?;
         // before the redactions are replayed, which rebuild it themselves
         reindex(&tx, search)?;
         {

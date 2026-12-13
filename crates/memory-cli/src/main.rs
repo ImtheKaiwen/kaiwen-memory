@@ -1359,6 +1359,8 @@ Tokens:     token rotate [--principal ID] [--token-out FILE] | token reset-owner
 
 Agents:     connect|disconnect claude-code|codex ... [--dry-run]
             consent list|allow|revoke claude-code|codex [SESSION]   (nothing is captured until allowed)
+            consent operations claude-code|codex [OPERATION] [--pending]
+            consent recover claude-code|codex OPERATION (--file F | --stdin)   (the original tool arguments, as JSON)
             integration doctor|rotate|package claude-code|codex
 Global:     --dir <path>   --json   --token-file <path>
 Environment: KAIWEN_MEMORY_DIR, KAIWEN_MEMORY_TOKEN

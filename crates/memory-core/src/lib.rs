@@ -21,6 +21,7 @@ pub mod index;
 pub mod index_scheduler;
 pub mod merge;
 pub mod model;
+pub mod operation;
 pub mod redact;
 pub mod resources;
 pub mod review;

@@ -7,6 +7,7 @@ use crate::error::ServiceError as E;
 use crate::event::Privacy;
 use crate::ids::{is_valid_id, new_id, new_token, sha256_hex, token_hash};
 use crate::model::*;
+use crate::operation::{Identity, KEY_PREFIX, Retry};
 use crate::review::{self, DependencyReview};
 use crate::search::{Eligibility, ProjectScope, SearchConfig, query_clauses};
 use crate::store::*;
@@ -280,7 +281,23 @@ impl<S: Store> MemoryService<S> {
         }
     }
 
-    fn idem(&self, key: Option<&str>) -> Result<Option<String>, E> {
+    /// Keys of logical operations are taken only with their operation (ADR-0052 B): a stored
+    /// result must not be reachable around the consent check.
+    fn idem<'a>(&self, retry: impl Into<Retry<'a>>) -> Result<Identity, E> {
+        match retry.into() {
+            Retry::Operation(op) => Ok(Identity {
+                key: Some(op.key()),
+                operation: Some(op.clone()),
+            }),
+            Retry::Key(k) if k.is_some_and(|k| k.starts_with(KEY_PREFIX)) => Err(E::invalid(
+                "Idempotency-Key",
+                "this prefix is reserved for logical operations",
+            )),
+            Retry::Key(k) => self.plain_idem(k).map(Into::into),
+        }
+    }
+
+    fn plain_idem(&self, key: Option<&str>) -> Result<Option<String>, E> {
         match key {
             None => Ok(None),
             Some(k)
@@ -563,16 +580,17 @@ impl<S: Store> MemoryService<S> {
         &self,
         p: &Principal,
         ws: &str,
-        idem: Option<String>,
+        idem: impl Into<Identity>,
         digest: String,
         message: String,
         ops: Vec<CommitOp>,
         expect_impact: Option<String>,
     ) -> CommitRequest {
+        let Identity { key, operation } = idem.into();
         CommitRequest {
             workspace_id: ws.into(),
             principal_id: p.id.clone(),
-            idempotency_key: idem,
+            idempotency_key: key,
             request_digest: digest,
             message,
             now_us: now_us(),
@@ -580,6 +598,7 @@ impl<S: Store> MemoryService<S> {
             expect_impact,
             limits: self.limits.dependency,
             initial_label: None,
+            operation,
         }
     }
 
@@ -788,12 +807,12 @@ impl<S: Store> MemoryService<S> {
     }
 
     /// [`Self::create_memory`], linked to the session the record came from.
-    pub fn create_memory_from(
+    pub fn create_memory_from<'a>(
         &self,
         p: &Principal,
         ws: &str,
         req: NewMemory,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
         origin_session: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
         let grant = self.access(p, ws, Need::Write)?;
@@ -1051,13 +1070,13 @@ impl<S: Store> MemoryService<S> {
     /// Shared by update/archive/revert/revalidate: one atomic commit for one memory. `build`
     /// returns the new body and the evidence references to register for the NEW revision.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn mutate_with(
+    pub(crate) fn mutate_with<'a>(
         &self,
         p: &Principal,
         ws: &str,
         id: &str,
         expected: u64,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
         message: &Option<String>,
         default_msg: &str,
         op: ChangeOp,
@@ -1198,15 +1217,16 @@ impl<S: Store> MemoryService<S> {
     }
 
     /// [`Self::update_memory`], linking the new revision to the session it came from.
-    pub fn update_memory_from(
+    pub fn update_memory_from<'a>(
         &self,
         p: &Principal,
         ws: &str,
         id: &str,
         patch: MemoryPatch,
-        idem: Option<&str>,
+        idem: impl Into<Retry<'a>>,
         origin_session: Option<&str>,
     ) -> Result<Written<MemoryRecord>, E> {
+        let idem: Retry = idem.into();
         let origin = origin_session
             .map(|sid| self.origin(p, ws, sid))
             .transpose()?;
@@ -1218,7 +1238,7 @@ impl<S: Store> MemoryService<S> {
         }
         let screened = self.screened(p);
         let _one_writer = screened.then(|| self.extraction_guard());
-        if screened && !self.replayed(p, ws, idem)? {
+        if screened && !self.replayed(p, ws, self.idem(idem)?.as_deref())? {
             // authorization first: a refusal must not say anything to a caller without it
             self.access(p, ws, Need::Write)?;
             self.visibility(p, ws)?.require(id)?;
@@ -1506,6 +1526,9 @@ mod m2;
 
 #[path = "service_m3.rs"]
 mod m3;
+
+#[path = "service_operation.rs"]
+mod operation_svc;
 
 pub use bisect_svc::{
     BisectOutcome, BisectRequest, BisectResult, BisectSnapshot, Order, SnapshotPredicate, Verdict,

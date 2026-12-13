@@ -6,7 +6,7 @@ use crate::args::{UsageError, parse};
 use crate::{Ctx, R, err1, fail, spec};
 use memory_agent::install::{self, Change, Scope, Target};
 use memory_agent::{
-    Api, ClientKind, Layout, Profile, Root, consent, hooks, mcp, resolve_root, spool,
+    Api, ClientKind, Layout, Profile, Root, consent, hooks, journal, mcp, resolve_root, spool,
 };
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -577,10 +577,131 @@ pub fn block_purged(ctx: &Ctx, session_id: &str) -> R {
     Ok(())
 }
 
-/// The owner decides which client sessions are captured. This needs no daemon and no token.
+/// The path of one recorded operation in the owner's API.
+fn operation_path(e: &journal::Entry, client: ClientKind) -> String {
+    format!(
+        "/v1/workspaces/{}/operations/{}?principal_id={}&client={}&conversation={}",
+        e.workspace_id,
+        e.id,
+        e.principal_id,
+        client.as_str(),
+        e.conversation
+    )
+}
+
+/// Whether the authorization an operation was started under is still this machine's current one.
+fn locally_current(layout: &Layout, conversation: &str, generation: &str) -> bool {
+    consent::current(layout, conversation).is_some_and(|c| c.generation == generation && c.capture)
+}
+
+/// The original tool arguments, from a file or standard input: never from the command line, which
+/// shells keep in their history.
+fn read_request(from: Option<&str>) -> R<serde_json::Map<String, Value>> {
+    let mut text = Vec::new();
+    if let Some(from) = from {
+        std::fs::File::open(from)
+            .map_err(|e| err1(format!("{from}: {e}")))?
+            .take(mcp::MAX_LINE_BYTES)
+            .read_to_end(&mut text)
+            .map_err(err1)?;
+    } else {
+        std::io::stdin()
+            .take(mcp::MAX_LINE_BYTES)
+            .read_to_end(&mut text)
+            .map_err(err1)?;
+    }
+    // PowerShell may put a byte order mark in front
+    let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
+    serde_json::from_slice(text)
+        .map_err(|_| err1("the request must be the JSON object of the original tool arguments"))
+}
+
+/// `--file F` or `--stdin` (`None`), exactly one.
+fn source<'a>(p: &'a crate::args::Parsed, usage: &str) -> Result<Option<&'a str>, UsageError> {
+    match (p.get("file"), p.flag("stdin")) {
+        (Some(f), false) => Ok(Some(f)),
+        (None, true) => Ok(None),
+        _ => Err(UsageError(usage.into())),
+    }
+}
+
+/// Repeat the request of a recorded operation under its recorded identity. The owner's credential
+/// opens it; the write itself is the agent's, with the agent's credential and permissions, and is
+/// checked like its first attempt.
+fn recover(ctx: &Ctx, client: ClientKind, which: &str, from: Option<&str>) -> R {
+    let layout = Layout::new(&ctx.dir, client);
+    let entry = journal::recorded(&layout, which).map_err(err1)?;
+    let profile = layout.load_profile().map_err(err1)?;
+    if entry.principal_id != profile.principal_id {
+        return fail("that operation belongs to an earlier connection of this client");
+    }
+    let status = ctx.api("GET", &operation_path(&entry, client), None, None)?;
+    if status["current_generation"] != json!(entry.generation)
+        || !locally_current(&layout, &entry.conversation, &entry.generation)
+    {
+        return fail(
+            "the authorization this operation was started under has ended: it cannot be repeated. If the write is still wanted, it is a new one",
+        );
+    }
+    let session = ctx.api(
+        "GET",
+        &format!(
+            "/v1/workspaces/{}/sessions/{}",
+            entry.workspace_id, entry.session_id
+        ),
+        None,
+        None,
+    )?;
+    let Some(root) = profile.roots.iter().find(|r| {
+        r.workspace_id == entry.workspace_id
+            && r.project_id.as_deref() == session["project_id"].as_str()
+    }) else {
+        return fail("the directory of that conversation is not connected any more");
+    };
+    let args = read_request(from)?;
+    let before = status["committed"] == json!(true);
+    match mcp::recover(
+        api(ctx, client, Duration::from_secs(15)),
+        root.clone(),
+        &entry,
+        &args,
+    ) {
+        Ok(v) => {
+            ctx.print(
+                &json!({"operation": entry.id, "tool": entry.tool, "already_committed": before, "result": v}),
+                || {
+                    format!(
+                        "{}: {} ({})",
+                        &entry.id[..12],
+                        if before {
+                            "had been committed; nothing was written again"
+                        } else {
+                            "committed now"
+                        },
+                        entry.tool
+                    )
+                },
+            );
+            Ok(())
+        }
+        Err(e) => fail(format!("{}: {}", e.code(), e.message())),
+    }
+}
+
+/// The owner decides which client sessions are captured. Looking at it needs no daemon; a decision
+/// is recorded by the vault, as the owner, before it counts here.
 pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
-    const U: &str = "consent list claude-code|codex | consent operations claude-code|codex | consent allow claude-code|codex SESSION [--read-only|--capture-only] | consent revoke claude-code|codex SESSION";
-    let p = parse(a, &spec(&[("read-only", false), ("capture-only", false)]))?;
+    const U: &str = "consent list claude-code|codex | consent allow claude-code|codex SESSION [--read-only|--capture-only] | consent revoke claude-code|codex SESSION | consent operations claude-code|codex [OPERATION] [--pending] | consent recover claude-code|codex OPERATION (--file F | --stdin)";
+    let p = parse(
+        a,
+        &spec(&[
+            ("read-only", false),
+            ("capture-only", false),
+            ("pending", false),
+            ("file", true),
+            ("stdin", false),
+        ]),
+    )?;
     let action = p.positional.first().cloned().unwrap_or_default();
     let client = client_kind(p.positional.get(1), U)?;
     let layout = Layout::new(&ctx.dir, client);
@@ -588,62 +709,140 @@ pub fn cmd_consent(ctx: &Ctx, a: &[String]) -> R {
     match (action.as_str(), which) {
         ("list", None) => {
             let (pending, allowed) = (consent::pending(&layout), consent::allowed(&layout));
-            ctx.print(&json!({"pending": pending, "authorized": allowed}), || {
-                let line = |state: &str, e: &consent::Entry| {
-                    format!(
-                        "{state}  {}  session {}  first seen {}",
-                        &e.code[..12],
-                        e.native_session,
-                        e.first_seen
-                    )
-                };
-                let mut out: Vec<String> = pending.iter().map(|e| line("pending   ", e)).collect();
-                out.extend(allowed.iter().map(|e| line("authorized", e)));
-                out.join(
-                    "
-",
-                )
-            });
+            let unconfirmed = consent::unconfirmed(&layout);
+            ctx.print(
+                &json!({"pending": pending, "authorized": allowed, "revocation_unconfirmed": unconfirmed}),
+                || {
+                    let line = |state: &str, e: &consent::Entry| {
+                        format!(
+                            "{state}  {}  session {}  first seen {}",
+                            &e.code[..12],
+                            e.native_session,
+                            e.first_seen
+                        )
+                    };
+                    let mut out: Vec<String> =
+                        pending.iter().map(|e| line("pending   ", e)).collect();
+                    out.extend(allowed.iter().map(|e| line("authorized", e)));
+                    out.extend(
+                        (unconfirmed.iter())
+                            .map(|e| line("revoked here only: repeat `consent revoke`", e)),
+                    );
+                    out.join("\n")
+                },
+            );
         }
         ("operations", None) => {
-            // read only: lists the write identities this client has started; recovery is a new
-            // request by the authorized caller, never a replay from here
-            let ops = match memory_agent::journal::inspect(&layout) {
+            let (mut ops, usage) = match journal::inspect(&layout) {
                 Ok(o) => o,
                 Err(e) => return fail(format!("the operation journal is not readable: {e}")),
             };
-            ctx.print(&json!({"operations": ops}), || {
-                ops.iter()
+            if p.flag("pending") {
+                ops.retain(|o| o.state == journal::State::Pending);
+            }
+            let authorized = |o: &journal::InspectView| match locally_current(
+                &layout,
+                &o.conversation,
+                &o.generation,
+            ) {
+                true => "current",
+                false => "ended",
+            };
+            let items: Vec<Value> = (ops.iter())
+                .map(|o| {
+                    let mut v = json!(o);
+                    v["authorization"] = json!(authorized(o));
+                    v
+                })
+                .collect();
+            ctx.print(&json!({"operations": items, "usage": usage}), || {
+                let mut out: Vec<String> = (ops.iter())
                     .map(|o| {
                         format!(
-                            "{:?}  {}  {}  session {}",
-                            o.state,
+                            "{:<8} {}  {}  authorization {}  session {}",
+                            format!("{:?}", o.state).to_lowercase(),
+                            &o.operation[..o.operation.len().min(12)],
                             o.tool,
-                            &o.key[..o.key.len().min(14)],
+                            authorized(o),
                             o.session_id
                         )
                     })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                    .collect();
+                out.push(format!(
+                    "{} of {} operations, {} of {} retired ids",
+                    usage.entries, usage.max_entries, usage.tombstones, usage.max_tombstones
+                ));
+                out.join("\n")
             });
         }
+        ("operations", Some(which)) => {
+            let e = journal::recorded(&layout, which).map_err(err1)?;
+            let vault = ctx.api("GET", &operation_path(&e, client), None, None)?;
+            let current = vault["current_generation"] == json!(e.generation)
+                && locally_current(&layout, &e.conversation, &e.generation);
+            let v = json!({
+                "operation": e.id, "tool": e.tool, "workspace_id": e.workspace_id,
+                "session_id": e.session_id, "state": e.state,
+                "authorization": if current { "current" } else { "ended" },
+                "vault": vault,
+            });
+            ctx.print(&v, || {
+                format!(
+                    "{}  {}\nvault: {}\nauthorization: {}",
+                    &e.id[..12],
+                    e.tool,
+                    match v["vault"]["committed"] == json!(true) {
+                        true => "committed",
+                        false => "nothing was committed under this operation",
+                    },
+                    match current {
+                        true => "current: the same request can be repeated with `consent recover`",
+                        false => "ended: it cannot be repeated",
+                    }
+                )
+            });
+        }
+        ("recover", Some(which)) => recover(ctx, client, which, source(&p, U)?)?,
         ("allow" | "revoke", Some(which)) => {
+            let principal =
+                || -> Result<String, String> { Ok(layout.load_profile()?.principal_id) };
+            let vault = |e: &consent::Entry, path: &str, body: Value| -> Result<Value, String> {
+                ctx.api(
+                    "POST",
+                    &format!("/v1/workspaces/{}/{path}", e.workspace_id),
+                    Some(body),
+                    None,
+                )
+                .map_err(|e| e.message)
+            };
             let done = if action == "allow" {
                 let (read_only, capture_only) = (p.flag("read-only"), p.flag("capture-only"));
                 if read_only && capture_only {
                     return fail(U);
                 }
-                consent::allow(&layout, which, !read_only, !capture_only)
+                consent::allow_as(&layout, which, !read_only, !capture_only, |e| {
+                    let body = json!({"principal_id": principal()?, "client": client.as_str(),
+                        "conversation": e.code, "capture": e.capture, "read": e.read});
+                    vault(e, "consents", body)?["generation"]
+                        .as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| "the daemon returned no generation".into())
+                })
             } else {
-                consent::revoke(&layout, which)
+                consent::revoke_as(&layout, which, |e| {
+                    let body = json!({"principal_id": principal()?, "client": client.as_str(),
+                        "conversation": e.code});
+                    vault(e, "consents/revoke", body).map(drop)
+                })
             };
+            if action == "revoke" {
+                // in any case: the local authorization is gone
+                spool::discard_unauthorized(&api(ctx, client, Duration::from_secs(2)));
+            }
             let entry = match done {
                 Ok(e) => e,
                 Err(e) => return fail(&e),
             };
-            if action == "revoke" {
-                spool::discard_unauthorized(&api(ctx, client, Duration::from_secs(2)));
-            }
             ctx.print(&json!({"action": action, "session": entry}), || {
                 format!("{action}: session {}", entry.native_session)
             });

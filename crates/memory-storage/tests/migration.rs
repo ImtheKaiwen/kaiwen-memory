@@ -1087,7 +1087,7 @@ fn a_schema_13_vault_with_redactions_gains_the_audit_columns_and_is_completed_at
     drop(svc);
     store.close();
     assert_eq!(version(d.path()), migrate::latest());
-    assert_eq!(migrate::latest(), 18);
+    assert_eq!(migrate::latest(), 19);
     // the record itself is untouched; the audit is completed by the start
     assert_eq!(
         number(
@@ -1182,6 +1182,53 @@ fn a_schema_15_vault_gains_the_validity_asof_index_and_keeps_its_data() {
         number(d.path(), "SELECT COUNT(*) FROM validity_marks"),
         marks
     );
+    assert_eq!(
+        number(d.path(), "SELECT COUNT(*) FROM pragma_foreign_key_check"),
+        0
+    );
+}
+
+/// The complete history of the M1 fixture up to schema 18, an ordinary keyed write, then 19.
+#[test]
+fn a_schema_18_vault_gains_the_consent_registry_and_changes_nothing_else() {
+    let (d, token, _ids) = m1_vault();
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    upgrade_schema(&VaultPaths::new(d.path()), &mut conn, &MIGRATIONS[..18]).unwrap();
+    let rows = |c: &Connection| -> Vec<(String, i64)> {
+        let names: Vec<String> = c
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('schema_migrations', 'consent_grants', 'logical_operations') AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        names
+            .into_iter()
+            .map(|n| {
+                let q = format!("SELECT COUNT(*) FROM \"{n}\"");
+                let count = c.query_row(&q, [], |r| r.get(0)).unwrap_or(-1);
+                (n, count)
+            })
+            .collect()
+    };
+    let before = rows(&conn);
+    assert_eq!(version(d.path()), 18);
+    upgrade_schema(&VaultPaths::new(d.path()), &mut conn, MIGRATIONS).unwrap();
+    assert_eq!(rows(&conn), before);
+    drop(conn);
+    for t in ["consent_grants", "logical_operations"] {
+        // no existing conversation is taken for authorized
+        assert_eq!(number(d.path(), &format!("SELECT COUNT(*) FROM {t}")), 0);
+    }
+    // a binary that knows migrations up to 18 refuses the vault instead of ignoring the registry
+    let mut conn = Connection::open(d.path().join("vault.db")).unwrap();
+    let e = migrate::apply_with(&mut conn, &MIGRATIONS[..18]).unwrap_err();
+    assert!(format!("{e}").contains("newer"), "{e}");
+    drop(conn);
+    let (store, svc) = open(d.path()).unwrap();
+    svc.authenticate(&token).unwrap();
+    drop(svc);
+    store.close();
     assert_eq!(
         number(d.path(), "SELECT COUNT(*) FROM pragma_foreign_key_check"),
         0

@@ -14,6 +14,7 @@ use memory_core::context::{DeliveryState, DepLink, Receipt, Snapshot, TermHits};
 use memory_core::event::*;
 use memory_core::inbox::*;
 use memory_core::model::Principal;
+use memory_core::operation::{OperationContext, OperationRecord, OperationResult};
 use memory_core::search::SearchConfig;
 use memory_core::store::WriteOutcome;
 use memory_core::validity::RelationKind;
@@ -313,7 +314,14 @@ fn accept(
     events: &[EventRecord],
     advance: Option<&CursorAdvance>,
     limits: &EventLimits,
+    operation: Option<&OperationContext>,
 ) -> Result<M3Outcome, StoreError> {
+    if let Some(op) = operation {
+        let [e] = events else {
+            return Err(StoreError::Invalid("an operation is one event".into()));
+        };
+        crate::operations::admit(c, &e.workspace_id, &e.principal_id, op, &e.payload_sha256)?;
+    }
     if let Some(a) = advance {
         let now = cursor(c, &a.workspace_id, &a.principal_id, &a.source_key)?;
         if now != a.expected {
@@ -375,6 +383,18 @@ fn accept(
         if e.state == EventState::Accepted {
             session_effect(c, e)?;
         }
+        if let Some(op) = operation {
+            crate::operations::complete(
+                c,
+                &e.workspace_id,
+                &e.principal_id,
+                op,
+                &e.payload_sha256,
+                OperationResult::Event,
+                &e.id,
+                e.ingested_at_us,
+            )?;
+        }
         inserted.push(e);
         out.push((e.id.clone(), e.state, false));
     }
@@ -416,8 +436,39 @@ fn accept(
     Ok(M3Outcome::Accepted(out))
 }
 
+/// The checkpoint `op` saved, as it is now.
+fn saved_checkpoint(
+    c: &Connection,
+    ws: &str,
+    op: &OperationRecord,
+) -> Result<M3Outcome, StoreError> {
+    if op.result != OperationResult::Checkpoint {
+        return Err(StoreError::Internal("unexpected operation result".into()));
+    }
+    let checkpoint = c
+        .query_row(
+            &format!(
+                "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE workspace_id = ?1 AND id = ?2"
+            ),
+            params![ws, op.result_ref],
+            checkpoint_from,
+        )
+        .optional()
+        .map_err(db_err)?
+        .ok_or_else(crate::operations::already_committed)?;
+    Ok(M3Outcome::Checkpoint {
+        checkpoint: Box::new(checkpoint),
+        created: false,
+    })
+}
+
 fn create_checkpoint(c: &Connection, d: &CheckpointDraft) -> Result<M3Outcome, StoreError> {
     let ws = d.workspace_id.as_str();
+    if let Some((op, digest)) = &d.operation
+        && let Some(done) = crate::operations::admit(c, ws, &d.principal_id, op, digest)?
+    {
+        return saved_checkpoint(c, ws, &done);
+    }
     let session = get_session(c, ws, &d.session_id)?.ok_or(StoreError::NotFound)?;
     let head: i64 = c
         .query_row(
@@ -470,6 +521,20 @@ fn create_checkpoint(c: &Connection, d: &CheckpointDraft) -> Result<M3Outcome, S
         params![ws, d.session_id, d.now_us],
     )
     .map_err(map_write)?;
+    // content decides whether a new checkpoint is needed; the operation decides whether this save
+    // already happened. Two operations with the same content may name one checkpoint.
+    if let Some((op, digest)) = &d.operation {
+        crate::operations::complete(
+            c,
+            ws,
+            &d.principal_id,
+            op,
+            digest,
+            OperationResult::Checkpoint,
+            &id,
+            d.now_us,
+        )?;
+    }
     let checkpoint = c
         .query_row(
             &format!(
@@ -524,7 +589,8 @@ pub(crate) fn exec(
             events,
             cursor,
             limits,
-        } => accept(c, events, cursor.as_ref(), limits)?,
+            operation,
+        } => accept(c, events, cursor.as_ref(), limits, operation.as_ref())?,
         M3Command::ClaimEvents {
             workspace_id,
             limit,
@@ -577,6 +643,9 @@ pub(crate) fn exec(
                 None,
                 *now_us,
             )?;
+            if commit.is_some() || checkpoint.is_some() {
+                crate::operations::event_may_commit(c, workspace_id, event_id)?;
+            }
             let mut seq = None;
             if let Some(req) = commit {
                 match exec_commit(c, req, cfg, faults)? {
@@ -783,6 +852,15 @@ pub(crate) fn exec(
             )
         }
         M3Command::CreateCheckpoint(d) => create_checkpoint(c, d)?,
+        M3Command::ReplayCheckpoint {
+            workspace_id: ws,
+            principal_id,
+            operation,
+            request_digest,
+        } => match crate::operations::admit(c, ws, principal_id, operation, request_digest)? {
+            Some(done) => saved_checkpoint(c, ws, &done)?,
+            None => return Err(StoreError::NotFound),
+        },
         M3Command::SetPolicy {
             workspace_id,
             subject_kind,

@@ -365,7 +365,7 @@ impl<S: Store> MemoryService<S> {
     ) -> Result<BranchWritten, E> {
         let grant = self.access(p, ws, Need::Write)?;
         self.branch_query(p, ws, branch, &BranchQuery::Info)?;
-        let idem = self.idem(idem)?;
+        let idem = self.idem(idem)?.key;
         let message = self.message(&req.message, "create memory")?;
         let mut body = self.new_body(p, grant, ws, req)?;
         let d = digest("branch_create", ws, &(branch, &body));
@@ -418,7 +418,7 @@ impl<S: Store> MemoryService<S> {
                 "required (>= 1): blind overwrites are not allowed",
             ));
         }
-        let idem = self.idem(idem)?;
+        let idem = self.idem(idem)?.key;
         let cur = self.branch_record(p, ws, branch, id, None)?;
         if cur.redacted {
             return Err(E::Blocked {
@@ -591,7 +591,7 @@ impl<S: Store> MemoryService<S> {
         idem: Option<&str>,
     ) -> Result<BranchWritten, E> {
         let grant = self.access(p, ws, Need::Write)?;
-        let idem = self.idem(idem)?;
+        let idem = self.idem(idem)?.key;
         if input.src == input.dst {
             return Err(E::invalid("dst", "a memory cannot relate to itself"));
         }
@@ -640,7 +640,7 @@ impl<S: Store> MemoryService<S> {
         idem: Option<&str>,
     ) -> Result<BranchWritten, E> {
         let grant = self.access(p, ws, Need::Write)?;
-        let idem = self.idem(idem)?;
+        let idem = self.idem(idem)?.key;
         let known = self
             .branch_relations(p, ws, branch, None)?
             .into_iter()

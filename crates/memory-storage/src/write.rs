@@ -108,8 +108,17 @@ pub(crate) fn exec_group(
 /// withdraw a grant, narrow the policy, move the session or record a redaction in between, and
 /// the package would be handed out after that became durable. Alone, nothing stands between.
 pub(crate) fn runs_alone(cmd: &WriteCommand) -> bool {
+    use memory_core::inbox::M3Command as M;
     match cmd {
-        WriteCommand::M3(m) => matches!(**m, memory_core::inbox::M3Command::SaveReceipt(..)),
+        // and so is a logical operation: its consent must hold when its write, or the stored
+        // result it is answered with, becomes final
+        WriteCommand::Commit(c) => c.operation.is_some(),
+        WriteCommand::M3(m) => match &**m {
+            M::SaveReceipt(_) | M::ReplayCheckpoint { .. } => true,
+            M::CreateCheckpoint(d) => d.operation.is_some(),
+            M::AcceptEvents { operation, .. } => operation.is_some(),
+            _ => false,
+        },
         // a merge is authorized at its commit for the same reason
         WriteCommand::Branch(b) => {
             matches!(b, memory_core::branch::BranchCommand::Merge { .. })
@@ -136,8 +145,11 @@ pub(crate) fn name(cmd: &WriteCommand) -> &'static str {
             M::SetPolicy { .. } => "set_policy",
             M::UpdateSession { .. } => "update_session",
             M::Redact { .. } => "redact",
+            M::CreateCheckpoint(_) | M::ReplayCheckpoint { .. } => "checkpoint",
+            M::AcceptEvents { .. } => "accept_events",
             _ => "m3",
         },
+        WriteCommand::Consent(_) => "consent",
         _ => "other",
     }
 }
@@ -168,6 +180,7 @@ fn content_workspace(cmd: &WriteCommand) -> Option<&str> {
         WriteCommand::M3(m) => match &**m {
             M::FinishEvent { workspace_id, .. }
             | M::ResolveCandidate { workspace_id, .. }
+            | M::ReplayCheckpoint { workspace_id, .. }
             | M::SetReceiptState { workspace_id, .. } => Some(workspace_id),
             M::CreateCheckpoint(d) => Some(&d.workspace_id),
             M::SaveReceipt(s) => Some(&s.receipt.workspace_id),
@@ -412,6 +425,7 @@ fn exec_one(
         WriteCommand::M3(m) => crate::inbox::exec(c, m, cfg, faults, owed),
         WriteCommand::Index(m) => crate::index::exec(c, m, faults, owed),
         WriteCommand::Branch(m) => crate::branch::exec(c, m, cfg, faults),
+        WriteCommand::Consent(m) => crate::operations::exec(c, m).map(WriteOutcome::Consent),
     }
 }
 
@@ -592,7 +606,7 @@ pub(crate) fn policy_gate(c: &Connection, ws: &str, principal_id: &str) -> Resul
 /// The principal is not revoked and still holds the grants the operation needs (ADR-0052 A.3).
 /// Revocation is a property of the principal (`DisablePrincipal` sets `disabled_at_us` and keeps
 /// the grant rows), so it is checked on its own; expiry and rotation of the credential are not.
-fn authorize_principal(
+pub(crate) fn authorize_principal(
     c: &Connection,
     ws: &str,
     principal_id: &str,
@@ -1330,6 +1344,16 @@ pub(crate) fn exec_commit_with(
     merge: Option<&MergeExtra>,
 ) -> Result<WriteOutcome, StoreError> {
     let ws = m.workspace_id.as_str();
+    // the consent and the identity of a logical operation, before anything about it is answered
+    if let Some(op) = &m.operation {
+        crate::operations::admit(c, ws, &m.principal_id, op, &m.request_digest)?;
+    } else if (m.idempotency_key.as_deref())
+        .is_some_and(|k| k.starts_with(memory_core::operation::KEY_PREFIX))
+    {
+        return Err(StoreError::Invalid(
+            "this idempotency key belongs to a logical operation".into(),
+        ));
+    }
     // 0. idempotent replay: answered BEFORE any revision check, so a retry after the record moved on
     // still returns the original result
     if let Some(key) = &m.idempotency_key {
@@ -1547,6 +1571,18 @@ pub(crate) fn exec_commit_with(
         let json =
             serde_json::to_string(&outcome).map_err(|e| StoreError::Internal(e.to_string()))?;
         c.execute("INSERT INTO operations(workspace_id, principal_id, idempotency_key, request_digest, result_json, created_at_us) VALUES (?1,?2,?3,?4,?5,?6)", params![ws, m.principal_id, key, m.request_digest, json, m.now_us]).map_err(map_write)?;
+    }
+    if let Some(op) = &m.operation {
+        crate::operations::complete(
+            c,
+            ws,
+            &m.principal_id,
+            op,
+            &m.request_digest,
+            memory_core::operation::OperationResult::Commit,
+            &ctx.commit_id,
+            m.now_us,
+        )?;
     }
     faults.hit(Fault::AfterOperation)?;
     Ok(WriteOutcome::Commit {

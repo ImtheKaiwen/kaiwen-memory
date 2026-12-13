@@ -16,6 +16,7 @@ use crate::extract::{
 };
 use crate::inbox::*;
 use crate::inbox::{RedactionReport, RedactionRequest};
+use crate::operation::OperationContext;
 use crate::redact::{redact, redact_json};
 use crate::review::{self, DependencyReview};
 use crate::search::{
@@ -227,7 +228,7 @@ struct Candidate {
     id: Option<String>,
 }
 
-fn printable(s: &str, max: usize) -> bool {
+pub(super) fn printable(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(|b| (0x21..0x7f).contains(&b))
 }
 
@@ -449,7 +450,7 @@ impl<S: Store> MemoryService<S> {
             .ok_or(E::NotFound)
     }
 
-    fn user_admin(&self, p: &Principal, ws: &str) -> Result<(), E> {
+    pub(super) fn user_admin(&self, p: &Principal, ws: &str) -> Result<(), E> {
         self.access(p, ws, Need::Admin)?;
         if p.kind != PrincipalKind::User {
             return Err(E::Forbidden("a user principal is required".into()));
@@ -656,11 +657,13 @@ impl<S: Store> MemoryService<S> {
         &self,
         events: Vec<EventRecord>,
         cursor: Option<CursorAdvance>,
+        operation: Option<&OperationContext>,
     ) -> Result<Vec<EventAck>, E> {
         match self.m3(M3Command::AcceptEvents {
             events,
             cursor,
             limits: self.limits.events,
+            operation: operation.cloned(),
         })? {
             M3Outcome::Accepted(v) => Ok(v
                 .into_iter()
@@ -681,20 +684,41 @@ impl<S: Store> MemoryService<S> {
         ws: &str,
         inputs: Vec<EventInput>,
     ) -> Result<Vec<EventAck>, E> {
+        if (inputs.iter()).any(|i| i.idempotency_key.starts_with(crate::operation::KEY_PREFIX)) {
+            return Err(E::invalid(
+                "idempotency_key",
+                "this prefix is reserved for logical operations",
+            ));
+        }
+        self.submit_events_as(p, ws, inputs, None)
+    }
+
+    pub(super) fn submit_events_as(
+        &self,
+        p: &Principal,
+        ws: &str,
+        inputs: Vec<EventInput>,
+        operation: Option<&OperationContext>,
+    ) -> Result<Vec<EventAck>, E> {
         self.access(p, ws, Need::Write)?;
         if inputs.is_empty() || inputs.len() > MAX_BATCH {
             return Err(E::invalid("events", "1-100 events"));
         }
+        // a batch that was accepted already is answered, not judged again
+        let replay = match operation {
+            Some(op) => self.store.operation_completed(ws, &p.id, op).map_err(map)?,
+            None => false,
+        };
         let records = inputs
             .into_iter()
             .map(|i| self.event_record(p, ws, i))
             .collect::<Result<Vec<_>, _>>()?;
-        if self.screened(p) {
+        if self.screened(p) && !replay {
             for e in &records {
                 self.screen_event(p, e)?;
             }
         }
-        self.accept(records, None)
+        self.accept(records, None, operation)
     }
 
     /// Own events; a user workspace administrator sees all.
@@ -1839,6 +1863,7 @@ impl<S: Store> MemoryService<S> {
                         expected: prior,
                         next: chunk.next.clone(),
                     }),
+                    None,
                 )?;
                 for a in acks {
                     if a.duplicate {
@@ -2107,6 +2132,7 @@ impl<S: Store> MemoryService<S> {
             digest_sha256: digest,
             body: b,
             now_us: now_us(),
+            operation: None,
         })
     }
 
@@ -2118,6 +2144,18 @@ impl<S: Store> MemoryService<S> {
         session_id: &str,
         input: CheckpointInput,
     ) -> Result<(Checkpoint, bool), E> {
+        self.save_checkpoint(p, ws, session_id, input, None)
+    }
+
+    /// `operation`: the logical operation that saves it, with the digest of its request.
+    pub(super) fn save_checkpoint(
+        &self,
+        p: &Principal,
+        ws: &str,
+        session_id: &str,
+        input: CheckpointInput,
+        operation: Option<(OperationContext, String)>,
+    ) -> Result<(Checkpoint, bool), E> {
         self.access(p, ws, Need::Write)?;
         if p.kind == PrincipalKind::Agent {
             self.warranted(p, ws, &input.body)?;
@@ -2125,7 +2163,8 @@ impl<S: Store> MemoryService<S> {
         let mut input = input;
         let _one_writer = self.screened(p).then(|| self.extraction_guard());
         input.privacy = self.checkpoint_privacy(p, ws, session_id, &input.body, input.privacy)?;
-        let d = self.draft(p, ws, session_id, input)?;
+        let mut d = self.draft(p, ws, session_id, input)?;
+        d.operation = operation;
         match self.m3(M3Command::CreateCheckpoint(d))? {
             M3Outcome::Checkpoint {
                 checkpoint,

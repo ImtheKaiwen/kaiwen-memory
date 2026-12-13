@@ -97,6 +97,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "branch_overlay",
         include_str!("../migrations/0018_branch_overlay.sql"),
     ),
+    (
+        19,
+        "operation_consent",
+        include_str!("../migrations/0019_operation_consent.sql"),
+    ),
 ];
 
 pub fn latest() -> u32 {

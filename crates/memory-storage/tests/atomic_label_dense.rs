@@ -73,6 +73,7 @@ fn restricted(v: &Vault, title: &str) -> String {
                 gate,
                 needs_read: false,
             }),
+            operation: None,
         }))
         .unwrap();
     id

@@ -1073,6 +1073,7 @@ fn commit_both(v: &Vault, changes: &Vec<(String, u64, &str)>) {
             expect_impact: None,
             limits: Default::default(),
             initial_label: None,
+            operation: None,
         }))
         .unwrap();
 }

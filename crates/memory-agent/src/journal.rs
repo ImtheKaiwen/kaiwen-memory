@@ -1,22 +1,25 @@
 //! ADR-0052 part B: the adapter-side operation journal. A durable, minimal record that a logical
-//! write (named by the caller's `operation_id`) was started under a given authorization, written
-//! and flushed BEFORE the first send, so a retry after a lost response, a timeout or a restart can
-//! be recognised and an identity can never silently become a different write.
+//! write was started under a given authorization, written and flushed BEFORE the first send, so a
+//! write whose outcome is unknown can be recognised after a lost response, a timeout or a restart,
+//! and an identity can never silently become a different write. EVERY write of the MCP contract has
+//! an entry: under the caller's `operation_id`, or under one the adapter generates.
 //!
-//! What it stores (data minimisation): the operation key (a digest of tool, conversation and
-//! operation id), a family digest (tool and operation id only), the tool name, workspace,
-//! principal, conversation (session) and consent generation, a digest of the canonical payload
-//! (a digest is NOT an anonymisation guarantee: a guessable payload can be confirmed against it),
-//! a state and timestamps. Never raw content, results, transcripts, credentials or tokens, and
+//! What it stores (data minimisation): the logical id (a digest of tool and operation id), the tool
+//! name, workspace, principal, conversation, session and consent generation, a digest of the
+//! canonical payload (NOT an anonymisation guarantee: a guessable payload can be confirmed against
+//! it), a state and timestamps. Never raw content, results, transcripts, credentials or tokens, and
 //! never the operation id itself.
 //!
 //! The journal cannot rebuild a payload, so it never recovers anything by itself: the authorized
-//! caller must present the same request again.
+//! caller, or the owner, must present the same request again.
 //!
-//! Expiry never frees an identity: an entry older than the retention becomes a **tombstone** (key
-//! and consent generation only) that keeps refusing the id. The journal is bounded in entries; when
-//! it is full a new identity is refused (fail closed), never an old one forgotten. An unreadable
-//! journal refuses every write that names an `operation_id`; it is not repaired automatically.
+//! **Two expiries are kept apart.** Recovery metadata expires after the retention, or earlier for
+//! finished operations when room is needed. The PROTECTION of an identity does not expire: a
+//! caller-chosen id leaves a tombstone (the id alone), and an adapter-generated id needs none,
+//! because an id with the reserved prefix is refused unless the journal still holds it. The journal
+//! is bounded; when no safe room is left a new identity is refused (fail closed), never an old one
+//! forgotten. An unreadable or vanished journal refuses every write; nothing is repaired
+//! automatically. Independently, the vault keeps every COMPLETED identity for good.
 
 use crate::{Layout, unique_id};
 use memory_core::ids::sha256_hex;
@@ -25,13 +28,17 @@ use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 
-pub const FORMAT: &str = "kaiwen.operation-journal/1";
+pub const FORMAT: &str = "kaiwen.operation-journal/2";
+/// Read and rewritten as [`FORMAT`]; an older build refuses the new format instead of guessing.
+const FORMAT_1: &str = "kaiwen.operation-journal/1";
+/// Ids with this prefix are issued by the adapter only.
+pub const GENERATED: &str = "auto-";
 /// Provisional default (maintainer, 2026-12-10); configurable per server.
 pub const DEFAULT_RETENTION_DAYS: u64 = 30;
-/// Live (not yet expired) entries.
+/// Entries with recovery metadata.
 pub const MAX_ENTRIES: usize = 5_000;
-/// Tombstones (compact: key, family and generation). Beyond this a new identity is refused.
-pub const MAX_TOMBSTONES: usize = 20_000;
+/// Tombstones (an id each). Beyond this a new caller-chosen identity is refused.
+pub const MAX_TOMBSTONES: usize = 50_000;
 /// A shorter retention would expire an entry before a genuine retry can arrive.
 pub const MIN_RETENTION_DAYS: u64 = 1;
 const DAY_US: i64 = 86_400_000_000;
@@ -41,28 +48,41 @@ const DAY_US: i64 = 86_400_000_000;
 pub enum State {
     /// Recorded before sending; the outcome is not known.
     Pending,
-    /// The daemon accepted it (or replayed it).
+    /// The vault committed it.
     Done,
-    /// The daemon refused it with a status that a retry cannot change; the id cannot be reused for
-    /// another write.
+    /// The first and only attempt was refused: nothing was written. The same request may be tried
+    /// again; the id cannot be used for another one.
     Refused,
-    /// Past the retention: only the identity remains.
+    /// Past the retention, and not yet a tombstone.
     Expired,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    pub key: String,
-    pub family: String,
+    /// The logical operation id, as the vault knows it.
+    #[serde(alias = "family")]
+    pub id: String,
     pub tool: String,
     pub workspace_id: String,
     pub principal_id: String,
+    /// Empty in an entry written before conversations were recorded.
+    #[serde(default)]
+    pub conversation: String,
     pub session_id: String,
     pub generation: String,
     pub payload_digest: String,
     pub state: State,
+    /// Generated by the adapter: no caller chose it.
+    #[serde(default)]
+    pub generated: bool,
     pub created_us: i64,
     pub updated_us: i64,
+}
+
+impl Entry {
+    fn finished(&self) -> bool {
+        matches!(self.state, State::Done | State::Refused)
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -71,6 +91,8 @@ struct File_ {
     format: String,
     #[serde(default)]
     entries: Vec<Entry>,
+    #[serde(default)]
+    tombstones: Vec<String>,
 }
 
 /// Why an operation id was not accepted. Every variant is decided before anything is sent.
@@ -84,6 +106,8 @@ pub enum Refusal {
     Conflict,
     /// The id's record expired; it is never a fresh write.
     Expired,
+    /// An adapter-generated id the journal does not hold (any more).
+    Unknown,
     /// The journal cannot be read or is full: fail closed.
     Unavailable(String),
 }
@@ -95,6 +119,7 @@ impl Refusal {
             Refusal::OtherConversation => "OPERATION_ID_OTHER_CONVERSATION",
             Refusal::Conflict => "OPERATION_ID_CONFLICT",
             Refusal::Expired => "OPERATION_ID_EXPIRED",
+            Refusal::Unknown => "OPERATION_ID_UNKNOWN",
             Refusal::Unavailable(_) => "OPERATION_JOURNAL_UNAVAILABLE",
         }
     }
@@ -110,7 +135,8 @@ impl Refusal {
             Refusal::OtherConversation => "this operation_id was used in another conversation: choose a new operation_id".into(),
             Refusal::Conflict => "this operation_id was already used for a different request: repeat the original arguments, or choose a new operation_id".into(),
             Refusal::Expired => "this operation_id is past its retention and can no longer be used: choose a new operation_id".into(),
-            Refusal::Unavailable(why) => format!("the operation journal is not usable ({why}); no write that names an operation_id is sent"),
+            Refusal::Unknown => "no write with this generated operation_id is on record here (any more): it can only repeat a call that returned it".into(),
+            Refusal::Unavailable(why) => format!("the operation journal is not usable ({why}): nothing is written without a durable record of the attempt. The owner can look at it with `consent operations`"),
         }
     }
 }
@@ -120,6 +146,7 @@ impl Refusal {
 pub struct Scope<'a> {
     pub workspace_id: &'a str,
     pub principal_id: &'a str,
+    pub conversation: &'a str,
     pub session_id: &'a str,
     pub generation: &'a str,
 }
@@ -151,9 +178,11 @@ fn lock(layout: &Layout) -> std::io::Result<File> {
 fn load(layout: &Layout) -> Result<File_, String> {
     match std::fs::read(path(layout)) {
         Ok(b) => {
-            let f: File_ = serde_json::from_slice(&b).map_err(|e| format!("corrupt: {e}"))?;
-            if f.format != FORMAT {
-                return Err("unknown journal format".into());
+            let mut f: File_ = serde_json::from_slice(&b).map_err(|e| format!("corrupt: {e}"))?;
+            match f.format.as_str() {
+                FORMAT => {}
+                FORMAT_1 => f.format = FORMAT.into(),
+                _ => return Err("unknown journal format".into()),
             }
             Ok(f)
         }
@@ -165,7 +194,7 @@ fn load(layout: &Layout) -> Result<File_, String> {
             }
             Ok(File_ {
                 format: FORMAT.into(),
-                entries: Vec::new(),
+                ..File_::default()
             })
         }
         Err(e) => Err(format!("unreadable: {e}")),
@@ -236,8 +265,9 @@ pub fn canonical_digest(v: &serde_json::Value) -> String {
     sha256_hex(format!("kaiwen-operation-payload/1\n{s}").as_bytes())
 }
 
-/// The key family of an id: tool and operation id, whatever the conversation.
-pub fn family(tool: &str, operation_id: &str) -> String {
+/// The logical id of an operation: tool and operation id, whatever the conversation, session,
+/// authorization, process or time. The vault scopes it by workspace and principal.
+pub fn logical_id(tool: &str, operation_id: &str) -> String {
     let h = sha256_hex(format!("kaiwen-operation-family/1\n{tool}\n{operation_id}").as_bytes());
     h[..32].to_string()
 }
@@ -251,81 +281,136 @@ pub enum Began {
     Retry(State),
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where the id of an attempt comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Chosen by the caller: may start a write or repeat one.
+    Caller,
+    /// Generated just now for this one call.
+    Generated,
+    /// Names a recorded operation: may only repeat it.
+    Recorded,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Attempt<'a> {
+    pub id: &'a str,
+    pub origin: Origin,
+    pub tool: &'a str,
+    pub payload_digest: &'a str,
+}
+
+impl File_ {
+    fn live(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn bury(&mut self, id: String) {
+        if !self.tombstones.contains(&id) {
+            self.tombstones.push(id);
+        }
+    }
+
+    /// Expire by age, then make room for one more entry. Only recovery metadata is dropped: a
+    /// caller-chosen id always leaves a tombstone, and with no room for one its entry stays.
+    fn compact(&mut self, now_us: i64, retention_days: u64) -> bool {
+        let limit = (retention_days.clamp(MIN_RETENTION_DAYS, 3650) as i64).saturating_mul(DAY_US);
+        let mut changed = false;
+        for e in &mut self.entries {
+            if e.state != State::Expired && now_us.saturating_sub(e.updated_us) > limit {
+                e.state = State::Expired;
+                for detail in [
+                    &mut e.payload_digest,
+                    &mut e.session_id,
+                    &mut e.conversation,
+                    &mut e.generation,
+                ] {
+                    detail.clear();
+                }
+                e.updated_us = now_us;
+                changed = true;
+            }
+        }
+        // oldest finished ones first, and only as many as needed
+        let mut surplus = (self.live() + 1).saturating_sub(MAX_ENTRIES);
+        let mut finished: Vec<(i64, String)> = Vec::new();
+        if surplus > 0 {
+            finished = (self.entries.iter())
+                .filter(|e| e.finished())
+                .map(|e| (e.updated_us, e.id.clone()))
+                .collect();
+            finished.sort();
+            finished.truncate(surplus);
+        }
+        for e in std::mem::take(&mut self.entries) {
+            let go = e.state == State::Expired
+                || (surplus > 0
+                    && finished
+                        .iter()
+                        .any(|(at, id)| *at == e.updated_us && *id == e.id));
+            if go && e.generated {
+                surplus = surplus.saturating_sub(1);
+                changed = true;
+            } else if go && self.tombstones.len() < MAX_TOMBSTONES {
+                surplus = surplus.saturating_sub(1);
+                changed = true;
+                self.bury(e.id);
+            } else {
+                self.entries.push(e);
+            }
+        }
+        changed
+    }
+}
+
+/// Decide about one attempt and, if it may be sent, have it on disk first.
 pub fn begin(
     layout: &Layout,
     scope: Scope,
-    key: &str,
-    family: &str,
-    tool: &str,
-    payload_digest: &str,
+    a: Attempt,
     now_us: i64,
     retention_days: u64,
 ) -> Result<Began, Refusal> {
     let _lock = lock(layout).map_err(|e| Refusal::Unavailable(e.to_string()))?;
     let mut f = load(layout).map_err(Refusal::Unavailable)?;
-    // expiry turns an entry into a tombstone: the identity stays, the details go
-    let limit = (retention_days.clamp(MIN_RETENTION_DAYS, 3650) as i64).saturating_mul(DAY_US);
-    let mut changed = false;
-    for e in &mut f.entries {
-        if e.state != State::Expired && now_us.saturating_sub(e.updated_us) > limit {
-            e.state = State::Expired;
-            e.payload_digest.clear();
-            e.session_id.clear();
-            e.principal_id.clear();
-            e.updated_us = now_us;
-            changed = true;
-        }
-    }
-    let same_scope =
-        |e: &Entry| e.workspace_id == scope.workspace_id && e.principal_id == scope.principal_id;
-    let verdict = if let Some(e) = f.entries.iter().find(|e| e.key == key) {
+    let mut changed = f.compact(now_us, retention_days);
+    let known = f.entries.iter().find(|e| {
+        e.id == a.id && e.workspace_id == scope.workspace_id && e.principal_id == scope.principal_id
+    });
+    let verdict = if f.tombstones.iter().any(|t| t == a.id) {
+        Err(Refusal::Expired)
+    } else if let Some(e) = known {
         if e.state == State::Expired {
             Err(Refusal::Expired)
-        } else if e.workspace_id != scope.workspace_id || e.principal_id != scope.principal_id {
-            Err(Refusal::Conflict)
+        } else if e.session_id != scope.session_id
+            || (!e.conversation.is_empty() && e.conversation != scope.conversation)
+        {
+            Err(Refusal::OtherConversation)
         } else if e.generation != scope.generation {
             Err(Refusal::EarlierAuthorization)
-        } else if e.payload_digest != payload_digest {
+        } else if e.payload_digest != a.payload_digest || e.tool != a.tool {
             Err(Refusal::Conflict)
         } else {
             Ok(Began::Retry(e.state))
         }
-    } else if let Some(e) = f.entries.iter().find(|e| {
-        e.family == family
-            && e.session_id != scope.session_id
-            && (e.state == State::Expired || same_scope(e))
-    }) {
-        // the same id and tool under another conversation: another write by identity
-        Err(if e.state == State::Expired {
-            Refusal::Expired
-        } else {
-            Refusal::OtherConversation
-        })
-    } else if f
-        .entries
-        .iter()
-        .filter(|e| e.state != State::Expired)
-        .count()
-        >= MAX_ENTRIES
-        || f.entries
-            .iter()
-            .filter(|e| e.state == State::Expired)
-            .count()
-            >= MAX_TOMBSTONES
+    } else if a.origin == Origin::Recorded {
+        Err(Refusal::Unknown)
+    } else if f.live() >= MAX_ENTRIES
+        || (a.origin == Origin::Caller && f.tombstones.len() >= MAX_TOMBSTONES)
     {
         Err(Refusal::Unavailable("the journal is full".into()))
     } else {
         f.entries.push(Entry {
-            key: key.to_string(),
-            family: family.to_string(),
-            tool: tool.to_string(),
+            id: a.id.to_string(),
+            tool: a.tool.to_string(),
             workspace_id: scope.workspace_id.to_string(),
             principal_id: scope.principal_id.to_string(),
+            conversation: scope.conversation.to_string(),
             session_id: scope.session_id.to_string(),
             generation: scope.generation.to_string(),
-            payload_digest: payload_digest.to_string(),
+            payload_digest: a.payload_digest.to_string(),
             state: State::Pending,
+            generated: a.origin == Origin::Generated,
             created_us: now_us,
             updated_us: now_us,
         });
@@ -339,13 +424,15 @@ pub fn begin(
 }
 
 /// Record how an attempt ended. Best effort: a failure here leaves the entry `Pending`, which is
-/// the safe reading (outcome unknown).
-pub fn finish(layout: &Layout, key: &str, state: State, now_us: i64) {
+/// the safe reading (outcome unknown). A completed identity is never changed again.
+pub fn finish(layout: &Layout, scope: Scope, id: &str, state: State, now_us: i64) {
     let Ok(_lock) = lock(layout) else { return };
     let Ok(mut f) = load(layout) else { return };
-    if let Some(e) = f.entries.iter_mut().find(|e| e.key == key)
-        && e.state != State::Expired
+    if let Some(e) = f.entries.iter_mut().find(|e| {
+        e.id == id && e.workspace_id == scope.workspace_id && e.principal_id == scope.principal_id
+    }) && e.state != State::Expired
         && e.state != State::Done
+        && e.state != state
     {
         e.state = state;
         e.updated_us = now_us;
@@ -353,65 +440,67 @@ pub fn finish(layout: &Layout, key: &str, state: State, now_us: i64) {
     }
 }
 
-/// Minimum metadata of the operations of ONE conversation under its current authorization, for
-/// inspection and recovery. Nothing from another principal, workspace, conversation or earlier
-/// authorization, and no payload digest.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PendingView {
-    pub key: String,
-    pub tool: String,
-    pub state: State,
-    pub created_us: i64,
-}
-
-pub fn pending(layout: &Layout, scope: Scope) -> Result<Vec<PendingView>, String> {
-    let _lock = lock(layout).map_err(|e| e.to_string())?;
-    let f = load(layout)?;
-    Ok(f.entries
-        .iter()
-        .filter(|e| {
-            e.state == State::Pending
-                && e.workspace_id == scope.workspace_id
-                && e.principal_id == scope.principal_id
-                && e.session_id == scope.session_id
-                && e.generation == scope.generation
-        })
-        .map(|e| PendingView {
-            key: e.key.clone(),
-            tool: e.tool.clone(),
-            state: e.state,
-            created_us: e.created_us,
-        })
-        .collect())
-}
-
 /// What the owner's CLI shows: identities and states only (no payload digest, no principal).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InspectView {
-    pub key: String,
+    pub operation: String,
     pub tool: String,
     pub workspace_id: String,
+    pub conversation: String,
     pub session_id: String,
+    pub generation: String,
     pub state: State,
+    pub generated: bool,
     pub created_us: i64,
     pub updated_us: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Usage {
+    pub entries: usize,
+    pub max_entries: usize,
+    pub tombstones: usize,
+    pub max_tombstones: usize,
+}
+
 /// For the local owner, who already holds every file of this directory. Read only: nothing is
 /// repaired, resent or deleted here.
-pub fn inspect(layout: &Layout) -> Result<Vec<InspectView>, String> {
+pub fn inspect(layout: &Layout) -> Result<(Vec<InspectView>, Usage), String> {
     let _lock = lock(layout).map_err(|e| e.to_string())?;
     let f = load(layout)?;
-    Ok(f.entries
-        .iter()
-        .map(|e| InspectView {
-            key: e.key.clone(),
-            tool: e.tool.clone(),
-            workspace_id: e.workspace_id.clone(),
-            session_id: e.session_id.clone(),
-            state: e.state,
-            created_us: e.created_us,
-            updated_us: e.updated_us,
-        })
-        .collect())
+    let usage = Usage {
+        entries: f.entries.len(),
+        max_entries: MAX_ENTRIES,
+        tombstones: f.tombstones.len(),
+        max_tombstones: MAX_TOMBSTONES,
+    };
+    let views = f.entries.into_iter().map(|e| InspectView {
+        operation: e.id,
+        tool: e.tool,
+        workspace_id: e.workspace_id,
+        conversation: e.conversation,
+        session_id: e.session_id,
+        generation: e.generation,
+        state: e.state,
+        generated: e.generated,
+        created_us: e.created_us,
+        updated_us: e.updated_us,
+    });
+    Ok((views.collect(), usage))
+}
+
+/// The one recorded operation whose id starts with `which` (at least eight characters), for the
+/// owner's recovery. Read only.
+pub fn recorded(layout: &Layout, which: &str) -> Result<Entry, String> {
+    if which.len() < 8 {
+        return Err("give at least eight characters of the operation".into());
+    }
+    let _lock = lock(layout).map_err(|e| e.to_string())?;
+    let mut hits = (load(layout)?.entries.into_iter())
+        .filter(|e| e.id.starts_with(which) && e.state != State::Expired);
+    match (hits.next(), hits.next()) {
+        (Some(e), None) => Ok(e),
+        (None, _) => Err("no such operation on record (it may have expired)".into()),
+        _ => Err("more than one operation matches: give the whole id".into()),
+    }
 }

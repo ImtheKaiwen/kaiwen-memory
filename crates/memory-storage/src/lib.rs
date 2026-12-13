@@ -30,6 +30,7 @@ mod probe;
 #[cfg_attr(not(feature = "profile"), allow(unused_imports, dead_code))]
 pub mod prof;
 pub use probe::{TimeoutOrigin, TimeoutReport, WriterPhase};
+mod operations;
 mod overlay;
 pub mod rank;
 mod read;

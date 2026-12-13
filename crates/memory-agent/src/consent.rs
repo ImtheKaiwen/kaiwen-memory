@@ -7,7 +7,13 @@
 //! memory) and **read** (give it memory). Every `allow` creates a new generation, so whatever was
 //! queued under an earlier authorization stays unauthorized after a revoke and a new allow.
 //!
-//! Limit: these are files of the owner's OS user, so any process of that user can write them.
+//! The AUTHORITY is the vault's consent registry (ADR-0052 B): it issues the generation, and checks
+//! it again in the transaction of every write of the MCP contract. These files are the adapter's
+//! copy. They can only withhold: a file that names a generation the vault does not hold as current
+//! authorizes no such write.
+//!
+//! Limit: these are files of the owner's OS user, so any process of that user can write them. What
+//! the hooks capture is authorized by them alone.
 
 use crate::{Layout, unique_id, write_atomic};
 use memory_core::ids::sha256_hex;
@@ -187,8 +193,23 @@ fn find(list: Vec<Entry>, which: &str) -> Result<Entry, String> {
     }
 }
 
-/// The owner's explicit decision about one session, from now on.
+/// [`allow_as`] with a generation no vault knows: the hooks and reads of the conversation work,
+/// every write of the MCP contract is refused by the vault. For tests without a daemon.
+#[doc(hidden)]
 pub fn allow(layout: &Layout, which: &str, capture: bool, read: bool) -> Result<Entry, String> {
+    allow_as(layout, which, capture, read, |_| Ok(unique_id()))
+}
+
+/// The owner's explicit decision about one session, from now on. `register` has the vault record
+/// it and returns the generation; only then is the local copy written. If it fails (or its answer
+/// is lost) the copy names an older generation or none, and both sides refuse.
+pub fn allow_as(
+    layout: &Layout,
+    which: &str,
+    capture: bool,
+    read: bool,
+    register: impl FnOnce(&Entry) -> Result<String, String>,
+) -> Result<Entry, String> {
     if !capture && !read {
         return Err("nothing to allow".into());
     }
@@ -198,12 +219,14 @@ pub fn allow(layout: &Layout, which: &str, capture: bool, read: bool) -> Result<
         return Err("this conversation was purged and cannot be allowed again".into());
     }
     entry.authorized_at = Some(now());
-    entry.generation = unique_id();
     entry.capture = capture;
     entry.read = read;
+    entry.generation = register(&entry)?;
     let bytes = serde_json::to_vec(&entry).map_err(|e| e.to_string())?;
     write_atomic(&file(layout, "authorized", &entry.code), &bytes).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(file(layout, "pending", &entry.code));
+    // the grant ended whatever was current before it
+    let _ = std::fs::remove_file(file(layout, "unconfirmed", &entry.code));
     Ok(entry)
 }
 
@@ -213,6 +236,45 @@ pub fn revoke(layout: &Layout, which: &str) -> Result<Entry, String> {
     let _lock = exclusive(layout, &entry.code)?;
     std::fs::remove_file(file(layout, "authorized", &entry.code)).map_err(|e| e.to_string())?;
     Ok(entry)
+}
+
+/// Revocations the vault has not confirmed.
+pub fn unconfirmed(layout: &Layout) -> Vec<Entry> {
+    entries(layout, "unconfirmed")
+}
+
+/// [`revoke`], with the vault told FIRST: what reaches its writer from then on is refused, however
+/// long the local lock takes. The local copy goes in any case. `Err` with the vault unreachable
+/// leaves a note, so that repeating the command finishes it.
+pub fn revoke_as(
+    layout: &Layout,
+    which: &str,
+    withdraw_from_vault: impl FnOnce(&Entry) -> Result<(), String>,
+) -> Result<Entry, String> {
+    let entry = find(allowed(layout), which)
+        .or_else(|e| find(unconfirmed(layout), which).map_err(|_| e))?;
+    let told = withdraw_from_vault(&entry);
+    if told.is_err() {
+        let bytes = serde_json::to_vec(&entry).map_err(|e| e.to_string())?;
+        write_atomic(&file(layout, "unconfirmed", &entry.code), &bytes)
+            .map_err(|e| e.to_string())?;
+    }
+    {
+        let _lock = exclusive(layout, &entry.code)?;
+        match std::fs::remove_file(file(layout, "authorized", &entry.code)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
+    match told {
+        Ok(()) => {
+            let _ = std::fs::remove_file(file(layout, "unconfirmed", &entry.code));
+            Ok(entry)
+        }
+        Err(e) => Err(format!(
+            "revoked here, but the vault did not confirm it ({e}): repeat this command when the daemon runs"
+        )),
+    }
 }
 
 /// Fail closed after a local error: remove the authorization without waiting for the lock.
