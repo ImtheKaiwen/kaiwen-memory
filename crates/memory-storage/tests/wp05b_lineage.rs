@@ -321,6 +321,15 @@ fn a_backup_of_a_diverged_lineage_is_refused_against_the_vault_in_use() {
     // descendant of the reference's chain: refused, not interchangeable
     let e = restore(&from_child, &v.dir).unwrap_err();
     assert_eq!(code(&e), "LINEAGE_DIVERGED");
+    // stripping the lineage fields from its manifest does not get it past the check
+    let mpath = memory_storage::manifest_path(&from_child);
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&mpath).unwrap()).unwrap();
+    for k in ["lineage_id", "ledger_seq", "ledger_head"] {
+        m.as_object_mut().unwrap().remove(k);
+    }
+    std::fs::write(&mpath, serde_json::to_vec(&m).unwrap()).unwrap();
+    let e = restore(&from_child, &v.dir).unwrap_err();
+    assert_eq!(code(&e), "LINEAGE_DIVERGED");
     // an ancestor backup of the vault in use is accepted
     assert_eq!(restore(&b, &v.dir).unwrap().2.backup_relation, "ancestor");
 }
@@ -967,4 +976,42 @@ fn limitation_a_receipt_shows_coverage_never_current_freshness() {
     let c = memory_storage::ledger_verify_receipt(&ledger::ledger_path(&v.dir), &receipt).unwrap();
     assert!(c.covers_receipt);
     assert_eq!(c.current_freshness, "not_established");
+}
+
+#[test]
+fn a_lost_authority_reference_is_never_recreated_by_a_start_and_needs_evidence() {
+    let mut v = V::init();
+    v.store.close();
+    let root = default_root().unwrap();
+    std::fs::remove_file(anchor::authority_path(&root, &v.vault_id())).unwrap();
+    v.reopen().unwrap();
+    v.store.close();
+    assert!(matches!(v.status().authority, AuthorityState::Lost(_)));
+    assert!(!anchor::authority_path(&root, &v.vault_id()).exists());
+    assert_eq!(
+        code(&lineage::select(&v.dir, None).unwrap_err()),
+        "EVIDENCE_REQUIRED"
+    );
+    // a receipt made now, from a consistent anchor, names this lineage: owner evidence
+    let st = memory_storage::ledger_status(&v.dir).unwrap();
+    assert!(st.receipt.lineage_id.is_some());
+    let s = lineage::select(&v.dir, Some(&st.receipt)).unwrap();
+    assert_eq!(s.authority, AuthorityState::Authoritative);
+}
+
+#[test]
+fn a_receipt_made_while_the_anchor_is_lost_is_not_evidence() {
+    let mut v = V::init();
+    v.store.close();
+    std::fs::remove_file(v.anchor_file()).unwrap();
+    let st = memory_storage::ledger_status(&v.dir).unwrap();
+    assert!(st.receipt.lineage_id.is_none(), "no lineage is vouched for");
+    assert_eq!(
+        code(
+            &lineage::reestablish(&v.dir, &v.lineage(), Some(Evidence::Receipt(st.receipt)))
+                .unwrap_err()
+        ),
+        "EVIDENCE_REJECTED"
+    );
+    let _ = v.reopen();
 }

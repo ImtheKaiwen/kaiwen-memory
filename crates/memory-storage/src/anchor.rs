@@ -140,7 +140,7 @@ fn resolved(p: &Path) -> PathBuf {
     }
 }
 
-/// An anchor kept inside the vault directory (or its backups) is copied and restored together
+/// An anchor kept inside the vault directory is copied and restored together
 /// with it and adds no independence: refused, under any spelling of the path. The reverse (the
 /// vault inside the anchor directory) is refused too: copying one copies the other.
 pub fn check_safe_location(anchor_root: &Path, vault: &Path) -> Result<(), StoreError> {
@@ -150,7 +150,12 @@ pub fn check_safe_location(anchor_root: &Path, vault: &Path) -> Result<(), Store
             "an anchor location must be an absolute path",
         ));
     }
-    let (a, v) = (resolved(anchor_root), resolved(vault));
+    let (mut a, mut v) = (resolved(anchor_root), resolved(vault));
+    if cfg!(windows) {
+        // Windows paths compare without regard to case
+        a = PathBuf::from(a.to_string_lossy().to_lowercase());
+        v = PathBuf::from(v.to_string_lossy().to_lowercase());
+    }
     if a.starts_with(&v) || v.starts_with(&a) {
         return Err(blocked(
             "ANCHOR_LOCATION_UNSAFE",
@@ -683,7 +688,8 @@ pub fn assess(c: &Connection, ledger: &Ledger) -> Result<Assessment, StoreError>
         ledger.records.iter().any(|r| match (&r.body, kind) {
             (Body::Established(e), "established") => e.anchor_id == anchor,
             (Body::Reestablished(e), "reestablished") => e.anchor_id == anchor,
-            (Body::Adopted(_), "adopted") | (Body::Selected(_), "selected") => true,
+            (Body::Adopted(x), "adopted") => x.lineage_id == id.lineage_id,
+            (Body::Selected(x), "selected") => x.lineage_id == id.lineage_id,
             (Body::AnchorLocation(l), "location") => l.anchor_id == anchor,
             _ => false,
         })
@@ -1072,31 +1078,10 @@ pub(crate) fn reconcile_start(c: &Connection, vault: &Path) -> Result<Assessment
             }
         }
     }
+    // A lost authority reference is never re-created here: `establish` writes it BEFORE the
+    // ledger marker, so a missing one after a recorded selection is a loss, and re-selecting it
+    // is an explicit owner command with evidence (`lineage select --receipt`).
     let a = assess(c, &ledger)?;
-    // an `init` interrupted between its ledger marker and the authority reference
-    if let (AuthorityState::Lost(_), Some(root)) =
-        (&a.authority, a.locations.first().and_then(|l| resolve(l).ok()))
-        && id.origin == "init"
-        && ledger.records.iter().any(|r| {
-            matches!(&r.body, Body::Selected(s) if s.lineage_id == id.lineage_id && s.basis == "init")
-        })
-        && other_lineages(&root, &id.vault_id, &id.lineage_id).is_empty()
-        && matches!(read_authority(&root, &id.vault_id), Ok(None))
-    {
-        write_authority(
-            &root,
-            &Authority {
-                format: AUTHORITY_FORMAT.into(),
-                vault_id: id.vault_id.clone(),
-                lineage_id: id.lineage_id.clone(),
-                instance_id: id.instance_id.clone(),
-                basis: "init".into(),
-                previous_lineage_id: None,
-                selected_at_us: now_us(),
-            },
-        )?;
-        return assess(c, &ledger);
-    }
     Ok(a)
 }
 

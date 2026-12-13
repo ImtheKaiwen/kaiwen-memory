@@ -892,10 +892,16 @@ fn ledger_commands_report_a_historical_receipt_and_never_claim_freshness() {
     let v = Vault::init();
     let st = v.ok(&["ledger", "status"]);
     assert_eq!(st["format"], "kaiwen-purge-ledger/2");
-    assert_eq!(st["seq"], 0);
+    // a new vault's ledger holds its lineage's establishment and authority selection (ADR-0053)
+    assert_eq!(st["seq"], 2);
+    assert_eq!(st["recorded"], 0);
     assert_eq!(st["behind"], 0);
+    assert!(
+        st["receipt"]["lineage_id"].is_string(),
+        "a receipt names its lineage"
+    );
     let up = v.ok(&["ledger", "upgrade"]);
-    assert_eq!(up["written"], false, "nothing to record: no file is made");
+    assert_eq!(up["written"], false, "nothing to record");
     // a receipt verifies against a ledger file; with no ledger file the command fails cleanly
     let receipt = v.tmp.path().join("receipt.json");
     std::fs::write(&receipt, st["receipt"].to_string()).unwrap();
@@ -942,20 +948,48 @@ fn lineage_owner_workflow_through_the_cli() {
     let restored = t.path().join("restored");
     let o = run_in(
         &live,
-        &["restore", backup.to_str().unwrap(), "--to", restored.to_str().unwrap(), "--json"],
+        &[
+            "restore",
+            backup.to_str().unwrap(),
+            "--to",
+            restored.to_str().unwrap(),
+            "--json",
+        ],
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
     let p = o.json();
-    assert_eq!(p["protection"]["parent_lineage_id"], s["identity"]["lineage_id"]);
+    assert_eq!(
+        p["protection"]["parent_lineage_id"],
+        s["identity"]["lineage_id"]
+    );
     let rs = run_in(&restored, &["lineage", "status", "--json"]).json();
     assert_eq!(rs["identity"]["origin"], "restore");
     assert_eq!(rs["authority"]["authority"], "not_authoritative");
     // adoption needs the vault in use stopped: refused while something owns it
-    let held = memory_storage::acquire_daemon_lock(&memory_storage::VaultPaths::new(&live)).unwrap();
-    let o = run_in(&restored, &["lineage", "adopt", "--from", live.to_str().unwrap(), "--json"]);
+    let held =
+        memory_storage::acquire_daemon_lock(&memory_storage::VaultPaths::new(&live)).unwrap();
+    let o = run_in(
+        &restored,
+        &[
+            "lineage",
+            "adopt",
+            "--from",
+            live.to_str().unwrap(),
+            "--json",
+        ],
+    );
     assert_ne!(o.code, 0);
     drop(held);
-    let o = run_in(&restored, &["lineage", "adopt", "--from", live.to_str().unwrap(), "--json"]);
+    let o = run_in(
+        &restored,
+        &[
+            "lineage",
+            "adopt",
+            "--from",
+            live.to_str().unwrap(),
+            "--json",
+        ],
+    );
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(o.json()["from_lineage_id"], s["identity"]["lineage_id"]);
     let rs = run_in(&restored, &["lineage", "status", "--json"]).json();

@@ -14,7 +14,7 @@
 
 **Anchor root.** Default `%LOCALAPPDATA%\Kaiwen\Anchors` (Windows), `~/Library/Application Support/Kaiwen/Anchors` (macOS), `$XDG_STATE_HOME/kaiwen/anchors` or `~/.local/state/kaiwen/anchors`; `KAIWEN_ANCHOR_DIR` (absolute) overrides it. Recorded in the ledger as `default` (no user path is stored); extra locations are recorded as absolute paths. The repository's `.cargo/config.toml` sets `KAIWEN_ANCHOR_DIR=target/test-anchors` for `cargo test`/`cargo run`, so the test suite never writes into a real profile. **Do not restore the anchor directory together with a vault**; back it up separately or keep an extra location elsewhere.
 
-**Location safety.** An anchor location inside the vault directory (or containing it) is refused (`ANCHOR_LOCATION_UNSAFE`) after resolving every existing prefix of both paths (symbolic links, Windows junctions, `..`); relative paths are refused. **Distinct paths are not distinct devices**: nothing here claims physical independence.
+**Location safety.** An anchor location inside the vault directory (or containing it) is refused (`ANCHOR_LOCATION_UNSAFE`) after resolving every existing prefix of both paths (symbolic links, Windows junctions, `..`; case-insensitive on Windows); relative paths are refused. Not normalised: a UNC alias of a local drive (`\\localhost\C$\...`). The anchor directory is restricted only when this code creates it (a pre-existing or shared `KAIWEN_ANCHOR_DIR` is not checked). **Distinct paths are not distinct devices**: nothing here claims physical independence.
 
 ## Threat boundary
 
@@ -53,7 +53,7 @@ A failure at 3 or 6 never withholds the redaction: an `anchor_degraded` record i
 
 ## Lock order and crash boundaries
 
-daemon ownership lock → database write lock (writer transaction) → `purge-ledger.lock` (bounded 5 s) → `anchor.lock` (bounded 5 s). No holder of a later lock waits for an earlier one. Restore takes the reference's ledger lock only for the snapshot. Adoption takes both daemon locks with `try_lock` (no wait), then the authority's ledger lock (read, released) and the candidate's. Owner transitions (`select`, `reestablish`, `add-anchor`, `adopt`) need the daemon lock and have no HTTP route: an agent credential cannot reach them.
+daemon ownership lock → database write lock (writer transaction) → `purge-ledger.lock` → `anchor.lock` (bounded 5 s). The redaction path takes `purge-ledger.lock` with a bounded 5 s wait; start-up, status, backup, restore and the owner transitions take it with a blocking wait (as C-1/C-2 did). Owner transitions and adoption write their database mirror while holding the ledger lock; this cannot deadlock (they hold the daemon lock, so no writer runs, and SQLite's busy timeout bounds a concurrent reader), but it is not a strict "never wait for an earlier lock" order. Restore takes the reference's ledger lock only for the snapshot. Adoption takes both daemon locks with `try_lock` (no wait), then the authority's ledger lock (read, released) and the candidate's. Owner transitions (`select`, `reestablish`, `add-anchor`, `adopt`) need the daemon lock and have no HTTP route: an agent credential cannot reach them.
 
 ## Rollback scenarios
 
@@ -101,9 +101,13 @@ kaiwen-memory lineage adopt --dir <restored dir> --from <vault in use>
 kaiwen-memory lineage reestablish --lineage <id> --dir <vault> [--receipt F | --anchor-copy F]
 ```
 
+## Independent review (read-only, 2026-12-13) and dispositions
+
+No blocking or high finding. Medium, all fixed with regression tests: (1) start-up re-created a deleted authority reference without evidence: removed, a lost reference stays `AUTHORITY_UNRESOLVED` until `lineage select --receipt` (test `a_lost_authority_reference_is_never_recreated_by_a_start_and_needs_evidence`); (2) stripping the optional lineage fields from a backup manifest bypassed `LINEAGE_DIVERGED`: the backup's own database lineage now decides and must be the reference or a recorded ancestor (test extended); (3) a receipt produced from a rolled-back or lost state could be used as "independent" evidence: `ledger status` names the lineage in a receipt only while the anchor is consistent (test `a_receipt_made_while_the_anchor_is_lost_is_not_evidence`). A receipt is only as independent as the place the owner kept it. Low, fixed: lineage-scoped cross-check of `adopted`/`selected` records; case-insensitive path comparison on Windows; lock-order text corrected. Low, documented, not changed: an unrecorded degraded marker (`Advance::Failed { recorded: false }`) is not surfaced to the caller; absolute owner paths and OS error texts (which may contain the profile path) are stored in ledger/database records of extra locations and degraded reasons; the anchor directory is not re-checked for permissions; a failed late restore step can leave an orphan child anchor (fails closed, makes a later authority loss need evidence); a vault in use that is destroyed leaves no path for a restored child to become authoritative except a manual edit of `authority.json` (no recovery workflow is authorized). The fixes were not reviewed again.
+
 ## Verification
 
-`crates/memory-storage/tests/wp05b_lineage.rs` (23 tests), `wp05_operations.rs::a_restored_vault_never_writes_an_identity_its_reference_completed`, `migration.rs::a_schema_19_vault_gets_a_legacy_lineage_a_baseline_anchor_and_no_authority_by_itself` (interrupted establishment at both durable boundaries, explicit selection, a second legacy copy cannot override). Adapted existing tests (behaviour change above): `preflight.rs` (2), `protected_restore.rs` (4), `purge_inventory.rs` (1), `migration.rs` (4), `redaction_completion.rs` (helper). Commands and counts: see the PR.
+`crates/memory-storage/tests/wp05b_lineage.rs` (25 tests), `memory-cli/tests/e2e.rs::lineage_owner_workflow_through_the_cli` (real binary: unsafe anchor root refused at `init`, restore, adoption refused while the vault is held, adoption), `wp05_operations.rs::a_restored_vault_never_writes_an_identity_its_reference_completed`, `migration.rs::a_schema_19_vault_gets_a_legacy_lineage_a_baseline_anchor_and_no_authority_by_itself` (interrupted establishment at both durable boundaries, explicit selection, a second legacy copy cannot override). Adapted existing tests (behaviour change above): `preflight.rs` (2), `protected_restore.rs` (4), `purge_inventory.rs` (1), `migration.rs` (4), `redaction_completion.rs` (helper). Commands and counts: see the PR.
 
 ## Not done / remaining production limitations
 

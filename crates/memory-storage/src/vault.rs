@@ -863,6 +863,26 @@ fn snapshot(
     let _ = reader.execute_batch("COMMIT");
     let (refreshed, reference, lineage_rows, operations) = refreshed?;
     drop(lock);
+    // The backup's OWN database says which lineage it was taken from (the manifest's optional
+    // fields are not covered by its checksum, so their absence proves nothing): a backup made at
+    // schema 20 or later must name that lineage in its manifest with a ledger position, and the
+    // lineage must be the reference's or one of its recorded ancestors.
+    {
+        let bc = Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(db_err)?;
+        if let Some(bl) = crate::anchor::identity(&bc)?.map(|i| i.lineage_id) {
+            let named = manifest.lineage_id.as_deref() == Some(bl.as_str())
+                && manifest.ledger_seq.is_some()
+                && manifest.ledger_head.is_some();
+            let ancestor = lineage_rows.iter().any(|r| r.0 == bl);
+            if !named || !ancestor {
+                return Err(refuse(
+                    "LINEAGE_DIVERGED",
+                    "the backup was taken from a lineage that is not the vault in use or one of its ancestors, or its manifest does not record that lineage's position: diverged lineages are never interchangeable",
+                ));
+            }
+        }
+    }
     // a backup that records its lineage position must descend from the reference's chain
     let backup_relation = match (&manifest.ledger_seq, &manifest.ledger_head) {
         (Some(seq), Some(head)) => {
