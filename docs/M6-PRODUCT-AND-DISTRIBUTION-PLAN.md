@@ -325,6 +325,8 @@ Observed 2026-12-14 (GitHub/npm metadata). "Use" = architectural reference (Ref)
 
 ## 17. Organization-transfer preflight (inspection only; transfer is WP-06B)
 
+**Outcome (WP-06B, 2026-12-15):** transferred to `kaiwen-technologies/kaiwen-memory` by a GitHub ownership transfer; repository id `1480832403`, history (377 commits on `main`), 70 branches, 69 pull requests and `main` `9a4b7df` (tree `40af259`) unchanged; public; old web and Git URLs redirect. Applied, repository-scoped: `main` ruleset, merge commits only, private vulnerability reporting, Actions limited to the pinned checkout action with SHA pinning required; secret scanning and push protection re-enabled after the transfer turned them off. The table below is the preflight as observed before the transfer (history).
+
 | Item | Observed 2026-12-14 | Transfer note |
 | --- | --- | --- |
 | Identity | `ImtheKaiwen/kaiwen-memory`, public, not a fork, default branch `main`, Apache-2.0 detected | target `kaiwen-technologies/kaiwen-memory`: organization exists (3 public repositories); the target name is free |
@@ -345,7 +347,7 @@ Observed 2026-12-14 (GitHub/npm metadata). "Use" = architectural reference (Ref)
 
 | ID | Decision needed | Needed before |
 | --- | --- | --- |
-| D-01 | Authorize the WP-06B transfer, organization rulesets, private vulnerability reporting, merge policy | WP-06B |
+| D-01 | ~~Authorize the WP-06B transfer, rulesets, private vulnerability reporting, merge policy~~ — done in WP-06B (2026-12-15); remaining: branch cleanup, required-approval count once more maintainers exist | later |
 | D-02 | Confirm Base UI (preferred) after compatibility and accessibility verification, else Radix | WP-06F/06G |
 | D-03 | Install the i18n library (i18next + react-i18next preferred) | WP-06H |
 | D-04 | OpenAPI generators for Python and TypeScript (and later Rust) | WP-06C/D/E |
