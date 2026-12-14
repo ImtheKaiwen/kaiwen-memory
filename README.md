@@ -1,6 +1,6 @@
 # Kaiwen Memory
 
-> **Status:** experimental, **not production-ready**; no release. M4 closed with conditions; M5 work packages up to WP-05B technically accepted for internal experimental development; M6 (UI, Desktop, SDKs) in planning only ([plan](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md)) · **Date:** 2026-12-14
+> **Status:** experimental, **not production-ready**; no release. M4 closed with conditions; M5 work packages up to WP-05B technically accepted for internal experimental development; M6 (UI, Desktop, SDKs) in planning only ([plan](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md)). Repository: [`kaiwen-technologies/kaiwen-memory`](https://github.com/kaiwen-technologies/kaiwen-memory) (transferred from `ImtheKaiwen/kaiwen-memory` on 2026-12-15; old URLs redirect) · **Date:** 2026-12-15
 
 **Local-first, version-controlled knowledge infrastructure for AI agents.**
 

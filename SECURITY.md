@@ -16,7 +16,7 @@
 
 Do not put exploit details, memory content, tokens or personal information in a public issue, pull request or discussion.
 
-GitHub private vulnerability reporting is **not yet enabled** on this repository. Once it is, use "Report a vulnerability" under the Security tab. Until then, open an issue that says only that you need a private channel, with no details.
+Use GitHub private vulnerability reporting: "Report a vulnerability" under the repository's Security tab (<https://github.com/kaiwen-technologies/kaiwen-memory/security/advisories/new>), enabled since 2026-12-15. If that is unavailable to you, open an issue that says only that you need a private channel, with no details.
 
 Include in the private report: commit, operating system, client and version, steps using synthetic data, observed and expected behaviour, impact. Do not access other people's data or test systems you do not own.
 
