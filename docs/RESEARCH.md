@@ -22,6 +22,8 @@ This is a design baseline, not a completed systematic literature review or sourc
 | [Claude hooks overview](https://claude.com/resources/articles/how-to-configure-hooks) | Client events and context injection; verify exact installed versions |
 | [LongMemEval](https://github.com/xiaowu0162/LongMemEval), [LoCoMo](https://github.com/snap-research/locomo) | Long-term memory evaluation candidates |
 
+**M6 reassessment (2026-12-14):** the references above are kept; their relevance to the product and SDK milestones, newly proposed product/distribution references (Ollama, Qdrant, LanceDB, SurrealDB, GitHub Desktop, Letta), observed licences (note Basic Memory AGPL-3.0, LoCoMo CC BY-NC 4.0, SurrealDB BSL 1.1: reference or evaluation only) and frontend candidates are in the [M6 adoption and reuse matrix](M6-PRODUCT-AND-DISTRIBUTION-PLAN.md#16-open-source-adoption-and-reuse-matrix). MemPalace (R01) is listed there.
+
 ## Open investigation queue
 
 R01 inspect Avenox and MemPalace capture, concurrency, adapters and licenses; R02 compare Graphiti, Hindsight, Basic Memory and agent-git on temporal claims, evidence and history; R03 validate official Claude Code, Codex and Antigravity event semantics and config changes; R04 benchmark SQLite WAL, checkpoints, fsync, readers/writer and restore; R05 compare FTS5, graph and exact/ANN vector strategies; R06 evaluate multilingual retrieval and frozen fixtures; R07 review MCP/HTTP/SDK contract compatibility; R08 threat model and privacy/erasure tests; R09 Rust/Tauri packaging and platform support; R10 measure scope scaling and history replay.

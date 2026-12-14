@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status:** M0 to M3 closed; M4 closed with conditions and merged (not production); M5-A and M5-A1 closed/accepted for continued development; M5-B closed/accepted for continued development (PR #5); M5-C closed/accepted for continued development (PR #6); M5-D CLOSED / ACCEPTED WITH CONDITIONS for continued development (PR #7); M5-E started (E1 to E3) · **Date:** 2026-12-06
+> **Status (reconciled 2026-12-14):** M0 to M3 closed; M4 closed with conditions; M5 work packages WP-01 to WP-05B technically accepted for internal experimental development (latest: WP-05B, PR #67, `main` `907ccb8`); **M6 planning (WP-06A) accepted for continued internal development, no M6 implementation**; nothing is production-ready or released. Earlier status lines below are kept as history. · **Date:** 2026-12-14
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 
@@ -12,7 +12,7 @@ Release labels are proposed; scope and gates take precedence over dates. M0 is c
 | M3 | v0.1 | event capture, checkpoint, context compiler/receipts | recovery, stale filtering, budget tests |
 | M4 | v0.1 | Claude Code and Codex adapters, MCP, skills, installer/doctor (**closed with conditions**) | real handoff, reversible config, backup restore |
 | M5 | v0.2 | temporal graph expansion, semantic retrieval, time travel, branches/merge | ablation, branch isolation, three-way merge |
-| M6 | v0.2–0.3 | web UI, Tauri, SDKs, Antigravity, Git evidence hooks | human editor and cross-platform integration |
+| M6 | v0.2–0.3 | web UI, Tauri, SDKs, Antigravity, Git evidence hooks ([execution plan WP-06A to WP-06M](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md), proposed) | human editor and cross-platform integration |
 | M7 | v1.0 | hardened public stable distribution; performance certification on an idle reference machine (repetitions >= 5, variance, cold/warm, cold-read cause, 1M+ scale, power-loss durability) | security review, reproducible release, compatibility policy, performance targets verified or revised with evidence |
 
 ## M2 scope (implemented) and what stays on the roadmap

@@ -43,7 +43,7 @@ Future `memory_diff`, `memory_impact`; destructive erase, permission changes and
 
 ## SDK/distribution
 
-Rust library for exclusive embedded mode; HTTP clients for Python, TypeScript and later C#, generated from pinned contract with idiomatic wrappers. Each client handles timeouts, retries with same idempotency key and conflict errors. Local CLI and daemon first, package registry identities unconfirmed. Cloud plugins, public directories and remote MCP require separate security and provider review; deferred.
+Rust library for exclusive embedded mode; HTTP clients for Python, TypeScript and later C#, generated from pinned contract with idiomatic wrappers. *M6 (approved 2026-12-14):* first wave Python and TypeScript/JavaScript; then a Rust HTTP client, Go, C#/.NET, Java/JVM; further languages optional. Contract (layers, errors, retries, idempotency, expected revision, pagination, compatibility, conformance) in the [M6 plan §5](M6-PRODUCT-AND-DISTRIBUTION-PLAN.md#5-sdk-architecture-proposed); not implemented. Each client handles timeouts, retries with same idempotency key and conflict errors. Local CLI and daemon first, package registry identities unconfirmed. Cloud plugins, public directories and remote MCP require separate security and provider review; deferred.
 
 ## Validation
 

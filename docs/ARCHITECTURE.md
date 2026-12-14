@@ -36,7 +36,7 @@ Writes authenticate, authorize, validate schema, deduplicate, check expected ver
 
 ## Proposed stack
 
-Rust, Tokio, Axum, rusqlite (bundled SQLite with FTS5), Serde, Clap, tracing, rmcp; React/TypeScript/shadcn/ui, Cytoscape.js candidate, Tauri v2 candidate. Evaluate Moka for cache and exact/ANN vector options later. Version pinning, license review, Windows support and performance verification are M0 gates, not implied by naming a library.
+Rust, Tokio, Axum, rusqlite (bundled SQLite with FTS5), Serde, Clap, tracing, rmcp; React/TypeScript/shadcn/ui, Cytoscape.js candidate, Tauri v2 candidate. *As built (M1 to M5):* the daemon uses its own loopback HTTP transport (ADR-0020), not Axum; Clap is not used. *M6 (approved 2026-12-14):* React, TypeScript, Vite, shadcn/ui, Tailwind CSS, Tauri v2, pnpm; SDKs are typed clients of the canonical OpenAPI and never reimplement the engine ([M6 plan](M6-PRODUCT-AND-DISTRIBUTION-PLAN.md)). Evaluate Moka for cache and exact/ANN vector options later. Version pinning, license review, Windows support and performance verification are M0 gates, not implied by naming a library.
 
 ## Repository layout (grow on demand)
 
@@ -47,6 +47,8 @@ skills/  plugins/  sdks/{python,typescript,dotnet}/
 apps/{web,desktop}/  contracts/  docs/{adr,reports}/
 benchmarks/  tests/  scripts/  examples/  .github/workflows/
 ```
+
+*As built:* the crates are `memory-core`, `memory-storage`, `memory-protocol`, `memory-daemon`, `memory-cli` (binary `kaiwen-memory`), `memory-agent` (MCP server, hooks, installer) and `memory-inference`; there is no `memory-mcp` crate or `adapters/` directory. The proposed M6 layout (`sdks/`, `apps/desktop`, `apps/web`, `packages/*`, `contracts/conformance/`) keeps the Rust crates where they are ([M6 plan §12](M6-PRODUCT-AND-DISTRIBUTION-PLAN.md#12-proposed-repository-layout-monorepo-rust-crates-stay-where-they-are)).
 
 Storage/search/graph/protocol modules start within core or daemon and become crates only when boundaries justify it. OpenAPI, event schemas, migrations, canonical skills and adapter manifests each have one owner. Generated artifacts are checked for drift. Frontend is shared, not duplicated.
 
