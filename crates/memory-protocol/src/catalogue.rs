@@ -884,7 +884,7 @@ pub fn catalogue_json() -> String {
         .iter()
         .map(|(c, w)| json!({"capability": c, "why": w}))
         .collect();
-    let mut s = serde_json::to_string_pretty(&json!({
+    let mut s = serde_json::to_string_pretty(&canonical(json!({
         "format": "kaiwen-api-catalogue/1",
         "generated_from": "memory-protocol (do not edit; run `cargo run -p memory-protocol --bin gen-openapi`)",
         "versions": versions(),
@@ -900,8 +900,28 @@ pub fn catalogue_json() -> String {
         "operations": ops,
         "errors": errors,
         "not_exposed": not_exposed,
-    }))
+    })))
     .expect("serialisable");
     s.push('\n');
     s
+}
+
+/// Objects with their keys in sorted order, whatever `serde_json` feature set the build unifies
+/// (`preserve_order` keeps insertion order): the generated file must not depend on which other
+/// crates are compiled together.
+fn canonical(v: Value) -> Value {
+    match v {
+        Value::Object(o) => {
+            let mut entries: Vec<(String, Value)> = o.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k, canonical(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(canonical).collect()),
+        other => other,
+    }
 }
