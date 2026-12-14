@@ -1,6 +1,6 @@
 # Roadmap and release gates
 
-> **Status (reconciled 2026-12-14):** M0 to M3 closed; M4 closed with conditions; M5 work packages WP-01 to WP-05B technically accepted for internal experimental development (latest: WP-05B, PR #67, `main` `907ccb8`); **M6 planning (WP-06A) in review, no M6 implementation**; nothing is production-ready or released. Earlier status lines below are kept as history. · **Date:** 2026-12-14
+> **Status (reconciled 2026-12-14):** M0 to M3 closed; M4 closed with conditions; M5 work packages WP-01 to WP-05B technically accepted for internal experimental development (latest: WP-05B, PR #67, `main` `907ccb8`); **M6 planning (WP-06A) accepted for continued internal development, no M6 implementation**; nothing is production-ready or released. Earlier status lines below are kept as history. · **Date:** 2026-12-14
 
 Release labels are proposed; scope and gates take precedence over dates. M0 is closed; M1 is accepted; M2 and M3 are conditionally accepted; M4 is closed with conditions ([current status](#m4-status-2026-12-06)); M5 and later are not started. Gate cells below that name `READY_FOR_REVIEW` record the state at that milestone.
 

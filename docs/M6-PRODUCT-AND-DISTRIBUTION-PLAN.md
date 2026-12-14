@@ -1,6 +1,6 @@
 # M6 product and distribution execution plan (WP-06A)
 
-> **Status:** planning document, **draft for maintainer review** (WP-06A, 2026-12-14). Documentation only: nothing below is implemented, installed, scaffolded, transferred or published. It subdivides the existing M6 roadmap entry (web UI, Tauri, SDKs, Antigravity, Git evidence hooks; R-23 to R-25) and prepares M7; it replaces neither. Versions and licences of third-party projects were **observed** on 2026-12-14 from their GitHub and npm metadata; they are not pins and nothing was downloaded.
+> **Status:** planning document, **accepted by the maintainer for continued internal development** (WP-06A, 2026-12-14; architecture and planning direction accepted, implementation not authorized by this document). Documentation only: nothing below is implemented, installed, scaffolded, transferred or published. It subdivides the existing M6 roadmap entry (web UI, Tauri, SDKs, Antigravity, Git evidence hooks; R-23 to R-25) and prepares M7; it replaces neither. Versions and licences of third-party projects were **observed** on 2026-12-14 from their GitHub and npm metadata; they are not pins and nothing was downloaded.
 
 **Labels used throughout.** **[Approved]** a maintainer decision (2026-12-10 M6 direction, 2026-12-14 WP-06A package). **[Proposed]** an implementation detail this plan suggests; it needs review. **[Exists]** implemented and merged on `main`. **[Not implemented]**. **[Experimental]** implemented, internal, not exposed. **[Blocker]** a production gate. **[Decision]** a separate maintainer decision still required (register in §18).
 
@@ -21,7 +21,7 @@
 | A7 | English (source) and Turkish; light/dark/system themes; command palette; keyboard-first; WCAG 2.2 AA as an engineering target (not a certification); offline; explicit daemon-unavailable state. | [Approved] |
 | A8 | Monorepo preserved; intended future home `kaiwen-technologies/kaiwen-memory`; transfer only in WP-06B with separate authorization. | [Approved] |
 | A9 | Provisional release progression v0.1.x Developer Alpha → v0.2.x Product Alpha → v0.3.x Product Beta → v1.0.0 RCs → v1.0.0 Stable. Exact versions, names, registries and any publication are separate decisions. Apache-2.0 and attribution preserved. | [Approved] (progression); [Decision] (details) |
-| A10 | WP-06A to WP-06M subdivision of M6 (§15). | [Approved] as proposed sequence; each package needs its own authorization |
+| A10 | WP-06A to WP-06M subdivision of M6 (§15), plus proposed slots WP-06N (Antigravity) and WP-06O (Git evidence hooks). | [Approved] as proposed sequence; each package needs its own authorization |
 
 ## 3. Actual component inventory [Exists]
 
@@ -86,7 +86,7 @@ Workspace: Rust edition 2024, `rust-version = 1.99`, **`publish = false` for eve
 | Sync/async | Python: sync and async clients over one transport implementation. TypeScript: promise-based; Node 20+ and browsers only through the same-origin channel of §6.5. |
 | Errors | one base error type; subclasses per catalogue code (G7): `Conflict` carries `current_revision`, `Blocked` carries code and items, `RateLimited` retry hint, `DaemonUnavailable` distinct from `NotFound`. Unknown codes map to a generic error that keeps the code. |
 | Timeouts and cancellation | per-call timeout with a default; cancellation (Python `asyncio` cancellation, TS `AbortSignal`). Cancellation never implies the server did not commit: the outcome is unknown and the idempotency key resolves it. |
-| Idempotency and retry | every mutation gets an `Idempotency-Key` (caller-supplied or generated per logical call); automatic retry only for transport failures, `TIMEOUT`, `QUEUE_FULL`, 429 — always with the same key; never retry `CONFLICT`, `FORBIDDEN`, `INVALID_ARGUMENT`. Bounded attempts with jitter. |
+| Idempotency and retry | **verified per operation, never assumed** (maintainer, 2026-12-14): the contract (WP-06C) marks for every mutation whether the server honours `Idempotency-Key` and whether a repeat is safe; only operations so marked and covered by a conformance test are retried automatically, always with the same key, only after transport failures, `TIMEOUT`, `QUEUE_FULL` or 429, with bounded attempts and jitter. Every other mutation (e.g. two-step plan/confirm redaction, checkpoints until their idempotency slice exists, owner operations) surfaces an unknown outcome to the caller instead of retrying. Never retried: `CONFLICT`, `FORBIDDEN`, `INVALID_ARGUMENT`. |
 | Expected revision | required argument on update/archive/revert; a conflict raises with the current revision; no automatic "fetch latest and overwrite". |
 | Pagination | async/sync iterators over `next_cursor`; page size bounded by the server limit; no "fetch all" helper without an explicit maximum. |
 | Compatibility | the SDK declares a supported API range and checks `health.api_version` once; mismatch raises a clear error. SemVer per SDK; contract version recorded in the package metadata. |
@@ -120,6 +120,8 @@ Capabilities behind one interface: daemon connection and status, credential acqu
 
 TanStack Query for server state (cancelable requests, bounded caches, explicit invalidation after commit acknowledgement); a small client store (Zustand candidate) only for UI state; React Router for routes; drafts stored locally per record (IndexedDB on Web, application data on Desktop) and never treated as canonical.
 
+**Cache and draft invalidation (maintainer, 2026-12-14).** Server-state caches are discarded, not refreshed in place, on: a redaction or session purge (every cached record, search page, receipt and diff of the affected workspace); a revocation or narrowing of the caller's authorization or consent; a credential change (rotation, revocation, expiry, new UI session); a workspace switch or removal; a vault replacement (restore, adoption, a different `vault_id`/`lineage_id`/`instance_id` reported by the daemon). Drafts are bound to (vault, lineage, workspace, principal, record, base revision): a draft whose binding no longer holds is not shown as editable; a draft whose record was redacted is deleted with the redaction. **Persistent drafts are not enabled until a privacy and retention contract exists** (what is stored, encryption at rest or not, maximum age, deletion on redaction, logout and vault replacement, exclusion from backups and diagnostics); until then drafts live in memory for the session only. [Decision D-15]
+
 ### 6.4 Desktop runtime (Tauri v2)
 
 * One canonical local daemon and vault. The app **connects** to a running daemon; it may **start** one (`kaiwen-memory start`) only after explicit user consent, and never installs a background service without approval.
@@ -136,7 +138,7 @@ TanStack Query for server state (cancelable requests, bounded caches, explicit i
 
 ## 7. UI design system [Proposed]
 
-* **Primitive foundation.** shadcn/ui offers several primitive bases (registry `bases.ts`: Base UI, Radix UI, React Aria, UI SDK). Since 2026-07-02 **Base UI is the shadcn/ui default**; Radix remains fully supported. Proposal: **Base UI** (`@base-ui/react` 1.9.0 observed, MIT) as the single foundation for a new codebase; Radix (`radix-ui` 1.8.4, MIT) is the fallback. Mixing bases is forbidden. [Decision D-02]
+* **Primitive foundation.** shadcn/ui offers several primitive bases (registry `bases.ts`: Base UI, Radix UI, React Aria, UI SDK). Since 2026-07-02 **Base UI is the shadcn/ui default**; Radix remains fully supported. **Base UI is the preferred foundation** (maintainer, 2026-12-14; `@base-ui/react` 1.9.0 observed, MIT), subject to compatibility and accessibility verification in the frontend foundation work (WP-06F/06G); Radix (`radix-ui` 1.8.4, MIT) is the fallback if that verification fails. Mixing bases is forbidden. [D-02: preference recorded; confirmation after verification]
 * **Layers.** (1) tokens: CSS variables for colour (light/dark), radius, spacing, typography, motion, z-index, focus ring, status colours paired with icon and text; (2) primitives: shadcn components copied by the shadcn CLI into `packages/ui`, unmodified where possible; (3) composites: data table, command palette, empty/error state, confirmation dialog, diff view, form field; (4) domain components: memory card, revision badge, validity badge, evidence chip, receipt viewer, consent indicator, daemon status; (5) feature modules; (6) application shell (sidebar, header, command palette, toasts).
 * **Rules.** Compose existing primitives; shared tokens only (no hard-coded colours, spacing or typography); light and dark; keyboard-operable with visible focus; no colour-only status; every component independently testable; no user-facing strings inside reusable components (props or i18n keys). Install only the components a package needs.
 * **Icons.** Lucide (`lucide-react` 1.91.0 observed, ISC) is the shadcn default icon set.
@@ -144,7 +146,7 @@ TanStack Query for server state (cancelable requests, bounded caches, explicit i
 
 ## 8. Cross-cutting UI requirements [Approved; implementation Proposed]
 
-* **i18n:** English source catalogue, complete Turkish; one library (candidates: `i18next` + `react-i18next` MIT, FormatJS `react-intl` BSD-3-Clause, Lingui MIT) [Decision D-03]; ICU plural/select; `Intl` for dates, numbers, durations, relative time; error codes mapped to translated messages (G7); pseudo-locale and missing-key checks in CI.
+* **i18n:** English source catalogue, complete Turkish; one library: **`i18next` + `react-i18next` (MIT) are the preferred candidates** (maintainer, 2026-12-14) — not an approved installation; FormatJS `react-intl` (BSD-3-Clause) and Lingui (MIT) remain alternatives [D-03: preference recorded; installation decided in WP-06H]; ICU plural/select; `Intl` for dates, numbers, durations, relative time; error codes mapped to translated messages (G7); pseudo-locale and missing-key checks in CI.
 * **Theming:** light, dark, system; one theme provider; tokens only.
 * **Navigation:** route table shared by Desktop and Web; one keyboard-shortcut registry; command palette (`cmdk`-based shadcn Command) on Ctrl/Cmd+K; accessible labels.
 * **Large data:** server pagination with cursors where the API offers them (G6), TanStack Virtual for long lists, TanStack Table for tables, lazy evidence content, cancelable requests, bounded graph expansion, nothing vault-wide loaded at startup.
@@ -229,7 +231,7 @@ Release engineering items: reproducible builds and lockfiles (Cargo.lock exists;
 
 ## 14. Production gates (preserved, none waived)
 
-Three distinct gates: **internal development** (current), **experimental distribution** (v0.x alphas/betas: signed artifacts, explicit "experimental" labelling, documented limits, no production claim), **production acceptance** (v1.0). Open blockers carried forward: universal agent-write consent enforcement; sessions required on captured events; same-OS-user security boundary; independent privacy and MCP security review (and HTTP parser fuzzing, ADR-0023); Windows writer timeout (cause unknown); power-loss durability (B, C-2, WP-05B); authority and ledger recovery limits; real process-termination verification; cross-platform live integration validation; retrieval performance (lexical/compilation Q5 not met) and the end-to-end inference deadline; independent retrieval-quality evaluation (v2); model and retrieval strategy selection; token expiry and per-principal quotas; binary licence bundle. The new UI channel (§6.5) and SDK distribution add their own security reviews to the production gate.
+Three distinct gates: **internal development** (current), **experimental distribution** (v0.x alphas/betas), **production acceptance** (v1.0). The experimental-distribution gate requires a **feature-specific security acceptance** for every distributed capability (e.g. the UI channel, SDK credential handling, installer and updater, MCP exposure) in addition to signed artifacts, explicit "experimental" labelling, documented limits and no production claim; signing and labelling alone never satisfy it (maintainer, 2026-12-14). Open blockers carried forward: universal agent-write consent enforcement; sessions required on captured events; same-OS-user security boundary; independent privacy and MCP security review (and HTTP parser fuzzing, ADR-0023); Windows writer timeout (cause unknown); power-loss durability (B, C-2, WP-05B); authority and ledger recovery limits; real process-termination verification; cross-platform live integration validation; retrieval performance (lexical/compilation Q5 not met) and the end-to-end inference deadline; independent retrieval-quality evaluation (v2); model and retrieval strategy selection; token expiry and per-principal quotas; binary licence bundle. The new UI channel (§6.5) and SDK distribution add their own security reviews to the production gate.
 
 ## 15. WP-06 packages, requirements and dependencies
 
@@ -247,9 +249,11 @@ Three distinct gates: **internal development** (current), **experimental distrib
 | 06J | advanced feature modules | R-21, R-22, R-23 | 06I; each feature's own gate |
 | 06K | Tauri Desktop integration | R-23, ARCHITECTURE deployment modes | 06H; G1/G2 for Desktop |
 | 06L | local Web integration | R-23, SECURITY "browser UI" row | 06H; G1/G2 ADR and review |
-| 06M | product conformance and end-to-end verification | M6 gate "human editor and cross-platform integration" | 06I, 06K, 06L, 06D, 06E |
+| 06M | product conformance and end-to-end verification | M6 gate "human editor and cross-platform integration" | 06I, 06K, 06L, 06D, 06E, 06N, 06O |
+| 06N | **Antigravity integration** (explicit M6 deliverable; proposed slot) | R-14, R-25, INTEGRATION-SPEC adapter manifest | 06C; verified Antigravity capabilities (M0-C R03); separate live-test authorization |
+| 06O | **Git evidence hooks** (explicit M6 deliverable; proposed slot) | R-25, R-06 (evidence) | 06C; evidence API contract |
 
-**Safe parallelism:** 06D ∥ 06E after 06C; 06F/06G ∥ 06C/06D/06E (separate files, no contract change); 06K ∥ 06L after 06H (separate apps; both depend on the shared shell). **Not parallel:** anything that changes the HTTP contract (only 06C); 06I before G2/G4 are designed. Antigravity and Git evidence hooks (original M6 items) remain on the M6 list, not scheduled by this subdivision.
+**Safe parallelism:** 06D ∥ 06E after 06C; 06F/06G ∥ 06C/06D/06E (separate files, no contract change); 06K ∥ 06L after 06H (separate apps; both depend on the shared shell). **Not parallel:** anything that changes the HTTP contract (only 06C); 06I before G2/G4 are designed. Antigravity (06N) and Git evidence hooks (06O) are explicit M6 deliverables; both can run in parallel with 06D to 06L once 06C has fixed the contracts they use; neither is implemented by this plan.
 
 ## 16. Open-source adoption and reuse matrix
 
@@ -342,8 +346,8 @@ Observed 2026-12-14 (GitHub/npm metadata). "Use" = architectural reference (Ref)
 | ID | Decision needed | Needed before |
 | --- | --- | --- |
 | D-01 | Authorize the WP-06B transfer, organization rulesets, private vulnerability reporting, merge policy | WP-06B |
-| D-02 | shadcn primitive foundation: Base UI (proposed) or Radix | WP-06G |
-| D-03 | i18n library | WP-06H |
+| D-02 | Confirm Base UI (preferred) after compatibility and accessibility verification, else Radix | WP-06F/06G |
+| D-03 | Install the i18n library (i18next + react-i18next preferred) | WP-06H |
 | D-04 | OpenAPI generators for Python and TypeScript (and later Rust) | WP-06C/D/E |
 | D-05 | Local Web channel: daemon-served same-origin UI with cookie session + CSRF (ADR) vs Desktop-only first | WP-06C/06L |
 | D-06 | Isolated component environment (Storybook, Ladle or none) | WP-06G |
@@ -353,5 +357,6 @@ Observed 2026-12-14 (GitHub/npm metadata). "Use" = architectural reference (Ref)
 | D-10 | Package names, registries, versions; whether any crate is published | first distribution |
 | D-11 | Code-signing identities and update channel | first installer |
 | D-12 | Node and Python minimum versions supported by the SDKs | WP-06D/E |
-| D-13 | Scheduling of Antigravity and Git evidence hooks (original M6 items) | M6 planning |
+| D-13 | Authorization of WP-06N (Antigravity, incl. live checks) and WP-06O (Git evidence hooks) in their proposed slots | before 06N/06O |
+| D-15 | Privacy and retention contract for persistent drafts (until then: session-only drafts) | WP-06H/06I |
 | D-14 | npm/Python licence and vulnerability audit tooling | WP-06F/D |
