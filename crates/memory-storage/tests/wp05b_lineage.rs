@@ -1265,11 +1265,21 @@ fn f02_an_existing_anchor_directory_that_is_not_private_is_refused() {
     let extra = TempDir::new().unwrap();
     let dir = extra.path().join(v.vault_id());
     std::fs::create_dir_all(&dir).unwrap();
-    // Unix: open to everyone; Windows: a directory made this way inherits its parent's entries
+    // open to everyone (Unix: mode bits; Windows: an explicit entry for Everyone, S-1-1-0)
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let out = std::process::Command::new(Path::new(&root).join("System32").join("icacls.exe"))
+            .arg(&dir)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)F"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
     }
     assert_eq!(
         code(&lineage::add_location(&v.dir, extra.path()).unwrap_err()),
