@@ -1,12 +1,12 @@
 # Kaiwen Memory
 
-> **Status:** M4 (agent integrations) closed, accepted with conditions; experimental, **not production-ready**; no release · **Date:** 2026-12-06
+> **Status:** experimental, **not production-ready**; no release. M4 closed with conditions; M5 work packages up to WP-05B technically accepted for internal experimental development; M6 (UI, Desktop, SDKs) in planning only ([plan](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md)) · **Date:** 2026-12-14
 
 **Local-first, version-controlled knowledge infrastructure for AI agents.**
 
 Kaiwen Memory is designed to let people retain ownership of persistent memory across coding agents and AI providers. A single local memory engine captures permitted conversation events, stores structured knowledge with provenance, tracks revisions and dependencies, and delivers relevant context within an explicit budget. Humans can inspect, edit, correct, export and erase their own knowledge.
 
-**Project status:** built from source only (no installer, package or release). Implemented: a local SQLite vault, loopback daemon and the `kaiwen-memory` CLI; versioned memories with history, evidence, typed relations and a dependency engine; event capture, checkpoints, handoff, a sharing firewall and a context compiler with receipts; an MCP server, Claude Code and Codex hook adapters, installer, doctor and skills; per-conversation consent, session purge and owner redaction; opt-in deterministic extraction from user messages. Branches/merge, semantic retrieval and vectors, UI and SDKs are **not implemented**; some design documents and `INSTALL.md` describe intended interfaces.
+**Project status:** built from source only (no installer, package or release). Implemented: a local SQLite vault, loopback daemon and the `kaiwen-memory` CLI; versioned memories with history, evidence, typed relations and a dependency engine; event capture, checkpoints, handoff, a sharing firewall and a context compiler with receipts; an MCP server, Claude Code and Codex hook adapters, installer, doctor and skills; per-conversation consent, session purge and owner redaction; opt-in deterministic extraction from user messages. Branches/merge, historical retrieval and dense/hybrid retrieval exist as **internal experimental** service capabilities with no API surface; UI, Desktop and SDKs are **not implemented**; some design documents and `INSTALL.md` describe intended interfaces.
 
 **M4 closure (2026-12-06):** accepted with conditions for continued development, not production. Live checks ran once, on synthetic data, on Windows, with one version each of Claude Code and Codex CLI; some failed or were not met and stay on record ([assessment](docs/reports/M4-FINAL-ASSESSMENT.md)). No independent security review has been done. Read [SECURITY](SECURITY.md) and do not store sensitive data.
 
@@ -30,7 +30,7 @@ flowchart TD
     R --> S
 ```
 
-A model-free core is required; optional local embedding inference is a separate capability. Rust, SQLite, and a single local daemon are the proposed implementation foundation. React/TypeScript and shadcn/ui are the selected UI direction; Tauri is the proposed desktop shell.
+A model-free core is required; optional local embedding inference is a separate capability. Rust, SQLite, and a single local daemon are the proposed implementation foundation. React/TypeScript, Vite, shadcn/ui, Tailwind CSS and Tauri v2 are the approved UI direction (M6, not implemented).
 
 ## Getting started
 

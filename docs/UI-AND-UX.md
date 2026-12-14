@@ -2,9 +2,13 @@
 
 > **Status:** M0 design baseline (draft) · **Date:** 2026-12-02
 
+## M6 decisions (2026-12-14)
+
+Approved by the maintainer and planned in the [M6 product and distribution plan](M6-PRODUCT-AND-DISTRIBUTION-PLAN.md) (§6 to §10): React, TypeScript, Vite, shadcn/ui (the single canonical design system), Tailwind CSS, Tauri v2 for Desktop, pnpm workspace; Desktop and local Web share one React application, feature modules and one UI package, with platform adapters; English (source) and Turkish; light, dark and system themes; command palette (Ctrl/Cmd+K) and a central shortcut registry; WCAG 2.2 AA as an engineering target. Nothing is implemented. Proposed there, awaiting decisions: Base UI as the single shadcn primitive foundation (Radix as the alternative), the i18n library, and the browser channel (the daemon refuses every request with an `Origin` header today, so a webview or browser cannot call it directly).
+
 ## UI direction
 
-React + TypeScript + shadcn/ui; no Eleven UI. Tauri v2 is proposed for desktop, with the same shared web frontend and a local daemon client. Cytoscape.js candidate for graph; evaluate large subgraphs and accessibility before committing. No duplicated memory logic in UI. CLI editing ships first; full UI is v0.2–0.3. All visual examples are design intent, not implemented screens.
+React + TypeScript + shadcn/ui; no Eleven UI. Tauri v2 is approved for desktop (2026-12-14), with the same shared web frontend and a local daemon client. Cytoscape.js candidate for graph (compared with React Flow in the M6 plan); evaluate large subgraphs and accessibility before committing. No duplicated memory logic in UI. CLI editing ships first; full UI is v0.2–0.3. All visual examples are design intent, not implemented screens.
 
 ```mermaid
 flowchart LR
