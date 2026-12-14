@@ -1,0 +1,1671 @@
+{
+  "error_shape": {
+    "body": "{\"error\": {\"code\", \"message\", \"field\"?, \"expected_revision\"?, \"current_revision\"?, \"items\"?}}",
+    "rules": [
+      "`code` is the stable machine identity; `message` is human-readable text and may change",
+      "a client must accept codes it does not know: treat an unknown code by its HTTP status, never retry it automatically",
+      "a lost response, a cancelled call or a connection error leaves a write's outcome unknown, exactly like TIMEOUT",
+      "NOT_FOUND is also the answer for objects the caller may not see"
+    ]
+  },
+  "errors": [
+    {
+      "code": "INVALID_ARGUMENT",
+      "meaning": "the request is malformed; `field` names it",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 400,
+      "surface": "http"
+    },
+    {
+      "code": "UNAUTHENTICATED",
+      "meaning": "missing, invalid, expired or revoked credential",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 401,
+      "surface": "http"
+    },
+    {
+      "code": "FORBIDDEN",
+      "meaning": "authenticated, but not permitted (or a non-loopback peer, a foreign Host or an Origin header)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 403,
+      "surface": "http"
+    },
+    {
+      "code": "NOT_FOUND",
+      "meaning": "missing, or not visible to the caller (indistinguishable by design)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 404,
+      "surface": "http"
+    },
+    {
+      "code": "CONFLICT",
+      "meaning": "stale expected_revision; current_revision is given; reconcile, then send a new request",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "ALREADY_EXISTS",
+      "meaning": "a unique name already exists in a scope the caller can see",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "IDEMPOTENCY_MISMATCH",
+      "meaning": "the Idempotency-Key was used with a different request",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 422,
+      "surface": "http"
+    },
+    {
+      "code": "PAYLOAD_TOO_LARGE",
+      "meaning": "a body or field exceeds its limit",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 413,
+      "surface": "http"
+    },
+    {
+      "code": "QUEUE_FULL",
+      "meaning": "the bounded write queue (or the connection limit) is full; nothing was admitted",
+      "outcome_unknown": false,
+      "retry": "later",
+      "status": 503,
+      "surface": "http"
+    },
+    {
+      "code": "TIMEOUT",
+      "meaning": "no acknowledgement in time; the write may or may not have been applied",
+      "outcome_unknown": true,
+      "retry": "if_idempotent",
+      "status": 504,
+      "surface": "http"
+    },
+    {
+      "code": "INTERNAL",
+      "meaning": "unexpected failure; details stay in the daemon log; outcome of a write unknown",
+      "outcome_unknown": true,
+      "retry": "if_idempotent",
+      "status": 500,
+      "surface": "http"
+    },
+    {
+      "code": "RATE_LIMITED",
+      "meaning": "too many requests or failed authentications; honour Retry-After",
+      "outcome_unknown": false,
+      "retry": "later",
+      "status": 429,
+      "surface": "transport"
+    },
+    {
+      "code": "REQUEST_TIMEOUT",
+      "meaning": "the request was not received in time; nothing was processed",
+      "outcome_unknown": false,
+      "retry": "later",
+      "status": 408,
+      "surface": "transport"
+    },
+    {
+      "code": "HEADERS_TOO_LARGE",
+      "meaning": "request headers exceed the limit",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 431,
+      "surface": "transport"
+    },
+    {
+      "code": "NOT_IMPLEMENTED",
+      "meaning": "an HTTP feature the transport refuses (chunked bodies, Expect, Upgrade)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 501,
+      "surface": "transport"
+    },
+    {
+      "code": "METHOD_NOT_ALLOWED",
+      "meaning": "the path exists with other methods",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 405,
+      "surface": "transport"
+    },
+    {
+      "code": "UNSUPPORTED_MEDIA_TYPE",
+      "meaning": "a body that is not application/json",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 415,
+      "surface": "transport"
+    },
+    {
+      "code": "STALE_PREVIEW",
+      "meaning": "the impact preview no longer matches; preview again",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "STALE_PLAN",
+      "meaning": "the redaction or purge plan no longer matches; plan again",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "REVERT_CONFLICT",
+      "meaning": "an affected memory changed after the commit; items name them",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "SUPPORT_NOT_VALID",
+      "meaning": "a support or evidence target is not valid; items name it",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "DEPENDENCY_LIMIT_EXCEEDED",
+      "meaning": "the dependency graph would exceed its bound",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 422,
+      "surface": "http"
+    },
+    {
+      "code": "RELATION_CYCLE",
+      "meaning": "the relation would create a cycle; items name it",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "POLICY_CHANGED",
+      "meaning": "the sharing policy changed during the request; repeat it",
+      "outcome_unknown": false,
+      "retry": "later",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "POLICY_CHANGING",
+      "meaning": "a sharing-policy change is in progress; repeat later",
+      "outcome_unknown": false,
+      "retry": "later",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "SHARING_POLICY_UNKNOWN",
+      "meaning": "the destination's sharing policy is not known; configure it first",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "AUTHORIZATION_CHANGED",
+      "meaning": "the grant was withdrawn while the request ran",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 403,
+      "surface": "http"
+    },
+    {
+      "code": "PRINCIPAL_REVOKED",
+      "meaning": "the caller was revoked",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 403,
+      "surface": "http"
+    },
+    {
+      "code": "CONSENT_NOT_CURRENT",
+      "meaning": "the consent generation is not current; the owner must grant it again",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 403,
+      "surface": "http"
+    },
+    {
+      "code": "DEPENDENCY_CHANGED",
+      "meaning": "a support is no longer disclosable to the author; names nothing",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "REVIEW_REQUIRED",
+      "meaning": "the change needs an explicit review decision first",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "HISTORY_LIMIT_EXCEEDED",
+      "meaning": "a history read would exceed its bound",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "BISECT_LIMIT",
+      "meaning": "a bisect range exceeds its bound (internal capability)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "internal"
+    },
+    {
+      "code": "MEMORY_REDACTED",
+      "meaning": "the record was redacted by its owner",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "REDACTION_PENDING",
+      "meaning": "an authorized redaction is not completed yet; nothing that could contain it is served",
+      "outcome_unknown": false,
+      "retry": "later",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "CONVERSATION_PURGED",
+      "meaning": "the conversation was purged; it is not captured again",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "SESSION_PURGED",
+      "meaning": "the session was purged",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "SESSION_ENDED",
+      "meaning": "the session has ended; resume or create another",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "CHECKPOINT_NOT_WARRANTED",
+      "meaning": "nothing changed since the last checkpoint",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "CONTEXT_BUDGET_INSUFFICIENT",
+      "meaning": "the mandatory context does not fit the budget",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "COMPILATION_STALE",
+      "meaning": "the base context of a delta is stale; compile anew",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "DELIVERY_STATE_CONFLICT",
+      "meaning": "the delivery state transition is not allowed",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "EVENT_STATE_CONFLICT",
+      "meaning": "the event state transition is not allowed",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "CANDIDATE_STATE_CONFLICT",
+      "meaning": "the candidate was already decided",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "CAPTURE_CONFLICT",
+      "meaning": "the capture conflicts with what is recorded",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "STALE_CONFLICT",
+      "meaning": "the reconciled state changed; read again",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "EVENT_QUOTA_EXCEEDED",
+      "meaning": "too many pending or retained events (per principal / per workspace); clears only when events are processed or rejected, not by waiting",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 429,
+      "surface": "http"
+    },
+    {
+      "code": "QUOTA_EXCEEDED",
+      "meaning": "a count quota is used up; it does not clear by waiting",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 429,
+      "surface": "http"
+    },
+    {
+      "code": "OPERATION_ID_CONFLICT",
+      "meaning": "the logical operation id was used with a different request",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "OPERATION_ID_EARLIER_AUTHORIZATION",
+      "meaning": "the operation id was completed under an earlier authorization or lineage; never a fresh write",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "OPERATION_ALREADY_COMMITTED",
+      "meaning": "the logical operation is durable, but its result may not be shown (any more); never resubmit it as new",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "OPERATION_ID_OTHER_CONVERSATION",
+      "meaning": "the operation id belongs to another conversation",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "LEDGER_STALE",
+      "meaning": "the purge ledger is behind; protected operations wait",
+      "outcome_unknown": false,
+      "retry": "later",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "LEDGER_DIVERGED",
+      "meaning": "the purge ledger and the vault disagree; owner action required",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "LEDGER_ROLLED_BACK",
+      "meaning": "the ledger lacks an anchored position; recovery required",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "LEDGER_UNRECONCILED",
+      "meaning": "an authorized redaction cannot be applied at start; the vault is not opened",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "ANCHOR_UNESTABLISHED",
+      "meaning": "no ledger anchor yet (protected backup/restore refused)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "ANCHOR_DEGRADED",
+      "meaning": "the anchor could not be kept current; owner re-establishment required",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "ANCHOR_LOST",
+      "meaning": "an established anchor is missing; owner re-establishment with evidence",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "ANCHOR_INVALID",
+      "meaning": "an anchor does not belong to this establishment",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "ANCHOR_LOCATION_UNSAFE",
+      "meaning": "the anchor location is inside or around a protected directory, not private, or unsupported",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    },
+    {
+      "code": "AUTHORITY_UNRESOLVED",
+      "meaning": "no lineage is (provably) the one in use",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "AUTHORITY_CONFLICT",
+      "meaning": "the authority reference names another lineage or changed concurrently",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "AUTHORITY_INVALID",
+      "meaning": "the authority reference is unreadable",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "LINEAGE_NOT_AUTHORITATIVE",
+      "meaning": "the reference vault is not the lineage in use",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "LINEAGE_DIVERGED",
+      "meaning": "diverged lineages are never interchangeable",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "EVIDENCE_REQUIRED",
+      "meaning": "an owner receipt or anchor copy is required",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "EVIDENCE_REJECTED",
+      "meaning": "the evidence does not match this lineage",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "FRESHNESS_UNVERIFIED",
+      "meaning": "the live vault is not available to verify a restore",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "owner_offline"
+    },
+    {
+      "code": "BRANCH_LIMIT",
+      "meaning": "a branch bound is exceeded (internal capability)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "internal"
+    },
+    {
+      "code": "BRANCH_NOT_OPEN",
+      "meaning": "the branch is not open (internal capability)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "internal"
+    },
+    {
+      "code": "MERGE_CONFLICTS",
+      "meaning": "a merge has conflicts (internal capability)",
+      "outcome_unknown": false,
+      "retry": "after_change",
+      "status": 409,
+      "surface": "internal"
+    },
+    {
+      "code": "NOTHING_TO_MERGE",
+      "meaning": "nothing to merge (internal capability)",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "internal"
+    },
+    {
+      "code": "INDEXING_NOT_RUNNING",
+      "meaning": "the indexing worker is not running in this daemon",
+      "outcome_unknown": false,
+      "retry": "never",
+      "status": 409,
+      "surface": "http"
+    }
+  ],
+  "format": "kaiwen-api-catalogue/1",
+  "generated_from": "memory-protocol (do not edit; run `cargo run -p memory-protocol --bin gen-openapi`)",
+  "not_exposed": [
+    {
+      "capability": "branches_and_merge",
+      "why": "internal experimental (M5-I, ADR-0054 Proposed)"
+    },
+    {
+      "capability": "historical_retrieval",
+      "why": "internal experimental (M5-H); hard caps count hidden records"
+    },
+    {
+      "capability": "dense_and_hybrid_search",
+      "why": "internal experimental; needs an end-to-end deadline and the independent v2 evaluation"
+    },
+    {
+      "capability": "protected_restore_lineage_ledger",
+      "why": "owner-offline CLI (`restore`, `lineage`, `ledger`), daemon stopped"
+    },
+    {
+      "capability": "agent_integration",
+      "why": "CLI (`connect`, `disconnect`, `integration`), writes client configuration"
+    },
+    {
+      "capability": "operation_journal_recovery",
+      "why": "CLI (`consent operations`, `consent recover`)"
+    },
+    {
+      "capability": "owner_token_reset",
+      "why": "CLI offline (`token reset-owner`)"
+    },
+    {
+      "capability": "model_package_install",
+      "why": "CLI (`index create-space --package`, feature build); never automatic"
+    }
+  ],
+  "operations": [
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "activate_space",
+      "path": "/v1/workspaces/{workspace_id}/index/spaces/{space_id}/activate",
+      "request": null,
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "add_evidence",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/evidence",
+      "request": "EvidenceRequest",
+      "retry": "same_idempotency_key",
+      "tag": "evidence"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "add_relation",
+      "path": "/v1/workspaces/{workspace_id}/relations",
+      "request": "RelationRequest",
+      "retry": "same_idempotency_key",
+      "tag": "relations"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": true,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "archive_memory",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/archive",
+      "request": "ArchiveMemoryRequest",
+      "retry": "same_idempotency_key",
+      "tag": "memory"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "backup",
+      "path": "/v1/admin/backup",
+      "request": "BackupRequest",
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "blame",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/blame",
+      "request": null,
+      "retry": "safe",
+      "tag": "version"
+    },
+    {
+      "auth": "workspace_write_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "capture",
+      "path": "/v1/workspaces/{workspace_id}/capture",
+      "request": "CaptureRequest",
+      "retry": "never",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "compile_context",
+      "path": "/v1/workspaces/{workspace_id}/context",
+      "request": "CompileRequest",
+      "retry": "never",
+      "tag": "context"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "create_checkpoint",
+      "path": "/v1/workspaces/{workspace_id}/checkpoints",
+      "request": "CreateCheckpointRequest",
+      "retry": "never",
+      "tag": "checkpoints"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "create_memory",
+      "path": "/v1/workspaces/{workspace_id}/memories",
+      "request": "CreateMemoryRequest",
+      "retry": "same_idempotency_key",
+      "tag": "memory"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "create_principal",
+      "path": "/v1/principals",
+      "request": "CreatePrincipalRequest",
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "create_project",
+      "path": "/v1/workspaces/{workspace_id}/projects",
+      "request": "CreateProjectRequest",
+      "retry": "never",
+      "tag": "workspace"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "create_session",
+      "path": "/v1/workspaces/{workspace_id}/sessions",
+      "request": "CreateSessionRequest",
+      "retry": "never",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "create_space",
+      "path": "/v1/workspaces/{workspace_id}/index/spaces",
+      "request": "SpaceSpecDto",
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "create_tag",
+      "path": "/v1/workspaces/{workspace_id}/tags",
+      "request": "CreateTagRequest",
+      "retry": "never",
+      "tag": "version"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "create_workspace",
+      "path": "/v1/workspaces",
+      "request": "CreateWorkspaceRequest",
+      "retry": "never",
+      "tag": "workspace"
+    },
+    {
+      "auth": "workspace_verify_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "decide_candidate",
+      "path": "/v1/workspaces/{workspace_id}/candidates/{candidate_id}",
+      "request": "DecideCandidateRequest",
+      "retry": "never",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "diff_commit",
+      "path": "/v1/workspaces/{workspace_id}/commits/{commit_ref}/diff",
+      "request": null,
+      "retry": "safe",
+      "tag": "version"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "diff_revisions",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/diff",
+      "request": null,
+      "retry": "safe",
+      "tag": "version"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "end_session",
+      "path": "/v1/workspaces/{workspace_id}/sessions/{session_id}/end",
+      "request": "EndSessionRequest",
+      "retry": "never",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "get_checkpoint",
+      "path": "/v1/workspaces/{workspace_id}/checkpoints/{checkpoint_id}",
+      "request": null,
+      "retry": "safe",
+      "tag": "checkpoints"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "get_event",
+      "path": "/v1/workspaces/{workspace_id}/events/{event_id}",
+      "request": null,
+      "retry": "safe",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "get_memory",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}",
+      "request": null,
+      "retry": "safe",
+      "tag": "memory"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "get_receipt",
+      "path": "/v1/workspaces/{workspace_id}/context/{context_id}",
+      "request": null,
+      "retry": "safe",
+      "tag": "context"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "get_session",
+      "path": "/v1/workspaces/{workspace_id}/sessions/{session_id}",
+      "request": null,
+      "retry": "safe",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "get_sharing",
+      "path": "/v1/workspaces/{workspace_id}/sharing",
+      "request": null,
+      "retry": "safe",
+      "tag": "sharing"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "grant_consent",
+      "path": "/v1/workspaces/{workspace_id}/consents",
+      "request": "GrantConsentRequest",
+      "retry": "never",
+      "tag": "consent"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "handoff",
+      "path": "/v1/workspaces/{workspace_id}/checkpoints/{checkpoint_id}/handoff",
+      "request": "HandoffRequest",
+      "retry": "never",
+      "tag": "checkpoints"
+    },
+    {
+      "auth": "none",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "health",
+      "path": "/v1/health",
+      "request": null,
+      "retry": "safe",
+      "tag": "system"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "impact",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/impact",
+      "request": "ImpactRequest",
+      "retry": "safe",
+      "tag": "dependency"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "indexing_pause",
+      "path": "/v1/admin/indexing/pause",
+      "request": null,
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "indexing_resume",
+      "path": "/v1/admin/indexing/resume",
+      "request": null,
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "indexing_status",
+      "path": "/v1/admin/indexing",
+      "request": null,
+      "retry": "safe",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_verify_user",
+      "bounded_limit": true,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_candidates",
+      "path": "/v1/workspaces/{workspace_id}/candidates",
+      "request": null,
+      "retry": "safe",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": true,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_checkpoints",
+      "path": "/v1/workspaces/{workspace_id}/checkpoints",
+      "request": null,
+      "retry": "safe",
+      "tag": "checkpoints"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": true,
+      "cursor_pagination": true,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_commits",
+      "path": "/v1/workspaces/{workspace_id}/commits",
+      "request": null,
+      "retry": "safe",
+      "tag": "version"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_consents",
+      "path": "/v1/workspaces/{workspace_id}/consents",
+      "request": null,
+      "retry": "safe",
+      "tag": "consent"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": true,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_events",
+      "path": "/v1/workspaces/{workspace_id}/events",
+      "request": null,
+      "retry": "safe",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_evidence",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/evidence",
+      "request": null,
+      "retry": "safe",
+      "tag": "evidence"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": true,
+      "cursor_pagination": true,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_memories",
+      "path": "/v1/workspaces/{workspace_id}/memories",
+      "request": null,
+      "retry": "safe",
+      "tag": "memory"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_projects",
+      "path": "/v1/workspaces/{workspace_id}/projects",
+      "request": null,
+      "retry": "safe",
+      "tag": "workspace"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_relations",
+      "path": "/v1/workspaces/{workspace_id}/relations",
+      "request": null,
+      "retry": "safe",
+      "tag": "relations"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": true,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_sessions",
+      "path": "/v1/workspaces/{workspace_id}/sessions",
+      "request": null,
+      "retry": "safe",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_spaces",
+      "path": "/v1/workspaces/{workspace_id}/index/spaces",
+      "request": null,
+      "retry": "safe",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_tags",
+      "path": "/v1/workspaces/{workspace_id}/tags",
+      "request": null,
+      "retry": "safe",
+      "tag": "version"
+    },
+    {
+      "auth": "authenticated",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "list_workspaces",
+      "path": "/v1/workspaces",
+      "request": null,
+      "retry": "safe",
+      "tag": "workspace"
+    },
+    {
+      "auth": "authenticated",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "me",
+      "path": "/v1/me",
+      "request": null,
+      "retry": "safe",
+      "tag": "system"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "memory_history",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/history",
+      "request": null,
+      "retry": "safe",
+      "tag": "memory"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "operation_status",
+      "path": "/v1/workspaces/{workspace_id}/operations/{operation_id}",
+      "request": null,
+      "retry": "safe",
+      "tag": "consent"
+    },
+    {
+      "auth": "workspace_write_user",
+      "bounded_limit": true,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "process_events",
+      "path": "/v1/workspaces/{workspace_id}/events/process",
+      "request": "ProcessEventsRequest",
+      "retry": "never",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_verify_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "purge_session",
+      "path": "/v1/workspaces/{workspace_id}/sessions/{session_id}/purge",
+      "request": "PurgeRequest",
+      "retry": "never",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_verify_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "redact",
+      "path": "/v1/workspaces/{workspace_id}/redactions",
+      "request": "RedactRequest",
+      "retry": "never",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": true,
+      "method": "DELETE",
+      "operation_id": "remove_relation",
+      "path": "/v1/workspaces/{workspace_id}/relations/{relation_id}",
+      "request": null,
+      "retry": "same_idempotency_key",
+      "tag": "relations"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "replay_context",
+      "path": "/v1/workspaces/{workspace_id}/context/{context_id}/replay",
+      "request": null,
+      "retry": "safe",
+      "tag": "context"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "report_delivery",
+      "path": "/v1/workspaces/{workspace_id}/context/{context_id}/delivery",
+      "request": "DeliveryRequest",
+      "retry": "never",
+      "tag": "context"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "reset_context",
+      "path": "/v1/workspaces/{workspace_id}/sessions/{session_id}/reset-context",
+      "request": null,
+      "retry": "never",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "resolve_event",
+      "path": "/v1/workspaces/{workspace_id}/events/{event_id}/resolve",
+      "request": "ResolveEventRequest",
+      "retry": "never",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "resume_session",
+      "path": "/v1/workspaces/{workspace_id}/sessions/{session_id}/resume",
+      "request": null,
+      "retry": "never",
+      "tag": "sessions"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": true,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "revalidate_memory",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/revalidate",
+      "request": "RevalidateRequest",
+      "retry": "same_idempotency_key",
+      "tag": "dependency"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "revert_commit",
+      "path": "/v1/workspaces/{workspace_id}/commits/{commit_ref}/revert",
+      "request": "RevertCommitRequest",
+      "retry": "same_idempotency_key",
+      "tag": "version"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": true,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "revert_memory",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}/revert",
+      "request": "RevertMemoryRequest",
+      "retry": "same_idempotency_key",
+      "tag": "memory"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "revoke_consent",
+      "path": "/v1/workspaces/{workspace_id}/consents/revoke",
+      "request": "RevokeConsentRequest",
+      "retry": "never",
+      "tag": "consent"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "revoke_principal",
+      "path": "/v1/principals/{principal_id}/revoke",
+      "request": null,
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "self_or_admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "rotate_token",
+      "path": "/v1/principals/{principal_id}/rotate-token",
+      "request": null,
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": true,
+      "cursor_pagination": true,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "search",
+      "path": "/v1/workspaces/{workspace_id}/search",
+      "request": "SearchRequest",
+      "retry": "safe",
+      "tag": "memory"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "PUT",
+      "operation_id": "set_binding",
+      "path": "/v1/workspaces/{workspace_id}/sharing/bindings",
+      "request": "SetBindingRequest",
+      "retry": "never",
+      "tag": "sharing"
+    },
+    {
+      "auth": "workspace_verify_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "PUT",
+      "operation_id": "set_default_sharing",
+      "path": "/v1/workspaces/{workspace_id}/sharing/defaults",
+      "request": "SetDefaultSharingRequest",
+      "retry": "never",
+      "tag": "sharing"
+    },
+    {
+      "auth": "workspace_admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "PUT",
+      "operation_id": "set_grant",
+      "path": "/v1/workspaces/{workspace_id}/grants/{principal_id}",
+      "request": "SetGrantRequest",
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_admin_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "PUT",
+      "operation_id": "set_provider",
+      "path": "/v1/workspaces/{workspace_id}/sharing/providers",
+      "request": "SetProviderRequest",
+      "retry": "never",
+      "tag": "sharing"
+    },
+    {
+      "auth": "workspace_verify_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "PUT",
+      "operation_id": "set_sharing",
+      "path": "/v1/workspaces/{workspace_id}/sharing/memories/{memory_id}",
+      "request": "SetSharingRequest",
+      "retry": "never",
+      "tag": "sharing"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "set_token_expiry",
+      "path": "/v1/principals/{principal_id}/expiry",
+      "request": "SetExpiryRequest",
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_read",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "show_commit",
+      "path": "/v1/workspaces/{workspace_id}/commits/{commit_ref}",
+      "request": null,
+      "retry": "safe",
+      "tag": "version"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "shutdown",
+      "path": "/v1/admin/shutdown",
+      "request": null,
+      "retry": "never",
+      "tag": "admin"
+    },
+    {
+      "auth": "admin",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "GET",
+      "operation_id": "status",
+      "path": "/v1/status",
+      "request": null,
+      "retry": "safe",
+      "tag": "admin"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": false,
+      "method": "POST",
+      "operation_id": "submit_events",
+      "path": "/v1/workspaces/{workspace_id}/events",
+      "request": "SubmitEventsRequest",
+      "retry": "natural_key",
+      "tag": "events"
+    },
+    {
+      "auth": "workspace_write",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": true,
+      "idempotency_key": true,
+      "method": "PATCH",
+      "operation_id": "update_memory",
+      "path": "/v1/workspaces/{workspace_id}/memories/{memory_id}",
+      "request": "UpdateMemoryRequest",
+      "retry": "same_idempotency_key",
+      "tag": "memory"
+    },
+    {
+      "auth": "workspace_verify_user",
+      "bounded_limit": false,
+      "cursor_pagination": false,
+      "expected_revision_required": false,
+      "idempotency_key": true,
+      "method": "POST",
+      "operation_id": "verify_evidence",
+      "path": "/v1/workspaces/{workspace_id}/evidence/{evidence_id}/verify",
+      "request": "VerifyEvidenceRequest",
+      "retry": "same_idempotency_key",
+      "tag": "evidence"
+    }
+  ],
+  "versions": {
+    "api": {
+      "meaning": "breaking changes need a new prefix",
+      "source": "path prefix /v1; `health.api_version`",
+      "value": "v1"
+    },
+    "contract": {
+      "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; an SDK may require a minimum; not a production release",
+      "source": "openapi.json info.version",
+      "value": "1.1.0"
+    },
+    "product": {
+      "meaning": "the build; not a release (none exists)",
+      "source": "workspace crates; `health.version`",
+      "value": "0.1.0"
+    },
+    "schema": {
+      "meaning": "the vault's migration level (internal; a daemon refuses a newer vault)",
+      "source": "`health.schema_version`",
+      "value": null
+    },
+    "sdk": {
+      "meaning": "independent SemVer; declares the api and the minimum contract it supports",
+      "source": "each SDK package",
+      "value": null
+    }
+  }
+}

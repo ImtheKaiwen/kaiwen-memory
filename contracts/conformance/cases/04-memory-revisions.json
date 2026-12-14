@@ -1,0 +1,103 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "04-memory-revisions",
+  "covers": [
+    "create",
+    "get",
+    "expected_revision",
+    "CONFLICT"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-rev"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "alpha",
+        "content": "alpha content"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "m": "/memory/id"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}",
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/revision": 1,
+          "/title": "alpha"
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/{ws}/memories/{m}",
+      "body": {
+        "expected_revision": 1,
+        "title": "alpha 2"
+      },
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/memory/revision": 2
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/{ws}/memories/{m}",
+      "body": {
+        "expected_revision": 1,
+        "title": "stale"
+      },
+      "expect": {
+        "status": 409,
+        "code": "CONFLICT",
+        "equals": {
+          "/error/expected_revision": 1,
+          "/error/current_revision": 2
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/{ws}/memories/{m}",
+      "body": {
+        "title": "no revision"
+      },
+      "expect": {
+        "status": 400,
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}",
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/revision": 2,
+          "/title": "alpha 2"
+        }
+      }
+    }
+  ]
+}

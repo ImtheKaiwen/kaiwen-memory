@@ -1445,6 +1445,7 @@ Agents:     connect|disconnect claude-code|codex ... [--dry-run]
             consent operations claude-code|codex [OPERATION] [--pending]
             consent recover claude-code|codex OPERATION (--file F | --stdin)   (the original tool arguments, as JSON)
             integration doctor|rotate|package claude-code|codex
+Info:       version [--json]   (also --version; no vault or daemon needed)
 Global:     --dir <path>   --json   --token-file <path>
 Environment: KAIWEN_MEMORY_DIR, KAIWEN_MEMORY_TOKEN
 The data directory defaults to the per-user application data folder; tokens are never accepted as arguments."
@@ -1475,6 +1476,28 @@ fn run() -> R {
     };
     if matches!(cmd.as_str(), "help" | "--help" | "-h") {
         println!("{}", usage());
+        return Ok(());
+    }
+    // version identities, without touching a vault or a daemon (WP-06C compatibility contract)
+    if matches!(cmd.as_str(), "version" | "--version" | "-V") {
+        let v = json!({
+            "product": env!("CARGO_PKG_VERSION"),
+            "api": memory_protocol::API_VERSION,
+            "contract": memory_protocol::openapi::CONTRACT_VERSION,
+            "schema": memory_storage::migrate::latest(),
+            "target": std::env::consts::ARCH.to_string() + "-" + std::env::consts::OS,
+        });
+        if argv.iter().any(|a| a == "--json") {
+            println!("{v}");
+        } else {
+            println!(
+                "kaiwen-memory {} (api {}, contract {}, vault schema {})",
+                v["product"].as_str().unwrap_or(""),
+                v["api"].as_str().unwrap_or(""),
+                v["contract"].as_str().unwrap_or(""),
+                v["schema"]
+            );
+        }
         return Ok(());
     }
     let rest = &argv[1..];

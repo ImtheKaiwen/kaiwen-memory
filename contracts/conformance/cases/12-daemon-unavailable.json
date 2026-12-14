@@ -1,0 +1,28 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "12-daemon-unavailable",
+  "covers": [
+    "daemon unavailable"
+  ],
+  "steps": [
+    {
+      "as": "anonymous",
+      "method": "GET",
+      "path": "/v1/health",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "action": "stop_daemon"
+    },
+    {
+      "as": "anonymous",
+      "method": "GET",
+      "path": "/v1/health",
+      "expect": {
+        "transport": "unavailable"
+      }
+    }
+  ]
+}

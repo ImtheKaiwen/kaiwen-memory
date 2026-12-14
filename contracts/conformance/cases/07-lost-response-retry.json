@@ -1,0 +1,78 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "07-lost-response-retry",
+  "covers": [
+    "unknown outcome",
+    "retry with the same key"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-lost"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "action": "send_and_drop",
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "headers": {
+        "Idempotency-Key": "conf-lost-1"
+      },
+      "body": {
+        "title": "lost",
+        "content": "lost content"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories",
+      "eventually": true,
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 1
+        }
+      },
+      "save": {
+        "m": "/items/0/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "headers": {
+        "Idempotency-Key": "conf-lost-1"
+      },
+      "body": {
+        "title": "lost",
+        "content": "lost content"
+      },
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/memory/id": "{m}",
+          "/replayed": true
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories",
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 1
+        }
+      }
+    }
+  ]
+}

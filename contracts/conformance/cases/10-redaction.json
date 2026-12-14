@@ -1,0 +1,136 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "10-redaction",
+  "covers": [
+    "redaction",
+    "positive control before, absence after"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-redact"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "to erase",
+        "content": "confsecretmarker"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "m": "/memory/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/search",
+      "body": {
+        "query": "confsecretmarker"
+      },
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 1
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}/history?include_content=true",
+      "expect": {
+        "status": 200,
+        "contains": "confsecretmarker"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/redactions",
+      "body": {
+        "memory_ids": [
+          "{m}"
+        ],
+        "dry_run": true
+      },
+      "expect": {
+        "status": 200,
+        "present": [
+          "/token"
+        ]
+      },
+      "save": {
+        "t": "/token"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/redactions",
+      "body": {
+        "memory_ids": [
+          "{m}"
+        ],
+        "confirm": "{t}"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/redactions",
+      "body": {
+        "memory_ids": [
+          "{m}"
+        ],
+        "confirm": "{t}"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}",
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/content": "[redacted]"
+        },
+        "not_contains": "confsecretmarker"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}/history?include_content=true",
+      "expect": {
+        "status": 200,
+        "not_contains": "confsecretmarker"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/search",
+      "body": {
+        "query": "confsecretmarker"
+      },
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 0
+        }
+      }
+    }
+  ]
+}

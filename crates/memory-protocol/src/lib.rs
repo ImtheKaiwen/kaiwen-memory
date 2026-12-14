@@ -10,6 +10,7 @@ use memory_core::{BackupInfo, MemoryPatch, NewMemory, PrincipalCreated, ServiceE
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
+pub mod catalogue;
 pub mod m2;
 pub mod m3;
 pub mod openapi;
@@ -30,9 +31,11 @@ pub struct ErrorBody {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ErrorDetail {
-    /// `INVALID_ARGUMENT`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`,
-    /// `ALREADY_EXISTS`, `IDEMPOTENCY_MISMATCH`, `QUEUE_FULL`, `TIMEOUT`, `PAYLOAD_TOO_LARGE`,
-    /// `METHOD_NOT_ALLOWED`, `INTERNAL`.
+    /// Stable machine-readable code. Generic codes: `INVALID_ARGUMENT`, `UNAUTHENTICATED`,
+    /// `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `ALREADY_EXISTS`, `IDEMPOTENCY_MISMATCH`, `QUEUE_FULL`,
+    /// `TIMEOUT`, `PAYLOAD_TOO_LARGE`, `INTERNAL`; transport and domain codes (structured refusals
+    /// such as `STALE_PLAN` or `CONSENT_NOT_CURRENT`) are listed with their status and retry rule in
+    /// `contracts/api-catalogue.json`. Clients MUST accept codes they do not know.
     pub code: String,
     pub message: String,
     /// Present for `CONFLICT`: the revision the client expected and the current one.

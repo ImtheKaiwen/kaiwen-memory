@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "paths": {
     "/v1/admin/backup": {
@@ -1233,6 +1233,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Nothing changed since the latest checkpoint: that one is returned with `created: false`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointCreatedDto"
+                }
+              }
+            }
+          },
           "201": {
             "description": "Success",
             "content": {
@@ -3586,6 +3596,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Replay of an earlier request with the same Idempotency-Key: the first outcome, `replayed: true`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryWriteResponse"
+                }
+              }
+            }
+          },
           "201": {
             "description": "Success",
             "content": {
@@ -4363,6 +4383,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Replay of an earlier request with the same Idempotency-Key: the first outcome, `replayed: true`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceWriteResponse"
+                }
+              }
+            }
+          },
           "201": {
             "description": "Success",
             "content": {
@@ -5404,6 +5434,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Replay of an earlier request with the same Idempotency-Key: the first outcome, `replayed: true`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationWriteResponse"
+                }
+              }
+            }
+          },
           "201": {
             "description": "Success",
             "content": {
@@ -8145,7 +8185,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "`INVALID_ARGUMENT`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`,\n`ALREADY_EXISTS`, `IDEMPOTENCY_MISMATCH`, `QUEUE_FULL`, `TIMEOUT`, `PAYLOAD_TOO_LARGE`,\n`METHOD_NOT_ALLOWED`, `INTERNAL`."
+            "description": "Stable machine-readable code. Generic codes: `INVALID_ARGUMENT`, `UNAUTHENTICATED`,\n`FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `ALREADY_EXISTS`, `IDEMPOTENCY_MISMATCH`, `QUEUE_FULL`,\n`TIMEOUT`, `PAYLOAD_TOO_LARGE`, `INTERNAL`; transport and domain codes (structured refusals\nsuch as `STALE_PLAN` or `CONSENT_NOT_CURRENT`) are listed with their status and retry rule in\n`contracts/api-catalogue.json`. Clients MUST accept codes they do not know."
           },
           "current_revision": {
             "type": [

@@ -1,0 +1,43 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "08-cancellation-is-not-rollback",
+  "covers": [
+    "cancellation semantics"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-cancel"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "action": "send_and_drop",
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "cancelled",
+        "content": "still applied"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories",
+      "eventually": true,
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 1
+        }
+      }
+    }
+  ]
+}
