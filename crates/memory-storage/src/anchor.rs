@@ -311,6 +311,14 @@ pub enum AnchorFault {
     DegradedLedgerFails,
     /// The degraded marker cannot be written to the database either.
     DegradedDatabaseFails,
+    /// Anchor directory creation stops after the temporary directory exists (not restricted).
+    DirAfterCreate,
+    /// Restricting the temporary anchor directory has no effect (verification must refuse it).
+    DirRestrictIneffective,
+    /// Anchor directory creation stops after restriction and marker, before publication.
+    DirBeforePublish,
+    /// Another account places an entry in the new anchor directory before it is restricted.
+    DirPlantedEntry,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -482,13 +490,171 @@ pub struct Authority {
     pub selected_at_us: i64,
 }
 
-/// Replace `dir/name` atomically: temporary file, flush, rename, directory flush where the
-/// platform allows. A directory this creates is restricted to the current user.
-fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<Durability, StoreError> {
-    if !dir.is_dir() {
-        std::fs::create_dir_all(dir).map_err(|e| io("cannot create the anchor directory", e))?;
-        crate::acl::protect(dir, true)?;
+/// Marker written into a vault's anchor directory BEFORE it is published: a published directory is
+/// never empty, so a later publication can never replace it (a rename onto an existing EMPTY
+/// directory replaces it on Unix; onto a non-empty one it fails everywhere).
+pub const DIR_MARKER: &str = ".kaiwen-anchor-dir";
+
+type DirHook = Box<dyn FnOnce() + Send>;
+static DIR_HOOKS: Mutex<Vec<(String, DirHook)>> = Mutex::new(Vec::new());
+
+/// Test seam: run `f` once, when this vault's anchor directory is about to be published (the
+/// private temporary directory is complete), to interleave a competing creator deterministically.
+#[doc(hidden)]
+pub fn inject_before_dir_publish(vault_id: &str, f: DirHook) {
+    DIR_HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((vault_id.to_string(), f));
+}
+
+/// The vault's anchor directory `<root>/<vault_id>`, created so that it never exists at its name
+/// before it is private. An existing directory is returned as it is (never repaired, replaced or
+/// removed; its privacy is checked where it is relied on, [`check_private`]). Otherwise: a uniquely
+/// named sibling is created, restricted to the current user, VERIFIED, given the marker, and then
+/// renamed into place. When another creator published first, the rename fails, this operation's
+/// own temporary directory is removed and the winner's directory is verified instead. An
+/// interruption leaves at most an unpublished temporary sibling (`.<vault_id>.<id>.tmp`), never a
+/// partly initialized canonical directory. Fault seams use `Path::new(vault_id)` as their key.
+#[doc(hidden)]
+pub fn ensure_anchor_dir(root: &Path, vault_id: &str) -> Result<PathBuf, StoreError> {
+    let dir = vault_dir(root, vault_id);
+    if dir.is_dir() {
+        return Ok(dir);
     }
+    let occupied = |d: &Path| std::fs::symlink_metadata(d).is_ok() && !d.is_dir();
+    if occupied(&dir) {
+        return Err(blocked(
+            "ANCHOR_LOCATION_UNSAFE",
+            format!(
+                "{} exists and is not a directory: it is not replaced",
+                dir.display()
+            ),
+        ));
+    }
+    std::fs::create_dir_all(root).map_err(|e| io("cannot create the anchor root", e))?;
+    let tmp = root.join(format!(".{vault_id}.{}.tmp", new_id("d")));
+    {
+        // Unix: created with mode 0700 in one step (restricted creation); Windows: restricted below
+        #[cfg(unix)]
+        let b = {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut b = std::fs::DirBuilder::new();
+            b.mode(0o700);
+            b
+        };
+        #[cfg(not(unix))]
+        let b = std::fs::DirBuilder::new();
+        b.create(&tmp)
+            .map_err(|e| io("cannot create the anchor directory", e))?;
+    }
+    let key = Path::new(vault_id);
+    let clean = |e: StoreError| {
+        let _ = std::fs::remove_dir_all(&tmp);
+        e
+    };
+    // an interruption here (crash) leaves only the temporary sibling: no cleanup is simulated
+    if hit(key, AnchorFault::DirAfterCreate) {
+        return Err(injected("anchor directory created, not restricted"));
+    }
+    if hit(key, AnchorFault::DirPlantedEntry) {
+        let _ = std::fs::write(tmp.join("planted.anchor.json"), b"{}");
+    }
+    if hit(key, AnchorFault::DirRestrictIneffective) {
+        // the restriction did not take: the directory stays (or becomes) readable by others
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+        }
+    } else {
+        crate::acl::protect(&tmp, true).map_err(clean)?;
+    }
+    let s = crate::acl::check(&tmp);
+    if !s.restricted && cfg!(any(unix, windows)) {
+        return Err(clean(blocked(
+            "ANCHOR_LOCATION_UNSAFE",
+            format!(
+                "the new anchor directory could not be made private to this user ({}): it is not published",
+                s.detail
+            ),
+        )));
+    }
+    // nothing may have been placed in it before it was restricted (another account, a custom root)
+    if std::fs::read_dir(&tmp).map_or(true, |mut r| r.next().is_some()) {
+        return Err(clean(blocked(
+            "ANCHOR_LOCATION_UNSAFE",
+            "the new anchor directory was not empty when it became private: it is not published",
+        )));
+    }
+    // Unix: a rename onto an existing EMPTY directory replaces it; a published directory is never
+    // empty, so no later publication can replace it (flushed before publication). Windows never
+    // replaces an existing directory by a rename, and a file kept open there by a scanner would
+    // block the rename: no marker.
+    #[cfg(unix)]
+    {
+        let w = std::fs::File::create(tmp.join(DIR_MARKER)).and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(ANCHOR_FORMAT.as_bytes())?;
+            f.sync_all()
+        });
+        w.and_then(|()| std::fs::File::open(&tmp)?.sync_all())
+            .map_err(|e| clean(io("cannot write the anchor directory marker", e)))?;
+    }
+    if hit(key, AnchorFault::DirBeforePublish) {
+        return Err(injected("anchor directory restricted, not published"));
+    }
+    let hook = {
+        let mut h = DIR_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        h.iter()
+            .position(|(v, _)| v == vault_id)
+            .map(|i| h.remove(i).1)
+    };
+    if let Some(f) = hook {
+        f();
+    }
+    if occupied(&dir) {
+        return Err(clean(blocked(
+            "ANCHOR_LOCATION_UNSAFE",
+            format!(
+                "{} exists and is not a directory: it is not replaced",
+                dir.display()
+            ),
+        )));
+    }
+    // Windows refuses to rename a directory while another program (a scanner, an indexer) holds a
+    // handle inside it: a few bounded attempts, only while nothing exists at the canonical name
+    let mut r = std::fs::rename(&tmp, &dir);
+    for _ in 0..10 {
+        match &r {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !dir.exists() => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                r = std::fs::rename(&tmp, &dir);
+            }
+            _ => break,
+        }
+    }
+    match r {
+        Ok(()) => {
+            #[cfg(unix)]
+            if let Ok(d) = std::fs::File::open(root) {
+                let _ = d.sync_all();
+            }
+            Ok(dir)
+        }
+        Err(_) if dir.is_dir() => {
+            // another creator won: its directory stays exactly as it is, and must be private
+            let _ = std::fs::remove_dir_all(&tmp);
+            check_private(root, vault_id)?;
+            Ok(dir)
+        }
+        Err(e) => Err(clean(io("cannot publish the anchor directory", e))),
+    }
+}
+
+/// Replace `dir/name` atomically: temporary file, flush, rename, directory flush where the
+/// platform allows. `dir` must exist ([`ensure_anchor_dir`]).
+fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<Durability, StoreError> {
     let tmp = dir.join(format!("{name}.{}.tmp", new_id("w")));
     let w = (|| {
         use std::io::Write;
@@ -541,7 +707,11 @@ pub fn read_authority(root: &Path, vault_id: &str) -> Result<Option<Authority>, 
 
 fn write_authority(root: &Path, a: &Authority) -> Result<Durability, StoreError> {
     let bytes = serde_json::to_vec_pretty(a).map_err(|e| StoreError::Internal(e.to_string()))?;
-    write_atomic(&vault_dir(root, &a.vault_id), "authority.json", &bytes)
+    write_atomic(
+        &ensure_anchor_dir(root, &a.vault_id)?,
+        "authority.json",
+        &bytes,
+    )
 }
 
 /// The ONE way the vault-level authority reference changes: a compare-and-swap under the vault's
@@ -600,11 +770,7 @@ pub(crate) fn anchor_on_chain(
 /// `purge-ledger.lock`, then this. No holder of this lock waits for anything else; the wait is
 /// bounded.
 fn lock(root: &Path, vault_id: &str) -> Result<std::fs::File, StoreError> {
-    let dir = vault_dir(root, vault_id);
-    if !dir.is_dir() {
-        std::fs::create_dir_all(&dir).map_err(|e| io("cannot create the anchor directory", e))?;
-        crate::acl::protect(&dir, true)?;
-    }
+    let dir = ensure_anchor_dir(root, vault_id)?;
     let f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -644,7 +810,7 @@ fn write_anchor(vault: &Path, root: &Path, rec: &AnchorRecord) -> Result<Durabil
     }
     let bytes = serde_json::to_vec_pretty(rec).map_err(|e| StoreError::Internal(e.to_string()))?;
     write_atomic(
-        &vault_dir(root, &rec.vault_id),
+        &ensure_anchor_dir(root, &rec.vault_id)?,
         &format!("{}.anchor.json", rec.lineage_id),
         &bytes,
     )
