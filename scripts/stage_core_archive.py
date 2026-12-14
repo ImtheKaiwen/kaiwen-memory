@@ -23,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ["LICENSE", "NOTICE", "README.md", "SECURITY.md", "docs/licensing/THIRD-PARTY.md"]
 MAX_BYTES = 100 * 1024 * 1024
+# fixed entry times: the same inputs give the same archive bytes
+FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 
 
 def sha256(data: bytes) -> str:
@@ -44,6 +46,9 @@ def main() -> int:
     rustc = run(["rustc", "-vV"])
     host = next(l.split(": ", 1)[1] for l in rustc.splitlines() if l.startswith("host: "))
     target = a.target or host
+    if a.target and a.target != host:
+        print("--target differs from the toolchain host: cross-built archives are not staged here", file=sys.stderr)
+        return 1
     commit = run(["git", "-C", str(ROOT), "rev-parse", "HEAD"])
     dirty = bool(run(["git", "-C", str(ROOT), "status", "--porcelain"]))
 
@@ -70,15 +75,22 @@ def main() -> int:
         name = base + ".zip"
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             for n, b in sorted(files.items()):
-                z.writestr(f"{base}/{n}", b)
+                info = zipfile.ZipInfo(f"{base}/{n}", date_time=FIXED_TIME)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(info, b)
     else:
         name = base + ".tar.gz"
-        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        import gzip
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as t:
             for n, b in sorted(files.items()):
                 info = tarfile.TarInfo(f"{base}/{n}")
                 info.size = len(b)
                 info.mode = 0o755 if n == exe else 0o644
+                info.mtime = 0
                 t.addfile(info, io.BytesIO(b))
+        with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as g:
+            g.write(raw.getvalue())
     data = buf.getvalue()
     if len(data) > MAX_BYTES:
         print(f"archive is {len(data)} bytes, above the {MAX_BYTES} bound", file=sys.stderr)

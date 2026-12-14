@@ -12,8 +12,8 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// Who may call an operation. Coarse on purpose: the service enforces the exact rule (and may
-/// answer `NOT_FOUND` instead of `FORBIDDEN` so as not to reveal that an object exists).
+/// Who may call an operation (as the service checks it; WP-06C review). The service may answer
+/// `NOT_FOUND` instead of `FORBIDDEN` so as not to reveal that an object exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Auth {
@@ -21,14 +21,24 @@ pub enum Auth {
     None,
     /// Any valid principal; the answer is filtered to what it may see.
     Authenticated,
+    /// The principal itself, or an administrator.
+    SelfOrAdmin,
     /// A read grant on the workspace.
     WorkspaceRead,
     /// A write grant on the workspace (agents additionally pass the sharing firewall and, for the
     /// MCP operation contract, consent).
     WorkspaceWrite,
-    /// The workspace's owner or an administrator (consent, redaction, session purge, candidates).
-    OwnerOrAdmin,
-    /// An administrator principal.
+    /// A USER principal with a write grant on the workspace.
+    WorkspaceWriteUser,
+    /// A USER principal with write AND verify grants on the workspace (the owner's decisions:
+    /// evidence verification, sharing labels, candidates, redaction, session purge).
+    WorkspaceVerifyUser,
+    /// An admin grant on the workspace.
+    WorkspaceAdmin,
+    /// A USER principal with an admin grant on the workspace (sharing policy, consent, operation
+    /// status, index spaces).
+    WorkspaceAdminUser,
+    /// An administrator principal (global).
     Admin,
 }
 
@@ -41,7 +51,8 @@ pub enum Retry {
     /// Repeating with the SAME `Idempotency-Key` returns the first outcome; a different body under
     /// the same key is `IDEMPOTENCY_MISMATCH`. Without a key a repeat may apply twice.
     SameIdempotencyKey,
-    /// Deduplicated by an identifier inside the body (event ids): repeat the identical body.
+    /// Deduplicated by a key inside the body (each event's own `idempotency_key`; the same key
+    /// with another payload is `IDEMPOTENCY_MISMATCH`): repeat the identical body.
     NaturalKey,
     /// Never repeated automatically: a lost response leaves the outcome unknown and the caller
     /// must read the state (or repeat a two-step plan/confirm) instead.
@@ -59,7 +70,7 @@ pub const OPERATIONS: &[(&str, Auth, Retry)] = {
         ("list_workspaces", Authenticated, Safe),
         ("create_workspace", Admin, Never),
         ("list_projects", WorkspaceRead, Safe),
-        ("create_project", WorkspaceWrite, Never),
+        ("create_project", WorkspaceAdmin, Never),
         ("list_memories", WorkspaceRead, Safe),
         ("create_memory", WorkspaceWrite, SameIdempotencyKey),
         ("get_memory", WorkspaceRead, Safe),
@@ -74,7 +85,7 @@ pub const OPERATIONS: &[(&str, Auth, Retry)] = {
         ("revalidate_memory", WorkspaceWrite, SameIdempotencyKey),
         ("list_evidence", WorkspaceRead, Safe),
         ("add_evidence", WorkspaceWrite, SameIdempotencyKey),
-        ("verify_evidence", WorkspaceWrite, SameIdempotencyKey),
+        ("verify_evidence", WorkspaceVerifyUser, SameIdempotencyKey),
         ("list_relations", WorkspaceRead, Safe),
         ("add_relation", WorkspaceWrite, SameIdempotencyKey),
         ("remove_relation", WorkspaceWrite, SameIdempotencyKey),
@@ -86,20 +97,20 @@ pub const OPERATIONS: &[(&str, Auth, Retry)] = {
         ("create_tag", WorkspaceWrite, Never),
         ("list_events", WorkspaceRead, Safe),
         ("submit_events", WorkspaceWrite, NaturalKey),
-        ("process_events", WorkspaceWrite, Never),
+        ("process_events", WorkspaceWriteUser, Never),
         ("get_event", WorkspaceRead, Safe),
-        ("resolve_event", WorkspaceWrite, Never),
-        ("capture", WorkspaceWrite, Never),
-        ("list_candidates", WorkspaceRead, Safe),
-        ("decide_candidate", OwnerOrAdmin, Never),
+        ("resolve_event", WorkspaceAdminUser, Never),
+        ("capture", WorkspaceWriteUser, Never),
+        ("list_candidates", WorkspaceVerifyUser, Safe),
+        ("decide_candidate", WorkspaceVerifyUser, Never),
         ("list_sessions", WorkspaceRead, Safe),
         ("create_session", WorkspaceWrite, Never),
         ("get_session", WorkspaceRead, Safe),
         ("end_session", WorkspaceWrite, Never),
         ("resume_session", WorkspaceWrite, Never),
         ("reset_context", WorkspaceWrite, Never),
-        ("purge_session", OwnerOrAdmin, Never),
-        ("redact", OwnerOrAdmin, Never),
+        ("purge_session", WorkspaceVerifyUser, Never),
+        ("redact", WorkspaceVerifyUser, Never),
         ("list_checkpoints", WorkspaceRead, Safe),
         ("create_checkpoint", WorkspaceWrite, Never),
         ("get_checkpoint", WorkspaceRead, Safe),
@@ -108,27 +119,27 @@ pub const OPERATIONS: &[(&str, Auth, Retry)] = {
         ("get_receipt", WorkspaceRead, Safe),
         ("report_delivery", WorkspaceWrite, Never),
         ("replay_context", WorkspaceRead, Safe),
-        ("get_sharing", WorkspaceRead, Safe),
-        ("set_default_sharing", WorkspaceWrite, Never),
-        ("set_binding", WorkspaceWrite, Never),
-        ("set_provider", WorkspaceWrite, Never),
-        ("set_sharing", WorkspaceWrite, Never),
-        ("list_consents", WorkspaceRead, Safe),
-        ("grant_consent", OwnerOrAdmin, Never),
-        ("revoke_consent", OwnerOrAdmin, Never),
-        ("operation_status", WorkspaceRead, Safe),
+        ("get_sharing", WorkspaceAdminUser, Safe),
+        ("set_default_sharing", WorkspaceVerifyUser, Never),
+        ("set_binding", WorkspaceAdminUser, Never),
+        ("set_provider", WorkspaceAdminUser, Never),
+        ("set_sharing", WorkspaceVerifyUser, Never),
+        ("list_consents", WorkspaceAdminUser, Safe),
+        ("grant_consent", WorkspaceAdminUser, Never),
+        ("revoke_consent", WorkspaceAdminUser, Never),
+        ("operation_status", WorkspaceAdminUser, Safe),
         ("create_principal", Admin, Never),
         ("set_token_expiry", Admin, Never),
         ("revoke_principal", Admin, Never),
-        ("rotate_token", Admin, Never),
-        ("set_grant", Admin, Never),
+        ("rotate_token", SelfOrAdmin, Never),
+        ("set_grant", WorkspaceAdmin, Never),
         ("backup", Admin, Never),
         ("indexing_status", Admin, Safe),
         ("indexing_pause", Admin, Never),
         ("indexing_resume", Admin, Never),
-        ("list_spaces", Admin, Safe),
-        ("create_space", Admin, Never),
-        ("activate_space", Admin, Never),
+        ("list_spaces", WorkspaceAdminUser, Safe),
+        ("create_space", WorkspaceAdminUser, Never),
+        ("activate_space", WorkspaceAdminUser, Never),
         ("shutdown", Admin, Never),
     ]
 };
@@ -160,6 +171,8 @@ pub enum Surface {
     Http,
     /// Owner commands run offline by the CLI (never an HTTP response today).
     OwnerOffline,
+    /// Internal experimental capabilities with no API surface (never an HTTP response today).
+    Internal,
 }
 
 /// One error code: (code, HTTP status, retry, outcome may be unknown, surface, meaning). The
@@ -434,7 +447,7 @@ pub const ERRORS: &[ErrorSpec] = {
             409,
             Never,
             false,
-            Http,
+            Internal,
             "a bisect range exceeds its bound (internal capability)",
         ),
         (
@@ -544,18 +557,18 @@ pub const ERRORS: &[ErrorSpec] = {
         (
             "EVENT_QUOTA_EXCEEDED",
             429,
-            Later,
+            AfterChange,
             false,
             Http,
-            "the per-session event quota is used up",
+            "too many pending or retained events (per principal / per workspace); clears only when events are processed or rejected, not by waiting",
         ),
         (
             "QUOTA_EXCEEDED",
             429,
-            Later,
+            AfterChange,
             false,
             Http,
-            "a per-principal quota is used up",
+            "a count quota is used up; it does not clear by waiting",
         ),
         (
             "OPERATION_ID_CONFLICT",
@@ -730,7 +743,7 @@ pub const ERRORS: &[ErrorSpec] = {
             409,
             Never,
             false,
-            Http,
+            Internal,
             "a branch bound is exceeded (internal capability)",
         ),
         (
@@ -738,7 +751,7 @@ pub const ERRORS: &[ErrorSpec] = {
             409,
             Never,
             false,
-            Http,
+            Internal,
             "the branch is not open (internal capability)",
         ),
         (
@@ -746,7 +759,7 @@ pub const ERRORS: &[ErrorSpec] = {
             409,
             AfterChange,
             false,
-            Http,
+            Internal,
             "a merge has conflicts (internal capability)",
         ),
         (
@@ -754,7 +767,7 @@ pub const ERRORS: &[ErrorSpec] = {
             409,
             Never,
             false,
-            Http,
+            Internal,
             "nothing to merge (internal capability)",
         ),
         (
@@ -806,7 +819,7 @@ pub fn versions() -> Value {
     json!({
         "product": {"value": env!("CARGO_PKG_VERSION"), "source": "workspace crates; `health.version`", "meaning": "the build; not a release (none exists)"},
         "api": {"value": crate::API_VERSION, "source": "path prefix /v1; `health.api_version`", "meaning": "breaking changes need a new prefix"},
-        "contract": {"value": crate::openapi::CONTRACT_VERSION, "source": "openapi.json info.version", "meaning": "the document of the v1 surface; additive changes keep v1; not a production release"},
+        "contract": {"value": crate::openapi::CONTRACT_VERSION, "source": "openapi.json info.version", "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; an SDK may require a minimum; not a production release"},
         "schema": {"value": null, "source": "`health.schema_version`", "meaning": "the vault's migration level (internal; a daemon refuses a newer vault)"},
         "sdk": {"value": null, "source": "each SDK package", "meaning": "independent SemVer; declares the api and the minimum contract it supports"},
     })

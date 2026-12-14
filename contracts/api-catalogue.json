@@ -271,7 +271,7 @@
       "outcome_unknown": false,
       "retry": "never",
       "status": 409,
-      "surface": "http"
+      "surface": "internal"
     },
     {
       "code": "MEMORY_REDACTED",
@@ -379,17 +379,17 @@
     },
     {
       "code": "EVENT_QUOTA_EXCEEDED",
-      "meaning": "the per-session event quota is used up",
+      "meaning": "too many pending or retained events (per principal / per workspace); clears only when events are processed or rejected, not by waiting",
       "outcome_unknown": false,
-      "retry": "later",
+      "retry": "after_change",
       "status": 429,
       "surface": "http"
     },
     {
       "code": "QUOTA_EXCEEDED",
-      "meaning": "a per-principal quota is used up",
+      "meaning": "a count quota is used up; it does not clear by waiting",
       "outcome_unknown": false,
-      "retry": "later",
+      "retry": "after_change",
       "status": 429,
       "surface": "http"
     },
@@ -567,7 +567,7 @@
       "outcome_unknown": false,
       "retry": "never",
       "status": 409,
-      "surface": "http"
+      "surface": "internal"
     },
     {
       "code": "BRANCH_NOT_OPEN",
@@ -575,7 +575,7 @@
       "outcome_unknown": false,
       "retry": "never",
       "status": 409,
-      "surface": "http"
+      "surface": "internal"
     },
     {
       "code": "MERGE_CONFLICTS",
@@ -583,7 +583,7 @@
       "outcome_unknown": false,
       "retry": "after_change",
       "status": 409,
-      "surface": "http"
+      "surface": "internal"
     },
     {
       "code": "NOTHING_TO_MERGE",
@@ -591,7 +591,7 @@
       "outcome_unknown": false,
       "retry": "never",
       "status": 409,
-      "surface": "http"
+      "surface": "internal"
     },
     {
       "code": "INDEXING_NOT_RUNNING",
@@ -640,7 +640,7 @@
   ],
   "operations": [
     {
-      "auth": "admin",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -718,7 +718,7 @@
       "tag": "version"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_write_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -783,7 +783,7 @@
       "tag": "admin"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_admin",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -809,7 +809,7 @@
       "tag": "sessions"
     },
     {
-      "auth": "admin",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -848,7 +848,7 @@
       "tag": "workspace"
     },
     {
-      "auth": "owner_or_admin",
+      "auth": "workspace_verify_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -965,7 +965,7 @@
       "tag": "sessions"
     },
     {
-      "auth": "workspace_read",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -978,7 +978,7 @@
       "tag": "sharing"
     },
     {
-      "auth": "owner_or_admin",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1069,7 +1069,7 @@
       "tag": "admin"
     },
     {
-      "auth": "workspace_read",
+      "auth": "workspace_verify_user",
       "bounded_limit": true,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1108,7 +1108,7 @@
       "tag": "version"
     },
     {
-      "auth": "workspace_read",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1199,7 +1199,7 @@
       "tag": "sessions"
     },
     {
-      "auth": "admin",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1264,7 +1264,7 @@
       "tag": "memory"
     },
     {
-      "auth": "workspace_read",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1277,7 +1277,7 @@
       "tag": "consent"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_write_user",
       "bounded_limit": true,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1290,7 +1290,7 @@
       "tag": "events"
     },
     {
-      "auth": "owner_or_admin",
+      "auth": "workspace_verify_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1303,7 +1303,7 @@
       "tag": "sessions"
     },
     {
-      "auth": "owner_or_admin",
+      "auth": "workspace_verify_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1368,7 +1368,7 @@
       "tag": "sessions"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1433,7 +1433,7 @@
       "tag": "memory"
     },
     {
-      "auth": "owner_or_admin",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1459,7 +1459,7 @@
       "tag": "admin"
     },
     {
-      "auth": "admin",
+      "auth": "self_or_admin",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1485,7 +1485,7 @@
       "tag": "memory"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1498,7 +1498,7 @@
       "tag": "sharing"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_verify_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1511,7 +1511,7 @@
       "tag": "sharing"
     },
     {
-      "auth": "admin",
+      "auth": "workspace_admin",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1524,7 +1524,7 @@
       "tag": "admin"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_admin_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1537,7 +1537,7 @@
       "tag": "sharing"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_verify_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1628,7 +1628,7 @@
       "tag": "memory"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_verify_user",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1648,9 +1648,9 @@
       "value": "v1"
     },
     "contract": {
-      "meaning": "the document of the v1 surface; additive changes keep v1; not a production release",
+      "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; an SDK may require a minimum; not a production release",
       "source": "openapi.json info.version",
-      "value": "1.0.0"
+      "value": "1.1.0"
     },
     "product": {
       "meaning": "the build; not a release (none exists)",

@@ -226,6 +226,8 @@ fn service_error(code: &'static str) -> ServiceError {
 
 #[test]
 fn every_catalogued_status_is_the_status_the_daemon_sends() {
+    // transport codes: this table restates `memory-daemon`'s mapping (the protocol crate cannot
+    // depend on the daemon); the conformance probes check the real statuses of 404/405/415/400
     let transport = [
         ("RATE_LIMITED", 429),
         ("REQUEST_TIMEOUT", 408),
@@ -285,11 +287,19 @@ fn every_emitted_error_code_is_catalogued() {
         "crates/memory-protocol/src",
         "crates/memory-daemon/src",
     ] {
-        for e in std::fs::read_dir(root().join(dir)).unwrap().flatten() {
-            let p = e.path();
-            if p.extension().is_none_or(|x| x != "rs") {
-                continue;
+        let mut stack = vec![root().join(dir)];
+        let mut files = Vec::new();
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(p);
+                }
             }
+        }
+        for p in files {
             let s = std::fs::read_to_string(&p).unwrap();
             for m in markers {
                 let mut from = 0;

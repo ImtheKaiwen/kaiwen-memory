@@ -80,7 +80,7 @@ Workspace: Rust edition 2024, `rust-version = 1.99`, **`publish = false` for eve
 
 ## 5. SDK architecture [Proposed]
 
-**WP-06C:** retry and idempotency are now recorded per operation in the generated catalogue (10 operations honour `Idempotency-Key`, 1 is deduplicated by event id, 34 are never retried automatically); shared conformance cases exist in `contracts/conformance/`. Proposed generators: openapi-python-client (Python) and openapi-typescript + openapi-fetch (TypeScript), pending approval of the acquisition request ([report §06C.3](reports/M6-WP06C-API-FOUNDATION.md#06c3-sdk-generation-and-tooling-evaluation-only-nothing-installed)).
+**WP-06C:** retry and idempotency are now recorded per operation in the generated catalogue (10 operations honour `Idempotency-Key`, `submit_events` is deduplicated by each event's own idempotency key, 34 are never retried automatically); shared conformance cases exist in `contracts/conformance/`. Proposed generators: openapi-python-client (Python) and openapi-typescript + openapi-fetch (TypeScript), pending approval of the acquisition request ([report §06C.3](reports/M6-WP06C-API-FOUNDATION.md#06c3-sdk-generation-and-tooling-evaluation-only-nothing-installed)).
 
 **Layers.** (1) *Transport and schema layer* generated from `contracts/openapi.json` at a pinned contract version, never edited by hand (DEVELOPMENT "never manually patch generated SDKs"). (2) *Idiomatic public layer* written by hand: resource-oriented clients (`client.memories.update(...)`), typed results, no generated names leaking into the public API. Only operations marked stable in the contract are exposed; experimental, owner-offline and internal capabilities are not (§4).
 

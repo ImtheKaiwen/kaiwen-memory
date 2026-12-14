@@ -121,6 +121,27 @@ fn check(
     body: &Value,
     raw: &str,
 ) -> Result<(), String> {
+    const KNOWN: [&str; 8] = [
+        "status",
+        "code",
+        "equals",
+        "length",
+        "present",
+        "absent",
+        "contains",
+        "not_contains",
+    ];
+    if let Some(k) = expect
+        .as_object()
+        .and_then(|o| o.keys().find(|k| !KNOWN.contains(&k.as_str())))
+    {
+        return Err(format!("{case} step {i}: unknown expectation {k}"));
+    }
+    if expect.get("status").is_none() {
+        return Err(format!(
+            "{case} step {i}: every checked step states its status"
+        ));
+    }
     let at = |m: String| Err(format!("{case} step {i}: {m}; got {status} {raw}"));
     if let Some(s) = expect["status"].as_u64()
         && s as u16 != status
@@ -162,6 +183,11 @@ fn check(
                 return at(format!("{p} absent expected"));
             }
         }
+    }
+    if let Some(t) = expect["contains"].as_str()
+        && !raw.contains(t)
+    {
+        return at(format!("body must contain {t:?}"));
     }
     if let Some(t) = expect["not_contains"].as_str()
         && raw.contains(t)
@@ -231,7 +257,7 @@ fn run_case(path: &Path, known_codes: &[String]) {
             ct = c.to_string();
             extra.push(("Content-Type", ct.as_str()));
         }
-        let attempts = if step["eventually"] == true { 60 } else { 1 };
+        let attempts = if step["eventually"] == true { 200 } else { 1 };
         let mut last = Err(String::new());
         for _ in 0..attempts {
             let res = client.send_raw(
@@ -312,4 +338,115 @@ fn every_conformance_case_passes_against_the_real_daemon() {
         run_case(f, &codes);
     }
     let _ = json!(null);
+}
+
+fn catalogue() -> Value {
+    serde_json::from_slice(&std::fs::read(root().join("contracts/api-catalogue.json")).unwrap())
+        .unwrap()
+}
+
+/// Every documented (method, path) reaches a route of the real daemon: never `405`, never the
+/// transport's "no such route". Path parameters are filled with a real workspace and dummy ids
+/// (a 404 for a missing OBJECT is expected). `shutdown` is not probed.
+#[test]
+fn every_documented_operation_is_routed_by_the_real_daemon() {
+    let r = Run::start();
+    let owner = Client::new(r.addr, Some(r.owner.clone()));
+    let ws = owner
+        .send(
+            "POST",
+            "/v1/workspaces",
+            Some(&json!({"name": "probe"})),
+            &[],
+        )
+        .unwrap()
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut probed = 0;
+    for op in catalogue()["operations"].as_array().unwrap() {
+        if op["operation_id"] == "shutdown" {
+            continue;
+        }
+        let path = op["path"]
+            .as_str()
+            .unwrap()
+            .replace("{workspace_id}", &ws)
+            .split('/')
+            .map(|seg| if seg.starts_with('{') { "x_probe" } else { seg })
+            .collect::<Vec<_>>()
+            .join("/");
+        let method = op["method"].as_str().unwrap();
+        let body = (method != "GET" && method != "DELETE").then(|| json!({}));
+        let res = owner.send(method, &path, body.as_ref(), &[]).unwrap();
+        let v = res.json();
+        assert_ne!(res.status, 405, "{method} {path}: {v}");
+        assert_ne!(
+            v["error"]["message"], "no such route",
+            "{method} {path} is documented but not routed"
+        );
+        probed += 1;
+    }
+    assert_eq!(probed, 76);
+    r.daemon.unwrap().stop();
+}
+
+/// The authorization classes of the workspace-scoped reads hold against the real daemon: a USER
+/// principal with only a read grant gets `200` exactly where the catalogue says `workspace_read`,
+/// and `403` where it requires more (admin or verify grants).
+#[test]
+fn read_only_principal_matches_the_catalogued_authorization() {
+    let r = Run::start();
+    let owner = Client::new(r.addr, Some(r.owner.clone()));
+    let ok = |m: &str, p: &str, b: Value| {
+        let res = owner.send(m, p, Some(&b), &[]).unwrap();
+        assert!(res.status < 300, "{m} {p}: {}", res.status);
+        res.json()
+    };
+    let ws = ok("POST", "/v1/workspaces", json!({"name": "auth-probe"}))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let made = ok(
+        "POST",
+        "/v1/principals",
+        json!({"name": "reader", "kind": "user"}),
+    );
+    let pid = made["principal"]["id"].as_str().unwrap();
+    ok(
+        "PUT",
+        &format!("/v1/workspaces/{ws}/grants/{pid}"),
+        json!({"read": true}),
+    );
+    let reader = Client::new(r.addr, Some(made["token"].as_str().unwrap().into()));
+    let mut checked = 0;
+    for op in catalogue()["operations"].as_array().unwrap() {
+        let path = op["path"].as_str().unwrap();
+        if op["method"] != "GET"
+            || path.matches('{').count() != 1
+            || !path.contains("{workspace_id}")
+        {
+            continue;
+        }
+        let res = reader
+            .send("GET", &path.replace("{workspace_id}", &ws), None, &[])
+            .unwrap();
+        let want = if op["auth"] == "workspace_read" {
+            200
+        } else {
+            403
+        };
+        assert_eq!(
+            res.status,
+            want,
+            "{} ({}): {}",
+            op["operation_id"],
+            op["auth"],
+            String::from_utf8_lossy(&res.body)
+        );
+        checked += 1;
+    }
+    assert!(checked >= 12, "{checked}");
+    r.daemon.unwrap().stop();
 }

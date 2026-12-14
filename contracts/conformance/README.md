@@ -19,7 +19,8 @@ Language-neutral cases every SDK (and the reference runner `crates/memory-daemon
 | `raw_body`, `content_type` | send bytes as they are / with another media type (error mapping) |
 | `expect.status`, `expect.code` | HTTP status; `error.code` |
 | `expect.equals` / `present` / `absent` / `length` | JSON-pointer checks on the response body |
-| `expect.not_contains` | a text that must not occur anywhere in the response (redaction) |
+| `expect.contains` / `expect.not_contains` | a text that must / must not occur in the response (redaction and its positive control) |
+| (runner rules) | unknown expectation keys are refused; every checked step states its status |
 | `expect.transport: "unavailable"` | the connection must fail (daemon stopped): never an empty result |
 | `save` | name → JSON pointer, for later steps |
 | `eventually: true` | a READ step that may be repeated (bounded) until it passes, after an unobserved write |
@@ -37,9 +38,9 @@ Language-neutral cases every SDK (and the reference runner `crates/memory-daemon
 | 05 pagination bounds | keyset cursor; last page has no `next_cursor`; `limit` 0 and 201 are `400` |
 | 06 idempotency | same key + same body → the first outcome, **`200` with `replayed: true`**; same key + other body → `422 IDEMPOTENCY_MISMATCH`; no key → a duplicate |
 | 07 lost response retry | a write whose response was lost is applied once; repeating it with the same key returns it (`replayed`) |
-| 08 cancellation is not rollback | a cancelled call can still be applied: cancellation never means "not written" |
+| 08 cancellation is not rollback | a cancelled call whose request reached the daemon is applied: cancellation never means "not written" |
 | 09 error mapping | unknown route `404`, wrong method `405`, wrong media type `415`, malformed JSON and unknown fields `400` |
-| 10 redaction and stale references | after a confirmed redaction the record reads `[redacted]`; history and search no longer contain the text; a repeated confirmation is harmless |
+| 10 redaction | positive control first (search and history contain the marker); after a confirmed redaction the record reads `[redacted]` and history and search no longer contain it; a repeated confirmation is harmless |
 | 11 revoked credential | a revoked principal's token is `401` at once |
 | 12 daemon unavailable | a stopped daemon is a transport failure, never an empty vault |
 | 13 consent revoked | an agent write under the MCP operation contract needs a configured sharing policy and current consent; after revocation it is `403 CONSENT_NOT_CURRENT` and nothing is written |

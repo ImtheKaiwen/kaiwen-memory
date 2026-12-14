@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "paths": {
     "/v1/admin/backup": {
@@ -1233,6 +1233,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Nothing changed since the latest checkpoint: that one is returned with `created: false`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointCreatedDto"
+                }
+              }
+            }
+          },
           "201": {
             "description": "Success",
             "content": {

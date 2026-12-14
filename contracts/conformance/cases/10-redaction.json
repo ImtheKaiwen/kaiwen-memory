@@ -1,9 +1,9 @@
 {
   "format": "kaiwen-conformance/1",
-  "id": "10-redaction-and-stale-references",
+  "id": "10-redaction",
   "covers": [
     "redaction",
-    "stale cached reference"
+    "positive control before, absence after"
   ],
   "steps": [
     {
@@ -25,13 +25,34 @@
       "path": "/v1/workspaces/{ws}/memories",
       "body": {
         "title": "to erase",
-        "content": "conf-secret-text"
+        "content": "confsecretmarker"
       },
       "expect": {
         "status": 201
       },
       "save": {
         "m": "/memory/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/search",
+      "body": {
+        "query": "confsecretmarker"
+      },
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 1
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}/history?include_content=true",
+      "expect": {
+        "status": 200,
+        "contains": "confsecretmarker"
       }
     },
     {
@@ -87,7 +108,7 @@
         "equals": {
           "/content": "[redacted]"
         },
-        "not_contains": "conf-secret-text"
+        "not_contains": "confsecretmarker"
       }
     },
     {
@@ -95,14 +116,14 @@
       "path": "/v1/workspaces/{ws}/memories/{m}/history?include_content=true",
       "expect": {
         "status": 200,
-        "not_contains": "conf-secret-text"
+        "not_contains": "confsecretmarker"
       }
     },
     {
       "method": "POST",
       "path": "/v1/workspaces/{ws}/search",
       "body": {
-        "query": "conf-secret-text"
+        "query": "confsecretmarker"
       },
       "expect": {
         "status": 200,
