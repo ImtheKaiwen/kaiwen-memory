@@ -96,7 +96,7 @@ def main() -> int:
         print(f"archive is {len(data)} bytes, above the {MAX_BYTES} bound", file=sys.stderr)
         return 1
     (a.out / name).write_bytes(data)
-    (a.out / (name + ".sha256")).write_text(f"{sha256(data)}  {name}\n")
+    (a.out / (name + ".sha256")).write_bytes(f"{sha256(data)}  {name}\n".encode())
     print(json.dumps({"archive": str(a.out / name), "bytes": len(data), "sha256": sha256(data),
                       "binary_bytes": len(files[exe]), "commit": commit, "dirty": dirty}))
     return 0
