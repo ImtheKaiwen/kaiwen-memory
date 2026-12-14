@@ -319,6 +319,9 @@ pub fn init_vault(dir: &Path, opts: &InitOptions) -> Result<Initialized, StoreEr
         tx.execute("INSERT INTO principals(id, name, kind, is_admin, token_sha256, created_at_us) VALUES (?1,'owner','user',1,?2,?3)", params![owner_id, token_hash(&token), now_us()]).map_err(db_err)?;
         tx.commit().map_err(db_err)?;
     }
+    // ADR-0053: the vault's first lineage, its anchor outside the directory, and the authority
+    // reference naming it (creating the vault is the owner's explicit selection)
+    crate::anchor::establish_new(&conn, dir)?;
     drop(conn);
     opts.config.save_new(&paths.config())?;
     write_secret_file(&paths.owner_token(), &token)?;
@@ -388,6 +391,14 @@ pub struct BackupManifest {
     pub sha256: String,
     pub bytes: u64,
     pub search_normalization: String,
+    /// ADR-0053: the lineage the backup was taken from and its ledger position just before the
+    /// copy (absent in backups made before schema 20; those restore by the earlier checks only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger_head: Option<String>,
 }
 
 pub fn manifest_path(backup: &Path) -> PathBuf {
@@ -468,6 +479,33 @@ fn copy_database(
     if protect {
         refuse_owed(&source)?;
     }
+    // ADR-0053: a protected backup is refused while the anchor is not trustworthy (degraded,
+    // lost, invalid, or the ledger rolled back); its lineage and ledger position are recorded
+    let lineage = match src.parent() {
+        Some(dir) if crate::anchor::identity(&source)?.is_some() => {
+            let vault_id = meta_get(&source, "vault_id")?.unwrap_or_default();
+            let l = {
+                let _lock = crate::ledger::lock(dir)?;
+                crate::ledger::read_file(&crate::ledger::ledger_path(dir), &vault_id)?
+                    .unwrap_or_else(|| crate::ledger::Ledger::new(&vault_id))
+            };
+            let a = crate::anchor::assess(&source, &l)?;
+            if protect
+                && !matches!(a.state, crate::anchor::AnchorState::Unestablished)
+                && let Some(e) = a.refusal(false)
+            {
+                return Err(e);
+            }
+            // a backup kept beside (or around) an anchor would carry it along: refused
+            if protect && let Some(to) = dest.parent() {
+                for loc in &a.locations {
+                    crate::anchor::check_backup_dir(loc, to)?;
+                }
+            }
+            a.identity.map(|i| (i.lineage_id, l.seq(), l.head()))
+        }
+        _ => None,
+    };
     // taken BEFORE the copy: a redaction applied during it must count as later than the backup
     let created_at_us = now_us();
     let redactions = crate::ledger::redaction_rows(&source)?.len();
@@ -501,6 +539,24 @@ fn copy_database(
                 Err(crate::barrier::withheld())
             }
         });
+        // the assessment made before the copy must still hold after it: an anchor that degraded,
+        // was lost or rolled back meanwhile is not silently accepted
+        let settled = settled.and_then(|()| match (&lineage, src.parent()) {
+            (Some(_), Some(dir)) => {
+                let vault_id = meta_get(&source, "vault_id")?.unwrap_or_default();
+                let l = {
+                    let _lock = crate::ledger::lock(dir)?;
+                    crate::ledger::read_file(&crate::ledger::ledger_path(dir), &vault_id)?
+                        .unwrap_or_else(|| crate::ledger::Ledger::new(&vault_id))
+                };
+                let a = crate::anchor::assess(&source, &l)?;
+                match a.state {
+                    crate::anchor::AnchorState::Unestablished => Ok(()),
+                    _ => a.refusal(false).map_or(Ok(()), Err),
+                }
+            }
+            _ => Ok(()),
+        });
         if let Err(e) = settled {
             let _ = std::fs::remove_file(dest);
             return Err(e);
@@ -518,6 +574,9 @@ fn copy_database(
         sha256: sha.clone(),
         bytes,
         search_normalization: norm,
+        lineage_id: lineage.as_ref().map(|l| l.0.clone()),
+        ledger_seq: lineage.as_ref().map(|l| l.1),
+        ledger_head: lineage.map(|l| l.2),
     };
     std::fs::write(
         manifest_path(dest),
@@ -570,6 +629,22 @@ pub struct Protection {
     pub restored_ledger_head: String,
     pub ledger_durability: &'static str,
     pub not_covered: &'static str,
+    /// ADR-0053: the reference's lineage (the vault-level authority at the snapshot).
+    pub reference_lineage_id: String,
+    /// The backup's lineage when its manifest records one, and how it relates to the reference.
+    pub backup_lineage_id: Option<String>,
+    /// `ancestor` (the backup's ledger position is on the reference's chain) or `unrecorded`
+    /// (a backup made before schema 20: only the redaction checks apply).
+    pub backup_relation: &'static str,
+    /// The NEW lineage of the restored directory: a child of the reference, NOT authoritative
+    /// until an owner adopts it.
+    pub lineage_id: String,
+    pub instance_id: String,
+    pub parent_lineage_id: String,
+    pub authority: &'static str,
+    /// Logical operation identities of the reference this backup lacks, kept as retired
+    /// identities so they can never be written fresh in the restored vault.
+    pub retired_operations: u64,
 }
 
 /// A protected restore: the backup, a NEW target, the live vault that is the authoritative
@@ -732,12 +807,29 @@ pub fn restore_protected(
     restore_core(req.backup, req.target, opts, req.live_vault, req.ledger)
 }
 
+/// A `vault_lineage` row: (lineage, instance, parent, source_seq, source_head, origin, created).
+type LineageRow = (
+    String,
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    String,
+    i64,
+);
+
 struct Snapshot {
     ledger: crate::ledger::Ledger,
     explicit_extras: Vec<crate::ledger::Redaction>,
     live_count: u64,
     at_us: i64,
     reference_is_restored_copy: bool,
+    reference: crate::anchor::Identity,
+    /// The reference's lineage records (copied into the child: verifiable ancestry).
+    lineage_rows: Vec<LineageRow>,
+    /// Every logical operation identity the reference knows: (workspace, principal, id).
+    operations: Vec<(String, String, String)>,
+    backup_relation: &'static str,
 }
 
 /// P2 and P3: one consistent boundary for the reference and the ledger, then the freshness rules.
@@ -766,10 +858,73 @@ fn snapshot(
     }
     let lock = ledger::lock(&lp.dir)?;
     reader.execute_batch("BEGIN").map_err(db_err)?;
-    let refreshed = ledger::refresh_locked(&reader, &lp, &lock);
+    let refreshed = ledger::refresh_locked(&reader, &lp, &lock).and_then(|r| {
+        // ADR-0053, in the same boundary: the reference must be the authoritative lineage and
+        // its ledger must contain every anchored position
+        let a = crate::anchor::assess(&reader, &r.ledger)?;
+        if let Some(e) = a.refusal(true) {
+            return Err(e);
+        }
+        let reference = a.identity.expect("an established anchor has an identity");
+        let lineage_rows = reader
+            .prepare("SELECT lineage_id, instance_id, parent_lineage_id, source_seq, source_head, origin, created_at_us FROM vault_lineage")
+            .map_err(db_err)?
+            .query_map([], |x| {
+                Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?, x.get(5)?, x.get(6)?))
+            })
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        let operations = reader
+            .prepare("SELECT workspace_id, principal_id, operation_id FROM logical_operations UNION SELECT workspace_id, principal_id, operation_id FROM operation_tombstones")
+            .map_err(db_err)?
+            .query_map([], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        Ok((r, reference, lineage_rows, operations))
+    });
     let _ = reader.execute_batch("COMMIT");
-    let refreshed = refreshed?;
+    let (refreshed, reference, lineage_rows, operations) = refreshed?;
     drop(lock);
+    // The backup's OWN database says which lineage it was taken from (the manifest's optional
+    // fields are not covered by its checksum, so their absence proves nothing): a backup made at
+    // schema 20 or later must name that lineage in its manifest with a ledger position, and the
+    // lineage must be the reference's or one of its recorded ancestors.
+    {
+        let bc = Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(db_err)?;
+        if let Some(bl) = crate::anchor::identity(&bc)?.map(|i| i.lineage_id) {
+            let named = manifest.lineage_id.as_deref() == Some(bl.as_str())
+                && manifest.ledger_seq.is_some()
+                && manifest.ledger_head.is_some();
+            let ancestor = lineage_rows.iter().any(|r| r.0 == bl);
+            if !named || !ancestor {
+                return Err(refuse(
+                    "LINEAGE_DIVERGED",
+                    "the backup was taken from a lineage that is not the vault in use or one of its ancestors, or its manifest does not record that lineage's position: diverged lineages are never interchangeable",
+                ));
+            }
+        }
+    }
+    // a backup that records its lineage position must descend from the reference's chain
+    let backup_relation = match (&manifest.ledger_seq, &manifest.ledger_head) {
+        (Some(seq), Some(head)) => {
+            if !refreshed.ledger.contains_receipt(&ledger::Receipt {
+                vault_id: manifest.vault_id.clone(),
+                seq: *seq,
+                head: head.clone(),
+                lineage_id: None,
+            }) {
+                return Err(refuse(
+                    "LINEAGE_DIVERGED",
+                    "the backup was taken from a line of history that the vault in use does not continue (its ledger position is not on the reference's chain): diverged lineages are never interchangeable",
+                ));
+            }
+            "ancestor"
+        }
+        _ => "unrecorded",
+    };
     let at_us = now_us();
     let live_map: std::collections::BTreeMap<&str, &ledger::Redaction> =
         refreshed.live.iter().map(|r| (r.id.as_str(), r)).collect();
@@ -828,6 +983,10 @@ fn snapshot(
         ledger: refreshed.ledger,
         explicit_extras: extras,
         at_us,
+        reference,
+        lineage_rows,
+        operations,
+        backup_relation,
     })
 }
 
@@ -936,7 +1095,7 @@ fn restore_reserved(
     let token = new_token();
     let search = opts.config.search_config()?;
     let mut applied = 0u64;
-    {
+    let (child, retired) = {
         let tx = conn.transaction().map_err(db_err)?;
         // credentials are not restored: invalidate everything, then re-issue the owner token
         let ids: Vec<String> = tx
@@ -1007,6 +1166,37 @@ fn restore_reserved(
                 applied += 1;
             }
         }
+        // ADR-0053: the restored directory is a NEW instance of a NEW child lineage of the
+        // reference, verified at the snapshot's ledger position; the reference's ancestry comes
+        // along so the relation is checkable from this database alone
+        for r in &snap.lineage_rows {
+            tx.execute(
+                "INSERT OR IGNORE INTO vault_lineage(lineage_id, instance_id, parent_lineage_id, source_seq, source_head, origin, created_at_us) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![r.0, r.1, r.2, r.3, r.4, r.5, r.6],
+            )
+            .map_err(db_err)?;
+        }
+        let child = crate::anchor::create_identity(
+            &tx,
+            "restore",
+            Some((
+                &snap.reference.lineage_id,
+                snap.ledger.seq(),
+                &snap.ledger.head(),
+            )),
+        )?;
+        // operation identities the reference completed and this backup does not know are retired
+        // here: never a fresh write (WP-05A)
+        let mut retired = 0u64;
+        for (ws, pr, op) in &snap.operations {
+            retired += tx
+                .execute(
+                    "INSERT OR IGNORE INTO operation_tombstones(workspace_id, principal_id, operation_id, source_lineage_id, at_us)
+                     SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM logical_operations WHERE workspace_id = ?1 AND principal_id = ?2 AND operation_id = ?3)",
+                    params![ws, pr, op, snap.reference.lineage_id, now_us()],
+                )
+                .map_err(db_err)? as u64;
+        }
         // derived data of another database lineage must never match this one: new epochs, and the
         // generations move on (segments are not part of a backup; a copied one is refused)
         tx.execute(
@@ -1015,7 +1205,8 @@ fn restore_reserved(
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
-    }
+        (child, retired)
+    };
     crate::segment::wipe_derived_dir(&paths.dir)?;
     let protection = {
         let s = snap;
@@ -1038,7 +1229,36 @@ fn restore_reserved(
             source_head: s.ledger.head(),
             at_us: s.at_us,
         }));
+        // the child lineage's identity and its anchor: the ledger first, then the anchor file;
+        // until the marker is removed below, an interruption leaves no openable vault
+        let anchor_id = memory_core::ids::new_id("anc");
+        l.append(ledger::Body::Established(ledger::Established {
+            lineage_id: child.lineage_id.clone(),
+            instance_id: child.instance_id.clone(),
+            parent_lineage_id: child.parent_lineage_id.clone(),
+            source_seq: child.source_seq,
+            source_head: child.source_head.clone(),
+            origin: child.origin.clone(),
+            anchor_id: anchor_id.clone(),
+            location: crate::anchor::DEFAULT_LOCATION.into(),
+            at_us: now_us(),
+        }));
         let durability = ledger::write_ledger(&paths.dir, &l)?;
+        crate::anchor::write_fresh(
+            &paths.dir,
+            crate::anchor::DEFAULT_LOCATION,
+            &child,
+            &anchor_id,
+            &l,
+        )?;
+        {
+            let c2 = Connection::open(paths.db()).map_err(db_err)?;
+            c2.execute(
+                "INSERT INTO anchor_events(lineage_id, kind, anchor_id, location, ledger_seq, ledger_head, at_us) VALUES (?1,'established',?2,NULL,?3,?4,?5)",
+                params![child.lineage_id, anchor_id, l.seq() as i64, l.head(), now_us()],
+            )
+            .map_err(db_err)?;
+        }
         Protection {
             purge_safety: "verified_against_live_vault",
             ledger_seq: s.ledger.seq(),
@@ -1052,6 +1272,14 @@ fn restore_reserved(
             restored_ledger_head: l.head(),
             ledger_durability: durability.as_str(),
             not_covered: "redactions made in the live vault after the verified ledger position (ledger_seq; snapshot_at_us is approximate) are not included in this restore",
+            reference_lineage_id: s.reference.lineage_id.clone(),
+            backup_lineage_id: manifest.lineage_id.clone(),
+            backup_relation: s.backup_relation,
+            lineage_id: child.lineage_id.clone(),
+            instance_id: child.instance_id.clone(),
+            parent_lineage_id: s.reference.lineage_id.clone(),
+            authority: "unchanged: the restored lineage is not the one in use until an owner adopts it",
+            retired_operations: retired,
         }
     };
     let vault_id = meta_get(&conn, "vault_id")?.unwrap_or_default();
@@ -1175,9 +1403,15 @@ fn reconcile_prepared(
     let restored = ledger
         .records
         .iter()
-        .any(|r| matches!(r.body, ledger::Body::Restored(_)));
-    let mut pending: Vec<_> = ledger.unfinalized().into_values().collect();
+        .any(|r| matches!(r.body, ledger::Body::Restored(_) | ledger::Body::Adopted(_)));
+    // Every obligation without a row, not only the unsettled ones: a SETTLED one (its completion
+    // recorded in the ledger) without a row means the database was rolled back or replaced while
+    // the ledger stayed current. It is applied again (more redaction the owner confirmed, never
+    // less), and consent is revoked: a rolled-back registry could hold a revoked generation.
+    let settled = ledger.settled();
+    let mut pending: Vec<_> = ledger.obligations()?.into_values().collect();
     pending.sort_by(|a, b| (a.at_us, &a.id).cmp(&(b.at_us, &b.id)));
+    let mut rolled_back = false;
     for red in pending {
         let has_row: bool = c
             .query_row(
@@ -1226,6 +1460,10 @@ fn reconcile_prepared(
             cfg,
             &crate::write::Faults::default(),
         )?;
+        if settled.contains(&red.id) && !rolled_back {
+            crate::operations::revoke_all(&tx, now_us())?;
+            rolled_back = true;
+        }
         tx.commit().map_err(db_err)?;
     }
     Ok(())

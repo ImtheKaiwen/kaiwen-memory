@@ -8,6 +8,7 @@
 //! * All SQL lives in this crate; callers speak only the `Store` port.
 
 pub mod acl;
+pub mod anchor;
 mod barrier;
 mod branch;
 mod branch_access;
@@ -24,6 +25,7 @@ pub mod history_sql {
 mod inbox;
 mod index;
 pub mod ledger;
+pub mod lineage;
 mod merge;
 pub mod migrate;
 mod probe;
@@ -367,6 +369,9 @@ impl SqliteStore {
         let schema_version = vault::upgrade_schema(&paths, &mut conn, migrate::MIGRATIONS)?;
         vault::ensure_fts(&conn, opts.search)?;
         vault::finish_redactions(&mut conn, &paths, opts.search)?;
+        // ADR-0053: lineage identity, anchor establishment or verification (a ledger that lacks
+        // an anchored position refuses the start)
+        anchor::reconcile_start(&conn, &paths.dir)?;
         // start-up completed what was owed or refused the vault; what is left belongs to
         // workspaces this (restored) vault does not have
         let barrier = std::sync::Arc::new(barrier::Barrier::default());

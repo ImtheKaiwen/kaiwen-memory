@@ -892,10 +892,16 @@ fn ledger_commands_report_a_historical_receipt_and_never_claim_freshness() {
     let v = Vault::init();
     let st = v.ok(&["ledger", "status"]);
     assert_eq!(st["format"], "kaiwen-purge-ledger/2");
-    assert_eq!(st["seq"], 0);
+    // a new vault's ledger holds its lineage's establishment and authority selection (ADR-0053)
+    assert_eq!(st["seq"], 2);
+    assert_eq!(st["recorded"], 0);
     assert_eq!(st["behind"], 0);
+    assert!(
+        st["receipt"]["lineage_id"].is_string(),
+        "a receipt names its lineage"
+    );
     let up = v.ok(&["ledger", "upgrade"]);
-    assert_eq!(up["written"], false, "nothing to record: no file is made");
+    assert_eq!(up["written"], false, "nothing to record");
     // a receipt verifies against a ledger file; with no ledger file the command fails cleanly
     let receipt = v.tmp.path().join("receipt.json");
     std::fs::write(&receipt, st["receipt"].to_string()).unwrap();
@@ -909,4 +915,85 @@ fn ledger_commands_report_a_historical_receipt_and_never_claim_freshness() {
     ]);
     assert_eq!(o.code, 1);
     assert_eq!(v.run(&["ledger", "bogus"]).code, 2);
+}
+
+/// WP-05B owner workflow through the real binary: an anchor directory inside the vault is refused
+/// at `init`; `lineage status` reports the identity; a restore is a new lineage that is not the
+/// vault in use until `lineage adopt`, which is refused while the daemon owns the vault.
+#[test]
+fn lineage_owner_workflow_through_the_cli() {
+    let bin = env!("CARGO_BIN_EXE_kaiwen-memory");
+    let t = TempDir::new().unwrap();
+    // an anchor root inside the vault directory: refused, nothing is made a vault
+    let bad = t.path().join("bad");
+    let o = Command::new(bin)
+        .args(["init", "--json", "--dir"])
+        .arg(&bad)
+        .env("KAIWEN_ANCHOR_DIR", bad.join("anchors"))
+        .env_remove("KAIWEN_MEMORY_DIR")
+        .output()
+        .unwrap();
+    assert_ne!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("ANCHOR_LOCATION_UNSAFE"));
+    // the normal case
+    let live = t.path().join("live");
+    assert_eq!(run_in(&live, &["init", "--json"]).code, 0);
+    let s = run_in(&live, &["lineage", "status", "--json"]).json();
+    assert_eq!(s["identity"]["origin"], "init");
+    assert_eq!(s["state"]["state"], "consistent");
+    assert_eq!(s["authority"]["authority"], "authoritative");
+    let backup = t.path().join("b.kwbackup");
+    let o = run_in(&live, &["backup", backup.to_str().unwrap()]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let restored = t.path().join("restored");
+    let o = run_in(
+        &live,
+        &[
+            "restore",
+            backup.to_str().unwrap(),
+            "--to",
+            restored.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let p = o.json();
+    assert_eq!(
+        p["protection"]["parent_lineage_id"],
+        s["identity"]["lineage_id"]
+    );
+    let rs = run_in(&restored, &["lineage", "status", "--json"]).json();
+    assert_eq!(rs["identity"]["origin"], "restore");
+    assert_eq!(rs["authority"]["authority"], "not_authoritative");
+    // adoption needs the vault in use stopped: refused while something owns it
+    let held =
+        memory_storage::acquire_daemon_lock(&memory_storage::VaultPaths::new(&live)).unwrap();
+    let o = run_in(
+        &restored,
+        &[
+            "lineage",
+            "adopt",
+            "--from",
+            live.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_ne!(o.code, 0);
+    drop(held);
+    let o = run_in(
+        &restored,
+        &[
+            "lineage",
+            "adopt",
+            "--from",
+            live.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.json()["from_lineage_id"], s["identity"]["lineage_id"]);
+    let rs = run_in(&restored, &["lineage", "status", "--json"]).json();
+    assert_eq!(rs["authority"]["authority"], "authoritative");
+    let ls = run_in(&live, &["lineage", "status", "--json"]).json();
+    assert_eq!(ls["authority"]["authority"], "not_authoritative");
 }

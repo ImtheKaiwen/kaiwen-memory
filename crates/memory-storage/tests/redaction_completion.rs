@@ -382,12 +382,16 @@ fn kinds(dir: &Path) -> Vec<&'static str> {
     ledger_of(dir)
         .records
         .iter()
-        .map(|r| match r.body {
-            Body::Applied(_) => "applied",
-            Body::Prepared(_) => "prepared",
-            Body::Finalized(_) => "finalized",
-            Body::Imported(_) => "imported",
-            Body::Restored(_) => "restored",
+        // the redaction records only: lineage and anchor records (ADR-0053) are not counted here
+        .filter_map(|r| {
+            Some(match r.body {
+                Body::Applied(_) => "applied",
+                Body::Prepared(_) => "prepared",
+                Body::Finalized(_) => "finalized",
+                Body::Imported(_) => "imported",
+                Body::Restored(_) => "restored",
+                _ => return None,
+            })
         })
         .collect()
 }

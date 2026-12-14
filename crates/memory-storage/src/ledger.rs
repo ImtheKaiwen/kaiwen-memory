@@ -6,8 +6,9 @@
 //!   inserted or half-written record fails verification), but **removing whole records from the
 //!   END of the file, or deleting the file, is not detectable by the file alone**: the database is
 //!   re-appended, so only obligations that exist only in the ledger (imported `/1` entries,
-//!   explicit-ledger extras, other-lineage obligations) can be lost that way. Anchoring the head
-//!   outside the file is a C-2 requirement.
+//!   explicit-ledger extras, other-lineage obligations) can be lost that way. ADR-0053 anchors the
+//!   head outside the vault directory (`crate::anchor`): a ledger that lacks an anchored position
+//!   (truncated, deleted, replaced, rolled back) refuses the start.
 //! * Record `N` carries `prev` (the hash of record `N-1`, or the genesis hash of the vault) and its
 //!   own `hash` over a canonical encoding; verification recomputes the whole chain.
 //! * Hashes and sequence numbers are compared for equality and chain membership only, never as a
@@ -84,9 +85,75 @@ pub struct RestoredFrom {
     pub at_us: i64,
 }
 
-/// The kinds of record. `Prepared` and `Finalized` are reserved for C-2 (a finalization is an
-/// appended transition: an issued receipt stays valid); this version reads them and never writes
-/// them.
+/// ADR-0053: the identity of the lineage this ledger continues and the anchor established for it.
+/// Recorded once per lineage (a restore writes it for the new child lineage).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Established {
+    pub lineage_id: String,
+    pub instance_id: String,
+    pub parent_lineage_id: Option<String>,
+    pub source_seq: Option<u64>,
+    pub source_head: Option<String>,
+    pub origin: String,
+    pub anchor_id: String,
+    /// `default` (the per-user anchor directory) or an absolute path.
+    pub location: String,
+    pub at_us: i64,
+}
+
+/// An owner re-established a lost, invalid or degraded anchor with the named evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reestablished {
+    pub lineage_id: String,
+    pub anchor_id: String,
+    pub location: String,
+    /// `existing_anchor`, `receipt` or `anchor_copy`.
+    pub evidence: String,
+    pub evidence_seq: u64,
+    pub at_us: i64,
+}
+
+/// An anchor could not be advanced: the state stays degraded until an owner re-establishes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnchorDegraded {
+    pub lineage_id: String,
+    pub anchor_id: String,
+    pub reason: String,
+    pub at_us: i64,
+}
+
+/// An owner-configured additional anchor location.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnchorLocation {
+    pub lineage_id: String,
+    pub anchor_id: String,
+    pub location: String,
+    pub at_us: i64,
+}
+
+/// This lineage took over from `from_lineage_id` (explicit owner adoption); `imported` obligations
+/// of that lineage were recorded and applied here first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Adopted {
+    pub lineage_id: String,
+    pub from_lineage_id: String,
+    pub from_seq: u64,
+    pub from_head: String,
+    pub imported: u64,
+    pub at_us: i64,
+}
+
+/// The vault-level authority reference was set to this lineage (`init`, `select` or `adopt`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selected {
+    pub lineage_id: String,
+    pub basis: String,
+    pub at_us: i64,
+}
+
+/// The kinds of record. Kinds are only ever added: an older record keeps its exact canonical
+/// encoding, so every issued hash and receipt stays valid. An older binary refuses a ledger with a
+/// kind it does not know (fail closed; it also refuses the newer schema).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body {
     Applied(Redaction),
@@ -94,6 +161,12 @@ pub enum Body {
     Finalized(Finalized),
     Imported(Imported),
     Restored(RestoredFrom),
+    Established(Established),
+    Reestablished(Reestablished),
+    AnchorDegraded(AnchorDegraded),
+    AnchorLocation(AnchorLocation),
+    Adopted(Adopted),
+    Selected(Selected),
 }
 
 impl Body {
@@ -104,6 +177,12 @@ impl Body {
             Body::Finalized(_) => "finalized",
             Body::Imported(_) => "imported",
             Body::Restored(_) => "restored",
+            Body::Established(_) => "established",
+            Body::Reestablished(_) => "reestablished",
+            Body::AnchorDegraded(_) => "anchor_degraded",
+            Body::AnchorLocation(_) => "anchor_location",
+            Body::Adopted(_) => "adopted",
+            Body::Selected(_) => "selected",
         }
     }
 
@@ -114,6 +193,12 @@ impl Body {
             Body::Finalized(x) => serde_json::to_string(x),
             Body::Imported(x) => serde_json::to_string(x),
             Body::Restored(x) => serde_json::to_string(x),
+            Body::Established(x) => serde_json::to_string(x),
+            Body::Reestablished(x) => serde_json::to_string(x),
+            Body::AnchorDegraded(x) => serde_json::to_string(x),
+            Body::AnchorLocation(x) => serde_json::to_string(x),
+            Body::Adopted(x) => serde_json::to_string(x),
+            Body::Selected(x) => serde_json::to_string(x),
         };
         r.expect("plain data always serialises")
     }
@@ -126,6 +211,12 @@ impl Body {
             "finalized" => Body::Finalized(serde_json::from_value(v).map_err(bad)?),
             "imported" => Body::Imported(serde_json::from_value(v).map_err(bad)?),
             "restored" => Body::Restored(serde_json::from_value(v).map_err(bad)?),
+            "established" => Body::Established(serde_json::from_value(v).map_err(bad)?),
+            "reestablished" => Body::Reestablished(serde_json::from_value(v).map_err(bad)?),
+            "anchor_degraded" => Body::AnchorDegraded(serde_json::from_value(v).map_err(bad)?),
+            "anchor_location" => Body::AnchorLocation(serde_json::from_value(v).map_err(bad)?),
+            "adopted" => Body::Adopted(serde_json::from_value(v).map_err(bad)?),
+            "selected" => Body::Selected(serde_json::from_value(v).map_err(bad)?),
             other => return Err(format!("unknown record kind {other:?}")),
         })
     }
@@ -166,6 +257,10 @@ pub struct Receipt {
     pub vault_id: String,
     pub seq: u64,
     pub head: String,
+    /// The lineage whose ledger issued it (absent in receipts issued before ADR-0053). Only a
+    /// receipt naming a lineage can serve as owner evidence for that lineage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage_id: Option<String>,
 }
 
 impl Ledger {
@@ -192,6 +287,7 @@ impl Ledger {
             vault_id: self.vault_id.clone(),
             seq: self.seq(),
             head: self.head(),
+            lineage_id: None,
         }
     }
 
@@ -469,7 +565,7 @@ static FAULTS: Mutex<Vec<(PathBuf, LedgerFault)>> = Mutex::new(Vec::new());
 
 /// The same directory under any spelling (a symbolic link such as macOS's /var, a directory that
 /// does not exist yet): the parent is resolved when the directory itself cannot be.
-fn fault_key(dir: &Path) -> PathBuf {
+pub(crate) fn fault_key(dir: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(dir) {
         return c;
     }
@@ -642,6 +738,9 @@ pub fn refresh_locked(
     let path = ledger_path(dir);
     let existing = read_file(&path, &vault_id)?;
     let existed = existing.is_some();
+    if !existed {
+        crate::anchor::refuse_missing_ledger(c)?;
+    }
     let mut ledger = existing.unwrap_or_else(|| Ledger::new(&vault_id));
     let before = ledger.seq();
     let mut known = ledger.obligations()?;
@@ -699,7 +798,10 @@ pub fn refresh_locked(
         }
     }
     let written = if ledger.seq() != before || (!existed && ledger.seq() > 0) {
-        Some(write_ledger(dir, &ledger)?)
+        let d = write_ledger(dir, &ledger)?;
+        // ADR-0053: the anchor follows the head (it never moves back and is never recreated here)
+        crate::anchor::advance(c, dir, &mut ledger);
+        Some(d)
     } else {
         None
     };
@@ -756,13 +858,23 @@ pub fn prepare(c: &Connection, red: &Redaction) -> Result<Durability, StoreError
     // must not be brought up to them here (an earlier redaction of the same group would be
     // finalized before it is durable). Rows are recorded by the refresh after the commit.
     let vault_id = meta_get(c, "vault_id")?.unwrap_or_default();
-    let mut ledger =
-        read_file(&ledger_path(&dir), &vault_id)?.unwrap_or_else(|| Ledger::new(&vault_id));
+    let mut ledger = match read_file(&ledger_path(&dir), &vault_id)? {
+        Some(l) => l,
+        None => {
+            crate::anchor::refuse_missing_ledger(c)?;
+            Ledger::new(&vault_id)
+        }
+    };
     if ledger.obligations()?.contains_key(&red.id) {
         return Ok(Durability::FileAndDirectorySynced);
     }
     ledger.append(Body::Prepared(red.clone()));
-    write_ledger(&dir, &ledger)
+    let durability = write_ledger(&dir, &ledger)?;
+    // ADR-0053 step 3: the anchor is advanced to include the obligation BEFORE the commit. The
+    // obligation is owed from the line above whether or not this succeeds; a failure leaves a
+    // durable degraded state and never withholds the redaction.
+    crate::anchor::advance(c, &dir, &mut ledger);
+    Ok(durability)
 }
 
 /// The prepared-but-unsettled obligation with this id, if the ledger holds one.
@@ -846,7 +958,25 @@ pub fn status(c: &Connection, paths: &VaultPaths) -> Result<LedgerStatus, StoreE
         recorded: known.len() as u64,
         behind,
         legacy_unimported,
-        receipt: ledger.receipt(),
+        receipt: Receipt {
+            // a receipt names its lineage (and can serve as owner evidence for it) only while the
+            // anchor is consistent AND the authority reference is present: one made from a lost,
+            // invalid, degraded or rolled-back state, or after the authority became unresolved,
+            // is not evidence of anything (no circular evidence; ADR-0053)
+            lineage_id: match crate::anchor::assess(c, &ledger)? {
+                a if a.state == crate::anchor::AnchorState::Consistent
+                    && matches!(
+                        a.authority,
+                        crate::anchor::AuthorityState::Authoritative
+                            | crate::anchor::AuthorityState::NotAuthoritative(_)
+                    ) =>
+                {
+                    a.identity.map(|i| i.lineage_id)
+                }
+                _ => None,
+            },
+            ..ledger.receipt()
+        },
     })
 }
 

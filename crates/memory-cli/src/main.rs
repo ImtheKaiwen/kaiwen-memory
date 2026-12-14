@@ -775,10 +775,12 @@ fn cmd_restore(ctx: &Ctx, a: &[String]) -> R {
                 "purge_safety": protection.purge_safety, "protection": protection}),
         || {
             format!(
-                "Purge ledger verified against the live vault through ledger record {} ({} redaction(s) in the vault at the snapshot); {} redaction(s) applied to the restore. Redactions made after that ledger position are NOT included.{} Ledger durability: {}.
+                "Purge ledger verified against the live vault (lineage {}, the one in use) through ledger record {} ({} redaction(s) in the vault at the snapshot); {} redaction(s) applied to the restore. Redactions made after that ledger position are NOT included.{} Ledger durability: {}.
+The restored directory is a NEW lineage {} and is NOT the vault in use until you adopt it: kaiwen-memory lineage adopt --dir <restored dir> --from <vault in use>
 Restored into {}
 New owner token file: {} (credentials are never restored; all old tokens are invalid)
 Next: kaiwen-memory start --dir {}",
+                protection.reference_lineage_id,
                 protection.ledger_seq,
                 protection.live_redaction_count,
                 protection.applied_from_ledger,
@@ -788,12 +790,94 @@ Next: kaiwen-memory start --dir {}",
                     ""
                 },
                 protection.ledger_durability,
+                protection.lineage_id,
                 target.display(),
                 r.token_path.display(),
                 target.display()
             )
         },
     );
+    Ok(())
+}
+
+fn read_receipt(file: &str) -> Result<Receipt, CliError> {
+    serde_json::from_slice(&std::fs::read(file).map_err(|e| err1(e.to_string()))?)
+        .map_err(|e| err1(format!("receipt unreadable: {e}")))
+}
+
+/// ADR-0053: lineage identity, anchor and authority. Everything but `status` is an owner command
+/// run with the vault's daemon stopped (it takes the ownership lock); none has an HTTP route.
+fn cmd_lineage(ctx: &Ctx, a: &[String]) -> R {
+    use memory_storage::{anchor, lineage};
+    const U: &str = "lineage status | lineage select [--receipt F] | lineage adopt --from <vault in use> | lineage add-anchor <dir> | lineage reestablish --lineage ID [--receipt F | --anchor-copy F]";
+    let p = parse(
+        a,
+        &spec(&[
+            ("receipt", true),
+            ("anchor-copy", true),
+            ("from", true),
+            ("lineage", true),
+        ]),
+    )?;
+    let words: Vec<&str> = p.positional.iter().map(String::as_str).collect();
+    let show = |s: &anchor::Assessment| {
+        ctx.print(&json!(s), || {
+            let id = s.identity.as_ref();
+            format!(
+                "vault {} lineage {} (instance {}, origin {}{})
+anchor: {:?}; authority: {:?}
+ledger record {} ; anchored record {}",
+                id.map_or("-", |i| i.vault_id.as_str()),
+                id.map_or("-", |i| i.lineage_id.as_str()),
+                id.map_or("-", |i| i.instance_id.as_str()),
+                id.map_or("-", |i| i.origin.as_str()),
+                id.and_then(|i| i.parent_lineage_id.as_deref())
+                    .map_or(String::new(), |p| format!(", restored from lineage {p}")),
+                s.state,
+                s.authority,
+                s.ledger_seq,
+                s.anchor_seq.map_or("-".to_string(), |x| x.to_string())
+            )
+        });
+    };
+    match words.as_slice() {
+        ["status"] => show(&anchor::status(&ctx.dir).map_err(err1)?),
+        ["select"] => {
+            let r = p.get("receipt").map(read_receipt).transpose()?;
+            let sel = lineage::select(&ctx.dir, r.as_ref()).map_err(err1)?;
+            if let Some(d) = sel.authority_durability {
+                eprintln!("authority reference written ({d})");
+            }
+            show(&sel.assessment);
+        }
+        ["add-anchor", dir] => {
+            show(&lineage::add_location(&ctx.dir, Path::new(dir)).map_err(err1)?);
+        }
+        ["reestablish"] => {
+            let evidence = match (p.get("receipt"), p.get("anchor-copy")) {
+                (Some(_), Some(_)) => return fail("give --receipt or --anchor-copy, not both"),
+                (Some(r), None) => Some(lineage::Evidence::Receipt(read_receipt(r)?)),
+                (None, Some(f)) => Some(lineage::Evidence::AnchorCopy(PathBuf::from(f))),
+                (None, None) => None,
+            };
+            show(&lineage::reestablish(&ctx.dir, p.require("lineage")?, evidence).map_err(err1)?);
+        }
+        ["adopt"] => {
+            let from = PathBuf::from(p.require("from")?);
+            let r = lineage::adopt(&ctx.dir, &from).map_err(err1)?;
+            ctx.print(&json!(r), || {
+                if r.already {
+                    format!("lineage {} is already the one in use", r.lineage_id)
+                } else {
+                    format!(
+                        "lineage {} is now the one in use (it replaced {}). {} redaction(s) only the previous lineage knew were recorded, {} applied here; {} operation identities retired.",
+                        r.lineage_id, r.from_lineage_id, r.imported, r.applied, r.retired_operations
+                    )
+                }
+            });
+        }
+        _ => return Err(UsageError(U.into()).into()),
+    }
     Ok(())
 }
 
@@ -827,10 +911,7 @@ Receipt (a historical lower bound, NOT proof of current freshness): vault {} seq
         }
         ["verify", file] => {
             let receipt_file = p.require("receipt")?;
-            let receipt: Receipt = serde_json::from_slice(
-                &std::fs::read(receipt_file).map_err(|e| err1(e.to_string()))?,
-            )
-            .map_err(|e| err1(format!("receipt unreadable: {e}")))?;
+            let receipt = read_receipt(receipt_file)?;
             let c = ledger_verify_receipt(Path::new(file), &receipt).map_err(err1)?;
             ctx.print(&json!(c), || {
                 format!(
@@ -1326,6 +1407,8 @@ Admin:      principal create <name> --kind user|agent [--admin] [--token-out FIL
             reindex | compact | backup <file> | backups list|delete <name> --confirm <name>
             restore <file> --to <new dir> [--purge-ledger <file>]   (verified against the vault given by --dir)
             ledger status | ledger upgrade | ledger verify <file> --receipt <file>
+            lineage status | select [--receipt F] | adopt --from <vault in use> | add-anchor <dir>
+            lineage reestablish --lineage ID [--receipt F | --anchor-copy F]   (owner, daemon stopped)
 Structure:  workspace create <name> | workspace list
             project create <name> --workspace W | project list --workspace W
 Memory:     remember --workspace W --title T [--content C | --content-file F | --stdin]
@@ -1418,6 +1501,7 @@ fn run() -> R {
         "backup" => cmd_backup(&ctx, rest),
         "restore" => cmd_restore(&ctx, rest),
         "ledger" => cmd_ledger(&ctx, rest),
+        "lineage" => cmd_lineage(&ctx, rest),
         "principal" => cmd_principal(&ctx, rest),
         "grant" => cmd_grant(&ctx, rest),
         "workspace" => cmd_workspace(&ctx, rest),

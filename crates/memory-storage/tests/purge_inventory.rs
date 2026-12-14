@@ -494,9 +494,9 @@ fn an_interrupted_redaction_changes_nothing_and_a_finished_one_survives_restart(
         assert_eq!(inventory(&db), before, "{fault:?}");
     }
     f.redact();
-    // as if the process died before the ledger was written
+    // the restart keeps it; the ledger holds identifiers only (a deleted ledger is no longer
+    // rebuilt silently: its anchor refuses the start, ADR-0053)
     let ledger = purge_ledger_path(f.dir.path());
-    std::fs::remove_file(&ledger).unwrap();
     f.store.close();
     let (store, _svc) = open(f.dir.path(), &f.cfg);
     let text = std::fs::read_to_string(&ledger).unwrap();

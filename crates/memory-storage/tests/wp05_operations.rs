@@ -1140,3 +1140,198 @@ fn a_repeated_create_is_recognised_from_its_request_alone() {
     assert_eq!(code(&other), "OPERATION_ID_CONFLICT");
     assert_eq!(c.state(), state);
 }
+
+/// WP-05B (ADR-0053): a restore starts without consent, an earlier generation stays refused, and
+/// every identity the reference completed (before or after the backup) is never a fresh write in
+/// the restored vault, including a checkpoint's.
+#[test]
+fn a_restored_vault_never_writes_an_identity_its_reference_completed() {
+    use memory_storage::{InitOptions, RestoreRequest, VaultPaths, backup_database};
+    let c = Case::new();
+    let g = c.allow();
+    let v = &c.v;
+    let in_backup = c.op("memory_remember", 1, &g);
+    c.remember("one", &in_backup).unwrap();
+    let bk = VaultPaths::new(v.dir.path()).backups().join("b1");
+    backup_database(
+        &VaultPaths::new(v.dir.path()).db(),
+        &bk,
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    let after = c.op("memory_remember", 2, &g);
+    c.remember("two", &after).unwrap();
+    let cp = c.op("memory_checkpoint", 3, &g);
+    c.checkpoint("task", &cp).unwrap();
+    let t = tempfile::TempDir::new().unwrap();
+    let target = t.path().join("restored");
+    let (r, p) = memory_storage::restore_protected(
+        &RestoreRequest {
+            backup: &bk,
+            target: &target,
+            live_vault: v.dir.path(),
+            ledger: None,
+        },
+        &InitOptions::default(),
+    )
+    .unwrap();
+    assert!(p.retired_operations >= 2, "{}", p.retired_operations);
+    let cfg = memory_storage::VaultConfig::default();
+    let store = std::sync::Arc::new(
+        memory_storage::SqliteStore::open(
+            memory_storage::StoreOptions::new(&r.paths.dir, &cfg).unwrap(),
+        )
+        .unwrap(),
+    );
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
+    let owner = svc.authenticate(&r.owner_token).unwrap();
+    let count = || {
+        rusqlite::Connection::open(r.paths.db())
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM logical_operations", [], |x| {
+                x.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    // the restored consent is not current: the earlier generation authorizes nothing
+    let e = svc
+        .create_memory_operation(
+            &v.agent,
+            &v.ws,
+            new("t", "x"),
+            Some(&c.session),
+            &c.op("memory_remember", 9, &g),
+        )
+        .unwrap_err();
+    assert_eq!(code(&e), "CONSENT_NOT_CURRENT");
+    // a new generation, granted by the owner of the restored vault
+    let g2 = svc
+        .grant_consent(&owner, &v.ws, request(v, CONVERSATION))
+        .unwrap()
+        .generation;
+    let before = count();
+    for (tool, n) in [
+        ("memory_remember", 1),
+        ("memory_remember", 2),
+        ("memory_checkpoint", 3),
+    ] {
+        let op = c.op(tool, n, &g2);
+        let e = if tool == "memory_checkpoint" {
+            svc.create_checkpoint_operation(&v.agent, &v.ws, &c.session, save("task"), &op)
+                .map(|_| ())
+                .unwrap_err()
+        } else {
+            svc.create_memory_operation(&v.agent, &v.ws, new("t", "x"), Some(&c.session), &op)
+                .map(|_| ())
+                .unwrap_err()
+        };
+        assert_eq!(code(&e), "OPERATION_ID_EARLIER_AUTHORIZATION", "{tool} {n}");
+    }
+    assert_eq!(count(), before, "nothing was written");
+    // an identity nobody used is an ordinary write
+    svc.create_memory_operation(
+        &v.agent,
+        &v.ws,
+        new("t", "x"),
+        Some(&c.session),
+        &c.op("memory_remember", 4, &g2),
+    )
+    .unwrap();
+    store.close();
+}
+
+/// WP-05B: a SETTLED redaction (its completion recorded in the purge ledger) that is missing from
+/// the database shows that the database was rolled back while the ledger stayed current. Start-up
+/// applies it again and revokes every consent: the rolled-back registry could hold a generation
+/// the owner had revoked, so an earlier authorization neither authorizes a new operation nor
+/// discloses anything. (Only a rollback the ledger can establish is detected: a rolled-back
+/// database with no settled redaction missing is not.)
+#[test]
+fn a_database_rollback_the_ledger_detects_revokes_every_consent() {
+    use memory_storage::{SqliteStore, StoreOptions, VaultConfig};
+    let mut c = Case::new();
+    let g = c.allow();
+    let secret = c
+        .remember("the secret text", &c.op("memory_remember", 1, &g))
+        .unwrap()
+        .value
+        .id;
+    c.v.store.close();
+    let files = ["vault.db", "vault.db-wal", "vault.db-shm"];
+    let old = tempfile::TempDir::new().unwrap();
+    for f in files {
+        let _ = std::fs::copy(c.v.dir.path().join(f), old.path().join(f));
+    }
+    let (store, svc) = reopen(&c.v);
+    c.v.store = store;
+    c.v.svc = svc;
+    redact(&c.v, &[&secret]);
+    c.revoke();
+    c.v.store.close();
+    // the directory with the older database put back (a copy: on Windows this process keeps the
+    // live files mapped); the ledger stays current
+    let t = tempfile::TempDir::new().unwrap();
+    let rolled = t.path().join("rolled");
+    copy_tree(c.v.dir.path(), &rolled);
+    for f in files {
+        let _ = std::fs::remove_file(rolled.join(f));
+        if old.path().join(f).exists() {
+            std::fs::copy(old.path().join(f), rolled.join(f)).unwrap();
+        }
+    }
+    let unrevoked = |db: &std::path::Path| -> i64 {
+        rusqlite::Connection::open(db)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM consent_grants WHERE revoked_at_us IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        unrevoked(&rolled.join("vault.db")),
+        1,
+        "the rolled-back grant"
+    );
+    let cfg = VaultConfig::default();
+    let store =
+        std::sync::Arc::new(SqliteStore::open(StoreOptions::new(&rolled, &cfg).unwrap()).unwrap());
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
+    assert_eq!(unrevoked(&rolled.join("vault.db")), 0);
+    assert!(copies(&rolled.join("vault.db"), "secret text").is_empty());
+    let v = &c.v;
+    // the earlier generation authorizes no new operation and discloses nothing
+    let e = svc
+        .create_memory_operation(
+            &v.agent,
+            &v.ws,
+            new("t", "x"),
+            Some(&c.session),
+            &c.op("memory_remember", 2, &g),
+        )
+        .unwrap_err();
+    assert_eq!(code(&e), "CONSENT_NOT_CURRENT");
+    assert!(svc.current_consents(&v.owner, &v.ws).unwrap().is_empty());
+    store.close();
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_tree(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}
