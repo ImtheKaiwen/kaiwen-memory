@@ -496,6 +496,12 @@ fn copy_database(
             {
                 return Err(e);
             }
+            // a backup kept beside (or around) an anchor would carry it along: refused
+            if protect && let Some(to) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+                for loc in &a.locations {
+                    crate::anchor::root_for(loc, to)?;
+                }
+            }
             a.identity.map(|i| (i.lineage_id, l.seq(), l.head()))
         }
         _ => None,
@@ -532,6 +538,24 @@ fn copy_database(
             } else {
                 Err(crate::barrier::withheld())
             }
+        });
+        // the assessment made before the copy must still hold after it: an anchor that degraded,
+        // was lost or rolled back meanwhile is not silently accepted
+        let settled = settled.and_then(|()| match (&lineage, src.parent()) {
+            (Some(_), Some(dir)) => {
+                let vault_id = meta_get(&source, "vault_id")?.unwrap_or_default();
+                let l = {
+                    let _lock = crate::ledger::lock(dir)?;
+                    crate::ledger::read_file(&crate::ledger::ledger_path(dir), &vault_id)?
+                        .unwrap_or_else(|| crate::ledger::Ledger::new(&vault_id))
+                };
+                let a = crate::anchor::assess(&source, &l)?;
+                match a.state {
+                    crate::anchor::AnchorState::Unestablished => Ok(()),
+                    _ => a.refusal(false).map_or(Ok(()), Err),
+                }
+            }
+            _ => Ok(()),
         });
         if let Err(e) = settled {
             let _ = std::fs::remove_file(dest);

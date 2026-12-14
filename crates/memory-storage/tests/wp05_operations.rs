@@ -1243,3 +1243,95 @@ fn a_restored_vault_never_writes_an_identity_its_reference_completed() {
     .unwrap();
     store.close();
 }
+
+/// WP-05B: a SETTLED redaction (its completion recorded in the purge ledger) that is missing from
+/// the database shows that the database was rolled back while the ledger stayed current. Start-up
+/// applies it again and revokes every consent: the rolled-back registry could hold a generation
+/// the owner had revoked, so an earlier authorization neither authorizes a new operation nor
+/// discloses anything. (Only a rollback the ledger can establish is detected: a rolled-back
+/// database with no settled redaction missing is not.)
+#[test]
+fn a_database_rollback_the_ledger_detects_revokes_every_consent() {
+    use memory_storage::{SqliteStore, StoreOptions, VaultConfig};
+    let mut c = Case::new();
+    let g = c.allow();
+    let secret = c
+        .remember("the secret text", &c.op("memory_remember", 1, &g))
+        .unwrap()
+        .value
+        .id;
+    c.v.store.close();
+    let files = ["vault.db", "vault.db-wal", "vault.db-shm"];
+    let old = tempfile::TempDir::new().unwrap();
+    for f in files {
+        let _ = std::fs::copy(c.v.dir.path().join(f), old.path().join(f));
+    }
+    let (store, svc) = reopen(&c.v);
+    c.v.store = store;
+    c.v.svc = svc;
+    redact(&c.v, &[&secret]);
+    c.revoke();
+    c.v.store.close();
+    // the directory with the older database put back (a copy: on Windows this process keeps the
+    // live files mapped); the ledger stays current
+    let t = tempfile::TempDir::new().unwrap();
+    let rolled = t.path().join("rolled");
+    copy_tree(c.v.dir.path(), &rolled);
+    for f in files {
+        let _ = std::fs::remove_file(rolled.join(f));
+        if old.path().join(f).exists() {
+            std::fs::copy(old.path().join(f), rolled.join(f)).unwrap();
+        }
+    }
+    let unrevoked = |db: &std::path::Path| -> i64 {
+        rusqlite::Connection::open(db)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM consent_grants WHERE revoked_at_us IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        unrevoked(&rolled.join("vault.db")),
+        1,
+        "the rolled-back grant"
+    );
+    let cfg = VaultConfig::default();
+    let store =
+        std::sync::Arc::new(SqliteStore::open(StoreOptions::new(&rolled, &cfg).unwrap()).unwrap());
+    let svc = MemoryService::new(
+        store.clone(),
+        Limits::default(),
+        cfg.search_config().unwrap(),
+    );
+    assert_eq!(unrevoked(&rolled.join("vault.db")), 0);
+    assert!(copies(&rolled.join("vault.db"), "secret text").is_empty());
+    let v = &c.v;
+    // the earlier generation authorizes no new operation and discloses nothing
+    let e = svc
+        .create_memory_operation(
+            &v.agent,
+            &v.ws,
+            new("t", "x"),
+            Some(&c.session),
+            &c.op("memory_remember", 2, &g),
+        )
+        .unwrap_err();
+    assert_eq!(code(&e), "CONSENT_NOT_CURRENT");
+    assert!(svc.current_consents(&v.owner, &v.ws).unwrap().is_empty());
+    store.close();
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_tree(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}

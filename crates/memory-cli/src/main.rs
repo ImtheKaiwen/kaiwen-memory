@@ -844,7 +844,11 @@ ledger record {} ; anchored record {}",
         ["status"] => show(&anchor::status(&ctx.dir).map_err(err1)?),
         ["select"] => {
             let r = p.get("receipt").map(read_receipt).transpose()?;
-            show(&lineage::select(&ctx.dir, r.as_ref()).map_err(err1)?);
+            let sel = lineage::select(&ctx.dir, r.as_ref()).map_err(err1)?;
+            if let Some(d) = sel.authority_durability {
+                eprintln!("authority reference written ({d})");
+            }
+            show(&sel.assessment);
         }
         ["add-anchor", dir] => {
             show(&lineage::add_location(&ctx.dir, Path::new(dir)).map_err(err1)?);

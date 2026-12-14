@@ -982,6 +982,9 @@ fn limitation_a_receipt_shows_coverage_never_current_freshness() {
 fn a_lost_authority_reference_is_never_recreated_by_a_start_and_needs_evidence() {
     let mut v = V::init();
     v.store.close();
+    // the owner's receipt, kept while this lineage was the one in use
+    let kept = memory_storage::ledger_status(&v.dir).unwrap().receipt;
+    assert!(kept.lineage_id.is_some());
     let root = default_root().unwrap();
     std::fs::remove_file(anchor::authority_path(&root, &v.vault_id())).unwrap();
     v.reopen().unwrap();
@@ -992,11 +995,24 @@ fn a_lost_authority_reference_is_never_recreated_by_a_start_and_needs_evidence()
         code(&lineage::select(&v.dir, None).unwrap_err()),
         "EVIDENCE_REQUIRED"
     );
-    // a receipt made now, from a consistent anchor, names this lineage: owner evidence
-    let st = memory_storage::ledger_status(&v.dir).unwrap();
-    assert!(st.receipt.lineage_id.is_some());
-    let s = lineage::select(&v.dir, Some(&st.receipt)).unwrap();
-    assert_eq!(s.authority, AuthorityState::Authoritative);
+    // a receipt made NOW (the authority is unresolved) names no lineage: no circular evidence
+    let now = memory_storage::ledger_status(&v.dir).unwrap().receipt;
+    assert!(now.lineage_id.is_none());
+    assert_eq!(
+        code(&lineage::select(&v.dir, Some(&now)).unwrap_err()),
+        "EVIDENCE_REQUIRED"
+    );
+    // the only lineage ever anchored, with the receipt kept before the loss: recovered
+    let s = lineage::select(&v.dir, Some(&kept)).unwrap();
+    assert_eq!(s.assessment.authority, AuthorityState::Authoritative);
+    assert!(s.authority_durability.is_some());
+    // a repeat changes nothing
+    assert!(
+        lineage::select(&v.dir, Some(&kept))
+            .unwrap()
+            .authority_durability
+            .is_none()
+    );
 }
 
 #[test]
@@ -1014,4 +1030,518 @@ fn a_receipt_made_while_the_anchor_is_lost_is_not_evidence() {
         "EVIDENCE_REJECTED"
     );
     let _ = v.reopen();
+}
+
+// ------------------------------------------------------------------------------- WP-05B final corrections
+
+/// A directory link: a symbolic link on Unix, a junction on Windows.
+fn link_dir(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+fn unlink_dir(link: &Path) {
+    #[cfg(unix)]
+    std::fs::remove_file(link).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(link).unwrap();
+}
+
+fn remove_authority(v: &V) {
+    std::fs::remove_file(anchor::authority_path(
+        &default_root().unwrap(),
+        &v.vault_id(),
+    ))
+    .unwrap();
+}
+
+fn selected(v: &V) -> usize {
+    let lineage = v.lineage();
+    v.ledger()
+        .records
+        .iter()
+        .filter(|r| matches!(&r.body, Body::Selected(s) if s.lineage_id == lineage))
+        .count()
+}
+
+/// F01: A -> B (restored, adopted, redacting), the reference is lost: A's historical receipt
+/// proves what A's ledger covered, never that A is still the one in use.
+#[test]
+fn f01_a_superseded_lineage_never_regains_authority_with_a_historical_receipt() {
+    let v = V::init();
+    let a = v.remember("alpha");
+    let bk = v.backup("b1");
+    v.store.close();
+    let old = memory_storage::ledger_status(&v.dir).unwrap().receipt;
+    assert_eq!(old.lineage_id.as_deref(), Some(v.lineage().as_str()));
+    let (_t, r, _) = restore(&bk, &v.dir).unwrap();
+    let child = V::restored(&r, &v.ws);
+    child.store.close();
+    lineage::adopt(&child.dir, &v.dir).unwrap();
+    let mut child = child;
+    child.reopen().unwrap();
+    child.redact(&a);
+    child.store.close();
+    let kept = memory_storage::ledger_status(&child.dir).unwrap().receipt;
+    remove_authority(&v);
+    // the superseded lineage: refused with its historical receipt, and without one
+    assert_eq!(
+        code(&lineage::select(&v.dir, Some(&old)).unwrap_err()),
+        "AUTHORITY_UNRESOLVED"
+    );
+    assert_eq!(
+        code(&lineage::select(&v.dir, None).unwrap_err()),
+        "EVIDENCE_REQUIRED"
+    );
+    // receipts made now name no lineage: no circular evidence
+    for d in [&v.dir, &child.dir] {
+        assert!(
+            memory_storage::ledger_status(d)
+                .unwrap()
+                .receipt
+                .lineage_id
+                .is_none()
+        );
+    }
+    assert!(matches!(v.status().authority, AuthorityState::Lost(_)));
+    // the lineage that held the authority last, whose records show that it superseded every other
+    // lineage anchored here, is recoverable with its own receipt
+    let s = lineage::select(&child.dir, Some(&kept)).unwrap();
+    assert_eq!(s.assessment.authority, AuthorityState::Authoritative);
+    assert_eq!(
+        v.status().authority,
+        AuthorityState::NotAuthoritative(child.lineage())
+    );
+    assert!(!child.holds("alpha"));
+}
+
+/// F01: an unadopted restore leaves two plausible lineages: neither is selected.
+#[test]
+fn f01_an_undecidable_choice_between_lineages_fails_closed() {
+    let v = V::init();
+    let _ = v.remember("alpha");
+    let bk = v.backup("b1");
+    v.store.close();
+    let old = memory_storage::ledger_status(&v.dir).unwrap().receipt;
+    let (_t, r, _) = restore(&bk, &v.dir).unwrap();
+    let child = V::restored(&r, &v.ws);
+    child.store.close();
+    let theirs = memory_storage::ledger_status(&child.dir).unwrap().receipt;
+    assert!(
+        theirs.lineage_id.is_some(),
+        "made while a reference existed"
+    );
+    remove_authority(&v);
+    assert_eq!(
+        code(&lineage::select(&v.dir, Some(&old)).unwrap_err()),
+        "AUTHORITY_UNRESOLVED"
+    );
+    assert_eq!(
+        code(&lineage::select(&child.dir, Some(&theirs)).unwrap_err()),
+        "AUTHORITY_UNRESOLVED",
+        "a lineage that never held the authority does not take it"
+    );
+    assert!(
+        !anchor::authority_path(&default_root().unwrap(), &v.vault_id()).exists(),
+        "nothing was written"
+    );
+    assert_eq!(
+        code(&restore(&bk, &v.dir).unwrap_err()),
+        "AUTHORITY_UNRESOLVED"
+    );
+}
+
+/// F02: the destination is the PHYSICAL one: a link followed by `..` or by a missing suffix is
+/// checked where it really leads, and the anchor is written exactly there.
+#[test]
+fn f02_links_are_checked_where_they_really_lead() {
+    let mut v = V::init();
+    v.store.close();
+    let out = TempDir::new().unwrap();
+    std::fs::create_dir_all(v.dir.join("child")).unwrap();
+    let link = out.path().join("link");
+    link_dir(&v.dir.join("child"), &link);
+    for p in [
+        link.join("anchors"),
+        link.join("new").join("anchors"),
+        link.join("new").join("..").join("anchors"),
+    ] {
+        assert_eq!(
+            code(&lineage::add_location(&v.dir, &p).unwrap_err()),
+            "ANCHOR_LOCATION_UNSAFE",
+            "{}",
+            p.display()
+        );
+    }
+    // `link/..`: on Unix the parent of the link's TARGET (the vault); Windows folds `..` before it
+    // reaches the link (the parent of the link itself). Either way it is checked as resolved.
+    let up = link.join("..").join("anchors");
+    if cfg!(unix) {
+        assert_eq!(
+            code(&lineage::add_location(&v.dir, &up).unwrap_err()),
+            "ANCHOR_LOCATION_UNSAFE"
+        );
+    } else {
+        lineage::add_location(&v.dir, &up).unwrap();
+        assert!(anchor_path(&out.path().join("anchors"), &v.vault_id(), &v.lineage()).is_file());
+    }
+    // a link that leads outside the vault: written at the destination that was checked
+    let elsewhere = TempDir::new().unwrap();
+    std::fs::create_dir_all(elsewhere.path().join("sub")).unwrap();
+    let ok = out.path().join("ok");
+    link_dir(&elsewhere.path().join("sub"), &ok);
+    let s = lineage::add_location(&v.dir, &ok.join("extra")).unwrap();
+    assert_eq!(s.state, AnchorState::Consistent);
+    assert!(
+        anchor_path(
+            &elsewhere.path().join("sub").join("extra"),
+            &v.vault_id(),
+            &v.lineage()
+        )
+        .is_file()
+    );
+    // the vault's own path spelled in another case
+    let upper = PathBuf::from(v.dir.to_string_lossy().to_uppercase()).join("anchors");
+    assert_eq!(
+        code(&lineage::add_location(&v.dir, &upper).unwrap_err()),
+        "ANCHOR_LOCATION_UNSAFE"
+    );
+    v.reopen().unwrap();
+}
+
+/// F02: every write re-resolves its location: one that comes to lead into the vault is never
+/// written, and the vault loses its protected operations (the privacy action still completes).
+#[test]
+fn f02_a_location_that_comes_to_lead_into_the_vault_is_never_written() {
+    let mut v = V::init();
+    let a = v.remember("alpha");
+    v.store.close();
+    let out = TempDir::new().unwrap();
+    let elsewhere = TempDir::new().unwrap();
+    let link = out.path().join("l");
+    link_dir(elsewhere.path(), &link);
+    lineage::add_location(&v.dir, &link).unwrap();
+    unlink_dir(&link);
+    std::fs::create_dir_all(v.dir.join("inside")).unwrap();
+    link_dir(&v.dir.join("inside"), &link);
+    v.reopen().unwrap();
+    v.redact(&a);
+    assert!(!v.holds("alpha"));
+    v.store.close();
+    assert!(
+        std::fs::read_dir(v.dir.join("inside"))
+            .unwrap()
+            .next()
+            .is_none(),
+        "nothing was written inside the vault"
+    );
+    let s = v.status();
+    assert!(matches!(s.state, AnchorState::Lost(_)), "{:?}", s.state);
+    let e = backup_database(
+        &VaultPaths::new(&v.dir).db(),
+        &VaultPaths::new(&v.dir).backups().join("b2"),
+        Duration::from_secs(5),
+    )
+    .unwrap_err();
+    assert_eq!(code(&e), "ANCHOR_LOST");
+    unlink_dir(&link);
+}
+
+/// F02: an existing anchor directory that others can write is no independent evidence.
+#[test]
+fn f02_an_existing_anchor_directory_that_is_not_private_is_refused() {
+    let mut v = V::init();
+    v.store.close();
+    let extra = TempDir::new().unwrap();
+    let dir = extra.path().join(v.vault_id());
+    std::fs::create_dir_all(&dir).unwrap();
+    // Unix: open to everyone; Windows: a directory made this way inherits its parent's entries
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    assert_eq!(
+        code(&lineage::add_location(&v.dir, extra.path()).unwrap_err()),
+        "ANCHOR_LOCATION_UNSAFE"
+    );
+    v.reopen().unwrap();
+}
+
+/// F02: network and device spellings cannot be shown to be distinct from the vault: refused.
+#[cfg(windows)]
+#[test]
+fn f02_network_and_device_paths_are_refused() {
+    let mut v = V::init();
+    v.store.close();
+    let extra = TempDir::new().unwrap();
+    let s = extra.path().to_string_lossy().to_string();
+    let (drive, rest) = (&s[..1], &s[3..]);
+    for p in [
+        format!(r"\\localhost\{drive}$\{rest}"),
+        format!(r"\\?\UNC\localhost\{drive}$\{rest}"),
+        format!(r"\\.\{s}"),
+    ] {
+        assert_eq!(
+            code(&lineage::add_location(&v.dir, Path::new(&p)).unwrap_err()),
+            "ANCHOR_LOCATION_UNSAFE",
+            "{p}"
+        );
+    }
+    v.reopen().unwrap();
+}
+
+/// F03: two adoptions through two directory copies of the vault in use (two daemon locks, one
+/// authority): the switch is a compare-and-swap, so only one succeeds.
+#[test]
+fn f03_competing_adoptions_through_two_copies_cannot_both_succeed() {
+    let v = V::init();
+    let _ = v.remember("alpha");
+    let bk = v.backup("b1");
+    let (_t1, rb, _) = restore(&bk, &v.dir).unwrap();
+    let (_t2, rc, _) = restore(&bk, &v.dir).unwrap();
+    let (cb, cc) = (V::restored(&rb, &v.ws), V::restored(&rc, &v.ws));
+    cb.store.close();
+    cc.store.close();
+    v.store.close();
+    let copy = TempDir::new().unwrap();
+    let a2 = copy.path().join("vault");
+    copy_dir(&v.dir, &a2);
+    let (bd, a2d) = (cb.dir.clone(), a2.clone());
+    anchor::inject_before_authority(
+        &cc.dir,
+        Box::new(move || {
+            lineage::adopt(&bd, &a2d).unwrap();
+        }),
+    );
+    let e = lineage::adopt(&cc.dir, &v.dir).unwrap_err();
+    assert_eq!(code(&e), "AUTHORITY_CONFLICT", "{e}");
+    assert_eq!(cb.status().authority, AuthorityState::Authoritative);
+    assert_eq!(
+        cc.status().authority,
+        AuthorityState::NotAuthoritative(cb.lineage())
+    );
+    assert_eq!(selected(&cc), 0, "the loser never recorded holding it");
+}
+
+/// F03: the vault in use moved (another copy of it redacted and advanced the shared anchor) after
+/// its obligations were taken over: the switch is refused, nothing is lost.
+#[test]
+fn f03_an_adoption_does_not_switch_when_the_vault_in_use_moved_meanwhile() {
+    let v = V::init();
+    let (_a, b) = (v.remember("alpha"), v.remember("beta"));
+    let bk = v.backup("b1");
+    let (_t, rc, _) = restore(&bk, &v.dir).unwrap();
+    let cand = V::restored(&rc, &v.ws);
+    cand.store.close();
+    v.store.close();
+    let copy = TempDir::new().unwrap();
+    let a2 = copy.path().join("vault");
+    copy_dir(&v.dir, &a2);
+    let (owner, ws, a2d) = (v.owner.clone(), v.ws.clone(), a2.clone());
+    anchor::inject_before_authority(
+        &cand.dir,
+        Box::new(move || {
+            let (store, svc) = start(&a2d).unwrap();
+            let r = RedactionRequest {
+                memory_ids: vec![b],
+                ..Default::default()
+            };
+            let (plan, _) = svc.redact(&owner, &ws, r.clone(), None).unwrap();
+            svc.redact(&owner, &ws, r, Some(&plan.token)).unwrap();
+            store.close();
+        }),
+    );
+    let e = lineage::adopt(&cand.dir, &v.dir).unwrap_err();
+    assert_eq!(code(&e), "AUTHORITY_CONFLICT", "{e}");
+    assert!(matches!(
+        cand.status().authority,
+        AuthorityState::NotAuthoritative(_)
+    ));
+    assert!(cand.holds("beta"), "the candidate never took over");
+}
+
+/// F03: interrupted after the switch, before its audit record: the reference already names the
+/// candidate; a repeat completes the record once and reports the adoption as already done. A
+/// repeat for a candidate whose anchor is no longer consistent is not a success.
+#[test]
+fn f03_an_adoption_interrupted_after_the_switch_is_completed_by_a_repeat() {
+    let v = V::init();
+    let a = v.remember("alpha");
+    let bk = v.backup("b1");
+    let (_t, r, _) = restore(&bk, &v.dir).unwrap();
+    v.redact(&a);
+    v.store.close();
+    let child = V::restored(&r, &v.ws);
+    child.store.close();
+    inject_anchor_fault(&child.dir, Some(AnchorFault::AdoptAfterAuthority));
+    assert!(lineage::adopt(&child.dir, &v.dir).is_err());
+    assert_eq!(child.status().authority, AuthorityState::Authoritative);
+    assert_eq!(selected(&child), 0);
+    assert!(
+        !child.holds("alpha"),
+        "every obligation preceded the switch"
+    );
+    let again = lineage::adopt(&child.dir, &v.dir).unwrap();
+    assert!(again.already);
+    assert_eq!(selected(&child), 1);
+    assert_eq!(selected(&child), {
+        lineage::adopt(&child.dir, &v.dir).unwrap();
+        1
+    });
+    std::fs::remove_file(child.anchor_file()).unwrap();
+    assert_eq!(
+        code(&lineage::adopt(&child.dir, &v.dir).unwrap_err()),
+        "ANCHOR_LOST"
+    );
+}
+
+/// F03: the reference must name this lineage AND this instance.
+#[test]
+fn f03_an_authority_reference_for_another_instance_is_not_authority() {
+    let v = V::init();
+    let bk = v.backup("b1");
+    v.store.close();
+    let root = default_root().unwrap();
+    let mut auth = anchor::read_authority(&root, &v.vault_id())
+        .unwrap()
+        .unwrap();
+    auth.instance_id = "ins_another".into();
+    std::fs::write(
+        anchor::authority_path(&root, &v.vault_id()),
+        serde_json::to_vec(&auth).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(v.status().authority, AuthorityState::Lost(_)));
+    assert_eq!(
+        code(&restore(&bk, &v.dir).unwrap_err()),
+        "AUTHORITY_UNRESOLVED"
+    );
+    assert_eq!(
+        code(&lineage::select(&v.dir, None).unwrap_err()),
+        "AUTHORITY_CONFLICT"
+    );
+}
+
+/// F04: neither the ledger nor the database can record the degradation. The redaction is complete
+/// and committed; nothing in this process reports the anchor as kept; the next advancement
+/// records the degradation durably.
+#[test]
+fn f04_a_degradation_nothing_could_record_is_never_reported_as_protection() {
+    let v = V::init();
+    let (a, b) = (v.remember("alpha"), v.remember("beta"));
+    // twice each: the advancement before the commit and the one after it (the second one would
+    // otherwise already record what the first could not)
+    for f in [
+        AnchorFault::WriteFails,
+        AnchorFault::DegradedLedgerFails,
+        AnchorFault::DegradedDatabaseFails,
+    ] {
+        inject_anchor_fault(&v.dir, Some(f));
+        inject_anchor_fault(&v.dir, Some(f));
+    }
+    v.redact(&a);
+    assert!(!v.holds("alpha"), "committed: never withheld, never undone");
+    let degraded_rows = || -> i64 {
+        rusqlite::Connection::open(VaultPaths::new(&v.dir).db())
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM anchor_events WHERE kind = 'degraded'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let in_ledger = |v: &V| {
+        v.ledger()
+            .records
+            .iter()
+            .any(|r| matches!(r.body, Body::AnchorDegraded(_)))
+    };
+    assert!(!in_ledger(&v) && degraded_rows() == 0, "nothing durable");
+    match v.status().state {
+        AnchorState::Degraded(d) => assert!(d.contains("only this process"), "{d}"),
+        s => panic!("{s:?}"),
+    }
+    assert!(
+        memory_storage::ledger_status(&v.dir)
+            .unwrap()
+            .receipt
+            .lineage_id
+            .is_none()
+    );
+    let e = backup_database(
+        &VaultPaths::new(&v.dir).db(),
+        &VaultPaths::new(&v.dir).backups().join("b2"),
+        Duration::from_secs(5),
+    )
+    .unwrap_err();
+    assert_eq!(code(&e), "ANCHOR_DEGRADED");
+    // the next advancement records it
+    v.redact(&b);
+    assert!(in_ledger(&v) && degraded_rows() >= 1);
+    assert!(matches!(v.status().state, AnchorState::Degraded(_)));
+}
+
+/// Adoption and authority replacement never discard the candidate's unfulfilled derived-data purge
+/// obligation, never copy the superseded lineage's consent, and never bring redacted text back.
+#[test]
+fn adoption_keeps_purge_obligations_and_brings_back_no_consent_or_text() {
+    let v = V::init();
+    let a = v.remember("alpha");
+    let bk = v.backup("b1");
+    let (_t, r, _) = restore(&bk, &v.dir).unwrap();
+    v.redact(&a);
+    v.store.close();
+    let child = V::restored(&r, &v.ws);
+    child.store.close();
+    let db = VaultPaths::new(&child.dir).db();
+    let q = |sql: &str| -> i64 {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    };
+    // an unfulfilled obligation of the candidate (as a purge whose sweep had not run would leave)
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "INSERT INTO derived_purge_seq(workspace_id, seq) VALUES (?1, 7) ON CONFLICT(workspace_id) DO UPDATE SET seq = 7",
+            [&v.ws],
+        )
+        .unwrap();
+    lineage::adopt(&child.dir, &v.dir).unwrap();
+    assert!(q("SELECT COALESCE(MAX(seq), 0) FROM derived_purge_seq") >= 7);
+    assert_eq!(
+        q("SELECT COUNT(*) FROM consent_grants WHERE revoked_at_us IS NULL"),
+        0
+    );
+    assert!(!child.holds("alpha"));
+    let (_t2, r2, _) = restore(&bk, &child.dir).unwrap();
+    assert!(!holds(&r2.paths.db(), "alpha"));
+}
+
+/// F02: a protected backup kept inside an anchor directory (or around one) would carry the anchor
+/// along: refused, and nothing is written.
+#[test]
+fn f02_a_backup_inside_an_anchor_directory_is_refused() {
+    let v = V::init();
+    let inside = default_root().unwrap().join(v.vault_id()).join("backups");
+    std::fs::create_dir_all(&inside).unwrap();
+    let to = inside.join("b1");
+    let e =
+        backup_database(&VaultPaths::new(&v.dir).db(), &to, Duration::from_secs(5)).unwrap_err();
+    assert_eq!(code(&e), "ANCHOR_LOCATION_UNSAFE");
+    assert!(!to.exists());
+    std::fs::remove_dir(&inside).unwrap();
 }

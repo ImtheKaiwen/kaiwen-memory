@@ -116,74 +116,154 @@ pub fn authority_path(root: &Path, vault_id: &str) -> PathBuf {
     vault_dir(root, vault_id).join("authority.json")
 }
 
-/// The path with every existing prefix resolved (symbolic links, junctions, `..`), so that two
-/// spellings of one place compare equal. A component that does not exist yet is appended as is.
-fn resolved(p: &Path) -> PathBuf {
-    // `..` and `.` are folded first: a component that does not exist (`x/..`) cannot be resolved
-    // by the platform, and leaving it in place would let `vault/x/../a` look outside `vault`
-    let abs = lexical(&std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
-    let mut rest = Vec::new();
-    let mut cur = abs.as_path();
-    loop {
-        if let Ok(c) = std::fs::canonicalize(cur) {
-            let mut out = c;
-            for r in rest.iter().rev() {
-                out.push(r);
-            }
-            return out;
-        }
-        match (cur.parent(), cur.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_os_string());
-                cur = parent;
-            }
-            _ => return abs,
-        }
-    }
-}
-
-fn lexical(p: &Path) -> PathBuf {
-    use std::path::Component;
+/// The physical destination of `p`: the path the filesystem reaches, resolved component by
+/// component from the root. Each existing component is resolved by the platform (symbolic links,
+/// junctions), so a following `..` leaves the PHYSICAL directory, never the lexical one
+/// (`/outside/link/../a` with `link -> /vault/child` is `/vault/a`). A component that does not
+/// exist yet is kept as is (a later `..` removes it, as directory creation would), and the rest
+/// stays physical. An existing component that cannot be resolved (a dangling link) and a network
+/// or device path (UNC, `\\.\`, `\\?\UNC\`) are refused: their identity with a local path cannot
+/// be established here. Callers WRITE through the returned path, never through the spelling they
+/// were given, so what was checked is what is used.
+pub(crate) fn physical(p: &Path) -> Result<PathBuf, String> {
+    use std::path::{Component, Prefix};
+    let abs = std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let mut out = PathBuf::new();
-    for c in p.components() {
+    for c in abs.components() {
         match c {
+            Component::Prefix(x) => {
+                if !matches!(x.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+                    return Err(format!(
+                        "{} is a network or device path: only local paths are supported for an anchor location and the vault it protects",
+                        p.display()
+                    ));
+                }
+                out.push(c.as_os_str());
+            }
+            Component::RootDir => {
+                out.push(c.as_os_str());
+                if let Ok(r) = std::fs::canonicalize(&out) {
+                    out = plain(&r);
+                }
+            }
             Component::CurDir => {}
             Component::ParentDir => {
+                // `out` holds no link (every existing component was resolved): this is its
+                // physical parent
                 out.pop();
             }
-            other => out.push(other.as_os_str()),
+            Component::Normal(n) => {
+                let next = out.join(n);
+                match std::fs::symlink_metadata(&next) {
+                    Ok(_) => match std::fs::canonicalize(&next) {
+                        Ok(r) => out = plain(&r),
+                        Err(e) => {
+                            return Err(format!(
+                                "{} exists but cannot be resolved ({e}): a dangling link or an unsupported alias",
+                                next.display()
+                            ));
+                        }
+                    },
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => out = next,
+                    Err(e) => return Err(format!("{} cannot be inspected: {e}", next.display())),
+                }
+            }
         }
     }
-    out
+    let first = out.components().next();
+    if let Some(Component::Prefix(x)) = first
+        && !matches!(x.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    {
+        return Err(format!(
+            "{} resolves to a network or device path ({}): not supported",
+            p.display(),
+            out.display()
+        ));
+    }
+    Ok(out)
 }
 
-/// An anchor kept inside the vault directory is copied and restored together
-/// with it and adds no independence: refused, under any spelling of the path. The reverse (the
-/// vault inside the anchor directory) is refused too: copying one copies the other.
-pub fn check_safe_location(anchor_root: &Path, vault: &Path) -> Result<(), StoreError> {
+/// `\\?\C:\x` → `C:\x` (what Windows' resolution returns, in the form other tools accept).
+fn plain(p: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let mut it = p.components();
+    match it.next() {
+        Some(Component::Prefix(x)) => match x.kind() {
+            Prefix::VerbatimDisk(d) => {
+                let mut out = PathBuf::from(format!("{}:", d as char));
+                for c in it {
+                    out.push(c.as_os_str());
+                }
+                if out.as_os_str().len() == 2 {
+                    out.push(std::path::MAIN_SEPARATOR_STR);
+                }
+                out
+            }
+            _ => p.to_path_buf(),
+        },
+        _ => p.to_path_buf(),
+    }
+}
+
+/// Paths compared without regard to case on every platform: Windows and the default macOS
+/// filesystems ignore it, and on a case-sensitive one two paths that differ only in case are
+/// treated as the same place (a refusal, never a false claim of independence).
+fn same_or_within(a: &Path, b: &Path) -> bool {
+    let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    low(a).starts_with(low(b))
+}
+
+/// An anchor kept inside the vault directory (or a backup directory) is copied and restored
+/// together with it and adds no independence: refused, under any spelling of the path (links,
+/// junctions, `..`, case). The reverse (the protected directory inside the anchor directory) is
+/// refused too. Returns the PHYSICAL anchor root, the one every write must use.
+pub fn check_safe_location(anchor_root: &Path, protected: &Path) -> Result<PathBuf, StoreError> {
+    let unsafe_ = |m: String| blocked("ANCHOR_LOCATION_UNSAFE", m);
     if !anchor_root.is_absolute() {
-        return Err(blocked(
-            "ANCHOR_LOCATION_UNSAFE",
-            "an anchor location must be an absolute path",
+        return Err(unsafe_(
+            "an anchor location must be an absolute path".into(),
         ));
     }
-    let (mut a, mut v) = (resolved(anchor_root), resolved(vault));
-    if cfg!(windows) {
-        // Windows paths compare without regard to case
-        a = PathBuf::from(a.to_string_lossy().to_lowercase());
-        v = PathBuf::from(v.to_string_lossy().to_lowercase());
+    let a = physical(anchor_root).map_err(unsafe_)?;
+    let v = physical(protected).map_err(unsafe_)?;
+    if same_or_within(&a, &v) || same_or_within(&v, &a) {
+        return Err(unsafe_(format!(
+            "the anchor location {} (resolved: {}) is inside the protected directory {} (or contains it): a copy or restore of it would carry the anchor along. Choose a place outside it",
+            anchor_root.display(),
+            a.display(),
+            protected.display()
+        )));
     }
-    if a.starts_with(&v) || v.starts_with(&a) {
-        return Err(blocked(
-            "ANCHOR_LOCATION_UNSAFE",
-            format!(
-                "the anchor location {} is inside the vault directory {} (or contains it): a copy or restore of the vault would carry the anchor along. Choose a place outside the vault",
-                anchor_root.display(),
-                vault.display()
-            ),
-        ));
+    Ok(a)
+}
+
+/// An EXISTING anchor directory of this vault must be private to the current user (Unix: no group
+/// or other permission bits; Windows: no inherited entries and no principal besides the user,
+/// SYSTEM and Administrators). A directory this code creates is restricted when it is created.
+/// Checked at establishment and at every owner transition, not at every advancement.
+pub(crate) fn check_private(root: &Path, vault_id: &str) -> Result<(), StoreError> {
+    let dir = vault_dir(root, vault_id);
+    if !dir.is_dir() {
+        return Ok(());
     }
-    Ok(())
+    let s = crate::acl::check(&dir);
+    if s.restricted || cfg!(not(any(unix, windows))) {
+        return Ok(());
+    }
+    Err(blocked(
+        "ANCHOR_LOCATION_UNSAFE",
+        format!(
+            "the anchor directory {} is not private to this user ({}): an anchor others can write is no independent evidence",
+            dir.display(),
+            s.detail
+        ),
+    ))
+}
+
+/// The physical root of an anchor location of the vault at `vault`, checked for independence at
+/// the moment it is used.
+pub(crate) fn root_for(location: &str, vault: &Path) -> Result<PathBuf, StoreError> {
+    check_safe_location(&resolve(location)?, vault)
 }
 
 // ------------------------------------------------------------------------------- test seams
@@ -202,8 +282,37 @@ pub enum AnchorFault {
     AdoptAfterPrepared,
     /// Adoption: everything is applied and recorded, the authority is not switched yet.
     AdoptBeforeAuthority,
+    /// Adoption: the authority is switched, its audit record is not written yet.
+    AdoptAfterAuthority,
     /// The degraded marker cannot be written to the ledger either.
     DegradedLedgerFails,
+    /// The degraded marker cannot be written to the database either.
+    DegradedDatabaseFails,
+}
+
+type Hook = Box<dyn FnOnce() + Send>;
+static HOOKS: Mutex<Vec<(PathBuf, Hook)>> = Mutex::new(Vec::new());
+
+/// Test seam: run `f` once, in the owner transition of `vault`, after it verified everything and
+/// before it takes the authority lock to switch (deterministic interleaving of competing
+/// transitions).
+#[doc(hidden)]
+pub fn inject_before_authority(vault: &Path, f: Hook) {
+    HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((ledger::fault_key(vault), f));
+}
+
+pub(crate) fn before_authority(vault: &Path) {
+    let key = ledger::fault_key(vault);
+    let f = {
+        let mut h = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        h.iter().position(|(d, _)| *d == key).map(|i| h.remove(i).1)
+    };
+    if let Some(f) = f {
+        f();
+    }
 }
 
 static FAULTS: Mutex<Vec<(PathBuf, AnchorFault)>> = Mutex::new(Vec::new());
@@ -407,14 +516,66 @@ pub fn read_authority(root: &Path, vault_id: &str) -> Result<Option<Authority>, 
     }
 }
 
-pub(crate) fn write_authority(root: &Path, a: &Authority) -> Result<(), StoreError> {
+fn write_authority(root: &Path, a: &Authority) -> Result<Durability, StoreError> {
     let bytes = serde_json::to_vec_pretty(a).map_err(|e| StoreError::Internal(e.to_string()))?;
-    write_atomic(&vault_dir(root, &a.vault_id), "authority.json", &bytes).map(|_| ())
+    write_atomic(&vault_dir(root, &a.vault_id), "authority.json", &bytes)
 }
 
-/// `anchor.lock` in the vault's anchor directory: one advancement at a time, across processes.
-/// Lock order: daemon ownership, database write lock, `purge-ledger.lock`, then this. No holder of
-/// this lock waits for anything else; the wait is bounded.
+/// The ONE way the vault-level authority reference changes: a compare-and-swap under the vault's
+/// `anchor.lock` (shared by every directory of the vault, unlike a daemon lock). The reference
+/// must still name `expected` (lineage and instance; `None`: no reference), and `verify` (run
+/// under the same lock, so no anchor can advance meanwhile) must pass; otherwise nothing is
+/// written. Returns the durability class actually reached by the replacement.
+pub(crate) fn transition_authority(
+    root: &Path,
+    expected: Option<(&str, &str)>,
+    new: &Authority,
+    verify: impl FnOnce() -> Result<(), StoreError>,
+) -> Result<Durability, StoreError> {
+    let _l = lock(root, &new.vault_id)?;
+    let cur = read_authority(root, &new.vault_id).map_err(|e| {
+        blocked(
+            "AUTHORITY_INVALID",
+            format!("the authority reference is unreadable ({e}); it is not overwritten"),
+        )
+    })?;
+    let same = match (&cur, expected) {
+        (None, None) => true,
+        (Some(a), Some((l, i))) => a.lineage_id == l && a.instance_id == i,
+        _ => false,
+    };
+    if !same {
+        return Err(blocked(
+            "AUTHORITY_CONFLICT",
+            format!(
+                "the authority reference changed while this transition was being verified (it now names {}): nothing was switched",
+                cur.map_or_else(|| "no lineage".to_string(), |a| a.lineage_id)
+            ),
+        ));
+    }
+    verify()?;
+    write_authority(root, new)
+}
+
+/// Whether the anchor of `id` (establishment `anchor_id`) at `root` is a member of `ledger`'s
+/// chain. For use inside [`transition_authority`]'s `verify` (it takes no lock).
+pub(crate) fn anchor_on_chain(
+    root: &Path,
+    id: &Identity,
+    anchor_id: &str,
+    ledger: &Ledger,
+) -> bool {
+    matches!(
+        read_anchor(root, id, anchor_id, ledger),
+        Reading::OnChain(_)
+    )
+}
+
+/// `anchor.lock` in the vault's anchor directory: one advancement or authority transition at a
+/// time, across processes AND across every directory of the vault (it lives beside the authority
+/// reference, not in a vault directory). Lock order: daemon ownership, database write lock,
+/// `purge-ledger.lock`, then this. No holder of this lock waits for anything else; the wait is
+/// bounded.
 fn lock(root: &Path, vault_id: &str) -> Result<std::fs::File, StoreError> {
     let dir = vault_dir(root, vault_id);
     if !dir.is_dir() {
@@ -683,6 +844,36 @@ pub(crate) fn other_lineages(root: &Path, vault_id: &str, lineage: &str) -> Vec<
         .collect()
 }
 
+/// The vault directory of a connection (the directory of its database file).
+fn vault_of(c: &Connection) -> Option<PathBuf> {
+    c.path()
+        .filter(|p| !p.is_empty())
+        .and_then(|p| Path::new(p).parent().map(Path::to_path_buf))
+}
+
+/// The physical root of `location` for the vault `c` belongs to, checked for independence.
+fn root_of(c: &Connection, location: &str) -> Result<PathBuf, StoreError> {
+    match vault_of(c) {
+        Some(v) => root_for(location, &v),
+        None => resolve(location),
+    }
+}
+
+/// Degradations that neither the ledger nor the database could record: (vault, lineage, anchor id,
+/// reason). Kept for the life of this process only; the next anchor advancement retries the
+/// durable record. Never cleared by a later successful write, only by a new establishment.
+static UNRECORDED: Mutex<Vec<(PathBuf, String, String, String)>> = Mutex::new(Vec::new());
+
+fn unrecorded(c: &Connection, lineage: &str, anchor_id: &str) -> Option<String> {
+    let key = ledger::fault_key(&vault_of(c)?);
+    UNRECORDED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(v, l, a, _)| *v == key && l == lineage && a == anchor_id)
+        .map(|x| x.3.clone())
+}
+
 /// Read-only: what the database, the ledger, the anchor locations and the authority reference say
 /// together. `ledger` must have been read under the ledger lock by the caller.
 pub fn assess(c: &Connection, ledger: &Ledger) -> Result<Assessment, StoreError> {
@@ -759,8 +950,8 @@ pub fn assess(c: &Connection, ledger: &Ledger) -> Result<Assessment, StoreError>
         _ => 1,
     };
     for (i, loc) in locations.iter().enumerate() {
-        let found = match resolve(loc) {
-            Err(e) => AnchorState::Lost(format!("anchor location {loc} cannot be resolved: {e}")),
+        let found = match root_of(c, loc) {
+            Err(e) => AnchorState::Lost(format!("anchor location {loc} cannot be used: {e}")),
             Ok(root) => match read_anchor(&root, &id, &anchor_id, ledger) {
                 Reading::Missing => AnchorState::Lost(format!(
                     "the anchor at {} is missing",
@@ -798,16 +989,30 @@ pub fn assess(c: &Connection, ledger: &Ledger) -> Result<Assessment, StoreError>
                 None if db_degraded => AnchorState::Degraded(
                     "an anchor write failed (recorded in the database)".into(),
                 ),
-                None => AnchorState::Consistent,
+                None => match unrecorded(c, &id.lineage_id, &anchor_id) {
+                    Some(reason) => AnchorState::Degraded(format!(
+                        "{reason}; neither the ledger nor the database could record this, so only this process knows it: after a restart it is not detected"
+                    )),
+                    None => AnchorState::Consistent,
+                },
             }
         }
     };
-    // the authority reference lives beside the primary anchor
-    a.authority = match resolve(&locations[0]) {
+    // the authority reference lives beside the primary anchor; it must name this lineage AND this
+    // instance (another directory incarnation of the lineage is not the one that was selected)
+    a.authority = match root_of(c, &locations[0]) {
         Err(e) => AuthorityState::Lost(e.to_string()),
         Ok(root) => match read_authority(&root, &id.vault_id) {
             Err(e) => AuthorityState::Lost(e),
-            Ok(Some(auth)) if auth.lineage_id == id.lineage_id => AuthorityState::Authoritative,
+            Ok(Some(auth))
+                if auth.lineage_id == id.lineage_id && auth.instance_id == id.instance_id =>
+            {
+                AuthorityState::Authoritative
+            }
+            Ok(Some(auth)) if auth.lineage_id == id.lineage_id => AuthorityState::Lost(format!(
+                "the authority reference names this lineage with another instance ({}): it was not written for this directory",
+                auth.instance_id
+            )),
             Ok(Some(auth)) => AuthorityState::NotAuthoritative(auth.lineage_id),
             Ok(None)
                 if ever_selected(ledger, &id.lineage_id)
@@ -872,16 +1077,25 @@ fn advance_one(
             r.ledger_seq
         )),
         Reading::OnChain(r) if r.ledger_seq == ledger.seq() => Ok(()),
-        Reading::OnChain(_) => write_anchor(vault, root, &record_for(id, anchor_id, ledger))
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
+        Reading::OnChain(_) => match write_anchor(vault, root, &record_for(id, anchor_id, ledger)) {
+            Err(e) => Err(e.to_string()),
+            // the file was replaced, but whether the replacement persists is unknown: never
+            // reported as a kept anchor
+            Ok(Durability::DirectorySyncFailed) => Err(
+                "the anchor was replaced but its directory could not be flushed: its persistence is unknown".into(),
+            ),
+            Ok(_) => Ok(()),
+        },
     }
 }
 
 /// Move every anchor location of the current lineage forward to `ledger`'s head, which the
 /// caller has just written (under the ledger lock). Never moves an anchor back or sideways and
-/// never creates one. A failure does not fail the caller: it appends a durable `anchor_degraded`
-/// record (ledger, then the database as well), and says whether that record could be persisted.
+/// never creates one; every location is re-resolved and re-checked for independence here. A
+/// failure does not fail the caller (an owed privacy action is never withheld): it appends a
+/// durable `anchor_degraded` record (ledger, then the database as well) and says whether that
+/// record could be persisted. When NEITHER could, the degradation is kept in this process (so
+/// nothing here reports the anchor as kept) and the next advancement retries the record.
 pub(crate) fn advance(c: &Connection, vault: &Path, ledger: &mut Ledger) -> Advance {
     let Ok(Some(id)) = identity(c) else {
         return Advance::NotEstablished;
@@ -898,9 +1112,16 @@ pub(crate) fn advance(c: &Connection, vault: &Path, ledger: &mut Ledger) -> Adva
             }
         }
     }
-    let mut failure = None;
+    let key = ledger::fault_key(vault);
+    let pending = UNRECORDED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(v, l, a, _)| *v == key && *l == id.lineage_id && *a == anchor_id)
+        .map(|x| x.3.clone());
+    let mut failure = pending.map(|r| format!("{r} (recorded late)"));
     for loc in &locations {
-        let r = resolve(loc)
+        let r = root_for(loc, vault)
             .map_err(|e| e.to_string())
             .and_then(|root| advance_one(vault, &root, &id, &anchor_id, ledger));
         if let Err(e) = r {
@@ -919,16 +1140,27 @@ pub(crate) fn advance(c: &Connection, vault: &Path, ledger: &mut Ledger) -> Adva
     }));
     let in_ledger = !hit(vault, AnchorFault::DegradedLedgerFails)
         && ledger::write_ledger(vault, ledger).is_ok();
-    let in_db = c
-        .execute(
-            "INSERT OR IGNORE INTO anchor_events(lineage_id, kind, anchor_id, location, ledger_seq, ledger_head, at_us) VALUES (?1,'degraded',?2,NULL,?3,?4,?5)",
-            params![id.lineage_id, anchor_id, ledger.seq() as i64, ledger.head(), now_us()],
-        )
-        .is_ok();
-    Advance::Failed {
-        reason,
-        recorded: in_ledger || in_db,
+    let in_db = !hit(vault, AnchorFault::DegradedDatabaseFails)
+        && c
+            .execute(
+                "INSERT OR IGNORE INTO anchor_events(lineage_id, kind, anchor_id, location, ledger_seq, ledger_head, at_us) VALUES (?1,'degraded',?2,NULL,?3,?4,?5)",
+                params![id.lineage_id, anchor_id, ledger.seq() as i64, ledger.head(), now_us()],
+            )
+            .is_ok();
+    let recorded = in_ledger || in_db;
+    {
+        let mut u = UNRECORDED.lock().unwrap_or_else(|e| e.into_inner());
+        u.retain(|(v, l, a, _)| !(*v == key && *l == id.lineage_id && *a == anchor_id));
+        if !recorded {
+            u.push((
+                key,
+                id.lineage_id.clone(),
+                anchor_id.clone(),
+                reason.clone(),
+            ));
+        }
     }
+    Advance::Failed { reason, recorded }
 }
 
 // ------------------------------------------------------------------------------- establishment
@@ -974,8 +1206,8 @@ pub(crate) fn establish(
     id: &Identity,
     select: Option<&str>,
 ) -> Result<(), StoreError> {
-    let root = default_root()?;
-    check_safe_location(&root, vault)?;
+    let root = check_safe_location(&default_root()?, vault)?;
+    check_private(&root, &id.vault_id)?;
     let path = anchor_path(&root, &id.vault_id, &id.lineage_id);
     let anchor_id = match read_json::<AnchorRecord>(&path) {
         Ok(None) => {
@@ -1013,19 +1245,23 @@ pub(crate) fn establish(
     }
     if let Some(basis) = select {
         match read_authority(&root, &id.vault_id) {
-            Ok(None) => write_authority(
-                &root,
-                &Authority {
-                    format: AUTHORITY_FORMAT.into(),
-                    vault_id: id.vault_id.clone(),
-                    lineage_id: id.lineage_id.clone(),
-                    instance_id: id.instance_id.clone(),
-                    basis: basis.into(),
-                    previous_lineage_id: None,
-                    selected_at_us: now_us(),
-                },
-            )?,
-            Ok(Some(a)) if a.lineage_id == id.lineage_id => {}
+            Ok(None) => {
+                transition_authority(
+                    &root,
+                    None,
+                    &Authority {
+                        format: AUTHORITY_FORMAT.into(),
+                        vault_id: id.vault_id.clone(),
+                        lineage_id: id.lineage_id.clone(),
+                        instance_id: id.instance_id.clone(),
+                        basis: basis.into(),
+                        previous_lineage_id: None,
+                        selected_at_us: now_us(),
+                    },
+                    || Ok(()),
+                )?;
+            }
+            Ok(Some(a)) if a.lineage_id == id.lineage_id && a.instance_id == id.instance_id => {}
             Ok(Some(_)) | Err(_) => {
                 return Err(blocked(
                     "AUTHORITY_CONFLICT",
@@ -1138,8 +1374,8 @@ pub(crate) fn write_fresh(
     anchor_id: &str,
     ledger: &Ledger,
 ) -> Result<Durability, StoreError> {
-    let root = resolve(location)?;
-    check_safe_location(&root, vault)?;
+    let root = root_for(location, vault)?;
+    check_private(&root, &id.vault_id)?;
     let _l = lock(&root, &id.vault_id)?;
     write_anchor(vault, &root, &record_for(id, anchor_id, ledger))
 }

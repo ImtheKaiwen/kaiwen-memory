@@ -7,8 +7,8 @@
 //! records its transition in the ledger (anchored) and in the database.
 
 use crate::anchor::{
-    self, ANCHOR_FORMAT, AUTHORITY_FORMAT, AnchorFault, AnchorRecord, AnchorState, Assessment,
-    Authority, AuthorityState, Identity,
+    self, ANCHOR_FORMAT, AUTHORITY_FORMAT, Advance, AnchorFault, AnchorRecord, AnchorState,
+    Assessment, Authority, AuthorityState, Identity,
 };
 use crate::ledger::{self, Body, Ledger, Receipt};
 use crate::migrate::db_err;
@@ -73,13 +73,68 @@ fn read_ledger(dir: &Path, vault_id: &str) -> Result<Ledger, StoreError> {
 }
 
 /// Append records, write the ledger and move the anchor over them; mirror them in the database.
-fn record(o: &Owned, l: &mut Ledger, bodies: Vec<Body>) -> Result<(), StoreError> {
+/// Returns what became of the anchor: a transition that needs its evidence anchored checks it.
+fn record(o: &Owned, l: &mut Ledger, bodies: Vec<Body>) -> Result<Advance, StoreError> {
     for b in bodies {
         l.append(b);
     }
     ledger::write_ledger(&o.paths.dir, l)?;
-    anchor::advance(&o.conn, &o.paths.dir, l);
-    mirror(&o.conn, l, &o.id.lineage_id)
+    let adv = anchor::advance(&o.conn, &o.paths.dir, l);
+    mirror(&o.conn, l, &o.id.lineage_id)?;
+    Ok(adv)
+}
+
+/// The evidence a transition needs must be anchored before authority moves.
+fn anchored(adv: Advance, what: &str) -> Result<(), StoreError> {
+    match adv {
+        Advance::Advanced => Ok(()),
+        Advance::NotEstablished => Err(blocked(
+            "ANCHOR_UNESTABLISHED",
+            format!("{what}: this lineage has no established anchor"),
+        )),
+        Advance::Failed { reason, recorded } => Err(blocked(
+            "ANCHOR_DEGRADED",
+            format!(
+                "{what} is recorded in the ledger but its anchor could not be advanced ({reason}; the degraded state {}): authority was not moved",
+                if recorded {
+                    "is recorded"
+                } else {
+                    "could NOT be recorded durably"
+                }
+            ),
+        )),
+    }
+}
+
+/// Whether this ledger records that `lineage` HELD the authority: a `selected` record, which is
+/// written only after the reference named it (`init`, `select`, the last step of an adoption).
+/// An `adopted` record alone is not: it precedes the switch, which may not have happened.
+fn held(l: &Ledger, lineage: &str) -> bool {
+    l.records
+        .iter()
+        .any(|r| matches!(&r.body, Body::Selected(s) if s.lineage_id == lineage))
+}
+
+/// The recorded ancestors of this lineage (parent, grandparent, ...), from its own database.
+fn ancestors(c: &Connection, id: &Identity) -> Result<Vec<String>, StoreError> {
+    let mut out = Vec::new();
+    let mut next = id.parent_lineage_id.clone();
+    while let Some(p) = next {
+        if out.contains(&p) || out.len() > 1024 {
+            break;
+        }
+        next = c
+            .query_row(
+                "SELECT parent_lineage_id FROM vault_lineage WHERE lineage_id = ?1",
+                [&p],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .map_err(db_err)
+            .ok()
+            .flatten();
+        out.push(p);
+    }
+    Ok(out)
 }
 
 fn mirror(c: &Connection, l: &Ledger, lineage: &str) -> Result<(), StoreError> {
@@ -134,12 +189,29 @@ pub fn receipt_of(l: &Ledger, lineage: Option<&str>) -> Receipt {
 
 // ------------------------------------------------------------------------------- select
 
+/// What `lineage select` did: the assessment after it, and the durability class the authority
+/// reference reached (`None`: it already named this lineage, nothing was replaced).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Selection {
+    pub assessment: Assessment,
+    pub authority_durability: Option<&'static str>,
+}
+
 /// `lineage select`: make this vault's lineage the one in use, for a vault that has no authority
-/// reference (one upgraded from before schema 20). Refused when a reference names another lineage
-/// (that is an adoption) and, when other lineages of this vault are anchored or this lineage was
-/// selected before (the reference was lost), without a receipt for THIS lineage that the ledger
-/// covers.
-pub fn select(dir: &Path, evidence: Option<&Receipt>) -> Result<Assessment, StoreError> {
+/// reference. Refused when a reference names another lineage or instance (that is an adoption).
+///
+/// * Never selected and no other lineage of this vault anchored here (a vault upgraded from before
+///   schema 20): selected without evidence.
+/// * The reference is LOST (this lineage was selected before, or other lineages are anchored
+///   here): only with an owner receipt naming this lineage that its ledger covers, AND only when
+///   no other lineage is a plausible authority: every other lineage anchored here must be a
+///   recorded ancestor of this one, and this lineage's ledger must record that it held the
+///   authority. A historical receipt proves coverage, never current authority, so a superseded
+///   lineage never regains it; when the records cannot decide between lineages, it is refused
+///   (`AUTHORITY_UNRESOLVED`): recovering from that needs evidence this design does not have.
+///
+/// The switch itself is a compare-and-swap under the vault-level anchor lock.
+pub fn select(dir: &Path, evidence: Option<&Receipt>) -> Result<Selection, StoreError> {
     let o = own(dir)?;
     let _l = ledger::lock(dir)?;
     let mut l = read_ledger(dir, &o.id.vault_id)?;
@@ -147,16 +219,41 @@ pub fn select(dir: &Path, evidence: Option<&Receipt>) -> Result<Assessment, Stor
     if let Some(e) = a.refusal(false) {
         return Err(e);
     }
-    let root = anchor::resolve(&a.locations[0])?;
+    let root = anchor::root_for(&a.locations[0], dir)?;
+    anchor::check_private(&root, &o.id.vault_id)?;
     match anchor::read_authority(&root, &o.id.vault_id) {
-        Ok(Some(x)) if x.lineage_id == o.id.lineage_id => return Ok(a),
+        Ok(Some(x)) if x.lineage_id == o.id.lineage_id && x.instance_id == o.id.instance_id => {
+            // a repeat, or an interrupted selection: its audit record is completed
+            if !held(&l, &o.id.lineage_id) {
+                record(
+                    &o,
+                    &mut l,
+                    vec![Body::Selected(ledger::Selected {
+                        lineage_id: o.id.lineage_id.clone(),
+                        basis: x.basis.clone(),
+                        at_us: now_us(),
+                    })],
+                )?;
+            }
+            return Ok(Selection {
+                assessment: anchor::assess(&o.conn, &l)?,
+                authority_durability: None,
+            });
+        }
         Ok(Some(x)) => {
             return Err(blocked(
                 "AUTHORITY_CONFLICT",
-                format!(
-                    "lineage {} is already the one in use: replacing it is an explicit adoption (`lineage adopt`)",
-                    x.lineage_id
-                ),
+                if x.lineage_id == o.id.lineage_id {
+                    format!(
+                        "the authority reference names this lineage with another instance ({}): it was not written for this directory and is not overwritten",
+                        x.instance_id
+                    )
+                } else {
+                    format!(
+                        "lineage {} is already the one in use: replacing it is an explicit adoption (`lineage adopt`)",
+                        x.lineage_id
+                    )
+                },
             ));
         }
         Err(e) => {
@@ -167,15 +264,39 @@ pub fn select(dir: &Path, evidence: Option<&Receipt>) -> Result<Assessment, Stor
         }
         Ok(None) => {}
     }
-    if matches!(a.authority, AuthorityState::Lost(_))
-        && !evidence.is_some_and(|r| receipt_covers(&o, &l, r))
-    {
-        return Err(blocked(
-            "EVIDENCE_REQUIRED",
-            "other lineages of this vault are known here, or this lineage was selected before: selecting it needs an owner receipt that names this lineage and that its ledger covers (`--receipt`)",
-        ));
+    if matches!(a.authority, AuthorityState::Lost(_)) {
+        if !evidence.is_some_and(|r| receipt_covers(&o, &l, r)) {
+            return Err(blocked(
+                "EVIDENCE_REQUIRED",
+                "other lineages of this vault are known here, or this lineage was selected before: selecting it needs an owner receipt that names this lineage and that its ledger covers (`--receipt`)",
+            ));
+        }
+        let others = anchor::other_lineages(&root, &o.id.vault_id, &o.id.lineage_id);
+        if !others.is_empty() {
+            let mine = ancestors(&o.conn, &o.id)?;
+            let rivals: Vec<&String> = others.iter().filter(|x| !mine.contains(x)).collect();
+            if !rivals.is_empty() || !held(&l, &o.id.lineage_id) {
+                return Err(blocked(
+                    "AUTHORITY_UNRESOLVED",
+                    format!(
+                        "the authority reference is lost and other lineages of this vault are anchored here ({}); this lineage's records do not show that it superseded every one of them. A receipt proves what a ledger covered, never that its lineage is still the one in use, so no lineage is selected: resolving this needs evidence beyond this vault's records (not provided by this version)",
+                        if rivals.is_empty() {
+                            "this lineage never held the authority".to_string()
+                        } else {
+                            rivals
+                                .iter()
+                                .map(|s| s.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }
+                    ),
+                ));
+            }
+        }
     }
-    anchor::write_authority(&root, &authority_of(&o, "select", None))?;
+    anchor::before_authority(dir);
+    let durability =
+        anchor::transition_authority(&root, None, &authority_of(&o, "select", None), || Ok(()))?;
     record(
         &o,
         &mut l,
@@ -185,7 +306,10 @@ pub fn select(dir: &Path, evidence: Option<&Receipt>) -> Result<Assessment, Stor
             at_us: now_us(),
         })],
     )?;
-    anchor::assess(&o.conn, &l)
+    Ok(Selection {
+        assessment: anchor::assess(&o.conn, &l)?,
+        authority_durability: Some(durability.as_str()),
+    })
 }
 
 // ------------------------------------------------------------------------------- re-establish
@@ -309,7 +433,8 @@ pub fn reestablish(
 /// default one's. A different path is not proof of a different device.
 pub fn add_location(dir: &Path, location: &Path) -> Result<Assessment, StoreError> {
     let o = own(dir)?;
-    anchor::check_safe_location(location, dir)?;
+    let root = anchor::check_safe_location(location, dir)?;
+    anchor::check_private(&root, &o.id.vault_id)?;
     let _l = ledger::lock(dir)?;
     let mut l = read_ledger(dir, &o.id.vault_id)?;
     let a = anchor::assess(&o.conn, &l)?;
@@ -317,12 +442,7 @@ pub fn add_location(dir: &Path, location: &Path) -> Result<Assessment, StoreErro
         return Err(e);
     }
     let loc = location.to_string_lossy().to_string();
-    let same = |x: &str| {
-        anchor::resolve(x)
-            .ok()
-            .and_then(|p| std::path::absolute(p).ok())
-            == std::path::absolute(location).ok()
-    };
+    let same = |x: &str| anchor::root_for(x, dir).is_ok_and(|p| p == root);
     if a.locations.iter().any(|x| same(x)) {
         return Ok(a);
     }
@@ -355,8 +475,11 @@ pub struct Adoption {
     /// Obligations applied to the adopted vault's records by this adoption.
     pub applied: u64,
     pub retired_operations: u64,
-    /// The adopted lineage was already the one in use (a repeat): nothing was changed.
+    /// The adopted lineage was already the one in use (a repeat): nothing was changed, except
+    /// that an interrupted adoption's audit record is completed.
     pub already: bool,
+    /// The durability class the authority reference reached (`None` on a repeat).
+    pub authority_durability: Option<&'static str>,
 }
 
 /// `lineage adopt --from CURRENT`: make the restored lineage in `candidate` the one in use instead
@@ -366,9 +489,14 @@ pub struct Adoption {
 /// `LINEAGE_DIVERGED`: diverged histories are never merged). Then every redaction obligation the
 /// authority knows and the candidate lacks is recorded (`prepared`, anchored) and applied to the
 /// candidate with its exact recorded scope, the authority's operation identities are retired in
-/// the candidate, and an `adopted` record is anchored. The authority reference changes LAST.
-/// Interrupted anywhere, the authority is unchanged and a repeat completes it; the candidate's own
-/// start-up completes any recorded obligation either way.
+/// the candidate, and an `adopted` record is anchored; authority does not move unless every one of
+/// these was anchored. The authority reference changes LAST, as a compare-and-swap under the
+/// vault-level anchor lock: it must still name the vault in use (lineage and instance), whose
+/// ledger must be unchanged and whose anchor must still be on the chain whose obligations were
+/// taken over. Interrupted before the switch, the authority is unchanged and a repeat completes
+/// the adoption; interrupted after it (before the `selected` audit record), a repeat completes the
+/// record and reports the adoption as already done. The candidate's own start-up completes any
+/// recorded obligation either way.
 pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
     if std::path::absolute(candidate).ok() == std::path::absolute(current).ok() {
         return Err(StoreError::Invalid(
@@ -393,12 +521,29 @@ pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
     let c_lock = ledger::lock(candidate)?;
     let mut l = read_ledger(candidate, &c.id.vault_id)?;
     let ca = anchor::assess(&c.conn, &l)?;
+    // never a success (not even a repeat) for a candidate whose anchor is not consistent now
+    if let Some(e) = ca.refusal(false) {
+        return Err(e);
+    }
     let adopted_from = |l: &Ledger| {
         l.records.iter().any(|r| {
             matches!(&r.body, Body::Adopted(x) if x.lineage_id == c.id.lineage_id && x.from_lineage_id == cur.id.lineage_id)
         })
     };
     if ca.authority == AuthorityState::Authoritative && adopted_from(&l) {
+        // a repeat, or an adoption interrupted after the switch: its audit record is completed
+        if !held(&l, &c.id.lineage_id) {
+            let adv = record(
+                &c,
+                &mut l,
+                vec![Body::Selected(ledger::Selected {
+                    lineage_id: c.id.lineage_id.clone(),
+                    basis: "adopt".into(),
+                    at_us: now_us(),
+                })],
+            )?;
+            anchored(adv, "the completion of the adoption")?;
+        }
         return Ok(Adoption {
             lineage_id: c.id.lineage_id.clone(),
             from_lineage_id: cur.id.lineage_id.clone(),
@@ -408,14 +553,21 @@ pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
             applied: 0,
             retired_operations: 0,
             already: true,
+            authority_durability: None,
         });
     }
     if let Some(e) = cur_assess.refusal(true) {
         return Err(e);
     }
-    if let Some(e) = ca.refusal(false) {
-        return Err(e);
+    // one authority reference: both lineages must use the same primary anchor directory
+    let root = anchor::root_for(&ca.locations[0], candidate)?;
+    if anchor::root_for(&cur_assess.locations[0], current)? != root {
+        return Err(blocked(
+            "AUTHORITY_CONFLICT",
+            "the candidate and the vault in use keep their primary anchors in different directories, so they do not share one authority reference",
+        ));
     }
+    anchor::check_private(&root, &c.id.vault_id)?;
     let boundary_on_chain = match (&c.id.source_seq, &c.id.source_head) {
         (Some(seq), Some(head)) => cur_ledger.contains_receipt(&Receipt {
             vault_id: c.id.vault_id.clone(),
@@ -455,7 +607,12 @@ pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
             l.append(Body::Prepared(m.clone()));
         }
         ledger::write_ledger(candidate, &l)?;
-        anchor::advance(&c.conn, candidate, &mut l);
+        // owed from here whatever happens (the candidate's start completes them); authority only
+        // moves once they are anchored
+        anchored(
+            anchor::advance(&c.conn, candidate, &mut l),
+            "the superseded lineage's obligations",
+        )?;
     }
     if anchor::hit(candidate, AnchorFault::AdoptAfterPrepared) {
         return Err(StoreError::Internal(
@@ -532,7 +689,7 @@ pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
         matches!(&r.body, Body::Adopted(x) if x.lineage_id == c.id.lineage_id && x.from_lineage_id == cur.id.lineage_id && x.from_head == cur_ledger.head())
     });
     if !already_recorded {
-        record(
+        let adv = record(
             &c,
             &mut l,
             vec![Body::Adopted(ledger::Adopted {
@@ -544,6 +701,7 @@ pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
                 at_us,
             })],
         )?;
+        anchored(adv, "the adoption record")?;
     }
     let after = anchor::assess(&c.conn, &l)?;
     if let Some(e) = after.refusal(false) {
@@ -555,12 +713,44 @@ pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
             "injected fault: adoption before the authority switch".into(),
         ));
     }
-    // 4. LAST: the vault-level authority reference names the adopted lineage
-    let root = anchor::resolve(&after.locations[0])?;
-    anchor::write_authority(
+    // the vault in use must not have moved since its obligations were taken over (its daemon lock
+    // is held; another directory copy of it would have to advance the shared anchor, which the
+    // compare-and-swap below sees)
+    {
+        let _cl = ledger::lock(current)?;
+        let now = read_ledger(current, &cur.id.vault_id)?;
+        if now.seq() != cur_ledger.seq() || now.head() != cur_ledger.head() {
+            return Err(blocked(
+                "AUTHORITY_CONFLICT",
+                "the ledger of the vault in use changed during the adoption: nothing was switched; run the adoption again",
+            ));
+        }
+    }
+    // 4. LAST: the vault-level authority reference names the adopted lineage. A compare-and-swap
+    //    under the vault-level anchor lock: it must still name the vault in use, whose anchor must
+    //    still be on the ledger chain whose obligations were taken over.
+    anchor::before_authority(candidate);
+    let cur_anchor = cur_assess.anchor_id.clone().unwrap_or_default();
+    let durability = anchor::transition_authority(
         &root,
+        Some((&cur.id.lineage_id, &cur.id.instance_id)),
         &authority_of(&c, "adopt", Some(cur.id.lineage_id.clone())),
+        || {
+            if anchor::anchor_on_chain(&root, &cur.id, &cur_anchor, &cur_ledger) {
+                Ok(())
+            } else {
+                Err(blocked(
+                    "AUTHORITY_CONFLICT",
+                    "the anchor of the vault in use moved beyond the ledger whose obligations were taken over (another copy of it advanced): nothing was switched",
+                ))
+            }
+        },
     )?;
+    if anchor::hit(candidate, AnchorFault::AdoptAfterAuthority) {
+        return Err(StoreError::Internal(
+            "injected fault: adoption after the authority switch".into(),
+        ));
+    }
     record(
         &c,
         &mut l,
@@ -580,5 +770,6 @@ pub fn adopt(candidate: &Path, current: &Path) -> Result<Adoption, StoreError> {
         applied,
         retired_operations: retired,
         already: false,
+        authority_durability: Some(durability.as_str()),
     })
 }

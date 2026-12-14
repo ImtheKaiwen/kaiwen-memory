@@ -960,10 +960,17 @@ pub fn status(c: &Connection, paths: &VaultPaths) -> Result<LedgerStatus, StoreE
         legacy_unimported,
         receipt: Receipt {
             // a receipt names its lineage (and can serve as owner evidence for it) only while the
-            // anchor is consistent: one made from a lost, invalid or rolled-back state is not
-            // evidence of anything (ADR-0053)
+            // anchor is consistent AND the authority reference is present: one made from a lost,
+            // invalid, degraded or rolled-back state, or after the authority became unresolved,
+            // is not evidence of anything (no circular evidence; ADR-0053)
             lineage_id: match crate::anchor::assess(c, &ledger)? {
-                a if a.state == crate::anchor::AnchorState::Consistent => {
+                a if a.state == crate::anchor::AnchorState::Consistent
+                    && matches!(
+                        a.authority,
+                        crate::anchor::AuthorityState::Authoritative
+                            | crate::anchor::AuthorityState::NotAuthoritative(_)
+                    ) =>
+                {
                     a.identity.map(|i| i.lineage_id)
                 }
                 _ => None,

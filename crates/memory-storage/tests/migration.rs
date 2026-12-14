@@ -1315,6 +1315,7 @@ fn a_schema_19_vault_gets_a_legacy_lineage_a_baseline_anchor_and_no_authority_by
     assert_eq!(
         memory_storage::lineage::select(d.path(), None)
             .unwrap()
+            .assessment
             .authority,
         AuthorityState::Authoritative
     );
