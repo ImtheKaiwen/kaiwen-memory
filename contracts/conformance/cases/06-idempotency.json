@@ -1,0 +1,108 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "06-idempotency",
+  "covers": [
+    "Idempotency-Key",
+    "IDEMPOTENCY_MISMATCH",
+    "duplicate request"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-idem"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "once",
+        "content": "once content"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "m": "/memory/id"
+      },
+      "headers": {
+        "Idempotency-Key": "conf-k1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "headers": {
+        "Idempotency-Key": "conf-k1"
+      },
+      "body": {
+        "title": "once",
+        "content": "once content"
+      },
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/memory/id": "{m}",
+          "/memory/revision": 1,
+          "/replayed": true
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "headers": {
+        "Idempotency-Key": "conf-k1"
+      },
+      "body": {
+        "title": "other",
+        "content": "x"
+      },
+      "expect": {
+        "status": 422,
+        "code": "IDEMPOTENCY_MISMATCH"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "twice",
+        "content": "twice content"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "twice",
+        "content": "twice content"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories",
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 3
+        }
+      }
+    }
+  ]
+}

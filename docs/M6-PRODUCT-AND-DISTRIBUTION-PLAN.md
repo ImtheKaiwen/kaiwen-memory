@@ -63,6 +63,8 @@ Workspace: Rust edition 2024, `rust-version = 1.99`, **`publish = false` for eve
 | Daemon lifecycle | `shutdown` (admin) | `init`, `start`, `stop`, `serve` | | supervisor/service install (needs approval, ARCHITECTURE "no background service without approval") |
 | Agent integrations | — | `connect/disconnect`, `integration doctor/rotate/package` | | discovery + permission preview API for onboarding |
 
+**WP-06C outcome (2026-12-15, draft PR):** G6 audited (seven list endpoints have no pagination; additive pagination proposed), G7 and G8 done (generated `contracts/api-catalogue.json`: error codes with status, retry rule and surface; version identities; `kaiwen-memory version`), G1/G2 designed in [ADR-0055](adr/0055-ui-transport-and-authentication-boundary.md) (Proposed), G3/G4/G5/G9 deferred, G10 confirmed not exposed ([report](reports/M6-WP06C-API-FOUNDATION.md)).
+
 **API gaps that block planned features** (each is a WP-06C design item, not an approval to expose):
 
 1. **G1 – Browser/webview access.** The daemon refuses every request carrying `Origin` and emits no CORS. A browser page and a Tauri webview (which sends an origin) therefore cannot call it. Proposed: Desktop calls the daemon from the Tauri Rust side only (§6.4); local Web uses a same-origin design served by the daemon itself with a cookie-bound, CSRF-protected UI session (§6.5). Needs an ADR (transport and authentication change) and a security review.
@@ -77,6 +79,8 @@ Workspace: Rust edition 2024, `rust-version = 1.99`, **`publish = false` for eve
 10. **G10 – Branch/merge, historical and dense/hybrid surfaces** stay internal until their own gates (ADR-0054 review, hidden-row caps, end-to-end deadline, v2 evaluation) are met.
 
 ## 5. SDK architecture [Proposed]
+
+**WP-06C:** retry and idempotency are now recorded per operation in the generated catalogue (10 operations honour `Idempotency-Key`, 1 is deduplicated by event id, 34 are never retried automatically); shared conformance cases exist in `contracts/conformance/`. Proposed generators: openapi-python-client (Python) and openapi-typescript + openapi-fetch (TypeScript), pending approval of the acquisition request ([report §06C.3](reports/M6-WP06C-API-FOUNDATION.md#06c3-sdk-generation-and-tooling-evaluation-only-nothing-installed)).
 
 **Layers.** (1) *Transport and schema layer* generated from `contracts/openapi.json` at a pinned contract version, never edited by hand (DEVELOPMENT "never manually patch generated SDKs"). (2) *Idiomatic public layer* written by hand: resource-oriented clients (`client.memories.update(...)`), typed results, no generated names leaking into the public API. Only operations marked stable in the contract are exposed; experimental, owner-offline and internal capabilities are not (§4).
 
@@ -360,5 +364,9 @@ Observed 2026-12-14 (GitHub/npm metadata). "Use" = architectural reference (Ref)
 | D-11 | Code-signing identities and update channel | first installer |
 | D-12 | Node and Python minimum versions supported by the SDKs | WP-06D/E |
 | D-13 | Authorization of WP-06N (Antigravity, incl. live checks) and WP-06O (Git evidence hooks) in their proposed slots | before 06N/06O |
+| D-16 | Accept ADR-0055 (UI boundary) and the review required before implementing it | WP-06K/06L |
+| D-17 | Approve generator acquisition (openapi-python-client, openapi-typescript/openapi-fetch) | WP-06D/06E |
+| D-18 | Package names and npm scope creation (`kaiwen-memory` on PyPI, `@kaiwen-technologies/memory` or `kaiwen-memory` on npm) | first SDK distribution |
+| D-19 | Pagination for the seven unbounded list endpoints (G6) | WP-06I |
 | D-15 | Privacy and retention contract for persistent drafts (until then: session-only drafts) | WP-06H/06I |
 | D-14 | npm/Python licence and vulnerability audit tooling | WP-06F/D |

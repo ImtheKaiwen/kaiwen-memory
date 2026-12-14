@@ -997,3 +997,24 @@ fn lineage_owner_workflow_through_the_cli() {
     let ls = run_in(&live, &["lineage", "status", "--json"]).json();
     assert_eq!(ls["authority"]["authority"], "not_authoritative");
 }
+
+/// WP-06C: the version identities are printed without a vault or a daemon.
+#[test]
+fn version_reports_product_api_contract_and_schema_without_a_vault() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_kaiwen-memory"))
+        .args(["version", "--json"])
+        .env("KAIWEN_MEMORY_DIR", "Z:/definitely/not/a/vault")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["product"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["api"], "v1");
+    assert_eq!(v["contract"], memory_protocol::openapi::CONTRACT_VERSION);
+    assert_eq!(v["schema"], memory_storage::migrate::latest());
+    let plain = std::process::Command::new(env!("CARGO_BIN_EXE_kaiwen-memory"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&plain.stdout).starts_with("kaiwen-memory "));
+}

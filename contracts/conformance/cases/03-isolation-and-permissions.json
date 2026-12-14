@@ -1,0 +1,105 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "03-isolation-and-permissions",
+  "covers": [
+    "workspace isolation",
+    "FORBIDDEN",
+    "NOT_FOUND"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-a"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "a": "/id"
+      }
+    },
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-b"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "b": "/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/principals",
+      "body": {
+        "name": "conf-reader",
+        "kind": "user"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "reader": "/token",
+        "reader_id": "/principal/id"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workspaces/{a}/grants/{reader_id}",
+      "body": {
+        "read": true
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "{reader}",
+      "method": "GET",
+      "path": "/v1/workspaces/{a}/memories",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "{reader}",
+      "method": "GET",
+      "path": "/v1/workspaces/{b}/memories",
+      "expect": {
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "as": "{reader}",
+      "method": "POST",
+      "path": "/v1/workspaces/{a}/memories",
+      "body": {
+        "title": "x"
+      },
+      "expect": {
+        "status": 403,
+        "code": "FORBIDDEN"
+      }
+    },
+    {
+      "as": "{reader}",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-c"
+      },
+      "expect": {
+        "status": 403,
+        "code": "FORBIDDEN"
+      }
+    }
+  ]
+}

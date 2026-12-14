@@ -1,0 +1,26 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "01-health-and-compatibility",
+  "covers": [
+    "health",
+    "versions"
+  ],
+  "steps": [
+    {
+      "as": "anonymous",
+      "method": "GET",
+      "path": "/v1/health",
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/api_version": "v1",
+          "/status": "ok"
+        },
+        "present": [
+          "/version",
+          "/schema_version"
+        ]
+      }
+    }
+  ]
+}

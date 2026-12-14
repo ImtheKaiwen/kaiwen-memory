@@ -1,0 +1,115 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "10-redaction-and-stale-references",
+  "covers": [
+    "redaction",
+    "stale cached reference"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-redact"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "to erase",
+        "content": "conf-secret-text"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "m": "/memory/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/redactions",
+      "body": {
+        "memory_ids": [
+          "{m}"
+        ],
+        "dry_run": true
+      },
+      "expect": {
+        "status": 200,
+        "present": [
+          "/token"
+        ]
+      },
+      "save": {
+        "t": "/token"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/redactions",
+      "body": {
+        "memory_ids": [
+          "{m}"
+        ],
+        "confirm": "{t}"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/redactions",
+      "body": {
+        "memory_ids": [
+          "{m}"
+        ],
+        "confirm": "{t}"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}",
+      "expect": {
+        "status": 200,
+        "equals": {
+          "/content": "[redacted]"
+        },
+        "not_contains": "conf-secret-text"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/{m}/history?include_content=true",
+      "expect": {
+        "status": 200,
+        "not_contains": "conf-secret-text"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/search",
+      "body": {
+        "query": "conf-secret-text"
+      },
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 0
+        }
+      }
+    }
+  ]
+}

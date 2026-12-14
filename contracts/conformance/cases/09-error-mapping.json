@@ -1,0 +1,81 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "09-error-mapping",
+  "covers": [
+    "NOT_FOUND",
+    "METHOD_NOT_ALLOWED",
+    "UNSUPPORTED_MEDIA_TYPE",
+    "INVALID_ARGUMENT"
+  ],
+  "steps": [
+    {
+      "as": "owner",
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-err"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/no-such-route",
+      "expect": {
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/workspaces",
+      "expect": {
+        "status": 405,
+        "code": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "content_type": "text/plain",
+      "raw_body": "{\"title\":\"x\"}",
+      "expect": {
+        "status": 415,
+        "code": "UNSUPPORTED_MEDIA_TYPE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "raw_body": "{not json",
+      "expect": {
+        "status": 400,
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "body": {
+        "title": "x",
+        "surprise": 1
+      },
+      "expect": {
+        "status": 400,
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories/mem_unknown",
+      "expect": {
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

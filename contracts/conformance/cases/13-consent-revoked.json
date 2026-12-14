@@ -1,0 +1,186 @@
+{
+  "format": "kaiwen-conformance/1",
+  "id": "13-consent-revoked",
+  "covers": [
+    "consent",
+    "CONSENT_NOT_CURRENT",
+    "Kaiwen-Operation",
+    "sharing firewall setup"
+  ],
+  "steps": [
+    {
+      "method": "POST",
+      "path": "/v1/workspaces",
+      "body": {
+        "name": "conf-consent"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "ws": "/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/principals",
+      "body": {
+        "name": "conf-agent",
+        "kind": "agent"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "agent": "/token",
+        "aid": "/principal/id"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workspaces/{ws}/grants/{aid}",
+      "body": {
+        "read": true,
+        "write": true
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workspaces/{ws}/sharing/providers",
+      "body": {
+        "name": "external",
+        "level": "external"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workspaces/{ws}/sharing/bindings",
+      "body": {
+        "principal_id": "{aid}",
+        "destination": "external"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workspaces/{ws}/sharing/defaults",
+      "body": {
+        "principal_id": "{aid}",
+        "privacy": "shareable"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "{agent}",
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/sessions",
+      "body": {
+        "client_type": "claude-code",
+        "conversation": "00112233445566778899aabbccddeeff"
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "sid": "/id"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/consents",
+      "body": {
+        "principal_id": "{aid}",
+        "client": "claude-code",
+        "conversation": "00112233445566778899aabbccddeeff",
+        "capture": true,
+        "read": true
+      },
+      "expect": {
+        "status": 201
+      },
+      "save": {
+        "gen": "/generation"
+      }
+    },
+    {
+      "as": "{agent}",
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "headers": {
+        "Kaiwen-Operation": {
+          "id": "00000000000000000000000000000001",
+          "tool": "memory_remember",
+          "client": "claude-code",
+          "conversation": "00112233445566778899aabbccddeeff",
+          "session_id": "{sid}",
+          "generation": "{gen}"
+        }
+      },
+      "body": {
+        "title": "allowed",
+        "content": "while consent is current",
+        "origin_session_id": "{sid}"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/consents/revoke",
+      "body": {
+        "principal_id": "{aid}",
+        "client": "claude-code",
+        "conversation": "00112233445566778899aabbccddeeff"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "{agent}",
+      "method": "POST",
+      "path": "/v1/workspaces/{ws}/memories",
+      "headers": {
+        "Kaiwen-Operation": {
+          "id": "00000000000000000000000000000002",
+          "tool": "memory_remember",
+          "client": "claude-code",
+          "conversation": "00112233445566778899aabbccddeeff",
+          "session_id": "{sid}",
+          "generation": "{gen}"
+        }
+      },
+      "body": {
+        "title": "refused",
+        "content": "after revocation",
+        "origin_session_id": "{sid}"
+      },
+      "expect": {
+        "status": 403,
+        "code": "CONSENT_NOT_CURRENT"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{ws}/memories",
+      "expect": {
+        "status": 200,
+        "length": {
+          "/items": 1
+        },
+        "not_contains": "after revocation"
+      }
+    }
+  ]
+}
