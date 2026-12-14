@@ -317,6 +317,8 @@ pub enum AnchorFault {
     DirRestrictIneffective,
     /// Anchor directory creation stops after restriction and marker, before publication.
     DirBeforePublish,
+    /// Another account places an entry in the new anchor directory before it is restricted.
+    DirPlantedEntry,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -520,6 +522,16 @@ pub fn ensure_anchor_dir(root: &Path, vault_id: &str) -> Result<PathBuf, StoreEr
     if dir.is_dir() {
         return Ok(dir);
     }
+    let occupied = |d: &Path| std::fs::symlink_metadata(d).is_ok() && !d.is_dir();
+    if occupied(&dir) {
+        return Err(blocked(
+            "ANCHOR_LOCATION_UNSAFE",
+            format!(
+                "{} exists and is not a directory: it is not replaced",
+                dir.display()
+            ),
+        ));
+    }
     std::fs::create_dir_all(root).map_err(|e| io("cannot create the anchor root", e))?;
     let tmp = root.join(format!(".{vault_id}.{}.tmp", new_id("d")));
     {
@@ -545,6 +557,9 @@ pub fn ensure_anchor_dir(root: &Path, vault_id: &str) -> Result<PathBuf, StoreEr
     if hit(key, AnchorFault::DirAfterCreate) {
         return Err(injected("anchor directory created, not restricted"));
     }
+    if hit(key, AnchorFault::DirPlantedEntry) {
+        let _ = std::fs::write(tmp.join("planted.anchor.json"), b"{}");
+    }
     if hit(key, AnchorFault::DirRestrictIneffective) {
         // the restriction did not take: the directory stays (or becomes) readable by others
         #[cfg(unix)]
@@ -565,8 +580,27 @@ pub fn ensure_anchor_dir(root: &Path, vault_id: &str) -> Result<PathBuf, StoreEr
             ),
         )));
     }
-    std::fs::write(tmp.join(DIR_MARKER), ANCHOR_FORMAT)
-        .map_err(|e| clean(io("cannot write the anchor directory marker", e)))?;
+    // nothing may have been placed in it before it was restricted (another account, a custom root)
+    if std::fs::read_dir(&tmp).map_or(true, |mut r| r.next().is_some()) {
+        return Err(clean(blocked(
+            "ANCHOR_LOCATION_UNSAFE",
+            "the new anchor directory was not empty when it became private: it is not published",
+        )));
+    }
+    // Unix: a rename onto an existing EMPTY directory replaces it; a published directory is never
+    // empty, so no later publication can replace it (flushed before publication). Windows never
+    // replaces an existing directory by a rename, and a file kept open there by a scanner would
+    // block the rename: no marker.
+    #[cfg(unix)]
+    {
+        let w = std::fs::File::create(tmp.join(DIR_MARKER)).and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(ANCHOR_FORMAT.as_bytes())?;
+            f.sync_all()
+        });
+        w.and_then(|()| std::fs::File::open(&tmp)?.sync_all())
+            .map_err(|e| clean(io("cannot write the anchor directory marker", e)))?;
+    }
     if hit(key, AnchorFault::DirBeforePublish) {
         return Err(injected("anchor directory restricted, not published"));
     }
@@ -579,7 +613,28 @@ pub fn ensure_anchor_dir(root: &Path, vault_id: &str) -> Result<PathBuf, StoreEr
     if let Some(f) = hook {
         f();
     }
-    match std::fs::rename(&tmp, &dir) {
+    if occupied(&dir) {
+        return Err(clean(blocked(
+            "ANCHOR_LOCATION_UNSAFE",
+            format!(
+                "{} exists and is not a directory: it is not replaced",
+                dir.display()
+            ),
+        )));
+    }
+    // Windows refuses to rename a directory while another program (a scanner, an indexer) holds a
+    // handle inside it: a few bounded attempts, only while nothing exists at the canonical name
+    let mut r = std::fs::rename(&tmp, &dir);
+    for _ in 0..10 {
+        match &r {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !dir.exists() => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                r = std::fs::rename(&tmp, &dir);
+            }
+            _ => break,
+        }
+    }
+    match r {
         Ok(()) => {
             #[cfg(unix)]
             if let Ok(d) = std::fs::File::open(root) {

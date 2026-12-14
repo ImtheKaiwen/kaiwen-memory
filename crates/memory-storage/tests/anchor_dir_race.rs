@@ -82,7 +82,11 @@ fn a_first_creation_publishes_a_private_directory_with_its_marker() {
     let dir = ensure_anchor_dir(&root, &id).unwrap();
     assert_eq!(dir, root.join(&id));
     assert!(acl::check(&dir).restricted, "{}", acl::check(&dir).detail);
-    assert!(dir.join(DIR_MARKER).is_file(), "published non-empty");
+    assert_eq!(
+        dir.join(DIR_MARKER).is_file(),
+        cfg!(unix),
+        "Unix: published non-empty"
+    );
     assert!(temporaries(&root, &id).is_empty());
     cleanup(&root, &id);
 }
@@ -119,7 +123,7 @@ fn an_interruption_never_leaves_a_partial_canonical_directory() {
         // a later creation is unaffected by the leftover and never adopts it
         let dir = ensure_anchor_dir(&root, &id).unwrap();
         assert!(acl::check(&dir).restricted);
-        assert!(dir.join(DIR_MARKER).is_file());
+        assert_eq!(dir.join(DIR_MARKER).is_file(), cfg!(unix));
         assert!(
             left[0].exists(),
             "another operation's temporary is not touched"
@@ -232,7 +236,7 @@ fn a_new_vault_publishes_its_anchor_directory_with_the_marker_and_records() {
         })
         .unwrap();
     let a = root().join(&id);
-    assert!(a.join(DIR_MARKER).is_file());
+    assert_eq!(a.join(DIR_MARKER).is_file(), cfg!(unix));
     assert!(a.join("authority.json").is_file());
     assert!(acl::check(&a).restricted);
 }
@@ -252,12 +256,36 @@ fn nothing_is_visible_at_the_canonical_name_before_it_is_private() {
             *s2.lock().unwrap() = Some((
                 r2.join(&id2).exists(),
                 tmp.len(),
-                tmp.first()
-                    .map(|t| acl::check(t).restricted && t.join(DIR_MARKER).is_file()),
+                tmp.first().map(|t| {
+                    acl::check(t).restricted && t.join(DIR_MARKER).is_file() == cfg!(unix)
+                }),
             ));
         }),
     );
     ensure_anchor_dir(&root, &id).unwrap();
     assert_eq!(*seen.lock().unwrap(), Some((false, 1, Some(true))));
     cleanup(&root, &id);
+}
+
+/// A file (not a directory) at the canonical name is never replaced by a publication.
+#[test]
+fn a_file_at_the_canonical_name_is_refused_and_kept() {
+    let (root, id) = (root(), fresh_id());
+    std::fs::write(root.join(&id), b"not a directory").unwrap();
+    let e = ensure_anchor_dir(&root, &id).unwrap_err();
+    assert_eq!(code(&e), "ANCHOR_LOCATION_UNSAFE", "{e}");
+    assert_eq!(std::fs::read(root.join(&id)).unwrap(), b"not a directory");
+    assert!(temporaries(&root, &id).is_empty());
+    let _ = std::fs::remove_file(root.join(&id));
+}
+
+/// Something placed in the new directory before it became private is never published.
+#[test]
+fn a_directory_that_is_not_empty_when_restricted_is_not_published() {
+    let (root, id) = (root(), fresh_id());
+    inject_anchor_fault(Path::new(&id), Some(AnchorFault::DirPlantedEntry));
+    let e = ensure_anchor_dir(&root, &id).unwrap_err();
+    assert_eq!(code(&e), "ANCHOR_LOCATION_UNSAFE", "{e}");
+    assert!(!root.join(&id).exists());
+    assert!(temporaries(&root, &id).is_empty());
 }
