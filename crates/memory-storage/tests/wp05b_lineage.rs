@@ -1545,3 +1545,23 @@ fn f02_a_backup_inside_an_anchor_directory_is_refused() {
     assert!(!to.exists());
     std::fs::remove_dir(&inside).unwrap();
 }
+
+/// A backup directory that merely CONTAINS the anchor root (a home directory) is fine: the backup
+/// is one file and carries no anchor.
+#[test]
+fn f02_a_backup_beside_the_anchor_root_is_allowed() {
+    let v = V::init();
+    let around = default_root().unwrap().parent().unwrap().to_path_buf();
+    let to = around.join(format!("wp05b-{}.kmb", v.lineage()));
+    backup_database(&VaultPaths::new(&v.dir).db(), &to, Duration::from_secs(5)).unwrap();
+    let _ = std::fs::remove_file(&to);
+    let _ = std::fs::remove_file(to.with_extension("kmb.manifest.json"));
+    for e in std::fs::read_dir(&around).unwrap().flatten() {
+        if e.file_name()
+            .to_string_lossy()
+            .starts_with(&format!("wp05b-{}", v.lineage()))
+        {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}

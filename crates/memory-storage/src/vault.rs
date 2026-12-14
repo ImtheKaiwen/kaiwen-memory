@@ -497,9 +497,9 @@ fn copy_database(
                 return Err(e);
             }
             // a backup kept beside (or around) an anchor would carry it along: refused
-            if protect && let Some(to) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if protect && let Some(to) = dest.parent() {
                 for loc in &a.locations {
-                    crate::anchor::root_for(loc, to)?;
+                    crate::anchor::check_backup_dir(loc, to)?;
                 }
             }
             a.identity.map(|i| (i.lineage_id, l.seq(), l.head()))

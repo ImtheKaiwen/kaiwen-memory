@@ -260,6 +260,29 @@ pub(crate) fn check_private(root: &Path, vault_id: &str) -> Result<(), StoreErro
     ))
 }
 
+/// A protected backup written inside an anchor directory would be carried along with it (and a
+/// restore of that directory would bring the anchor back): refused. A backup directory that merely
+/// CONTAINS an anchor root (a home directory) is allowed: the backup is one file. `dir` empty
+/// means the current directory.
+pub(crate) fn check_backup_dir(location: &str, dir: &Path) -> Result<(), StoreError> {
+    let unsafe_ = |m: String| blocked("ANCHOR_LOCATION_UNSAFE", m);
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let a = physical(&resolve(location)?).map_err(unsafe_)?;
+    let d = physical(dir).map_err(unsafe_)?;
+    if same_or_within(&d, &a) {
+        return Err(unsafe_(format!(
+            "the backup destination {} is inside the anchor directory {}: choose a place outside it",
+            dir.display(),
+            a.display()
+        )));
+    }
+    Ok(())
+}
+
 /// The physical root of an anchor location of the vault at `vault`, checked for independence at
 /// the moment it is used.
 pub(crate) fn root_for(location: &str, vault: &Path) -> Result<PathBuf, StoreError> {
@@ -1140,6 +1163,10 @@ pub(crate) fn advance(c: &Connection, vault: &Path, ledger: &mut Ledger) -> Adva
     }));
     let in_ledger = !hit(vault, AnchorFault::DegradedLedgerFails)
         && ledger::write_ledger(vault, ledger).is_ok();
+    // a row inserted in a transaction that is still open (the redaction's writer, before its
+    // commit) is not durable yet: it only counts once committed, so the process keeps the
+    // degradation until a later advancement confirms a durable record
+    let autocommit = c.is_autocommit();
     let in_db = !hit(vault, AnchorFault::DegradedDatabaseFails)
         && c
             .execute(
@@ -1147,7 +1174,17 @@ pub(crate) fn advance(c: &Connection, vault: &Path, ledger: &mut Ledger) -> Adva
                 params![id.lineage_id, anchor_id, ledger.seq() as i64, ledger.head(), now_us()],
             )
             .is_ok();
-    let recorded = in_ledger || in_db;
+    let recorded = in_ledger || (in_db && autocommit);
+    // surfaced to the owner in every process kind (CLI, daemon log), not only in assessments
+    eprintln!(
+        "warning: the ledger anchor of vault {} could not be advanced ({reason}); the degradation {}. Protected backup and restore are refused until `lineage reestablish`.",
+        vault.display(),
+        if recorded {
+            "is recorded"
+        } else {
+            "could NOT be recorded durably: only this process knows it"
+        }
+    );
     {
         let mut u = UNRECORDED.lock().unwrap_or_else(|e| e.into_inner());
         u.retain(|(v, l, a, _)| !(*v == key && *l == id.lineage_id && *a == anchor_id));
@@ -1212,7 +1249,11 @@ pub(crate) fn establish(
     let anchor_id = match read_json::<AnchorRecord>(&path) {
         Ok(None) => {
             let anchor_id = new_id("anc");
-            write_anchor(vault, &root, &record_for(id, &anchor_id, ledger))?;
+            kept(write_anchor(
+                vault,
+                &root,
+                &record_for(id, &anchor_id, ledger),
+            )?)?;
             anchor_id
         }
         Ok(Some(r))
@@ -1377,5 +1418,20 @@ pub(crate) fn write_fresh(
     let root = root_for(location, vault)?;
     check_private(&root, &id.vault_id)?;
     let _l = lock(&root, &id.vault_id)?;
-    write_anchor(vault, &root, &record_for(id, anchor_id, ledger))
+    kept(write_anchor(
+        vault,
+        &root,
+        &record_for(id, anchor_id, ledger),
+    )?)
+}
+
+/// A fresh anchor whose directory could not be flushed is not reported as kept.
+fn kept(d: Durability) -> Result<Durability, StoreError> {
+    match d {
+        Durability::DirectorySyncFailed => Err(blocked(
+            "ANCHOR_DEGRADED",
+            "the anchor was written but its directory could not be flushed: its persistence is unknown, so it is not relied on",
+        )),
+        d => Ok(d),
+    }
 }

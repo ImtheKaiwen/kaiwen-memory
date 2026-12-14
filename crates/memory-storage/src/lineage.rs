@@ -225,7 +225,7 @@ pub fn select(dir: &Path, evidence: Option<&Receipt>) -> Result<Selection, Store
         Ok(Some(x)) if x.lineage_id == o.id.lineage_id && x.instance_id == o.id.instance_id => {
             // a repeat, or an interrupted selection: its audit record is completed
             if !held(&l, &o.id.lineage_id) {
-                record(
+                let adv = record(
                     &o,
                     &mut l,
                     vec![Body::Selected(ledger::Selected {
@@ -234,6 +234,7 @@ pub fn select(dir: &Path, evidence: Option<&Receipt>) -> Result<Selection, Store
                         at_us: now_us(),
                     })],
                 )?;
+                anchored(adv, "the completion of the selection")?;
             }
             return Ok(Selection {
                 assessment: anchor::assess(&o.conn, &l)?,
