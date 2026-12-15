@@ -68,3 +68,15 @@ A token label `X` stands for the synthetic credential `kwn_synthetic_fixture_tok
 - A write that may have been delivered ends as `UnknownOutcome` unless the answer is a catalogued code on its catalogued status with `outcome_unknown=false` **and** no earlier attempt may have been delivered. Uncatalogued, mismatched, malformed, 3xx and 5xx-without-proof answers to a write are `UnknownOutcome`; `DaemonUnavailable` only if nothing could have been sent.
 - A logical write is never repeated under another credential: if the provider returns another token, fails or times out before a retry, the call stops, surfacing the prior `UnknownOutcome` (if any) with the stop as its cause. A read may re-read its credential, except within one pagination (stop).
 - Cancellation or a failing wait after possible delivery keeps the prior unknown outcome.
+
+## Notes for harness authors
+
+- Cancellation: where cancellation is an exception that must propagate unchanged (Python `KeyboardInterrupt`, `asyncio.CancelledError`),
+  the outcome class of a cancelled call is `UnknownOutcome` when the exception carries the unknown outcome as its `__cause__`, else `TransportError`.
+- The Python SDK accepts a `token_provider` for the token changes and failures above (a synchronous provider is bounded by a helper thread).
+- `reason` of an unknown outcome is not part of the fixtures (the vocabularies differ). Mapping: TypeScript `timeout` / `connection_lost` / `malformed_response` /
+  `server_timeout` (daemon `TIMEOUT`) / `server_internal` (other 5xx) / `unrecognised_response` (4xx with an uncatalogued or status-mismatched code) / `aborted`
+  (cancelled in flight); Python `timeout` / `connection_lost` / `malformed_response` / `server_<http status>` / `cancelled`, and `after_possible_delivery` when a
+  later, otherwise definite error follows a possibly delivered attempt (the earlier reason is kept for backoff and cancellation failures).
+  The `UnknownOutcome` class itself, and whether credential continuity stopped the call, are what the fixtures pin.
+- The provider deadline is the client's per-attempt timeout in both SDKs (TypeScript: `timeoutMs`, also overridable per call; Python: the client-wide `timeout`).
