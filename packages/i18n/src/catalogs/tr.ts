@@ -121,6 +121,14 @@ export const tr: DeepString<typeof en> = {
       NOT_IMPLEMENTED: 'Hizmet bu tür bir isteği desteklemiyor.',
       METHOD_NOT_ALLOWED: 'Bu eylem bu öğe için kullanılamıyor.',
       UNSUPPORTED_MEDIA_TYPE: 'İçerik türü desteklenmiyor.',
+      AUTHORIZATION_CHANGED: 'Bu istek sürerken erişiminiz değişti. Gösterilen veriler atıldı.',
+      PRINCIPAL_REVOKED: 'Erişiminiz iptal edildi. Gösterilen veriler atıldı.',
+      CONSENT_NOT_CURRENT: 'Onay artık geçerli değil. Sahibinin onayı yeniden vermesi gerekir.',
+      MEMORY_REDACTED: 'Bu öğe sahibi tarafından redakte edildi ve artık gösterilemez.',
+      REDACTION_PENDING:
+        'Bir redaksiyon sürüyor. Tamamlanana kadar redakte edilen içeriği barındırabilecek hiçbir şey gösterilmez.',
+      SESSION_PURGED: 'Bu oturum tamamen temizlendi ve gösterilemez.',
+      CONVERSATION_PURGED: 'Bu konuşma tamamen temizlendi; yeniden yakalanmayacak.',
     },
   },
   preview: {

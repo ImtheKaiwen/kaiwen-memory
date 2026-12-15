@@ -62,6 +62,17 @@ function CommandPaletteHost() {
     registry.getSnapshot,
     registry.getSnapshot,
   );
+  const mounted = React.useRef(true);
+  const timers = React.useRef(new Set<number>());
+  React.useEffect(() => {
+    mounted.current = true;
+    const pending = timers.current;
+    return () => {
+      mounted.current = false;
+      pending.forEach((id) => window.clearTimeout(id));
+      pending.clear();
+    };
+  }, []);
   const items = React.useMemo<CommandItemData[]>(
     () =>
       defs.map((d) => ({
@@ -81,7 +92,12 @@ function CommandPaletteHost() {
       onSelect={(item) => {
         const def = defs.find((d) => d.id === item.id);
         // run after the dialog has closed and returned focus, so a command may move focus itself
-        if (def) window.setTimeout(def.run, 0);
+        if (!def) return;
+        const id = window.setTimeout(() => {
+          timers.current.delete(id);
+          if (mounted.current) def.run();
+        }, 0);
+        timers.current.add(id);
       }}
       title={t('palette.title')}
       description={t('palette.description')}

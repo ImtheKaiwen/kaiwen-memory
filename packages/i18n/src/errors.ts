@@ -32,7 +32,21 @@ export const GENERIC_ERROR_CODES = [
   'UNSUPPORTED_MEDIA_TYPE',
 ] as const satisfies readonly CodeKey[];
 
-const GENERIC = new Set<string>(GENERIC_ERROR_CODES);
+/** Codes with their own message because they change what may be shown (they also trigger cache discards). */
+export const STATE_ERROR_CODES = [
+  'AUTHORIZATION_CHANGED',
+  'PRINCIPAL_REVOKED',
+  'CONSENT_NOT_CURRENT',
+  'MEMORY_REDACTED',
+  'REDACTION_PENDING',
+  'SESSION_PURGED',
+  'CONVERSATION_PURGED',
+] as const satisfies readonly CodeKey[];
+
+/** Every API error code that has a translated message of its own. */
+export const MAPPED_ERROR_CODES: readonly string[] = [...GENERIC_ERROR_CODES, ...STATE_ERROR_CODES];
+
+const GENERIC = new Set<string>(MAPPED_ERROR_CODES);
 
 export interface ErrorLike {
   code?: string | undefined;

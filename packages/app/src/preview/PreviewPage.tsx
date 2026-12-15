@@ -147,8 +147,8 @@ export default function PreviewPage() {
           <Controls />
         </div>
       </header>
-      <div className="mx-auto grid max-w-6xl gap-6 p-3 sm:p-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
-        <nav aria-label={t('preview.nav')} className="lg:sticky lg:top-24 lg:self-start">
+      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 p-3 sm:p-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
+        <nav aria-label={t('preview.nav')} className="min-w-0 lg:sticky lg:top-24 lg:self-start">
           <ul className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:gap-1 lg:overflow-visible">
             {SECTION_IDS.map((id) => (
               <li key={id} className="shrink-0">
@@ -162,7 +162,7 @@ export default function PreviewPage() {
             ))}
           </ul>
         </nav>
-        <main id="main" className="grid min-w-0 gap-8">
+        <main id="main" className="grid min-w-0 grid-cols-1 gap-8">
           <div className="grid gap-2">
             <p className="max-w-prose text-muted-foreground">{t('preview.subtitle')}</p>
             <div className="flex flex-wrap items-center gap-2 text-sm">

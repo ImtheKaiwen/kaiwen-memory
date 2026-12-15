@@ -1,7 +1,7 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MockPlatformAdapter } from '@kaiwen-technologies/platform';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PREFERENCES_KEY } from '../src/state/preferences';
 import { useLocale, useTheme } from '../src/state/appearance';
 import { useTranslation } from '@kaiwen-technologies/i18n';
@@ -120,5 +120,21 @@ describe('locale switching', () => {
   it('an unsupported platform locale falls back to English', () => {
     renderProbe(new MockPlatformAdapter({ systemLocale: 'de-DE' }));
     expect(screen.getByLabelText('locale')).toHaveTextContent('en');
+  });
+});
+
+describe('preference writes', () => {
+  it('saves exactly once per change, from the event handler (not inside a state updater)', async () => {
+    const user = userEvent.setup();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    renderProbe();
+    await user.click(screen.getByRole('button', { name: 'dark' }));
+    expect(setItem).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'tr' }));
+    expect(setItem).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(setItem.mock.calls[1]![1] as string)).toEqual({
+      theme: 'dark',
+      locale: 'tr',
+    });
   });
 });

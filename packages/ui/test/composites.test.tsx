@@ -416,6 +416,7 @@ describe('CommandPalette', () => {
     const onSelect = vi.fn();
     render(<Demo onSelect={onSelect} />);
     const input = await screen.findByRole('combobox');
+    await waitFor(() => expect(input).toHaveFocus());
     const options = () => screen.getAllByRole('option');
     expect(options()[0]).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{ArrowDown}');
@@ -447,5 +448,66 @@ describe('CommandPalette', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Open palette' }));
     expect(await screen.findByRole('combobox')).toHaveValue('');
+  });
+});
+
+describe('CommandPalette details', () => {
+  const grouped: CommandItemData[] = [
+    { id: 'a', label: 'Alpha', group: 'Group with spaces & <odd> "chars"' },
+    { id: 'b', label: 'Beta', group: 'Second' },
+  ];
+  function Open({ onSelect }: { onSelect?: (i: CommandItemData) => void }) {
+    return (
+      <CommandPalette
+        open
+        onOpenChange={() => {}}
+        items={grouped}
+        onSelect={onSelect ?? (() => {})}
+        title="Palette"
+        description="d"
+        searchLabel="Search"
+        emptyText="none"
+        resultsText={(n) => `${n}`}
+      />
+    );
+  }
+
+  it('group heading ids come from the group index, not from the translated text', async () => {
+    render(<Open />);
+    await screen.findByRole('combobox');
+    for (const group of screen.getAllByRole('group')) {
+      const id = group.getAttribute('aria-labelledby')!;
+      expect(id).toMatch(/-g-\d+$/);
+      expect(document.getElementById(id)).not.toBeNull();
+      expect(id).not.toMatch(/\s|[<>"&]/);
+    }
+  });
+
+  it('scrolls the active option into view when the selection moves', async () => {
+    const user = userEvent.setup();
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(<Open />);
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveFocus());
+    scroll.mockClear();
+    await user.keyboard('{ArrowDown}');
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
+  it('ignores Enter while an input-method composition is active', async () => {
+    const onSelect = vi.fn();
+    render(<Open onSelect={onSelect} />);
+    const input = await screen.findByRole('combobox');
+    const composing = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    input.dispatchEvent(composing);
+    expect(onSelect).not.toHaveBeenCalled();
+    const normal = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    input.dispatchEvent(normal);
+    expect(onSelect).toHaveBeenCalledOnce();
   });
 });

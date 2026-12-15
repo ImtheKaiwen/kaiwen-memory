@@ -91,6 +91,12 @@ function CommandPaletteBody({
     return [...map.entries()];
   }, [results]);
 
+  const activeId = activeItem?.id;
+  React.useEffect(() => {
+    if (activeId === undefined) return;
+    document.getElementById(`${uid}-opt-${activeId}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [uid, activeId]);
+
   function move(delta: number) {
     if (enabled.length === 0) return;
     setActive((a) => (Math.min(a, enabled.length - 1) + delta + enabled.length) % enabled.length);
@@ -103,6 +109,8 @@ function CommandPaletteBody({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // an input-method composition (e.g. CJK) uses Enter and the arrows itself
+    if (e.nativeEvent.isComposing) return;
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
@@ -157,8 +165,8 @@ function CommandPaletteBody({
         {results.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
         ) : (
-          groups.map(([group, groupItems]) => {
-            const headingId = `${uid}-g-${group}`;
+          groups.map(([group, groupItems], groupIndex) => {
+            const headingId = `${uid}-g-${groupIndex}`;
             return (
               <div key={group} role="group" aria-labelledby={group ? headingId : undefined}>
                 {group ? (

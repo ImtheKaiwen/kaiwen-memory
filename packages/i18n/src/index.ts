@@ -13,6 +13,8 @@ export {
 export {
   errorMessageKey,
   GENERIC_ERROR_CODES,
+  STATE_ERROR_CODES,
+  MAPPED_ERROR_CODES,
   type ErrorLike,
   type ErrorMessageKey,
 } from './errors';

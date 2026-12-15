@@ -1,5 +1,12 @@
 export type * from './types';
-export { queryKeys, ROOT, type QueryKey } from './keys';
+export { queryKeys, fingerprint, ROOT, type QueryKey } from './keys';
+export { EpochStore, epochStoreFor } from './epoch';
+export {
+  DISCARD_ERROR_CODES,
+  attachErrorDiscard,
+  discardReasonForError,
+  type AttachOptions,
+} from './discard-errors';
 export {
   createInvalidationController,
   detectVaultReplacement,

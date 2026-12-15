@@ -65,7 +65,7 @@ function isEditable(target: EventTarget | null): boolean {
  */
 export class ShortcutRegistry {
   private readonly defs = new Map<string, ShortcutDefinition>();
-  private activeScopes = new Set<string>([GLOBAL_SCOPE]);
+  private readonly scopeStack: { token: symbol; scope: string }[] = [];
   private readonly listeners = new Set<() => void>();
   private snapshot: readonly ShortcutDefinition[] = [];
 
@@ -107,9 +107,21 @@ export class ShortcutRegistry {
     return this.snapshot;
   }
 
-  /** Scopes that are currently active ("global" always is). */
-  setActiveScopes(scopes: readonly string[]): void {
-    this.activeScopes = new Set([GLOBAL_SCOPE, ...scopes]);
+  /**
+   * Activates a scope until the returned function is called. Scopes nest: leaving an inner scope restores
+   * exactly the scopes that were active before it ("global" is always active).
+   */
+  pushScope(scope: string): () => void {
+    const entry = { token: Symbol(scope), scope };
+    this.scopeStack.push(entry);
+    return () => {
+      const i = this.scopeStack.indexOf(entry);
+      if (i >= 0) this.scopeStack.splice(i, 1);
+    };
+  }
+
+  private isScopeActive(scope: string): boolean {
+    return scope === GLOBAL_SCOPE || this.scopeStack.some((e) => e.scope === scope);
   }
 
   /** Returns true when a shortcut handled the event (and prevented its default). */
@@ -117,7 +129,7 @@ export class ShortcutRegistry {
     if (event.defaultPrevented || event.isComposing) return false;
     for (const def of this.defs.values()) {
       const scope = def.scope ?? GLOBAL_SCOPE;
-      if (!this.activeScopes.has(scope)) continue;
+      if (!this.isScopeActive(scope)) continue;
       const parsed = parseCombo(def.combo);
       if (!matchesEvent(parsed, event)) continue;
       if (isEditable(event.target) && !(def.allowInEditable ?? parsed.mod)) continue;

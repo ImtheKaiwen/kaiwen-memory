@@ -116,6 +116,15 @@ export const en = {
       NOT_IMPLEMENTED: 'The daemon does not support this kind of request.',
       METHOD_NOT_ALLOWED: 'This action is not available for this item.',
       UNSUPPORTED_MEDIA_TYPE: 'The content type is not supported.',
+      AUTHORIZATION_CHANGED:
+        'Your access changed while this request ran. Shown data was discarded.',
+      PRINCIPAL_REVOKED: 'Your access was revoked. Shown data was discarded.',
+      CONSENT_NOT_CURRENT: 'The consent is no longer current. The owner must grant it again.',
+      MEMORY_REDACTED: 'This item was redacted by its owner and can no longer be shown.',
+      REDACTION_PENDING:
+        'A redaction is in progress. Nothing that could contain the redacted content is shown until it completes.',
+      SESSION_PURGED: 'This session was purged and cannot be shown.',
+      CONVERSATION_PURGED: 'This conversation was purged; it will not be captured again.',
     },
   },
   preview: {

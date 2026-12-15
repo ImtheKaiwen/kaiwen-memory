@@ -52,7 +52,7 @@ export function FormsSection() {
   const activeCount = (search ? 1 : 0) + (kindFilter ? 1 : 0);
   return (
     <Section id="forms" synthetic={false}>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField label={t('preview.forms.text')} description={t('preview.forms.textHelp')}>
           {(c) => <Input {...c} />}
         </FormField>
@@ -65,7 +65,7 @@ export function FormsSection() {
           <Switch id="pv-switch" />
           <Label htmlFor="pv-switch">{t('preview.forms.switch')}</Label>
         </div>
-        <fieldset className="grid gap-2">
+        <fieldset className="grid min-w-0 gap-2">
           <legend className="mb-1 text-sm font-medium">{t('preview.forms.radio')}</legend>
           <RadioGroup defaultValue="a" aria-label={t('preview.forms.radio')}>
             <div className="flex items-center gap-2">

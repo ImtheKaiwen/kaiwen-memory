@@ -1,5 +1,6 @@
 import {
   InMemoryDraftStore,
+  attachErrorDiscard,
   createInvalidationController,
   type InvalidationController,
 } from '@kaiwen-technologies/api-client';
@@ -27,6 +28,9 @@ export function InvalidationProvider({ children }: { children: React.ReactNode }
     const drafts = new InMemoryDraftStore();
     return { drafts, controller: createInvalidationController(queryClient, drafts) };
   }, [queryClient]);
+
+  // daemon error codes that mean "stop showing this" (redaction, purge, revoked access, ...) discard caches
+  React.useEffect(() => attachErrorDiscard(queryClient, value.controller), [queryClient, value]);
 
   React.useEffect(() => {
     const observe = (c: Awaited<ReturnType<typeof platform.getConnection>>) => {

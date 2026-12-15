@@ -74,7 +74,7 @@ export function FormatSection() {
   const now = new Date(Date.UTC(2026, 11, 15, 12, 0));
   return (
     <Section id="format">
-      <dl className="grid gap-2 text-sm sm:grid-cols-[10rem_1fr]">
+      <dl className="grid grid-cols-1 gap-2 text-sm break-words sm:grid-cols-[10rem_minmax(0,1fr)]">
         <dt className="font-medium">{t('preview.format.date')}</dt>
         <dd>
           {formatDate(locale, instant, { dateStyle: 'full', timeZone: 'UTC' })} ·{' '}

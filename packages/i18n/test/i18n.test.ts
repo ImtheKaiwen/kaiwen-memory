@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   GENERIC_ERROR_CODES,
+  MAPPED_ERROR_CODES,
+  STATE_ERROR_CODES,
   createI18n,
   en,
   errorMessageKey,
@@ -110,13 +112,19 @@ describe('error code mapping (contracts/api-catalogue.json)', () => {
   const codes = new Map(catalogue.errors.map((e) => [e.code, e.status]));
 
   it('every generic code exists in the catalogue and has an English and a Turkish message', () => {
-    for (const code of GENERIC_ERROR_CODES) {
+    for (const code of MAPPED_ERROR_CODES) {
       expect(codes.has(code), code).toBe(true);
       const key = errorMessageKey({ code, status: codes.get(code) });
       expect(key).toBe(`errors.codes.${code}`);
     }
-    expect(Object.keys(en.errors.codes).sort()).toEqual([...GENERIC_ERROR_CODES].sort());
-    expect(Object.keys(tr.errors.codes).sort()).toEqual([...GENERIC_ERROR_CODES].sort());
+    expect(GENERIC_ERROR_CODES.length + STATE_ERROR_CODES.length).toBe(MAPPED_ERROR_CODES.length);
+    expect(Object.keys(en.errors.codes).sort()).toEqual([...MAPPED_ERROR_CODES].sort());
+    expect(Object.keys(tr.errors.codes).sort()).toEqual([...MAPPED_ERROR_CODES].sort());
+    // state codes do not fall back to the generic 4xx text
+    for (const code of STATE_ERROR_CODES) {
+      expect(en.errors.codes[code]).not.toBe(en.errors.status['4xx']);
+      expect(tr.errors.codes[code]).not.toBe(tr.errors.status['4xx']);
+    }
   });
 
   it('every other catalogue code resolves to its status-class message, never throws', async () => {
@@ -125,7 +133,7 @@ describe('error code mapping (contracts/api-catalogue.json)', () => {
       const key = errorMessageKey({ code, status });
       const text = i.t(key);
       expect(text, code).not.toBe(key);
-      if (!(GENERIC_ERROR_CODES as readonly string[]).includes(code)) {
+      if (!MAPPED_ERROR_CODES.includes(code)) {
         expect(key, code).toBe(status >= 500 ? 'errors.status.5xx' : 'errors.status.4xx');
       }
     }

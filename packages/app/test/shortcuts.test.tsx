@@ -1,3 +1,4 @@
+import { useCommands } from '../src/state/command-provider';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MockPlatformAdapter } from '@kaiwen-technologies/platform';
@@ -63,11 +64,31 @@ describe('ShortcutRegistry', () => {
     const handler = vi.fn();
     r.register(def({ scope: 'preview', handler }));
     expect(r.handleKeyDown(key({ key: 'j', ctrlKey: true }))).toBe(false);
-    r.setActiveScopes(['preview']);
+    const leave = r.pushScope('preview');
     expect(r.handleKeyDown(key({ key: 'j', ctrlKey: true }))).toBe(true);
-    r.setActiveScopes([]);
+    leave();
     expect(r.handleKeyDown(key({ key: 'j', ctrlKey: true }))).toBe(false);
     expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it('nested scopes restore the previous scope stack when an inner scope ends', () => {
+    const r = new ShortcutRegistry();
+    const outer = vi.fn();
+    const inner = vi.fn();
+    r.register(def({ id: 'o', combo: 'Mod+O', scope: 'outer', handler: outer }));
+    r.register(def({ id: 'i', combo: 'Mod+I', scope: 'inner', handler: inner }));
+    const leaveOuter = r.pushScope('outer');
+    const leaveInner = r.pushScope('inner');
+    expect(r.handleKeyDown(key({ key: 'o', ctrlKey: true }))).toBe(true);
+    expect(r.handleKeyDown(key({ key: 'i', ctrlKey: true }))).toBe(true);
+    leaveInner();
+    expect(r.handleKeyDown(key({ key: 'i', ctrlKey: true }))).toBe(false);
+    expect(r.handleKeyDown(key({ key: 'o', ctrlKey: true }))).toBe(true); // outer is still active
+    leaveInner(); // leaving twice is harmless
+    leaveOuter();
+    expect(r.handleKeyDown(key({ key: 'o', ctrlKey: true }))).toBe(false);
+    expect(outer).toHaveBeenCalledTimes(2);
+    expect(inner).toHaveBeenCalledTimes(1);
   });
 
   it('plain-key shortcuts are ignored while typing, Mod shortcuts are not', () => {
@@ -108,7 +129,7 @@ describe('ShortcutRegistry', () => {
 describe('CommandRegistry', () => {
   it('rejects duplicate ids and cleans up', () => {
     const r = new CommandRegistry();
-    const c = { id: 'c', labelKey: 'theme.toggle' as const, run: () => {} };
+    const c = { id: 'c', labelKey: 'common.more' as const, run: () => {} };
     const off = r.register(c);
     expect(() => r.register(c)).toThrow(DuplicateCommandError);
     off();
@@ -218,3 +239,111 @@ function ScopeToggle() {
     </>
   );
 }
+
+describe('hooks: nesting and duplicates', () => {
+  function Nested() {
+    useShortcutScope('outer');
+    const [inner, setInner] = React.useState(true);
+    useShortcut({
+      id: 'outer-only',
+      combo: 'Mod+Shift+O',
+      scope: 'outer',
+      descriptionKey: 'shortcuts.openPalette',
+      handler: () => setHits((h) => h + 1),
+    });
+    const [hits, setHits] = React.useState(0);
+    return (
+      <>
+        {inner ? <Inner /> : null}
+        <button onClick={() => setInner(false)}>leave inner</button>
+        <output aria-label="hits">{hits}</output>
+      </>
+    );
+  }
+  function Inner() {
+    useShortcutScope('inner');
+    return null;
+  }
+
+  it('leaving an inner useShortcutScope keeps the outer scope active', () => {
+    render(
+      <AppProviders platform={new MockPlatformAdapter()}>
+        <Nested />
+      </AppProviders>,
+    );
+    fireEvent.keyDown(document, { key: 'o', ctrlKey: true, shiftKey: true });
+    expect(screen.getByLabelText('hits')).toHaveTextContent('1');
+    act(() => screen.getByRole('button', { name: 'leave inner' }).click());
+    fireEvent.keyDown(document, { key: 'o', ctrlKey: true, shiftKey: true });
+    expect(screen.getByLabelText('hits')).toHaveTextContent('2');
+  });
+
+  it('a duplicate registration is reported and does not crash the tree', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    function Dup({ id }: { id: string }) {
+      useShortcut({
+        id,
+        combo: 'Mod+K',
+        descriptionKey: 'shortcuts.openPalette',
+        handler: () => {},
+      });
+      return <span>{id}</span>;
+    }
+    render(
+      <AppProviders platform={new MockPlatformAdapter()}>
+        <Dup id="second-k" />
+      </AppProviders>,
+    );
+    expect(screen.getByText('second-k')).toBeInTheDocument();
+    expect(error).toHaveBeenCalled();
+    expect(String(error.mock.calls[0]?.[0])).toMatch(/Mod\+K.*conflicts with/);
+  });
+});
+
+describe('command run guard', () => {
+  it('a command selected from the palette does not run if the app unmounts first', async () => {
+    const run = vi.fn();
+    function Cmd() {
+      const commands = React.useMemo(
+        () => [{ id: 'x.run', labelKey: 'common.more' as const, run }],
+        [],
+      );
+      useCommands(commands);
+      return null;
+    }
+    const view = render(
+      <AppProviders platform={new MockPlatformAdapter()}>
+        <Cmd />
+      </AppProviders>,
+    );
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const input = await screen.findByRole('combobox');
+    fireEvent.change(input, { target: { value: 'more' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    view.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('runs normally when still mounted', async () => {
+    const run = vi.fn();
+    function Cmd() {
+      const commands = React.useMemo(
+        () => [{ id: 'x.run', labelKey: 'common.more' as const, run }],
+        [],
+      );
+      useCommands(commands);
+      return null;
+    }
+    render(
+      <AppProviders platform={new MockPlatformAdapter()}>
+        <Cmd />
+      </AppProviders>,
+    );
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const input = await screen.findByRole('combobox');
+    fireEvent.change(input, { target: { value: 'more' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+  });
+});

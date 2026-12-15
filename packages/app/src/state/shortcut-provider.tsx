@@ -28,27 +28,28 @@ export function useShortcut(def: ShortcutDefinition): void {
     handlerRef.current = def.handler;
   });
   const { id, combo, descriptionKey, scope, allowInEditable } = def;
-  React.useEffect(
-    () =>
-      registry.register({
+  React.useEffect(() => {
+    try {
+      return registry.register({
         id,
         combo,
         descriptionKey,
         ...(scope !== undefined ? { scope } : {}),
         ...(allowInEditable !== undefined ? { allowInEditable } : {}),
         handler: (e) => handlerRef.current(e),
-      }),
-    [registry, id, combo, descriptionKey, scope, allowInEditable],
-  );
+      });
+    } catch (error) {
+      // A duplicate must not crash the tree: report it (development) and leave this shortcut unregistered.
+      if (import.meta.env.DEV) console.error(error);
+      return undefined;
+    }
+  }, [registry, id, combo, descriptionKey, scope, allowInEditable]);
 }
 
 /** Activates a shortcut scope while the component is mounted. */
 export function useShortcutScope(scope: string): void {
   const registry = useShortcutRegistry();
-  React.useEffect(() => {
-    registry.setActiveScopes([scope]);
-    return () => registry.setActiveScopes([]);
-  }, [registry, scope]);
+  React.useEffect(() => registry.pushScope(scope), [registry, scope]);
 }
 
 export function useRegisteredShortcuts(): readonly ShortcutDefinition[] {

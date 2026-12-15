@@ -175,6 +175,32 @@ describe('preview showcase', () => {
     void queryKeys;
   });
 
+  it('keeps the grid children shrinkable so nothing widens the page at 375 px', async () => {
+    await openPreview();
+    const nav = screen.getByRole('navigation', { name: 'Preview sections' });
+    const main = screen.getByRole('main');
+    const grid = main.parentElement!;
+    expect(grid).toBe(nav.parentElement);
+    expect(grid.className).toMatch(/\bgrid-cols-1\b/);
+    expect(nav).toHaveClass('min-w-0');
+    expect(main).toHaveClass('min-w-0');
+    expect(main).toHaveClass('grid-cols-1');
+    // the section list scrolls inside the nav instead of widening the track
+    expect(nav.querySelector('ul')).toHaveClass('overflow-x-auto');
+    for (const id of SECTION_IDS) {
+      const section = document.getElementById(id)!;
+      expect(section, id).toHaveClass('min-w-0');
+      expect(section.lastElementChild, id).toHaveClass('min-w-0');
+      expect(section.lastElementChild, id).toHaveClass('grid-cols-1');
+    }
+    // wide content scrolls inside its own container
+    const tableWrapper = document.querySelector('[data-slot="data-table"]')!.firstElementChild!;
+    expect(tableWrapper).toHaveClass('overflow-x-auto');
+    const formatTable = document.getElementById('format')!.querySelector('table')!;
+    expect(formatTable.parentElement).toHaveClass('overflow-x-auto');
+    expect(document.querySelector('[data-slot="virtual-list"]')).toHaveClass('overflow-auto');
+  });
+
   it('is the only page with the 375px-friendly layout hooks (no fixed widths wider than the viewport)', async () => {
     await openPreview();
     const src = readFileSync(join(__dirname, '../src/preview/PreviewPage.tsx'), 'utf8');

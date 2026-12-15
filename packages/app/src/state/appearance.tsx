@@ -58,26 +58,27 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
     if (i18n.language !== prefs.locale) void i18n.changeLanguage(prefs.locale);
   }, [i18n, prefs.locale]);
 
-  const value = React.useMemo<AppearanceValue>(
-    () => ({
+  // always the latest preferences, so writes happen in the event handler (not inside a state updater)
+  const prefsRef = React.useRef(prefs);
+  React.useEffect(() => {
+    prefsRef.current = prefs;
+  });
+
+  const value = React.useMemo<AppearanceValue>(() => {
+    const update = (patch: Partial<Preferences>) => {
+      const next = { ...prefsRef.current, ...patch };
+      prefsRef.current = next;
+      savePreferences(next);
+      setPrefs(next);
+    };
+    return {
       theme: prefs.theme,
       resolvedTheme,
       locale: prefs.locale,
-      setTheme: (theme) =>
-        setPrefs((p) => {
-          const next = { ...p, theme };
-          savePreferences(next);
-          return next;
-        }),
-      setLocale: (locale) =>
-        setPrefs((p) => {
-          const next = { ...p, locale };
-          savePreferences(next);
-          return next;
-        }),
-    }),
-    [prefs, resolvedTheme],
-  );
+      setTheme: (theme) => update({ theme }),
+      setLocale: (locale) => update({ locale }),
+    };
+  }, [prefs, resolvedTheme]);
 
   return (
     <AppearanceContext.Provider value={value}>

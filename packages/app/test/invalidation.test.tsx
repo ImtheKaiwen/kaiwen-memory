@@ -1,4 +1,8 @@
-import { queryKeys, type InMemoryDraftStore } from '@kaiwen-technologies/api-client';
+import {
+  queryKeys,
+  useOperationQuery,
+  type InMemoryDraftStore,
+} from '@kaiwen-technologies/api-client';
 import {
   MockPlatformAdapter,
   SYNTHETIC_CONNECTION,
@@ -68,5 +72,56 @@ describe('InvalidationProvider', () => {
       expect(client!.getQueryData(queryKeys.workspace('wsA').memory('m1'))).toBeUndefined(),
     );
     expect(drafts!.size).toBe(0);
+  });
+});
+
+describe('InvalidationProvider error-code wiring', () => {
+  it('a MEMORY_REDACTED answer from a read discards the workspace cache and drafts', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const platform = new MockPlatformAdapter({
+      handlers: {
+        get_memory: async () => {
+          await gate;
+          return { ok: false, status: 409, error: { code: 'MEMORY_REDACTED', message: 'x' } };
+        },
+      },
+    });
+    function Reader() {
+      const q = useOperationQuery({
+        adapter: platform,
+        queryKey: queryKeys.workspace('wsA').memory('gone'),
+        call: { operationId: 'get_memory' },
+      });
+      return <p>{q.isError ? q.error.code : 'loading'}</p>;
+    }
+    render(
+      <AppProviders platform={platform}>
+        <Capture />
+        <Reader />
+      </AppProviders>,
+    );
+    await waitFor(() => expect(captured.client).toBeDefined());
+    captured.client!.setQueryData(queryKeys.workspace('wsA').memory('sibling'), {
+      synthetic: true,
+    });
+    captured.drafts!.save(
+      {
+        vaultId: 'v',
+        lineageId: 'l',
+        workspaceId: 'wsA',
+        principalId: 'p',
+        recordId: 'sibling',
+        baseRevision: 1,
+      },
+      'draft',
+    );
+    release();
+    await waitFor(() =>
+      expect(
+        captured.client!.getQueryData(queryKeys.workspace('wsA').memory('sibling')),
+      ).toBeUndefined(),
+    );
+    expect(captured.drafts!.size).toBe(0);
   });
 });
