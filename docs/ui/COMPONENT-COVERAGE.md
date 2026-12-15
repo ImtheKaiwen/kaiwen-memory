@@ -25,6 +25,10 @@ Rules that follow from it:
 
 Classes: **P** official primitive (transcribed base-vega source), **B** official block or documented pattern, **W** thin project wrapper (renders official parts), **C** justified custom, **D** unnecessary duplicate (replaced).
 
+### 2.0 Count of adopted official components
+
+**34** official shadcn/ui `base-vega` components are adopted in `packages/ui/src/components/ui` (verified 2026-12-16: 34 `.tsx` files, each with a `// Provenance: shadcn/ui "base-vega"` header and the upstream MIT licence and copyright line; the maintainer's figure of 34 matches). List: accordion, alert, alert-dialog, badge, button, button-group, card, checkbox, dialog, dropdown-menu, empty, field, input, input-group, kbd, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet, skeleton, spinner, switch, table, tabs, textarea, toast, toggle, toggle-group, tooltip. The composites in `src/components/composites` are not counted (project wrappers, `CommandPalette` and `VirtualList` are the justified customs).
+
 ### 2.1 Official primitives (`src/components/ui`)
 
 | File | Class | Decision and reason |

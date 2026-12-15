@@ -12,7 +12,7 @@ Release labels are proposed; scope and gates take precedence over dates. M0 is c
 | M3 | v0.1 | event capture, checkpoint, context compiler/receipts | recovery, stale filtering, budget tests |
 | M4 | v0.1 | Claude Code and Codex adapters, MCP, skills, installer/doctor (**closed with conditions**) | real handoff, reversible config, backup restore |
 | M5 | v0.2 | temporal graph expansion, semantic retrieval, time travel, branches/merge | ablation, branch isolation, three-way merge |
-| M6 | v0.2–0.3 | web UI, Tauri, SDKs, Antigravity, Git evidence hooks ([execution plan WP-06A to WP-06M](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md), proposed) | human editor and cross-platform integration |
+| M6 | v0.2–0.3 | web UI, Tauri, SDKs, Antigravity, Git evidence hooks ([execution plan WP-06A to WP-06M](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md), proposed; WP-06C to WP-06H implemented on candidate branches, PRs #72 to #77, none merged or accepted as of 2026-12-16) | human editor and cross-platform integration |
 | M7 | v1.0 | hardened public stable distribution; performance certification on an idle reference machine (repetitions >= 5, variance, cold/warm, cold-read cause, 1M+ scale, power-loss durability) | security review, reproducible release, compatibility policy, performance targets verified or revised with evidence |
 
 ## M2 scope (implemented) and what stays on the roadmap

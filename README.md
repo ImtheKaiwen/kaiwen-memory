@@ -1,6 +1,6 @@
 # Kaiwen Memory
 
-> **Status:** experimental, **not production-ready**; no release. M4 closed with conditions; M5 work packages up to WP-05B technically accepted for internal experimental development; M6 (UI, Desktop, SDKs) in planning only ([plan](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md)). Repository: [`kaiwen-technologies/kaiwen-memory`](https://github.com/kaiwen-technologies/kaiwen-memory) (transferred from `ImtheKaiwen/kaiwen-memory` on 2026-12-15; old URLs redirect) · **Date:** 2026-12-15
+> **Status:** experimental, **not production-ready**; no release. M4 closed with conditions; M5 work packages up to WP-05B technically accepted for internal experimental development; M6 (UI, Desktop, SDKs): plan accepted for internal development; the SDKs and a frontend foundation exist on unmerged candidate branches only, nothing is merged or released ([plan](docs/M6-PRODUCT-AND-DISTRIBUTION-PLAN.md)). Repository: [`kaiwen-technologies/kaiwen-memory`](https://github.com/kaiwen-technologies/kaiwen-memory) (transferred from `ImtheKaiwen/kaiwen-memory` on 2026-12-15; old URLs redirect) · **Date:** 2026-12-15
 
 **Local-first, version-controlled knowledge infrastructure for AI agents.**
 
@@ -30,7 +30,7 @@ flowchart TD
     R --> S
 ```
 
-A model-free core is required; optional local embedding inference is a separate capability. Rust, SQLite, and a single local daemon are the proposed implementation foundation. React/TypeScript, Vite, shadcn/ui, Tailwind CSS and Tauri v2 are the approved UI direction (M6, not implemented).
+A model-free core is required; optional local embedding inference is a separate capability. Rust, SQLite, and a single local daemon are the proposed implementation foundation. React/TypeScript, Vite, shadcn/ui, Tailwind CSS and Tauri v2 are the approved UI direction (M6; a frontend foundation exists on candidate branches only, no product screen, nothing merged).
 
 ## Getting started
 

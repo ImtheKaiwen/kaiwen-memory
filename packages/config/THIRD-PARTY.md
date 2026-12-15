@@ -66,3 +66,37 @@ defaults (close, previous, next, "more pages", toast close and notification-regi
 `role="link"` on the pagination anchor. Components: accordion, alert-dialog, badge, button, card, checkbox, dialog,
 dropdown-menu, input, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet,
 skeleton, switch, table, tabs, textarea, toast, tooltip, plus (added 2026-12-15, no new npm dependency) alert, button-group, empty, field, input-group, kbd, spinner, toggle, toggle-group. The Spinner English `Loading` label is a required `aria-label` prop. See `docs/ui/COMPONENT-COVERAGE.md` for the audit and the shadcn-first policy.
+
+**Adopted official components: 34** (counted 2026-12-16 by listing `packages/ui/src/components/ui/*.tsx`; every one of the 34 files carries a provenance header): accordion, alert, alert-dialog, badge, button, button-group, card, checkbox, dialog, dropdown-menu, empty, field, input, input-group, kbd, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet, skeleton, spinner, switch, table, tabs, textarea, toast, toggle, toggle-group, tooltip. The earlier "25 plus 9" wording in the WP-06G text means the same 34.
+
+### shadcn/ui licence notice (MIT)
+
+Every file in `packages/ui/src/components/ui` is derived from shadcn/ui and carries, in its header, the upstream licence and copyright line (`MIT licence, Copyright (c) 2023 shadcn`). The upstream sources themselves contain no per-file copyright header; the notice below is the upstream `LICENSE.md` of https://github.com/shadcn-ui/ui, verified verbatim on 2026-12-16 and reproduced because the licence requires the copyright and permission notice in all copies or substantial portions. It must be shipped with every future distribution artefact that contains these sources (a web build, a desktop bundle, a source or binary package); no such artefact exists yet and no release was created.
+
+```
+MIT License
+
+Copyright (c) 2023 shadcn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Distribution notices (requirement for future artefacts)
+
+A distribution artefact (installer, desktop bundle, published web build, npm or PyPI package) must include: this shadcn/ui notice; the licence texts and copyright notices of the runtime dependencies listed above (MIT, ISC, Apache-2.0; `axe-core` MPL-2.0 is dev and test only and is not shipped); and the Rust notices of `docs/licensing/THIRD-PARTY.md` where binaries are shipped. None of this is generated yet. Nothing here is a release.
