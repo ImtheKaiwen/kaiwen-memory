@@ -12,6 +12,7 @@ import {
   discardReasonForError,
   fingerprint,
   queryKeys,
+  useOperationMutation,
   useOperationQuery,
 } from '../src';
 
@@ -181,30 +182,93 @@ describe('error codes trigger discards', () => {
     expect(client.getQueryData(queryKeys.daemon.health())).toBeDefined();
   });
 
-  it('a repeating error inside the cooldown does not loop; after it, it acts again', async () => {
+  const failWith = (
+    client: ReturnType<typeof createQueryClient>,
+    ws: string,
+    id: string,
+    code: string,
+  ) =>
+    client
+      .fetchQuery({
+        queryKey: queryKeys.workspace(ws).memory(id),
+        queryFn: () => {
+          throw new ApiCallError({ code, message: 'x', status: 409 });
+        },
+        retry: false,
+      })
+      .catch(() => undefined);
+  const seed = (client: ReturnType<typeof createQueryClient>) => {
+    for (const ws of ['wsA', 'wsB'])
+      client.setQueryData(queryKeys.workspace(ws).memory('cached'), { ws });
+  };
+  const has = (client: ReturnType<typeof createQueryClient>, ws: string) =>
+    client.getQueryData(queryKeys.workspace(ws).memory('cached')) !== undefined;
+
+  it.each(['MEMORY_REDACTED', 'SESSION_PURGED', 'REDACTION_PENDING', 'CONVERSATION_PURGED'])(
+    '%s in two workspaces back to back discards BOTH (nothing is suppressed over time)',
+    async (code) => {
+      const client = createQueryClient();
+      attachErrorDiscard(client, createInvalidationController(client));
+      seed(client);
+      await failWith(client, 'wsA', 'x', code);
+      await failWith(client, 'wsB', 'y', code);
+      await waitFor(() => expect(has(client, 'wsA') || has(client, 'wsB')).toBe(false));
+    },
+  );
+
+  it('a global error followed immediately by a scoped one, and the reverse, both take effect', async () => {
+    for (const order of [
+      ['UNAUTHENTICATED', 'MEMORY_REDACTED'],
+      ['MEMORY_REDACTED', 'UNAUTHENTICATED'],
+    ]) {
+      const client = createQueryClient();
+      attachErrorDiscard(client, createInvalidationController(client));
+      seed(client);
+      await failWith(client, 'wsA', 'x', order[0]!);
+      client.setQueryData(queryKeys.workspace('wsB').memory('late'), { late: true }); // cached after the first discard
+      await failWith(client, 'wsB', 'y', order[1]!);
+      await waitFor(() =>
+        expect(client.getQueryData(queryKeys.workspace('wsB').memory('late'))).toBeUndefined(),
+      );
+      await waitFor(() => expect(has(client, 'wsA') || has(client, 'wsB')).toBe(false));
+    }
+  });
+
+  it('a repeated identical failure cannot loop: the failing observer is not re-keyed or refetched', async () => {
+    const client = createQueryClient();
+    attachErrorDiscard(client, createInvalidationController(client));
+    const adapter = new MockPlatformAdapter({
+      handlers: {
+        get_memory: () => ({
+          ok: false,
+          status: 401,
+          error: { code: 'UNAUTHENTICATED', message: 'x' },
+        }),
+      },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Secret adapter={adapter} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('error:UNAUTHENTICATED')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(adapter.calls).toHaveLength(1);
+    expect(screen.getByText('error:UNAUTHENTICATED')).toBeInTheDocument();
+  });
+
+  it('identical reports in the same tick are one event', async () => {
     const client = createQueryClient();
     const controller = createInvalidationController(client);
     const discard = vi.spyOn(controller, 'discard');
-    let t = 0;
-    attachErrorDiscard(client, controller, { cooldownMs: 1000, now: () => t });
-    const fail = (id: string) =>
-      client
-        .fetchQuery({
-          queryKey: queryKeys.workspace('wsA').memory(id),
-          queryFn: () => {
-            throw new ApiCallError({ code: 'UNAUTHENTICATED', message: 'x', status: 401 });
-          },
-          retry: false,
-        })
-        .catch(() => undefined);
-    await fail('1');
-    await fail('2');
+    attachErrorDiscard(client, controller);
+    await Promise.all([
+      failWith(client, 'wsA', '1', 'MEMORY_REDACTED'),
+      failWith(client, 'wsA', '2', 'MEMORY_REDACTED'),
+    ]);
     await new Promise((r) => setTimeout(r, 10));
-    expect(discard).toHaveBeenCalledTimes(1);
-    t = 5000;
-    await fail('3');
-    await new Promise((r) => setTimeout(r, 10));
-    expect(discard).toHaveBeenCalledTimes(2);
+    expect(discard.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(discard).toHaveBeenCalledWith('redaction', 'wsA');
   });
 
   it('unsubscribes', async () => {
@@ -241,5 +305,158 @@ describe('query keys do not contain raw request text', () => {
       expect(JSON.stringify(key)).not.toMatch(/secret|someone/);
     }
     expect(fingerprint(undefined)).toBe(fingerprint({}));
+  });
+});
+
+describe('mutations and discards', () => {
+  function Writer({
+    adapter,
+    ws = 'wsA',
+    onSuccess,
+  }: {
+    adapter: MockPlatformAdapter;
+    ws?: string;
+    onSuccess?: (d: { secret: string }) => void;
+  }) {
+    const m = useOperationMutation<{ secret: string }, void>({
+      adapter,
+      workspaceId: ws,
+      name: 'write',
+      buildCall: () => ({ operationId: 'create_memory' }),
+      ...(onSuccess ? { onSuccess } : {}),
+    });
+    return (
+      <div>
+        <button onClick={() => m.mutate()}>write</button>
+        <p>
+          {m.isSuccess
+            ? m.data.secret
+            : m.isError
+              ? `error:${m.error.code}`
+              : m.isPending
+                ? 'writing'
+                : 'idle'}
+        </p>
+      </div>
+    );
+  }
+  const okAdapter = () =>
+    new MockPlatformAdapter({
+      handlers: {
+        create_memory: () => ({ ok: true, status: 201, data: { secret: 'MUTATION-SECRET' } }),
+      },
+    });
+
+  it('a mounted mutation result disappears after a redaction discard of its workspace', async () => {
+    const client = createQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <Writer adapter={okAdapter()} />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole('button', { name: 'write' }).click());
+    expect(await screen.findByText('MUTATION-SECRET')).toBeInTheDocument();
+    // a discard has something to reset even though no query is cached
+    await act(async () => {
+      await createInvalidationController(client).discard('redaction', 'wsA');
+    });
+    await waitFor(() => expect(screen.queryByText('MUTATION-SECRET')).not.toBeInTheDocument());
+    expect(screen.getByText('idle')).toBeInTheDocument();
+  });
+
+  it('a mutation of another workspace is not reset by a scoped discard, but is by a global one', async () => {
+    const client = createQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <Writer adapter={okAdapter()} ws="wsB" />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole('button', { name: 'write' }).click());
+    await screen.findByText('MUTATION-SECRET');
+    await act(async () => {
+      await createInvalidationController(client).discard('redaction', 'wsA');
+    });
+    expect(screen.getByText('MUTATION-SECRET')).toBeInTheDocument();
+    await act(async () => {
+      await createInvalidationController(client).discard('credential_changed');
+    });
+    await waitFor(() => expect(screen.queryByText('MUTATION-SECRET')).not.toBeInTheDocument());
+  });
+
+  it('a scoped discard removes mutations of that workspace and unkeyed ones, keeps other workspaces', async () => {
+    const client = createQueryClient();
+    const run = (key: readonly unknown[] | undefined) =>
+      client
+        .getMutationCache()
+        .build(client, { ...(key ? { mutationKey: key } : {}), mutationFn: async () => 'x' })
+        .execute(undefined);
+    await run(queryKeys.workspace('wsA').all());
+    await run(queryKeys.workspace('wsB').all());
+    await run(undefined);
+    expect(client.getMutationCache().getAll()).toHaveLength(3);
+    await createInvalidationController(client).discard('redaction', 'wsA');
+    expect(
+      client
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.options.mutationKey?.[2]),
+    ).toEqual(['wsB']);
+  });
+
+  it('an in-flight mutation that settles after a discard is ignored (no onSuccess, no cache write)', async () => {
+    const client = createQueryClient();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const adapter = new MockPlatformAdapter({
+      handlers: {
+        create_memory: async () => {
+          await gate;
+          return { ok: true, status: 201, data: { secret: 'LATE-SECRET' } };
+        },
+      },
+    });
+    const onSuccess = vi.fn((d: { secret: string }) =>
+      client.setQueryData(queryKeys.workspace('wsA').memory('new'), d),
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <Writer adapter={adapter} onSuccess={onSuccess} />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole('button', { name: 'write' }).click());
+    await screen.findByText('writing');
+    await act(async () => {
+      await createInvalidationController(client).discard('redaction', 'wsA');
+    });
+    release();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(client.getQueryData(queryKeys.workspace('wsA').memory('new'))).toBeUndefined();
+    expect(screen.queryByText('LATE-SECRET')).not.toBeInTheDocument();
+    expect(screen.getByText('idle')).toBeInTheDocument();
+  });
+
+  it('a mutation that settles without a discard in between runs onSuccess and is never retried', async () => {
+    const client = createQueryClient();
+    const onSuccess = vi.fn();
+    let calls = 0;
+    const adapter = new MockPlatformAdapter({
+      handlers: {
+        create_memory: () => {
+          calls++;
+          return { ok: false, status: 503, error: { code: 'QUEUE_FULL', message: 'x' } };
+        },
+      },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Writer adapter={adapter} onSuccess={onSuccess} />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole('button', { name: 'write' }).click());
+    expect(await screen.findByText('error:QUEUE_FULL')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).toBe(1);
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });

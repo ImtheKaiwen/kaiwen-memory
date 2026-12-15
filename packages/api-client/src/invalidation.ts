@@ -38,6 +38,31 @@ export function detectVaultReplacement(
     : undefined;
 }
 
+/**
+ * Mutations are discarded with the data they came from. A global discard clears the whole mutation cache. A
+ * workspace-scoped one clears the mutations keyed to that workspace (`[ROOT, 'ws', id, ...]`, see
+ * `useOperationMutation`) AND every mutation without a workspace key, because its scope is unknown: that part is
+ * deliberately broad. Mutations keyed to other workspaces are kept.
+ */
+function discardMutations(queryClient: QueryClient, workspaceId: string | undefined): number {
+  const cache = queryClient.getMutationCache();
+  const count = cache.getAll().length;
+  if (workspaceId === undefined) {
+    cache.clear();
+    return count;
+  }
+  let removed = 0;
+  for (const m of cache.getAll()) {
+    const key = m.options.mutationKey;
+    const keyedWorkspace = key && key[0] === 'kaiwen' && key[1] === 'ws' ? key[2] : undefined;
+    if (keyedWorkspace === undefined || keyedWorkspace === workspaceId) {
+      cache.remove(m);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 export interface InvalidationController {
   /**
    * Cancels in-flight reads and removes cached data. `workspaceId` scopes redaction, session purge and
@@ -57,12 +82,19 @@ export function createInvalidationController(
   const discard = async (reason: DiscardReason, workspaceId?: string): Promise<void> => {
     const scoped = !GLOBAL.has(reason) && workspaceId !== undefined;
     const queryKey = scoped ? queryKeys.workspace(workspaceId).all() : queryKeys.all();
+    // Only queries that hold data or are loading need discarding. A query that merely ended in an error holds
+    // nothing to hide and is kept: removing it would make its mounted observer refetch and fail again (a loop
+    // when the discard itself was triggered by that error).
+    const affected = queryClient
+      .getQueryCache()
+      .findAll({ queryKey })
+      .filter((q) => q.state.data !== undefined || q.state.fetchStatus !== 'idle');
     await queryClient.cancelQueries({ queryKey });
-    queryClient.removeQueries({ queryKey });
-    // pending/in-flight writes and their results are discarded with the data they came from
-    queryClient.getMutationCache().clear();
+    for (const q of affected) queryClient.removeQueries({ queryKey: q.queryKey, exact: true });
+    const mutationsRemoved = discardMutations(queryClient, scoped ? workspaceId : undefined);
     // mounted observers re-key onto a fresh query, so the discarded data leaves the screen (see epoch.ts)
-    epochStoreFor(queryClient).bump(scoped ? workspaceId : undefined);
+    if (affected.length > 0 || mutationsRemoved > 0)
+      epochStoreFor(queryClient).bump(scoped ? workspaceId : undefined);
     if (reason === 'redaction' || reason === 'session_purge' || reason === 'vault_replaced') {
       drafts?.clear(scoped ? workspaceId : undefined);
     } else if (reason === 'credential_changed' || reason === 'authorization_changed') {

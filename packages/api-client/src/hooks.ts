@@ -1,9 +1,9 @@
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import * as React from 'react';
 import type { OperationCall, PlatformAdapter } from '@kaiwen-technologies/platform';
 import { readOperation, type ApiCallError } from './client';
 import { epochStoreFor } from './epoch';
-import type { QueryKey } from './keys';
+import { queryKeys, type QueryKey } from './keys';
 
 export interface UseOperationQueryOptions<T> {
   adapter: PlatformAdapter;
@@ -41,4 +41,66 @@ export function useOperationQuery<T = unknown>(
     ...(options.enabled !== undefined ? { enabled: options.enabled } : {}),
     ...(options.select ? { select: options.select } : {}),
   });
+}
+
+/** Thrown into a mutation that settles after a discard: its result must not be used. */
+export class StaleMutationError extends Error {
+  readonly code = 'DISCARDED';
+  constructor() {
+    super('The result was discarded because the cached data it belongs to was discarded.');
+    this.name = 'StaleMutationError';
+  }
+}
+
+export interface UseOperationMutationOptions<TData, TVars> {
+  adapter: PlatformAdapter;
+  /** Workspace the write belongs to; keys the mutation so a workspace-scoped discard can find it. */
+  workspaceId: string;
+  /** Short name of the write (part of the mutation key). */
+  name: string;
+  buildCall: (variables: TVars) => Omit<OperationCall, 'signal'>;
+  /**
+   * Runs only for a write that was started AND settled in the same discard epoch. Write to the cache only from
+   * here (or from `onSettled` after checking the same rule); never from the component after `mutateAsync`.
+   */
+  onSuccess?: (data: TData, variables: TVars) => void;
+}
+
+/**
+ * A write through the platform adapter. Never retried. If a discard (redaction, purge, authorization or credential
+ * change, workspace change, vault replacement) happens while it runs, its result is ignored: `onSuccess` does not
+ * run and nothing is written into the new cache. A mounted component's mutation state is reset by every discard
+ * that covers its workspace, so a discarded result never stays on screen. The write itself cannot be undone, so
+ * its outcome is unknown to the caller; the daemon remains the authority.
+ */
+export function useOperationMutation<TData = unknown, TVars = void>(
+  options: UseOperationMutationOptions<TData, TVars>,
+) {
+  const queryClient = useQueryClient();
+  const store = epochStoreFor(queryClient);
+  const epoch = React.useSyncExternalStore(
+    store.subscribe,
+    () => store.snapshot(options.workspaceId),
+    () => store.snapshot(options.workspaceId),
+  );
+  const mutation = useMutation<TData, ApiCallError | StaleMutationError, TVars>({
+    mutationKey: [...queryKeys.workspace(options.workspaceId).all(), 'mutation', options.name],
+    retry: false,
+    mutationFn: async (variables) => {
+      const startedIn = store.snapshot(options.workspaceId);
+      const data = await readOperation<TData>(options.adapter, options.buildCall(variables));
+      if (store.snapshot(options.workspaceId) !== startedIn) throw new StaleMutationError();
+      return data;
+    },
+    ...(options.onSuccess ? { onSuccess: options.onSuccess } : {}),
+  });
+  const { reset } = mutation;
+  const seen = React.useRef(epoch);
+  React.useEffect(() => {
+    if (seen.current !== epoch) {
+      seen.current = epoch;
+      reset();
+    }
+  }, [epoch, reset]);
+  return mutation;
 }
