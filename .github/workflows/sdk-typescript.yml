@@ -55,6 +55,9 @@ jobs:
         run: cargo build -p memory-cli --bin kaiwen-memory --locked
       - name: Generated contract drift
         run: pnpm --filter @kaiwen-technologies/memory run check:generated
+      # the consumer typecheck resolves the package by name, i.e. through dist/
+      - name: Build
+        run: pnpm --filter @kaiwen-technologies/memory run build
       - name: Typecheck
         run: pnpm --filter @kaiwen-technologies/memory run typecheck
       - name: Unit tests (incl. shared retry fixtures)
@@ -63,8 +66,7 @@ jobs:
         run: pnpm --filter @kaiwen-technologies/memory run test:daemon
         env:
           KAIWEN_MEMORY_BIN: ${{ github.workspace }}/target/debug/kaiwen-memory
-      - name: Build, pack and consumer smoke test
+      - name: Pack and consumer smoke test
         run: |
-          pnpm --filter @kaiwen-technologies/memory run build
           pnpm --filter @kaiwen-technologies/memory run pack:tarball
           pnpm --filter @kaiwen-technologies/memory run consumer-smoke
