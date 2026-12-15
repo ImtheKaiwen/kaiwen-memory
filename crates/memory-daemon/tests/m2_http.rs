@@ -552,3 +552,131 @@ fn token_rotation_over_http_invalidates_the_old_token_at_once() {
     let log = std::fs::read_to_string(f._dir.path().join("logs").join("daemon.log")).unwrap();
     assert!(!log.contains(&tok));
 }
+
+/// WP-06C contract: the evidence `kind` enum of `POST .../evidence` is enforced (an unknown value
+/// is `400 INVALID_ARGUMENT`, field `kind`), every accepted value comes back unchanged, and a
+/// listing never returns a kind outside the set. The OpenAPI enum is derived from the same list.
+#[test]
+fn evidence_kind_is_a_closed_enum_on_requests_and_responses() {
+    let f = fx();
+    let ws = f.ok("POST", "/v1/workspaces", Some(json!({"name": "w"})), 201)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let m = f.mem(&ws, "claim");
+    let path = format!("/v1/workspaces/{ws}/memories/{m}/evidence");
+    let accepted = [
+        "user_decision",
+        "agent_assertion",
+        "tool_result",
+        "test_result",
+        "file_content",
+        "git_commit",
+        "external_source",
+    ];
+    for kind in accepted {
+        let r = f.ok(
+            "POST",
+            &path,
+            Some(json!({"kind": kind, "reference": format!("ref-{kind}")})),
+            201,
+        );
+        assert_eq!(r["evidence"]["kind"], kind);
+    }
+    for bad in ["note", "url", "transcript", "External_Source", ""] {
+        let (status, body) = f.call(
+            &f.owner,
+            "POST",
+            &path,
+            Some(json!({"kind": bad, "reference": "r"})),
+        );
+        assert_eq!(status, 400, "{bad}: {body}");
+        assert_eq!(body["error"]["code"], "INVALID_ARGUMENT", "{bad}");
+        assert_eq!(body["error"]["field"], "kind", "{bad}: {body}");
+    }
+    let listed = f.ok("GET", &path, None, 200);
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), accepted.len(), "{listed}");
+    for item in items {
+        assert!(accepted.contains(&item["kind"].as_str().unwrap()), "{item}");
+    }
+}
+
+/// WP-06C contract: consent can name only an existing, enabled AGENT principal, and only a user
+/// who administers the workspace may grant, revoke or list it.
+#[test]
+fn consent_names_an_agent_principal_and_only_a_user_admin_decides() {
+    let f = fx();
+    let ws = f.ok("POST", "/v1/workspaces", Some(json!({"name": "w"})), 201)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let w = format!("/v1/workspaces/{ws}");
+    let made = f.ok(
+        "POST",
+        "/v1/principals",
+        Some(json!({"name": "codex", "kind": "agent"})),
+        201,
+    );
+    let agent_id = made["principal"]["id"].as_str().unwrap().to_string();
+    let owner_id = f.ok("GET", "/v1/me", None, 200)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let consent = |principal: &str| {
+        json!({"principal_id": principal, "client": "claude-code",
+            "conversation": "00112233445566778899aabbccddeeff", "capture": true, "read": true})
+    };
+    // a user principal and an unknown id are not agent principals
+    for target in [owner_id.as_str(), "prn_does_not_exist"] {
+        let (s, b) = f.call(
+            &f.owner,
+            "POST",
+            &format!("{w}/consents"),
+            Some(consent(target)),
+        );
+        assert_eq!(
+            (s, b["error"]["code"].as_str()),
+            (400, Some("INVALID_ARGUMENT")),
+            "{b}"
+        );
+    }
+    // nothing to allow
+    let mut empty = consent(&agent_id);
+    empty["capture"] = json!(false);
+    empty["read"] = json!(false);
+    let (s, b) = f.call(&f.owner, "POST", &format!("{w}/consents"), Some(empty));
+    assert_eq!(
+        (s, b["error"]["field"].as_str()),
+        (400, Some("capture")),
+        "{b}"
+    );
+    f.ok(
+        "POST",
+        &format!("{w}/consents"),
+        Some(consent(&agent_id)),
+        201,
+    );
+    // an agent, even one with the admin grant, decides nothing; neither does a user without it
+    f.ok(
+        "PUT",
+        &format!("{w}/grants/{agent_id}"),
+        Some(json!({"read": true, "write": true, "admin": true})),
+        200,
+    );
+    let agent = Client::new(f.owner.addr, Some(made["token"].as_str().unwrap().into()));
+    let plain = f.principal("pat", "user", &ws, json!({"read": true, "write": true}));
+    for who in [&agent, &plain] {
+        for (m, path, body) in [
+            ("POST", format!("{w}/consents"), Some(consent(&agent_id))),
+            ("GET", format!("{w}/consents"), None),
+        ] {
+            let (s, b) = f.call(who, m, &path, body);
+            assert_eq!(
+                (s, b["error"]["code"].as_str()),
+                (403, Some("FORBIDDEN")),
+                "{m} {b}"
+            );
+        }
+    }
+}

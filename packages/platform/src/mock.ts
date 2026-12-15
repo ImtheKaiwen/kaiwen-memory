@@ -1,3 +1,5 @@
+// the contract version is read from the bundled generated catalogue, never typed by hand
+import { versions as catalogueVersions } from '../../../contracts/api-catalogue.json';
 import type {
   DaemonConnection,
   FileFilter,
@@ -29,7 +31,7 @@ export const SYNTHETIC_IDENTITY = {
 export const SYNTHETIC_CONNECTION: DaemonConnection = {
   state: 'connected',
   apiVersion: 'v1',
-  contractVersion: '1.1.0',
+  contractVersion: catalogueVersions.contract.value,
   identity: SYNTHETIC_IDENTITY,
 };
 

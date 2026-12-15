@@ -15,3 +15,4 @@ export type { PageOptions } from './resources/base.js';
 export type { WriteOptions, ListMemoriesParams } from './resources/memories.js';
 export type { RedactionPlan } from './resources/redactions.js';
 export type { SessionPurgePlan } from './resources/sessions.js';
+export type { CredentialScope } from './secret.js';

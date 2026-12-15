@@ -1,0 +1,863 @@
+{
+ "format": "kaiwen-sdk-retry/1",
+ "description": "timeout-and-internal.json",
+ "config": {
+  "max_attempts": 3,
+  "max_retry_after_ms": 10000,
+  "timeout_ms": 100
+ },
+ "cases": [
+  {
+   "id": "never.timeout_then_ok",
+   "description": "TIMEOUT: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.timeout_exhausted",
+   "description": "TIMEOUT on every attempt",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.timeout_retry_after_over_cap",
+   "description": "TIMEOUT with Retry-After over the cap: no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.internal_then_ok",
+   "description": "INTERNAL: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.internal_exhausted",
+   "description": "INTERNAL on every attempt",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.internal_retry_after_over_cap",
+   "description": "INTERNAL with Retry-After over the cap: no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.timeout_then_ok",
+   "description": "TIMEOUT: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.timeout_exhausted",
+   "description": "TIMEOUT on every attempt",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.timeout_retry_after_over_cap",
+   "description": "TIMEOUT with Retry-After over the cap: no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.internal_then_ok",
+   "description": "INTERNAL: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.internal_exhausted",
+   "description": "INTERNAL on every attempt",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.internal_retry_after_over_cap",
+   "description": "INTERNAL with Retry-After over the cap: no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.timeout_then_ok",
+   "description": "TIMEOUT: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.timeout_exhausted",
+   "description": "TIMEOUT on every attempt",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "TIMEOUT"
+   }
+  },
+  {
+   "id": "safe.timeout_retry_after_over_cap",
+   "description": "TIMEOUT with Retry-After over the cap: no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "TIMEOUT"
+   }
+  },
+  {
+   "id": "safe.internal_then_ok",
+   "description": "INTERNAL: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.internal_exhausted",
+   "description": "INTERNAL on every attempt",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "INTERNAL"
+   }
+  },
+  {
+   "id": "safe.internal_retry_after_over_cap",
+   "description": "INTERNAL with Retry-After over the cap: no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "INTERNAL"
+   }
+  },
+  {
+   "id": "natural.timeout_then_ok",
+   "description": "TIMEOUT: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.timeout_exhausted",
+   "description": "TIMEOUT on every attempt",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.timeout_retry_after_over_cap",
+   "description": "TIMEOUT with Retry-After over the cap: no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.internal_then_ok",
+   "description": "INTERNAL: repeated only when the operation semantics permit (same key / natural key / safe); a never write is not repeated and its outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.internal_exhausted",
+   "description": "INTERNAL on every attempt",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.internal_retry_after_over_cap",
+   "description": "INTERNAL with Retry-After over the cap: no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  }
+ ]
+}

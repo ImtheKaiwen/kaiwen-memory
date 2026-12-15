@@ -18,7 +18,7 @@ Language-neutral cases every SDK (and the reference runner `crates/memory-daemon
 | `method`, `path`, `headers`, `body` | the request; `{name}` is replaced by a saved value (a string that is exactly `{name}` keeps the value's JSON type); a header value that is an object is sent as its JSON text |
 | `raw_body`, `content_type` | send bytes as they are / with another media type (error mapping) |
 | `expect.status`, `expect.code` | HTTP status; `error.code` |
-| `expect.equals` / `present` / `absent` / `length` | JSON-pointer checks on the response body |
+| `expect.equals` / `present` / `absent` / `null` / `length` | JSON-pointer checks on the response body (`absent`: missing or null; `null`: the key is present and its value is `null`) |
 | `expect.contains` / `expect.not_contains` | a text that must / must not occur in the response (redaction and its positive control) |
 | (runner rules) | unknown expectation keys are refused; every checked step states its status |
 | `expect.transport: "unavailable"` | the connection must fail (daemon stopped): never an empty result |
@@ -35,7 +35,7 @@ Language-neutral cases every SDK (and the reference runner `crates/memory-daemon
 | 02 authentication | missing and unknown credentials are `401 UNAUTHENTICATED`, also on unknown workspaces (no probing) |
 | 03 isolation and permissions | another workspace is `404 NOT_FOUND` (not distinguishable from absent); a read grant cannot write (`403 FORBIDDEN`); only administrators create workspaces |
 | 04 memory revisions | `expected_revision` is mandatory (`400`); a stale one is `409 CONFLICT` with `expected_revision`/`current_revision`; nothing is overwritten |
-| 05 pagination bounds | keyset cursor; last page has no `next_cursor`; `limit` 0 and 201 are `400` |
+| 05 pagination bounds | keyset cursor; the last page carries `next_cursor: null` (present, null; never absent); `limit` 0 and 201 are `400` |
 | 06 idempotency | same key + same body → the first outcome, **`200` with `replayed: true`**; same key + other body → `422 IDEMPOTENCY_MISMATCH`; no key → a duplicate |
 | 07 lost response retry | a write whose response was lost is applied once; repeating it with the same key returns it (`replayed`) |
 | 08 cancellation is not rollback | a cancelled call whose request reached the daemon is applied: cancellation never means "not written" |
