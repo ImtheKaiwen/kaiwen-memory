@@ -1,0 +1,2738 @@
+{
+ "format": "kaiwen-sdk-retry/1",
+ "description": "unrecognised-responses.json",
+ "config": {
+  "max_attempts": 3,
+  "max_retry_after_ms": 10000,
+  "timeout_ms": 100
+ },
+ "cases": [
+  {
+   "id": "never.unknown_code_400",
+   "description": "an uncatalogued code on 400 is never retried; on a write the outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.unknown_code_409",
+   "description": "an uncatalogued code on 409 is never retried; on a write the outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.unknown_code_429",
+   "description": "an uncatalogued code on 429 is never retried; on a write the outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.unknown_code_500",
+   "description": "an uncatalogued code on 500 is never retried; on a write the outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.unknown_code_502",
+   "description": "an uncatalogued code on 502 is never retried; on a write the outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 502,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.unknown_code_503",
+   "description": "an uncatalogued code on 503 is never retried; on a write the outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.unknown_code_504",
+   "description": "an uncatalogued code on 504 is never retried; on a write the outcome is unknown",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.mismatch_queue_full_on_504",
+   "description": "catalogued code QUEUE_FULL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.mismatch_rate_limited_on_503",
+   "description": "catalogued code RATE_LIMITED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.mismatch_timeout_on_500",
+   "description": "catalogued code TIMEOUT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.mismatch_internal_on_504",
+   "description": "catalogued code INTERNAL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.mismatch_quota_exceeded_on_503",
+   "description": "catalogued code QUOTA_EXCEEDED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.mismatch_conflict_on_500",
+   "description": "catalogued code CONFLICT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.mismatch_forbidden_on_429",
+   "description": "catalogued code FORBIDDEN on status 429 (catalogue differs): conservative failure, no retry",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.malformed_empty_body_503",
+   "description": "status 503 with an empty body",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.malformed_html_body_429",
+   "description": "status 429 with an HTML body",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": "<html>busy</html>"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.malformed_json_without_error_500",
+   "description": "status 500 with JSON that has no error object",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "detail": "x"
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.malformed_code_not_string_504",
+   "description": "status 504 whose error.code is not a string",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": 7,
+       "message": "m"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.malformed_missing_message_503",
+   "description": "status 503 QUEUE_FULL whose error has no message",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.redirect_302",
+   "description": "a 3xx answer (never followed): not retried",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 302,
+     "headers": {
+      "location": "http://127.0.0.1:1/"
+     },
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.success_body_not_json",
+   "description": "status 200 with a body that is not JSON",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": "not json"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.unknown_code_400",
+   "description": "an uncatalogued code on 400 is never retried; on a write the outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.unknown_code_409",
+   "description": "an uncatalogued code on 409 is never retried; on a write the outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.unknown_code_429",
+   "description": "an uncatalogued code on 429 is never retried; on a write the outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.unknown_code_500",
+   "description": "an uncatalogued code on 500 is never retried; on a write the outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.unknown_code_502",
+   "description": "an uncatalogued code on 502 is never retried; on a write the outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 502,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.unknown_code_503",
+   "description": "an uncatalogued code on 503 is never retried; on a write the outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.unknown_code_504",
+   "description": "an uncatalogued code on 504 is never retried; on a write the outcome is unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.mismatch_queue_full_on_504",
+   "description": "catalogued code QUEUE_FULL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.mismatch_rate_limited_on_503",
+   "description": "catalogued code RATE_LIMITED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.mismatch_timeout_on_500",
+   "description": "catalogued code TIMEOUT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.mismatch_internal_on_504",
+   "description": "catalogued code INTERNAL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.mismatch_quota_exceeded_on_503",
+   "description": "catalogued code QUOTA_EXCEEDED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.mismatch_conflict_on_500",
+   "description": "catalogued code CONFLICT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.mismatch_forbidden_on_429",
+   "description": "catalogued code FORBIDDEN on status 429 (catalogue differs): conservative failure, no retry",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.malformed_empty_body_503",
+   "description": "status 503 with an empty body",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.malformed_html_body_429",
+   "description": "status 429 with an HTML body",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": "<html>busy</html>"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.malformed_json_without_error_500",
+   "description": "status 500 with JSON that has no error object",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "detail": "x"
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.malformed_code_not_string_504",
+   "description": "status 504 whose error.code is not a string",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": 7,
+       "message": "m"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.malformed_missing_message_503",
+   "description": "status 503 QUEUE_FULL whose error has no message",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.redirect_302",
+   "description": "a 3xx answer (never followed): not retried",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 302,
+     "headers": {
+      "location": "http://127.0.0.1:1/"
+     },
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.success_body_not_json",
+   "description": "status 200 with a body that is not JSON",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": "not json"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.definite_not_admitted_then_unknown_code",
+   "description": "QUEUE_FULL (not admitted) then an uncatalogued 400: a write is now unknown, a read is the daemon error",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 400,
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.unknown_code_400",
+   "description": "an uncatalogued code on 400 is never retried; on a write the outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "safe.unknown_code_409",
+   "description": "an uncatalogued code on 409 is never retried; on a write the outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "safe.unknown_code_429",
+   "description": "an uncatalogued code on 429 is never retried; on a write the outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "safe.unknown_code_500",
+   "description": "an uncatalogued code on 500 is never retried; on a write the outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "safe.unknown_code_502",
+   "description": "an uncatalogued code on 502 is never retried; on a write the outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 502,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "safe.unknown_code_503",
+   "description": "an uncatalogued code on 503 is never retried; on a write the outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "safe.unknown_code_504",
+   "description": "an uncatalogued code on 504 is never retried; on a write the outcome is unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "safe.mismatch_queue_full_on_504",
+   "description": "catalogued code QUEUE_FULL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "safe.mismatch_rate_limited_on_503",
+   "description": "catalogued code RATE_LIMITED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "safe.mismatch_timeout_on_500",
+   "description": "catalogued code TIMEOUT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "TIMEOUT"
+   }
+  },
+  {
+   "id": "safe.mismatch_internal_on_504",
+   "description": "catalogued code INTERNAL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "INTERNAL"
+   }
+  },
+  {
+   "id": "safe.mismatch_quota_exceeded_on_503",
+   "description": "catalogued code QUOTA_EXCEEDED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "safe.mismatch_conflict_on_500",
+   "description": "catalogued code CONFLICT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "CONFLICT"
+   }
+  },
+  {
+   "id": "safe.mismatch_forbidden_on_429",
+   "description": "catalogued code FORBIDDEN on status 429 (catalogue differs): conservative failure, no retry",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "FORBIDDEN"
+   }
+  },
+  {
+   "id": "safe.malformed_empty_body_503",
+   "description": "status 503 with an empty body",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.malformed_html_body_429",
+   "description": "status 429 with an HTML body",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": "<html>busy</html>"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.malformed_json_without_error_500",
+   "description": "status 500 with JSON that has no error object",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "detail": "x"
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.malformed_code_not_string_504",
+   "description": "status 504 whose error.code is not a string",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": 7,
+       "message": "m"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.malformed_missing_message_503",
+   "description": "status 503 QUEUE_FULL whose error has no message",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.redirect_302",
+   "description": "a 3xx answer (never followed): not retried",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 302,
+     "headers": {
+      "location": "http://127.0.0.1:1/"
+     },
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.success_body_not_json",
+   "description": "status 200 with a body that is not JSON",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": "not json"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.definite_not_admitted_then_unknown_code",
+   "description": "QUEUE_FULL (not admitted) then an uncatalogued 400: a write is now unknown, a read is the daemon error",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 400,
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "WHO_KNOWS"
+   }
+  },
+  {
+   "id": "natural.unknown_code_400",
+   "description": "an uncatalogued code on 400 is never retried; on a write the outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.unknown_code_409",
+   "description": "an uncatalogued code on 409 is never retried; on a write the outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.unknown_code_429",
+   "description": "an uncatalogued code on 429 is never retried; on a write the outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.unknown_code_500",
+   "description": "an uncatalogued code on 500 is never retried; on a write the outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.unknown_code_502",
+   "description": "an uncatalogued code on 502 is never retried; on a write the outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 502,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.unknown_code_503",
+   "description": "an uncatalogued code on 503 is never retried; on a write the outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.unknown_code_504",
+   "description": "an uncatalogued code on 504 is never retried; on a write the outcome is unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.mismatch_queue_full_on_504",
+   "description": "catalogued code QUEUE_FULL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.mismatch_rate_limited_on_503",
+   "description": "catalogued code RATE_LIMITED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.mismatch_timeout_on_500",
+   "description": "catalogued code TIMEOUT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.mismatch_internal_on_504",
+   "description": "catalogued code INTERNAL on status 504 (catalogue differs): conservative failure, no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "INTERNAL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.mismatch_quota_exceeded_on_503",
+   "description": "catalogued code QUOTA_EXCEEDED on status 503 (catalogue differs): conservative failure, no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.mismatch_conflict_on_500",
+   "description": "catalogued code CONFLICT on status 500 (catalogue differs): conservative failure, no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.mismatch_forbidden_on_429",
+   "description": "catalogued code FORBIDDEN on status 429 (catalogue differs): conservative failure, no retry",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.malformed_empty_body_503",
+   "description": "status 503 with an empty body",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.malformed_html_body_429",
+   "description": "status 429 with an HTML body",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": "<html>busy</html>"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.malformed_json_without_error_500",
+   "description": "status 500 with JSON that has no error object",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 500,
+     "body": {
+      "detail": "x"
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.malformed_code_not_string_504",
+   "description": "status 504 whose error.code is not a string",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": 7,
+       "message": "m"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.malformed_missing_message_503",
+   "description": "status 503 QUEUE_FULL whose error has no message",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.redirect_302",
+   "description": "a 3xx answer (never followed): not retried",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 302,
+     "headers": {
+      "location": "http://127.0.0.1:1/"
+     },
+     "body": ""
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.success_body_not_json",
+   "description": "status 200 with a body that is not JSON",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": "not json"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.definite_not_admitted_then_unknown_code",
+   "description": "QUEUE_FULL (not admitted) then an uncatalogued 400: a write is now unknown, a read is the daemon error",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 400,
+     "body": {
+      "error": {
+       "code": "WHO_KNOWS",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  }
+ ]
+}

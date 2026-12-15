@@ -64,7 +64,7 @@ export class MemoriesApi extends Resource {
   /** Async iterator over `next_cursor`; `maxItems` is mandatory. */
   iterate(workspaceId: string, params: Omit<ListMemoriesParams, 'cursor'>, options: PageOptions): AsyncGenerator<Memory, void, undefined> {
     return paginate<Memory>(
-      (limit, cursor) => this.list(workspaceId, { ...params, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) }, options),
+      (limit, cursor, o) => this.list(workspaceId, { ...params, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) }, o),
       params.limit,
       options,
     );

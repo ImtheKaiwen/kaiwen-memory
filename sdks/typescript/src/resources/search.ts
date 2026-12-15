@@ -9,8 +9,8 @@ export class SearchApi extends Resource {
 
   iterate(workspaceId: string, body: Omit<SearchBody, 'cursor'>, options: PageOptions): AsyncGenerator<SearchHit, void, undefined> {
     return paginate<SearchHit>(
-      (limit, cursor) =>
-        this.page(workspaceId, { ...body, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) }, options),
+      (limit, cursor, o) =>
+        this.page(workspaceId, { ...body, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) }, o),
       body.limit ?? undefined,
       options,
     );

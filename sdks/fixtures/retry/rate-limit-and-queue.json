@@ -1,0 +1,1313 @@
+{
+ "format": "kaiwen-sdk-retry/1",
+ "description": "rate-limit-and-queue.json",
+ "config": {
+  "max_attempts": 3,
+  "max_retry_after_ms": 10000,
+  "timeout_ms": 100
+ },
+ "cases": [
+  {
+   "id": "never.success_first_attempt",
+   "description": "a plain success is sent once",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.rate_limited_retry_after_then_ok",
+   "description": "RATE_LIMITED with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "never.rate_limited_without_retry_after_then_ok",
+   "description": "RATE_LIMITED without Retry-After: bounded backoff then success",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "never.rate_limited_retry_after_over_cap",
+   "description": "RATE_LIMITED with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "never.rate_limited_exhausted",
+   "description": "RATE_LIMITED on every attempt: bounded to max_attempts (3)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "never.queue_full_retry_after_then_ok",
+   "description": "QUEUE_FULL with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "never.queue_full_without_retry_after_then_ok",
+   "description": "QUEUE_FULL without Retry-After: bounded backoff then success",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "never.queue_full_retry_after_over_cap",
+   "description": "QUEUE_FULL with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "never.queue_full_exhausted",
+   "description": "QUEUE_FULL on every attempt: bounded to max_attempts (3)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "key.success_first_attempt",
+   "description": "a plain success is sent once",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.rate_limited_retry_after_then_ok",
+   "description": "RATE_LIMITED with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false,
+    "sleeps_ms": [
+     1000
+    ]
+   }
+  },
+  {
+   "id": "key.rate_limited_without_retry_after_then_ok",
+   "description": "RATE_LIMITED without Retry-After: bounded backoff then success",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.rate_limited_retry_after_over_cap",
+   "description": "RATE_LIMITED with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "key.rate_limited_exhausted",
+   "description": "RATE_LIMITED on every attempt: bounded to max_attempts (3)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "key.queue_full_retry_after_then_ok",
+   "description": "QUEUE_FULL with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false,
+    "sleeps_ms": [
+     1000
+    ]
+   }
+  },
+  {
+   "id": "key.queue_full_without_retry_after_then_ok",
+   "description": "QUEUE_FULL without Retry-After: bounded backoff then success",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.queue_full_retry_after_over_cap",
+   "description": "QUEUE_FULL with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "key.queue_full_exhausted",
+   "description": "QUEUE_FULL on every attempt: bounded to max_attempts (3)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "safe.success_first_attempt",
+   "description": "a plain success is sent once",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.rate_limited_retry_after_then_ok",
+   "description": "RATE_LIMITED with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false,
+    "sleeps_ms": [
+     1000
+    ]
+   }
+  },
+  {
+   "id": "safe.rate_limited_without_retry_after_then_ok",
+   "description": "RATE_LIMITED without Retry-After: bounded backoff then success",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.rate_limited_retry_after_over_cap",
+   "description": "RATE_LIMITED with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "safe.rate_limited_exhausted",
+   "description": "RATE_LIMITED on every attempt: bounded to max_attempts (3)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "safe.queue_full_retry_after_then_ok",
+   "description": "QUEUE_FULL with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false,
+    "sleeps_ms": [
+     1000
+    ]
+   }
+  },
+  {
+   "id": "safe.queue_full_without_retry_after_then_ok",
+   "description": "QUEUE_FULL without Retry-After: bounded backoff then success",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.queue_full_retry_after_over_cap",
+   "description": "QUEUE_FULL with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "safe.queue_full_exhausted",
+   "description": "QUEUE_FULL on every attempt: bounded to max_attempts (3)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "natural.success_first_attempt",
+   "description": "a plain success is sent once",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.rate_limited_retry_after_then_ok",
+   "description": "RATE_LIMITED with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false,
+    "sleeps_ms": [
+     1000
+    ]
+   }
+  },
+  {
+   "id": "natural.rate_limited_without_retry_after_then_ok",
+   "description": "RATE_LIMITED without Retry-After: bounded backoff then success",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.rate_limited_retry_after_over_cap",
+   "description": "RATE_LIMITED with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "natural.rate_limited_exhausted",
+   "description": "RATE_LIMITED on every attempt: bounded to max_attempts (3)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "RATE_LIMITED",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "RATE_LIMITED"
+   }
+  },
+  {
+   "id": "natural.queue_full_retry_after_then_ok",
+   "description": "QUEUE_FULL with Retry-After 1: retried once after 1000 ms when the operation may be repeated",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false,
+    "sleeps_ms": [
+     1000
+    ]
+   }
+  },
+  {
+   "id": "natural.queue_full_without_retry_after_then_ok",
+   "description": "QUEUE_FULL without Retry-After: bounded backoff then success",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.queue_full_retry_after_over_cap",
+   "description": "QUEUE_FULL with Retry-After 60 (cap 10 s): not retried, error surfaces",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "60"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "natural.queue_full_exhausted",
+   "description": "QUEUE_FULL on every attempt: bounded to max_attempts (3)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  }
+ ]
+}

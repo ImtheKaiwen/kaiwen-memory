@@ -124,13 +124,29 @@ export class ConnectionLostError extends KaiwenTransportError {}
 /** The daemon answered with something that is not the documented shape (read operations). */
 export class ProtocolError extends KaiwenTransportError {}
 
+/**
+ * A logical call was stopped because the credential could not be proven to be the same one as at the first attempt
+ * (the token provider returned another token, failed or timed out before a retry; or the principal changed mid-pagination).
+ * Nothing was sent after the stop. `cause` is a sanitized description, never the token. For a write that may already have
+ * been delivered, an `UnknownOutcomeError` is thrown instead and carries this error as its `cause`.
+ */
+export class CredentialContinuityError extends KaiwenSdkError {
+  /** The last error the daemon returned for this call before the stop, if any. */
+  readonly prior: KaiwenError | undefined;
+  constructor(message: string, options?: { cause?: unknown; prior?: KaiwenError | undefined }) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    this.prior = options?.prior;
+  }
+}
+
 export type UnknownOutcomeReason =
   | 'timeout'
   | 'aborted'
   | 'connection_lost'
   | 'malformed_response'
   | 'server_timeout'
-  | 'server_internal';
+  | 'server_internal'
+  | 'unrecognised_response';
 
 /**
  * A write may or may not have been applied. This is never "not written" and nothing is rolled back.
