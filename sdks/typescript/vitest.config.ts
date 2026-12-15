@@ -16,7 +16,6 @@ export default defineConfig({
           include: ['test/daemon/**/*.test.ts'],
           testTimeout: 60_000,
           hookTimeout: 90_000,
-          fileParallelism: false,
         },
       },
     ],

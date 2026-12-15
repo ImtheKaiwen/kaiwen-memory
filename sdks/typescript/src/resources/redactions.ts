@@ -31,7 +31,7 @@ export class RedactionsApi extends Resource {
   /**
    * IRREVERSIBLE. On an `UnknownOutcomeError` repeat the confirmation with the same plan: confirming twice is harmless.
    */
-  confirm(workspaceId: string, plan: RedactionPlan, options?: CallOptions): Promise<PurgePlan> {
+  async confirm(workspaceId: string, plan: RedactionPlan, options?: CallOptions): Promise<PurgePlan> {
     return this.core.call(
       'redact',
       { path: { workspace_id: requireId('workspaceId', workspaceId) }, body: { ...plan.targets, confirm: requireId('plan.token', plan.token) } },

@@ -8,7 +8,7 @@ export class WorkspacesApi extends Resource {
     return r.items;
   }
 
-  create(body: CreateWorkspaceBody, options?: CallOptions): Promise<Workspace> {
+  async create(body: CreateWorkspaceBody, options?: CallOptions): Promise<Workspace> {
     return this.core.call('create_workspace', { body }, options);
   }
 }
@@ -20,7 +20,7 @@ export class ProjectsApi extends Resource {
     return r.items;
   }
 
-  create(workspaceId: string, body: CreateProjectBody, options?: CallOptions): Promise<Project> {
+  async create(workspaceId: string, body: CreateProjectBody, options?: CallOptions): Promise<Project> {
     return this.core.call('create_project', { path: { workspace_id: requireId('workspaceId', workspaceId) }, body }, options);
   }
 }

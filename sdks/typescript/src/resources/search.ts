@@ -3,7 +3,7 @@ import { Resource, paginate, requireId, type CallOptions, type PageOptions } fro
 
 /** Lexical search (BM25). Relevance is not trust: check `memory.verification`. A read, so it is retried like one. */
 export class SearchApi extends Resource {
-  page(workspaceId: string, body: SearchBody, options?: CallOptions): Promise<SearchPage> {
+  async page(workspaceId: string, body: SearchBody, options?: CallOptions): Promise<SearchPage> {
     return this.core.call('search', { path: { workspace_id: requireId('workspaceId', workspaceId) }, body }, options);
   }
 

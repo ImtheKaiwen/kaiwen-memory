@@ -12,7 +12,7 @@ export interface SessionPurgePlan {
 }
 
 export class SessionsApi extends Resource {
-  create(workspaceId: string, body: CreateSessionBody, options?: CallOptions): Promise<Session> {
+  async create(workspaceId: string, body: CreateSessionBody, options?: CallOptions): Promise<Session> {
     return this.core.call('create_session', { path: { workspace_id: requireId('workspaceId', workspaceId) }, body }, options);
   }
 
@@ -25,7 +25,7 @@ export class SessionsApi extends Resource {
     return r.items;
   }
 
-  get(workspaceId: string, sessionId: string, options?: CallOptions): Promise<Session> {
+  async get(workspaceId: string, sessionId: string, options?: CallOptions): Promise<Session> {
     return this.core.call(
       'get_session',
       { path: { workspace_id: requireId('workspaceId', workspaceId), session_id: requireId('sessionId', sessionId) } },
@@ -33,7 +33,7 @@ export class SessionsApi extends Resource {
     );
   }
 
-  end(workspaceId: string, sessionId: string, body: EndSessionBody = {}, options?: CallOptions): Promise<Session> {
+  async end(workspaceId: string, sessionId: string, body: EndSessionBody = {}, options?: CallOptions): Promise<Session> {
     return this.core.call(
       'end_session',
       { path: { workspace_id: requireId('workspaceId', workspaceId), session_id: requireId('sessionId', sessionId) }, body },
@@ -70,7 +70,7 @@ export class SessionsApi extends Resource {
    * Step 2 of 2: IRREVERSIBLY redact what the plan described. Never retried automatically; on an
    * `UnknownOutcomeError` repeat this call with the same plan (a repeated confirmation is harmless).
    */
-  confirmPurge(workspaceId: string, plan: SessionPurgePlan, options?: CallOptions): Promise<PurgePlan> {
+  async confirmPurge(workspaceId: string, plan: SessionPurgePlan, options?: CallOptions): Promise<PurgePlan> {
     return this.core.call(
       'purge_session',
       {

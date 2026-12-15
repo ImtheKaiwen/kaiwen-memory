@@ -3,7 +3,7 @@ import { Resource, requireId, type CallOptions } from './base.js';
 
 /** Resolves the outcome of an agent operation by its identity (after a lost response). */
 export class OperationsApi extends Resource {
-  status(
+  async status(
     workspaceId: string,
     operationId: string,
     who: { principal_id: string; client: string; conversation: string },

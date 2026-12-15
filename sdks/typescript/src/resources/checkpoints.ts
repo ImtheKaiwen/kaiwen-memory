@@ -6,7 +6,7 @@ import { Resource, requireId, type CallOptions } from './base.js';
  * timeout or lost response raises `UnknownOutcomeError`; list the checkpoints before repeating it.
  */
 export class CheckpointsApi extends Resource {
-  create(workspaceId: string, body: CreateCheckpointBody, options?: CallOptions): Promise<CheckpointCreated> {
+  async create(workspaceId: string, body: CreateCheckpointBody, options?: CallOptions): Promise<CheckpointCreated> {
     return this.core.call('create_checkpoint', { path: { workspace_id: requireId('workspaceId', workspaceId) }, body }, options);
   }
 
@@ -23,7 +23,7 @@ export class CheckpointsApi extends Resource {
     return r.items;
   }
 
-  get(workspaceId: string, checkpointId: string, options?: CallOptions): Promise<CheckpointStatus> {
+  async get(workspaceId: string, checkpointId: string, options?: CallOptions): Promise<CheckpointStatus> {
     return this.core.call(
       'get_checkpoint',
       { path: { workspace_id: requireId('workspaceId', workspaceId), checkpoint_id: requireId('checkpointId', checkpointId) } },

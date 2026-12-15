@@ -1,6 +1,6 @@
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { KaiwenMemory, Secret, UnknownOutcomeError } from '../../src/index.js';
+import { KaiwenMemory, Secret } from '../../src/index.js';
 import { apiError, fail, MockTransport, noSleep } from '../helpers/mock-transport.js';
 
 const TOKEN = 'kwn_SUPERSECRET0123456789abcdef';
@@ -87,7 +87,4 @@ describe('credential redaction (unit)', () => {
     expect(t.requests).toHaveLength(0);
   });
 
-  it('keeps unused import honest', () => {
-    expect(UnknownOutcomeError).toBeTypeOf('function');
-  });
 });

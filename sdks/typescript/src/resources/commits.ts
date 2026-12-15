@@ -3,7 +3,7 @@ import { Resource, paginate, requireId, type CallOptions, type PageOptions } fro
 
 /** Read-only view of the commit log. (Reverting a commit is deliberately not exposed in this SDK version.) */
 export class CommitsApi extends Resource {
-  list(workspaceId: string, params: { memory_id?: string; limit?: number; cursor?: string } = {}, options?: CallOptions): Promise<CommitPage> {
+  async list(workspaceId: string, params: { memory_id?: string; limit?: number; cursor?: string } = {}, options?: CallOptions): Promise<CommitPage> {
     return this.core.call('list_commits', { path: { workspace_id: requireId('workspaceId', workspaceId) }, query: { ...params } }, options);
   }
 
@@ -15,7 +15,7 @@ export class CommitsApi extends Resource {
     );
   }
 
-  show(workspaceId: string, commitRef: string, options?: CallOptions): Promise<Commit> {
+  async show(workspaceId: string, commitRef: string, options?: CallOptions): Promise<Commit> {
     return this.core.call(
       'show_commit',
       { path: { workspace_id: requireId('workspaceId', workspaceId), commit_ref: requireId('commitRef', commitRef) } },
@@ -23,7 +23,7 @@ export class CommitsApi extends Resource {
     );
   }
 
-  diff(workspaceId: string, commitRef: string, options?: CallOptions): Promise<CommitDiff> {
+  async diff(workspaceId: string, commitRef: string, options?: CallOptions): Promise<CommitDiff> {
     return this.core.call(
       'diff_commit',
       { path: { workspace_id: requireId('workspaceId', workspaceId), commit_ref: requireId('commitRef', commitRef) } },

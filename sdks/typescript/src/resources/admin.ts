@@ -8,7 +8,7 @@ import { Resource, requireId, type CallOptions } from './base.js';
  * and read-only storage status. Backup, shutdown, token rotation/expiry, indexing and sharing are not exposed.
  */
 export class AdminApi extends Resource {
-  status(options?: CallOptions): Promise<StorageStatus> {
+  async status(options?: CallOptions): Promise<StorageStatus> {
     return this.core.call('status', {}, options);
   }
 

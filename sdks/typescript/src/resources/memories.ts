@@ -27,6 +27,15 @@ function headersOf(o: WriteOptions | undefined): Record<string, string> | undefi
 }
 
 /**
+ * With a logical operation the daemon derives the idempotency identity from the operation id (`mcpop-<id>`) and
+ * refuses any other `Idempotency-Key`; every attempt of that operation therefore carries exactly this key.
+ */
+function callOptions(o: WriteOptions | undefined): CallOptions | undefined {
+  if (!o?.operation || o.idempotencyKey !== undefined) return o;
+  return { ...o, idempotencyKey: `mcpop-${o.operation.id}` };
+}
+
+/**
  * Memories. Every change is a commit; every revision-guarded call takes the revision it is based on as a
  * mandatory argument and a stale one raises `ConflictError` (never an automatic overwrite).
  * Writes carry an `Idempotency-Key` (generated per logical call unless you pass one) and are retried
@@ -34,7 +43,7 @@ function headersOf(o: WriteOptions | undefined): Record<string, string> | undefi
  */
 export class MemoriesApi extends Resource {
   /** One page. Use `iterate` to walk further pages. `limit` is 1 to 200. */
-  list(workspaceId: string, params: ListMemoriesParams = {}, options?: CallOptions): Promise<MemoryPage> {
+  async list(workspaceId: string, params: ListMemoriesParams = {}, options?: CallOptions): Promise<MemoryPage> {
     return this.core.call(
       'list_memories',
       { path: { workspace_id: requireId('workspaceId', workspaceId) }, query: { ...params } },
@@ -51,7 +60,7 @@ export class MemoriesApi extends Resource {
     );
   }
 
-  get(workspaceId: string, memoryId: string, options?: CallOptions): Promise<Memory> {
+  async get(workspaceId: string, memoryId: string, options?: CallOptions): Promise<Memory> {
     return this.core.call(
       'get_memory',
       { path: { workspace_id: requireId('workspaceId', workspaceId), memory_id: requireId('memoryId', memoryId) } },
@@ -59,17 +68,17 @@ export class MemoriesApi extends Resource {
     );
   }
 
-  create(workspaceId: string, body: CreateMemoryBody, options?: WriteOptions): Promise<MemoryWriteResult> {
+  async create(workspaceId: string, body: CreateMemoryBody, options?: WriteOptions): Promise<MemoryWriteResult> {
     const headers = headersOf(options);
     return this.core.call(
       'create_memory',
       { path: { workspace_id: requireId('workspaceId', workspaceId) }, body, ...(headers ? { headers } : {}) },
-      options,
+      callOptions(options),
     );
   }
 
   /** `expectedRevision` is the revision your change is based on; it is mandatory. */
-  update(
+  async update(
     workspaceId: string,
     memoryId: string,
     expectedRevision: number,
@@ -84,40 +93,37 @@ export class MemoriesApi extends Resource {
         body: { ...changes, expected_revision: requireRevision('expectedRevision', expectedRevision) },
         ...(headers ? { headers } : {}),
       },
-      options,
+      callOptions(options),
     );
   }
 
-  /** Archives (a new revision; history stays). */
-  archive(
+  /** Archives (a new revision; history stays). The logical-operation header is accepted by `create` and `update` only. */
+  async archive(
     workspaceId: string,
     memoryId: string,
     expectedRevision: number,
     extra: { message?: string; impact_token?: string } = {},
-    options?: WriteOptions,
+    options?: CallOptions,
   ): Promise<MemoryWriteResult> {
-    const headers = headersOf(options);
     return this.core.call(
       'archive_memory',
       {
         path: { workspace_id: requireId('workspaceId', workspaceId), memory_id: requireId('memoryId', memoryId) },
         body: { ...extra, expected_revision: requireRevision('expectedRevision', expectedRevision) },
-        ...(headers ? { headers } : {}),
       },
       options,
     );
   }
 
   /** Restores the content of `toRevision` as a NEW revision. */
-  revert(
+  async revert(
     workspaceId: string,
     memoryId: string,
     expectedRevision: number,
     toRevision: number,
     extra: { confirm?: boolean; message?: string; impact_token?: string } = {},
-    options?: WriteOptions,
+    options?: CallOptions,
   ): Promise<MemoryWriteResult> {
-    const headers = headersOf(options);
     return this.core.call(
       'revert_memory',
       {
@@ -127,14 +133,13 @@ export class MemoriesApi extends Resource {
           to_revision: requireRevision('toRevision', toRevision),
           expected_revision: requireRevision('expectedRevision', expectedRevision),
         },
-        ...(headers ? { headers } : {}),
       },
       options,
     );
   }
 
   /** Revision history. Content is included only with `include_content: true`. */
-  history(workspaceId: string, memoryId: string, params: { include_content?: boolean } = {}, options?: CallOptions): Promise<MemoryHistory> {
+  async history(workspaceId: string, memoryId: string, params: { include_content?: boolean } = {}, options?: CallOptions): Promise<MemoryHistory> {
     return this.core.call(
       'memory_history',
       {

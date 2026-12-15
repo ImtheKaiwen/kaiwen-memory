@@ -15,11 +15,11 @@ const outDir = check ? mkdtempSync(join(tmpdir(), 'kaiwen-sdk-gen-')) : join(roo
 function run() {
   // 1. types from the OpenAPI document (openapi-typescript, pinned in package.json)
   const bin = join(root, 'node_modules', 'openapi-typescript', 'bin', 'cli.js');
-  execFileSync(process.execPath, [bin, join(contracts, 'openapi.json'), '-o', join(outDir, 'schema.d.ts')], {
+  execFileSync(process.execPath, [bin, join(contracts, 'openapi.json'), '-o', join(outDir, 'schema.ts')], {
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   // normalise line endings so the committed file is identical on every platform
-  const sp = join(outDir, 'schema.d.ts');
+  const sp = join(outDir, 'schema.ts');
   writeFileSync(sp, readFileSync(sp, 'utf8').replace(/\r\n/g, '\n'));
 
   // 2. the retry / error decision table from the API catalogue
@@ -86,7 +86,7 @@ run();
 
 if (check) {
   let bad = false;
-  for (const f of ['schema.d.ts', 'catalogue.ts']) {
+  for (const f of ['schema.ts', 'catalogue.ts']) {
     const a = join(root, 'src', 'generated', f);
     const b = join(outDir, f);
     if (!existsSync(a) || readFileSync(a, 'utf8').replace(/\r\n/g, '\n') !== readFileSync(b, 'utf8')) {

@@ -8,12 +8,12 @@ export class ConsentApi extends Resource {
     return r.items;
   }
 
-  grant(workspaceId: string, body: GrantConsentBody, options?: CallOptions): Promise<Consent> {
+  async grant(workspaceId: string, body: GrantConsentBody, options?: CallOptions): Promise<Consent> {
     return this.core.call('grant_consent', { path: { workspace_id: requireId('workspaceId', workspaceId) }, body }, options);
   }
 
   /** Takes effect at once: the next agent write of that conversation fails with code `CONSENT_NOT_CURRENT`. Nothing is rolled back. */
-  revoke(workspaceId: string, body: RevokeConsentBody, options?: CallOptions): Promise<ConsentRevoked> {
+  async revoke(workspaceId: string, body: RevokeConsentBody, options?: CallOptions): Promise<ConsentRevoked> {
     return this.core.call('revoke_consent', { path: { workspace_id: requireId('workspaceId', workspaceId) }, body }, options);
   }
 }
