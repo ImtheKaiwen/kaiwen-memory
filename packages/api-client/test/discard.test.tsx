@@ -460,3 +460,142 @@ describe('mutations and discards', () => {
     expect(onSuccess).not.toHaveBeenCalled();
   });
 });
+
+describe('no refetch storm', () => {
+  function Reader({
+    adapter,
+    id,
+    ws = 'wsA',
+  }: {
+    adapter: MockPlatformAdapter;
+    id: string;
+    ws?: string;
+  }) {
+    const q = useOperationQuery<{ title: string }>({
+      adapter,
+      queryKey: queryKeys.workspace(ws).memory(id),
+      call: { operationId: 'get_memory', path: { memory_id: id } },
+    });
+    return (
+      <p>
+        {q.isPending
+          ? `${id}:pending`
+          : q.isError
+            ? `${id}:error:${q.error.code}`
+            : `${id}:${q.data.title}`}
+      </p>
+    );
+  }
+
+  it('a healthy query and a persistently redacted one in the same workspace make a bounded number of calls', async () => {
+    const client = createQueryClient();
+    attachErrorDiscard(client, createInvalidationController(client));
+    const healthyCalls: number[] = [];
+    const redactedCalls: number[] = [];
+    const adapter = new MockPlatformAdapter({
+      handlers: {
+        get_memory: (call) => {
+          if (call.path?.memory_id === 'healthy') {
+            healthyCalls.push(1);
+            return { ok: true, status: 200, data: { title: `fresh-${healthyCalls.length}` } };
+          }
+          redactedCalls.push(1);
+          return { ok: false, status: 409, error: { code: 'MEMORY_REDACTED', message: 'x' } };
+        },
+      },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Reader adapter={adapter} id="healthy" />
+        <Reader adapter={adapter} id="redacted" />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('redacted:error:MEMORY_REDACTED');
+    await new Promise((r) => setTimeout(r, 400)); // a storm would make hundreds of calls in this time
+    expect(healthyCalls.length).toBeLessThanOrEqual(2);
+    expect(redactedCalls.length).toBeLessThanOrEqual(2);
+    // the healthy query ends with fresh data, and redacted data is never shown
+    expect(screen.getByText(/^healthy:fresh-\d$/)).toBeInTheDocument();
+    expect(screen.getByText('redacted:error:MEMORY_REDACTED')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(healthyCalls.length + redactedCalls.length).toBeLessThanOrEqual(4);
+  });
+
+  it('the memo is forgotten once the query succeeds, so a later failure discards again', async () => {
+    const client = createQueryClient();
+    const controller = createInvalidationController(client);
+    const discard = vi.spyOn(controller, 'discard');
+    attachErrorDiscard(client, controller);
+    let mode: 'fail' | 'ok' = 'fail';
+    const run = () =>
+      client
+        .fetchQuery({
+          queryKey: queryKeys.workspace('wsA').memory('q'),
+          queryFn: () => {
+            if (mode === 'fail')
+              throw new ApiCallError({ code: 'MEMORY_REDACTED', message: 'x', status: 409 });
+            return 'ok';
+          },
+          retry: false,
+          staleTime: 0,
+        })
+        .catch(() => undefined);
+    await run();
+    await run(); // same failure again: no second discard
+    await new Promise((r) => setTimeout(r, 10));
+    expect(discard).toHaveBeenCalledTimes(1);
+    mode = 'ok';
+    await run();
+    mode = 'fail';
+    await run(); // failed again after a success: a new event
+    await new Promise((r) => setTimeout(r, 10));
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it('a different query, reason or workspace failing is never covered by another one’s memo', async () => {
+    const client = createQueryClient();
+    const controller = createInvalidationController(client);
+    const discard = vi.spyOn(controller, 'discard');
+    attachErrorDiscard(client, controller);
+    const fail = (ws: string, id: string, code: string) =>
+      client
+        .fetchQuery({
+          queryKey: queryKeys.workspace(ws).memory(id),
+          queryFn: () => {
+            throw new ApiCallError({ code, message: 'x', status: 409 });
+          },
+          retry: false,
+        })
+        .catch(() => undefined);
+    await fail('wsA', 'q', 'MEMORY_REDACTED');
+    await fail('wsA', 'other-query', 'MEMORY_REDACTED');
+    await fail('wsB', 'q', 'MEMORY_REDACTED');
+    await fail('wsA', 'q', 'SESSION_PURGED');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(discard).toHaveBeenCalledTimes(4);
+  });
+
+  it('a privacy-coded failure is not retried, even with a transient status, and focus does not refetch', async () => {
+    const client = createQueryClient();
+    expect(client.getDefaultOptions().queries?.refetchOnWindowFocus).toBe(false);
+    let calls = 0;
+    const adapter = new MockPlatformAdapter({
+      handlers: {
+        get_memory: () => {
+          calls++;
+          return { ok: false, status: 503, error: { code: 'REDACTION_PENDING', message: 'x' } };
+        },
+      },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Reader adapter={adapter} id="x" />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('x:error:REDACTION_PENDING');
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(calls).toBe(1);
+  });
+});

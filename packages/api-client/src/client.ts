@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { discardReasonForError } from './discard-errors';
 import type {
   OperationCall,
   OperationResult,
@@ -36,6 +37,8 @@ export async function readOperation<T>(adapter: PlatformAdapter, call: Operation
 export function shouldRetryRead(failureCount: number, error: unknown): boolean {
   if (failureCount >= 2) return false;
   if (!(error instanceof ApiCallError)) return false;
+  // a privacy/authorization answer is final: retrying only re-requests what must not be shown
+  if (discardReasonForError(error.code) !== undefined) return false;
   // Never retry an unknown code or a client error; 408/429/502/503/504 are transient.
   return [408, 429, 502, 503, 504].includes(error.status) && error.code !== 'DAEMON_UNAVAILABLE';
 }

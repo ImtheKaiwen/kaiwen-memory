@@ -28,6 +28,14 @@ function workspaceOfKey(key: readonly unknown[] | undefined): string | undefined
     : undefined;
 }
 
+/** The logical query key: the key the caller wrote, without the discard epoch `useOperationQuery` appends. */
+function logicalKey(key: readonly unknown[] | undefined): string {
+  const last = key?.[key.length - 1];
+  const base =
+    key && typeof last === 'object' && last !== null && 'epoch' in last ? key.slice(0, -1) : key;
+  return JSON.stringify(base ?? null);
+}
+
 function codeOf(error: unknown): string | undefined {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = (error as { code?: unknown }).code;
@@ -39,7 +47,7 @@ function codeOf(error: unknown): string | undefined {
 /**
  * Watches the query and mutation caches and runs the mapped discard when a request fails with one of the codes
  * above. Redaction and purge discards are scoped to the workspace in the failing request's key when it has one.
- * Every report is acted on (there is no cooldown: a privacy discard is never suppressed for a scope that has not
+ * Every report from a NEW (reason, scope, query) is acted on (there is no cooldown: a privacy discard is never suppressed for a scope that has not
  * been discarded). Repeated failures cannot loop because a discard keeps queries that only hold an error, so
  * their observers do not refetch. Returns the unsubscribe function.
  */
@@ -49,12 +57,19 @@ export function attachErrorDiscard(
 ): () => void {
   // identical (reason, scope) reports within one tick are one event; nothing is ever suppressed over time
   const pending = new Set<string>();
+  // (reason, scope, logical query) whose failure already caused a discard. The same query failing the same way
+  // again after that discard (its refetch, triggered by the re-key) must not discard again: that would remove the
+  // fresh data of its healthy neighbours and loop forever. Forgotten when that query later succeeds.
+  const discardedFor = new Set<string>();
 
   const handle = (error: unknown, key: readonly unknown[] | undefined) => {
     const reason = discardReasonForError(codeOf(error));
     if (!reason) return;
     const workspaceId = workspaceOfKey(key);
     const id = `${reason}|${workspaceId ?? '*'}`;
+    const memo = `${id}|${logicalKey(key)}`;
+    if (discardedFor.has(memo)) return;
+    discardedFor.add(memo);
     if (pending.has(id)) return;
     pending.add(id);
     // run after the cache has finished notifying about this error
@@ -65,8 +80,11 @@ export function attachErrorDiscard(
   };
 
   const offQueries = queryClient.getQueryCache().subscribe((event) => {
-    if (event.type === 'updated' && event.action.type === 'error') {
-      handle(event.action.error, event.query.queryKey);
+    if (event.type !== 'updated') return;
+    if (event.action.type === 'error') handle(event.action.error, event.query.queryKey);
+    else if (event.action.type === 'success') {
+      const logical = `|${logicalKey(event.query.queryKey)}`;
+      for (const m of [...discardedFor]) if (m.endsWith(logical)) discardedFor.delete(m);
     }
   });
   const offMutations = queryClient.getMutationCache().subscribe((event) => {
