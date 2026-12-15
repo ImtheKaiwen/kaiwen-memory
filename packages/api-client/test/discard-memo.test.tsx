@@ -99,9 +99,12 @@ describe('repeated failures of a query that previously had data', () => {
 describe('memo bookkeeping', () => {
   it('a removal that is NOT made by the running discard forgets the memo even while a discard runs', async () => {
     const { client, real, discard } = setup();
+    const uKey = queryKeys.workspace('wsA').memory('U');
+    client.setQueryData(uKey, 'had data'); // the first discard bumps, so an echo entry for U is pending
     await failQuery(client, 'wsA', 'U', 'MEMORY_REDACTED');
     await tick();
     expect(discard).toHaveBeenCalledTimes(1);
+    client.setQueryData(uKey, 'U is back in the cache');
     // a second discard (another reason) that stays in flight until released
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -120,16 +123,18 @@ describe('memo bookkeeping', () => {
     expect(discard).toHaveBeenCalledTimes(3);
   });
 
-  it('the garbage collection of an old-epoch query does not forget the live query’s memo', async () => {
+  it('the garbage collection of an old-epoch query does not forget the live query�s pending echo', async () => {
     const { client, discard } = setup();
     let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
     const adapter = new MockPlatformAdapter({
       handlers: {
-        get_memory: () => {
+        get_memory: async () => {
           calls++;
-          return calls === 1
-            ? { ok: true, status: 200, data: { title: 'first' } }
-            : { ok: false, status: 409, error: { code: 'MEMORY_REDACTED', message: 'x' } };
+          if (calls === 1) return { ok: true, status: 200, data: { title: 'first' } };
+          if (calls === 3) await gate; // the re-keyed refetch is still in flight while the old key is collected
+          return { ok: false, status: 409, error: { code: 'MEMORY_REDACTED', message: 'x' } };
         },
       },
     });
@@ -142,21 +147,17 @@ describe('memo bookkeeping', () => {
     await act(async () => {
       await client.refetchQueries({ queryKey: queryKeys.all() });
     });
-    await screen.findByText('m1:error:MEMORY_REDACTED');
-    await tick(50);
+    await waitFor(() => expect(calls).toBe(3));
     expect(discard).toHaveBeenCalledTimes(1);
-    expect(calls).toBe(3);
     // a superseded (epoch 0.0) entry of the same logical query is collected from the cache
     const oldKey = [...queryKeys.workspace('wsA').memory('m1'), { epoch: '0.0' }];
     client.setQueryData(oldKey, { title: 'stale' });
     client.removeQueries({ queryKey: oldKey, exact: true });
-    // the live query fails once more at its own epoch: still the echo, not a new event
-    await act(async () => {
-      await client.refetchQueries({ queryKey: queryKeys.all() });
-    });
+    release();
+    await screen.findByText('m1:error:MEMORY_REDACTED');
     await tick(50);
-    expect(discard).toHaveBeenCalledTimes(1);
-    expect(calls).toBe(4);
+    expect(discard).toHaveBeenCalledTimes(1); // still the echo of the discard that made this epoch
+    expect(calls).toBe(3);
   });
 
   it('a failure of a query keyed with an epoch that is no longer current is ignored (started before the bump)', async () => {
@@ -179,6 +180,7 @@ describe('memo bookkeeping', () => {
 
   it('a bump this attacher did not cause clears the memo', async () => {
     const { client, discard } = setup();
+    client.setQueryData(queryKeys.workspace('wsA').memory('q'), 'had data'); // so the discard bumps
     await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
     await tick();
     expect(discard).toHaveBeenCalledTimes(1);
@@ -192,15 +194,90 @@ describe('memo bookkeeping', () => {
     const { client, discard } = setup();
     const total = MAX_DISCARD_MEMO_ENTRIES + 10;
     // one workspace per query: distinct events, so nothing is coalesced
-    for (let i = 0; i < total; i++) await failQuery(client, `ws${i}`, 'q', 'MEMORY_REDACTED');
+    for (let i = 0; i < total; i++) {
+      client.setQueryData(queryKeys.workspace(`ws${i}`).memory('q'), 'had data'); // each discard really bumps
+      await failQuery(client, `ws${i}`, 'q', 'MEMORY_REDACTED');
+    }
     await tick(50);
     expect(discard).toHaveBeenCalledTimes(total);
-    await failQuery(client, `ws${total - 1}`, 'q', 'MEMORY_REDACTED'); // newest: still an echo
+    await failQuery(client, `ws${total - 1}`, 'q', 'MEMORY_REDACTED'); // newest: its pending echo is still there (and is consumed)
     await tick();
     expect(discard).toHaveBeenCalledTimes(total);
     await failQuery(client, 'ws0', 'q', 'MEMORY_REDACTED'); // oldest: evicted, so it is a new event again
     await tick();
     expect(discard).toHaveBeenCalledTimes(total + 1);
+  });
+});
+
+describe('echo suppression is one-shot and only after a real bump', () => {
+  it('a discard that bumps nothing creates no echo: a sibling that loads data later is discarded by the next failure', async () => {
+    const { client, discard } = setup();
+    const sibling = queryKeys.workspace('wsA').memory('S');
+    await failQuery(client, 'wsA', 'Q', 'REDACTION_PENDING'); // the scope holds no data: the discard finds nothing
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(epochStoreFor(client).snapshot('wsA')).toBe('0.0'); // no bump
+    client.setQueryData(sibling, { secret: 'LOADED-AFTER' }); // a sibling loads data; then a new redaction
+    await failQuery(client, 'wsA', 'Q', 'REDACTION_PENDING'); // Q refetches and fails the same way
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(sibling)).toBeUndefined();
+  });
+
+  it('the first re-keyed failure is the echo and is consumed; the next failure at that epoch is new', async () => {
+    const { client, discard } = setup();
+    const key = queryKeys.workspace('wsA').memory('Q');
+    client.setQueryData(key, 'had data');
+    await failQuery(client, 'wsA', 'Q', 'MEMORY_REDACTED'); // bumps
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(1);
+    await failQuery(client, 'wsA', 'Q', 'MEMORY_REDACTED'); // echo, consumed
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(1);
+    await failQuery(client, 'wsA', 'Q', 'MEMORY_REDACTED'); // a later retry: new
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it('a persistently failing mounted query, a sibling that fetched data at the new epoch and a manual refetch', async () => {
+    const { client, discard } = setup();
+    const calls = { S: 0, Q: 0 };
+    const adapter = new MockPlatformAdapter({
+      handlers: {
+        get_memory: (call) => {
+          const id = String(call.path?.memory_id) as 'S' | 'Q';
+          calls[id]++;
+          return id === 'S'
+            ? { ok: true, status: 200, data: { title: `data-${calls.S}` } }
+            : { ok: false, status: 409, error: { code: 'MEMORY_REDACTED', message: 'x' } };
+        },
+      },
+    });
+    const ui = (showQ: boolean) => (
+      <QueryClientProvider client={client}>
+        <Reader adapter={adapter} id="S" />
+        {showQ ? <Reader adapter={adapter} id="Q" /> : null}
+      </QueryClientProvider>
+    );
+    const view = render(ui(false));
+    await screen.findByText('S:data-1');
+    view.rerender(ui(true)); // Q mounts, fails at epoch 0, the discard bumps, S refetches and Q's refetch is the echo
+    await screen.findByText('Q:error:MEMORY_REDACTED');
+    await screen.findByText('S:data-2');
+    await tick(100);
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual({ S: 2, Q: 2 });
+    // S now holds data fetched at the new epoch. A manual refetch of Q fails again: a NEW event
+    await act(async () => {
+      await client.refetchQueries({
+        queryKey: queryKeys.workspace('wsA').memory('Q'),
+        type: 'active',
+      });
+    });
+    await screen.findByText('S:data-3');
+    await tick(150);
+    expect(discard).toHaveBeenCalledTimes(2); // S's data was discarded and refetched
+    expect(calls).toEqual({ S: 3, Q: 4 }); // Q: initial, echo, manual, echo of the second bump; then stable
   });
 });
 

@@ -504,10 +504,11 @@ describe('no refetch storm', () => {
     const discard = vi.spyOn(controller, 'discard');
     attachErrorDiscard(client, controller);
     let mode: 'fail' | 'ok' = 'fail';
+    const key = queryKeys.workspace('wsA').memory('q');
     const run = () =>
       client
         .fetchQuery({
-          queryKey: queryKeys.workspace('wsA').memory('q'),
+          queryKey: key,
           queryFn: () => {
             if (mode === 'fail')
               throw new ApiCallError({ code: 'MEMORY_REDACTED', message: 'x', status: 409 });
@@ -517,15 +518,15 @@ describe('no refetch storm', () => {
           staleTime: 0,
         })
         .catch(() => undefined);
+    client.setQueryData(key, 'had data'); // so the discard has something to remove and really bumps the epoch
     await run();
-    await run(); // same failure again: no second discard
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 15));
     expect(discard).toHaveBeenCalledTimes(1);
     mode = 'ok';
-    await run();
+    await run(); // success: the pending echo entry is dropped
     mode = 'fail';
-    await run(); // failed again after a success: a new event
-    await new Promise((r) => setTimeout(r, 10));
+    await run(); // failed again after a success: a new event, not an echo
+    await new Promise((r) => setTimeout(r, 15));
     expect(discard).toHaveBeenCalledTimes(2);
   });
 
@@ -688,7 +689,7 @@ describe('discard memo: mutations, bounds and pruning', () => {
     const { client, discard } = setup();
     await failQuery(client, 'wsA', 'q2', 'MEMORY_REDACTED');
     await tick();
-    expect(discard).toHaveBeenCalledTimes(1);
+    expect(discard).toHaveBeenCalledTimes(1); // nothing held data: no bump, so nothing to echo
     client.setQueryData(queryKeys.workspace('wsA').memory('fetched-after'), {
       maybeRedactedNow: true,
     });
@@ -696,21 +697,24 @@ describe('discard memo: mutations, bounds and pruning', () => {
     await tick();
     expect(discard).toHaveBeenCalledTimes(2);
     expect(client.getQueryData(queryKeys.workspace('wsA').memory('fetched-after'))).toBeUndefined();
-    // and the same failures repeated are still not new events
-    await failQuery(client, 'wsA', 'q2', 'MEMORY_REDACTED');
+    // q3's discard bumped the epoch: its first repeat is the echo; q2's discard bumped nothing: its repeat is new
     await failQuery(client, 'wsA', 'q3', 'MEMORY_REDACTED');
     await tick();
     expect(discard).toHaveBeenCalledTimes(2);
+    await failQuery(client, 'wsA', 'q2', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(3);
   });
 
   it('(e) the memo entry is removed when its query is removed from the cache', async () => {
     const { client, discard } = setup();
-    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
-    await tick();
-    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED'); // the same failure again: the echo
+    const key = queryKeys.workspace('wsA').memory('q');
+    client.setQueryData(key, 'had data');
+    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED'); // bumps: an echo entry is pending
     await tick();
     expect(discard).toHaveBeenCalledTimes(1);
-    client.removeQueries({ queryKey: queryKeys.workspace('wsA').memory('q') });
+    client.setQueryData(key, 'fresh');
+    client.removeQueries({ queryKey: key }); // the current query goes away: the pending entry goes with it
     await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
     await tick();
     expect(discard).toHaveBeenCalledTimes(2);

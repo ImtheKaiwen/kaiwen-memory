@@ -77,16 +77,22 @@ interface InFlight {
  * above. Redaction and purge discards are scoped to the workspace in the failing request's key when it has one.
  *
  * - A failing MUTATION always discards (a write never repeats by itself, so it cannot loop).
- * - A failing QUERY discards, except for the echo of an event already handled. A discard re-keys the mounted
- *   observers (the epoch in their key) and they refetch, failing the same way. Each query the discard covered
- *   (the one that failed, and every one it removed or cancelled) gets a memo entry tagged with the epoch the
- *   discard PRODUCED; a failure is an echo, and is suppressed, only when it comes from a query keyed with exactly
- *   that epoch and the same reason and workspace. Anything else is new: another query, reason or workspace, or a
- *   query that was not covered (data fetched after the discard).
+ * - A failing QUERY discards, except for ONE kind of echo. A discard that actually bumped the epoch re-keys the
+ *   mounted observers and they refetch automatically (privacy failures are never auto-retried and there is no
+ *   focus refetch). For each query that discard covered (the one that failed, and every one it removed or
+ *   cancelled) the memo records the epoch the bump PRODUCED. The first failure of such a query keyed with that
+ *   epoch, with the same reason and workspace, is that automatic refetch: it is suppressed and the entry is
+ *   CONSUMED. Every other failure is a new event: a later failure of the same query at the same epoch (manual
+ *   retry, remount, refetch), another query, reason or workspace, and any failure after a discard that bumped
+ *   nothing (such a discard records nothing, so it creates no echo). Each further discard is therefore driven by
+ *   an explicit request, never by the previous discard: no storm.
+ *   Residual limitation: data that is not refetched stays visible until a discard or a refetch reaches it; how
+ *   quickly a redaction reaches a UI that does not happen to request something is the privacy-freshness
+ *   requirement (change notification or revalidation) that must be accepted before real daemon connectivity.
  * - A failure of a query keyed with an epoch that is no longer current was started before the latest bump: its
  *   observer was already re-keyed, so it is ignored.
  * - Discards of the same reason and workspace are coalesced until the one in flight has bumped the epoch.
- * - The memo advances with every bump this attacher causes, is cleared by any other bump (an application-level
+ * - Pending memo entries advance with every bump this attacher causes, is cleared by any other bump (an application-level
  *   discard), forgets an entry only when the current-epoch query succeeds or is removed (never for a removal by
  *   the running discard, nor for the garbage collection of a superseded key), and is size-capped.
  *   Nothing is suppressed over time.
@@ -113,7 +119,7 @@ export function attachErrorDiscard(
     }
   };
 
-  /** Records the epoch the covered queries now have (after a bump, or when the discard finished). */
+  /** Records the epoch the covered queries now have. Called only when a bump produced that epoch. */
   const record = (id: string, flight: InFlight) => {
     for (const [logical, ws] of flight.covered) {
       remember(logical, { id, workspaceId: ws, epoch: store.snapshot(ws) });
@@ -142,7 +148,6 @@ export function attachErrorDiscard(
         .catch(() => undefined) // a failed discard must not become an unhandled rejection
         .finally(() => {
           if (inFlight.get(id) === flight) inFlight.delete(id);
-          record(id, flight); // also covers a discard that bumped nothing
         });
     });
   };
@@ -158,9 +163,12 @@ export function attachErrorDiscard(
     const id = `${reason}|${workspaceId ?? '*'}`;
     const logical = logicalKey(key);
     const entry = memo.get(logical);
-    if (entry && entry.id === id && entry.epoch === current) return; // the echo of the discard that made this epoch
-    // a new event: remembered now, re-tagged with the epoch the discard produces when it bumps
-    remember(logical, { id, workspaceId, epoch: current });
+    if (entry && entry.id === id && entry.epoch === current) {
+      // the FIRST failure of a query keyed with the epoch a bump produced: the automatic re-keyed refetch
+      memo.delete(logical); // consumed: any later failure at this epoch (retry, remount, refetch) is new
+      return;
+    }
+    // a new event. Nothing is remembered here: only a discard that really bumps the epoch makes echoes possible.
     schedule(reason, workspaceId, { logical, workspaceId });
   };
 
