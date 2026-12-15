@@ -56,3 +56,7 @@ jobs:
         run: pnpm run fe:test
       - name: Production build
         run: pnpm run fe:build
+      # Accessibility (axe-core) already runs inside fe:test above. This step proves the internal /preview
+      # showcase (code and strings) is absent from the production bundle.
+      - name: Showcase excluded from the production bundle
+        run: pnpm run fe:check-bundle
