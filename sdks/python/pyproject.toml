@@ -33,7 +33,7 @@ dependencies = [
 ]
 
 [project.urls]
-Source = "https://github.com/kaiwen-ai/kaiwen-memory"
+Source = "https://github.com/kaiwen-technologies/kaiwen-memory"
 
 [tool.setuptools.packages.find]
 where = ["src"]
