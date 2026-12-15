@@ -28,6 +28,10 @@ from .errors import (
     error_class_for,
 )
 
+class SanitizedCause(Exception):
+    """Stands in for a low-level exception: type name and message only, no request or response."""
+
+
 RETRYABLE_KINDS = frozenset({"safe", "same_idempotency_key", "natural_key"})
 IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
@@ -60,7 +64,7 @@ def info_for(operation_id: str) -> OpInfo:
 
 
 def raw_info(method: str) -> OpInfo:
-    """An operation the SDK has no catalogue entry for (low-level path): never retried."""
+    """PRIVATE / test-only: an operation the SDK has no catalogue entry for (low-level path): never retried."""
     return OpInfo(None, method.upper(), "never", write=method.upper() not in ("GET", "HEAD"))
 
 
@@ -186,6 +190,15 @@ class CallState:
         d = min(self.policy.max_delay, self.policy.base_delay * (2 ** (self.attempt - 1)))
         return self.rng.uniform(d / 2, d)
 
+    def _scrub_any(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._scrub(value)
+        if isinstance(value, list):
+            return [self._scrub_any(v) for v in value]
+        if isinstance(value, dict):
+            return {self._scrub_any(k): self._scrub_any(v) for k, v in value.items()}
+        return value
+
     def _scrub(self, text: str) -> str:
         if self.token is not None:
             text = text.replace(self.token.reveal(), "[credential]")
@@ -207,6 +220,17 @@ class CallState:
             )
         return Fail(err)
 
+    def _chain(self, err: KaiwenError, cause: BaseException) -> None:
+        """Attach the reason for ``err`` WITHOUT keeping an object that references the request
+        (an httpx2 exception holds ``.request.headers`` with the Authorization header). SDK
+        errors are already credential-free and chain as they are; anything else is replaced by
+        a plain exception with the type name and the scrubbed message."""
+        if not isinstance(cause, KaiwenError):
+            cause = SanitizedCause(self._scrub(f"{type(cause).__name__}: {cause}"))
+        err.__cause__ = cause
+        err.__suppress_context__ = True
+        err.__context__ = None
+
     def _op(self) -> str | None:
         return self.call.info.operation_id
 
@@ -227,7 +251,7 @@ class CallState:
                 err: KaiwenError = TransportError("no connection available in time", reason="pool_timeout", operation=self._op())
             else:
                 err = DaemonUnavailable(msg, reason="unavailable", operation=self._op())
-            err.__cause__ = exc
+            self._chain(err, exc)
             return self._fail(err)
         reason = "timeout" if isinstance(exc, httpx2.TimeoutException) else "connection_lost"
         return Fail(self._unknown_or_transport(f"{reason} ({name})", reason, exc))
@@ -246,7 +270,7 @@ class CallState:
         else:
             err = TransportError(msg, reason=reason, status=status, operation=self._op())
         if cause is not None:
-            err.__cause__ = cause
+            self._chain(err, cause)
         return err
 
     # -- responses --
@@ -279,13 +303,15 @@ class CallState:
 
     @staticmethod
     def _outcome_unknown(status: int, code: str | None) -> bool:
-        """A server-side failure is definite only when the catalogue lists exactly this code with
-        exactly this status and says its outcome is known. Any other status >= 500 (unknown code,
-        mismatching status, no error object) leaves a write's outcome unknown."""
+        """A failure of a WRITE is definite only when the catalogue lists exactly this code with
+        exactly this status and says its outcome is known. Anything else - an unknown code, a
+        status that differs from the catalogue, a redirect (never followed), a body that is not an
+        error object, any 5xx - leaves the outcome unknown."""
         entry = _catalogue.ERRORS.get(code or "")
         if entry is not None and entry[0] == status:
             return bool(entry[2])
-        return status >= 500
+        return True
+
     def error_from_response(self, status: int, headers: Any, content: bytes) -> KaiwenError:
         body: Any = None
         try:
@@ -302,8 +328,8 @@ class CallState:
                 message,
                 code=code,
                 status=status,
-                field=detail.get("field"),
-                items=detail.get("items"),
+                field=self._scrub_any(detail.get("field")),
+                items=self._scrub_any(detail.get("items")),
                 expected_revision=detail.get("expected_revision"),
                 current_revision=detail.get("current_revision"),
                 retry_after=retry_after,

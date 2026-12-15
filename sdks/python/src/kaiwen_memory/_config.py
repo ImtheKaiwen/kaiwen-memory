@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import os
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -81,6 +82,15 @@ def validate_base_url(base_url: str, *, allow_non_loopback: bool) -> str:
     return f"{parts.scheme}://{h}:{port}"
 
 
+_TOKEN_RE = re.compile(r"[\x21-\x7e]+")
+
+
+def _valid(value: str, what: str) -> Token:
+    if not _TOKEN_RE.fullmatch(value):
+        raise ConfigurationError(f"{what} must be printable ASCII without spaces or line breaks")
+    return Token(value)
+
+
 def resolve_token(token: str | Token | None, token_file: str | os.PathLike[str] | None) -> Token | None:
     """The credential comes only from what the caller passes: a string or one explicit file."""
     if token is not None and token_file is not None:
@@ -88,10 +98,12 @@ def resolve_token(token: str | Token | None, token_file: str | os.PathLike[str] 
     if isinstance(token, Token):
         return token
     if token is not None:
+        if not isinstance(token, str):
+            raise ConfigurationError("token must be a string")
         value = token.strip()
         if not value:
             raise ConfigurationError("token is empty")
-        return Token(value)
+        return _valid(value, "token")
     if token_file is not None:
         try:
             with open(token_file, encoding="utf-8") as fh:
@@ -101,5 +113,5 @@ def resolve_token(token: str | Token | None, token_file: str | os.PathLike[str] 
             raise ConfigurationError(f"cannot read token_file {os.fspath(token_file)!r}: {type(exc).__name__}") from None
         if not value:
             raise ConfigurationError(f"token_file {os.fspath(token_file)!r} is empty")
-        return Token(value)
+        return _valid(value, "the token in token_file")
     return None

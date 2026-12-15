@@ -135,9 +135,9 @@ raises `UnknownOutcome` (after exhausting the retries the contract allows) with 
 `idempotency_key` when there is one. Resolve it by reading the state or by repeating the same call
 with that key (`replayed: true` in the answer means it had already been applied). Operations
 that are not idempotent in the contract (sessions, checkpoints, context compile, consent, redaction
-and purge confirmation, ...) are never repeated for you. **Cancellation is not rollback:** cancelling
+and purge confirmation, ...) are never repeated for you. **Cancellation is not rollback** (the outcome of a cancelled write is unknown; pass your own `idempotency_key=` to know the key in advance, otherwise the generated one is recorded in the cancellation exception's `__notes__`): cancelling
 an `asyncio` task, or letting `asyncio.wait_for`/`timeout` expire, after the request was sent can leave
-the write applied (verified against a real daemon in `tests/test_daemon_async.py`).
+the write applied (verified against a real daemon in `tests/test_daemon_async.py`). Also a failure of a write that the catalogue does not list with that exact code and status (including redirects, which are never followed) is an `UnknownOutcome`. Pagination iterators stop with `KaiwenError(code="PAGINATION_LOOP")` on a repeated cursor or after `max_pages` (default `max_items + 1`) pages.
 
 Per-call timeouts are not offered; the client has one `timeout` (default 10 s, connect 5 s) and
 asyncio callers can wrap calls in `asyncio.timeout`.
@@ -183,8 +183,11 @@ environment outside the repository (`generator.lock.txt` lists its dependencies)
 
 ## Verification
 
-Supported Python: **3.11, 3.12, 3.13, 3.14** (CPython; all four ran the full non-packaging suite, 324 tests,
-against a real daemon `kaiwen-memory 0.1.0 (api v1, contract 1.1.0, vault schema 20)`). 3.10 and earlier
-are not supported (`httpx2` requires 3.11). Dependency floors `httpx2==2.18.0`, `attrs==23.1.0`,
-`typing-extensions==4.5.0` also passed on 3.11. Exact tested versions: `constraints-dev.txt`. A
+Python results were run by the author on 2026-12-15 (3.11.9, 3.12.13, 3.13.5, 3.14.2), local Windows
+only, against a real daemon `kaiwen-memory 0.1.0 (api v1, contract 1.1.0, vault schema 20)`; no Linux or
+macOS run. 3.10 and earlier are not supported (`httpx2` requires 3.11). Dependency floors `httpx2==2.18.0`,
+`attrs==23.1.0`, `typing-extensions==4.5.0` also passed on 3.11. Exact tested versions: `constraints-dev.txt`.
+The tests only check `_generated/GENERATION.json` and the catalogue table; the generated-layer drift check
+(`scripts/check_generated.py`) needs the external `openapi-python-client` and is not part of the test suite.
+A
 report with evidence belongs under `docs/reports/` once the maintainer asks for one.

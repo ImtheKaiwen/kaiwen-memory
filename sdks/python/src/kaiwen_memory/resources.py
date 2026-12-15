@@ -125,13 +125,13 @@ class Memories(_Resource):
         """One page, newest first. Follow ``next_cursor`` yourself or use :meth:`iter_memories`."""
         return self._t.run(_call("list_memories", _list_memories, MemoryPageDto, workspace_id, project_id=_u(project_id), status=_u(status), validity=_u(validity), limit=_u(limit), cursor=_u(cursor)))
 
-    def iter_memories(self, workspace_id: str, *, max_items: int, page_size: int = 50, project_id: str | None = None, status: str | None = None, validity: str | None = None) -> Iterator[MemoryDto]:
+    def iter_memories(self, workspace_id: str, *, max_items: int, page_size: int = 50, max_pages: int | None = None, project_id: str | None = None, status: str | None = None, validity: str | None = None) -> Iterator[MemoryDto]:
         """Iterate over memories across pages; ``max_items`` is mandatory (no unbounded fetch)."""
 
         def fetch(cursor: str | None, limit: int) -> MemoryPageDto:
             return self.list(workspace_id, project_id=project_id, status=status, validity=validity, limit=limit, cursor=cursor)
 
-        return self._t.paginate(fetch, max_items=max_items, page_size=page_size)
+        return self._t.paginate(fetch, max_items=max_items, page_size=page_size, max_pages=max_pages)
 
     def get(self, workspace_id: str, memory_id: str) -> MemoryDto:
         return self._t.run(_call("get_memory", _get_memory, MemoryDto, workspace_id, memory_id))
@@ -168,13 +168,13 @@ class Search(_Resource):
         body = SearchRequest(query=query, project_id=_u(project_id), validity=_u(validity), limit=_u(limit), cursor=_u(cursor))
         return self._t.run(_call("search", _search, SearchPageDto, workspace_id, body=body))
 
-    def iter_results(self, workspace_id: str, query: str, *, max_items: int, page_size: int = 50, project_id: str | None = None, validity: str | None = None) -> Iterator[Any]:
+    def iter_results(self, workspace_id: str, query: str, *, max_items: int, page_size: int = 50, max_pages: int | None = None, project_id: str | None = None, validity: str | None = None) -> Iterator[Any]:
         """Iterate over results across pages; ``max_items`` is mandatory."""
 
         def fetch(cursor: str | None, limit: int) -> SearchPageDto:
             return self.query(workspace_id, query, project_id=project_id, validity=validity, limit=limit, cursor=cursor)
 
-        return self._t.paginate(fetch, max_items=max_items, page_size=page_size)
+        return self._t.paginate(fetch, max_items=max_items, page_size=page_size, max_pages=max_pages)
 
 
 class Evidence(_Resource):
@@ -204,11 +204,11 @@ class Commits(_Resource):
     def list(self, workspace_id: str, *, memory_id: str | None = None, limit: int | None = None, cursor: str | None = None) -> CommitPageDto:
         return self._t.run(_call("list_commits", _list_commits, CommitPageDto, workspace_id, memory_id=_u(memory_id), limit=_u(limit), cursor=_u(cursor)))
 
-    def iter_commits(self, workspace_id: str, *, max_items: int, page_size: int = 50, memory_id: str | None = None) -> Iterator[Any]:
+    def iter_commits(self, workspace_id: str, *, max_items: int, page_size: int = 50, max_pages: int | None = None, memory_id: str | None = None) -> Iterator[Any]:
         def fetch(cursor: str | None, limit: int) -> CommitPageDto:
             return self.list(workspace_id, memory_id=memory_id, limit=limit, cursor=cursor)
 
-        return self._t.paginate(fetch, max_items=max_items, page_size=page_size)
+        return self._t.paginate(fetch, max_items=max_items, page_size=page_size, max_pages=max_pages)
 
     def show(self, workspace_id: str, commit_ref: str) -> CommitSummaryDto:
         return self._t.run(_call("show_commit", _show_commit, CommitSummaryDto, workspace_id, commit_ref))

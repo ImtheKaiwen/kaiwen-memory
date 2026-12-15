@@ -145,7 +145,9 @@ class UnknownOutcome(TransportError):
     it is never a rollback.
 
     Resolve it by reading the state, or - when ``idempotency_key`` is set - by repeating the
-    same call with that key (``replayed: true`` in the answer means it had been applied).
+    same call with that key (``replayed: true`` in the answer means it had been applied). Pass your own
+    ``idempotency_key=`` to know it in advance; for a cancelled call the generated key is recorded in the
+    exception's notes.
     """
 
     def __init__(self, message: str, *, idempotency_key: str | None = None, server_code: str | None = None, **kw: Any) -> None:

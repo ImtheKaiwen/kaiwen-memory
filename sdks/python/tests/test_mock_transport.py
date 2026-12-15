@@ -119,7 +119,7 @@ def test_connection_lost_after_send_on_never_write_is_unknown_outcome(exc):
     with sync_client(rec) as c, pytest.raises(kwm.UnknownOutcome) as ei:
         c.sessions.create("ws_1", client_type="t")
     assert len(rec.requests) == 1  # never repeated automatically
-    assert ei.value.__cause__ is exc
+    assert type(exc).__name__ in str(ei.value.__cause__) and ei.value.__cause__ is not exc  # sanitized, never the live exception
 
 
 def test_connection_reset_after_send_on_idempotent_write_retried_with_same_key_then_unknown():

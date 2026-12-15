@@ -23,6 +23,8 @@ from ._generated.models.health_dto import HealthDto
 from ._version import __version__
 from .errors import CompatibilityError, KaiwenError
 
+__all__ = ["SyncTransport", "AsyncTransport"]  # raw_call is private/test-only
+
 log = logging.getLogger("kaiwen_memory")
 USER_AGENT = f"kaiwen-memory-python/{__version__}"
 
@@ -77,6 +79,13 @@ class SyncTransport:
         self._http.close()
 
     def _attempts(self, call: Call) -> Any:
+        try:
+            return self._attempts_inner(call)
+        except KeyboardInterrupt as e:
+            _note_key(e, call)
+            raise
+
+    def _attempts_inner(self, call: Call) -> Any:
         state = CallState(call, self._retry, self._token, self._rng)
         while True:
             state.begin()
@@ -115,8 +124,8 @@ class SyncTransport:
         self._compat_ok = True
         return h
 
-    def paginate(self, fetch: Callable[[str | None, int], Any], *, max_items: int, page_size: int) -> Iterator[Any]:
-        return _paginate(fetch, max_items, page_size)
+    def paginate(self, fetch: Callable[[str | None, int], Any], *, max_items: int, page_size: int, max_pages: int | None = None) -> Iterator[Any]:
+        return _paginate(fetch, max_items, page_size, max_pages)
 
 
 class AsyncTransport:
@@ -145,6 +154,13 @@ class AsyncTransport:
         await self._http.aclose()
 
     async def _attempts(self, call: Call) -> Any:
+        try:
+            return await self._attempts_inner(call)
+        except asyncio.CancelledError as e:
+            _note_key(e, call)
+            raise
+
+    async def _attempts_inner(self, call: Call) -> Any:
         # Cancellation (asyncio.CancelledError) is a BaseException and is never caught here:
         # it propagates at once, and the request may already have been applied by the daemon.
         state = CallState(call, self._retry, self._token, self._rng)
@@ -185,54 +201,80 @@ class AsyncTransport:
         self._compat_ok = True
         return h
 
-    def paginate(self, fetch: Callable[[str | None, int], Any], *, max_items: int, page_size: int) -> AsyncIterator[Any]:
-        return _apaginate(fetch, max_items, page_size)
+    def paginate(self, fetch: Callable[[str | None, int], Any], *, max_items: int, page_size: int, max_pages: int | None = None) -> AsyncIterator[Any]:
+        return _apaginate(fetch, max_items, page_size, max_pages)
 
 
-def _bounds(max_items: int, page_size: int) -> None:
+def _note_key(exc: BaseException, call: Call) -> None:
+    """A cancelled/interrupted write has an unknown outcome: record its idempotency key on the
+    exception (``exc.__notes__``) so the caller can resolve it by replaying with the same key."""
+    if call.info.is_write and call.idempotency_key:
+        exc.add_note(f"kaiwen-memory: the outcome of this write is unknown; replay with idempotency_key={call.idempotency_key!r}")
+
+
+def _bounds(max_items: int, page_size: int, max_pages: int | None) -> int:
     if not isinstance(max_items, int) or isinstance(max_items, bool) or max_items < 1:
         raise ValueError("max_items must be a positive integer: unbounded iteration is not offered")
     if not 1 <= page_size <= 200:
         raise ValueError("page_size must be between 1 and 200")
+    if max_pages is None:
+        max_pages = max_items + 1  # every page but the last must carry at least one item
+    if not isinstance(max_pages, int) or isinstance(max_pages, bool) or max_pages < 1:
+        raise ValueError("max_pages must be a positive integer")
+    return max_pages
 
 
-def _next(page: Any, cursor: str | None) -> str | None:
-    nxt = page.next_cursor if isinstance(page.next_cursor, str) else None
-    if nxt is not None and nxt == cursor:
-        raise KaiwenError("the daemon returned the same pagination cursor twice", code="PAGINATION_LOOP")
+def _loop(why: str) -> KaiwenError:
+    return KaiwenError(f"pagination stopped: {why}", code="PAGINATION_LOOP")
+
+
+def _advance(page: Any, cursor: str | None, seen: set[str], pages: int, max_pages: int) -> str | None:
+    nxt = page.next_cursor if isinstance(page.next_cursor, str) else None  # null/absent = last page
+    if nxt is None:
+        return None
+    if nxt == cursor or nxt in seen:
+        raise _loop("the daemon returned a cursor it had already returned")
+    if pages >= max_pages:
+        raise _loop(f"more than max_pages={max_pages} pages without reaching max_items (empty or repeating pages)")
+    seen.add(nxt)
     return nxt
 
 
-def _paginate(fetch: Callable[[str | None, int], Any], max_items: int, page_size: int) -> Iterator[Any]:
-    _bounds(max_items, page_size)
+def _paginate(fetch: Callable[[str | None, int], Any], max_items: int, page_size: int, max_pages: int | None) -> Iterator[Any]:
+    max_pages = _bounds(max_items, page_size, max_pages)
     cursor: str | None = None
-    remaining = max_items
+    seen: set[str] = set()
+    remaining, pages = max_items, 0
     while remaining > 0:
         page = fetch(cursor, min(page_size, remaining))
+        pages += 1
         for item in page.items[:remaining]:
             remaining -= 1
             yield item
-        cursor = _next(page, cursor)
+        cursor = _advance(page, cursor, seen, pages, max_pages)
         if cursor is None:
             return
 
 
-async def _apaginate(fetch: Callable[[str | None, int], Any], max_items: int, page_size: int) -> AsyncIterator[Any]:
-    _bounds(max_items, page_size)
+async def _apaginate(fetch: Callable[[str | None, int], Any], max_items: int, page_size: int, max_pages: int | None) -> AsyncIterator[Any]:
+    max_pages = _bounds(max_items, page_size, max_pages)
     cursor: str | None = None
-    remaining = max_items
+    seen: set[str] = set()
+    remaining, pages = max_items, 0
     while remaining > 0:
         page = await fetch(cursor, min(page_size, remaining))
+        pages += 1
         for item in page.items[:remaining]:
             remaining -= 1
             yield item
-        cursor = _next(page, cursor)
+        cursor = _advance(page, cursor, seen, pages, max_pages)
         if cursor is None:
             return
 
 
 def raw_call(method: str, path: str, *, headers: dict[str, str] | None = None, json_body: Any = None, content: bytes | None = None, content_type: str | None = None, params: dict[str, Any] | None = None, idempotency_key: str | None = None) -> Call:
-    """A call for a path the SDK has no resource method for (conformance runner, diagnostics).
+    """PRIVATE / TEST-ONLY (not public API, not in ``__all__``): a call for a path the SDK has no
+    resource method for (conformance runner, diagnostics).
 
     It uses the same authentication, error mapping and unknown-outcome rules as every other
     call but is never retried (no contract entry says it may be). A successful call returns
