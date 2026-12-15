@@ -117,7 +117,7 @@ pub const OPERATIONS: &[(&str, Auth, Retry)] = {
         ("handoff", WorkspaceRead, Never),
         ("compile_context", WorkspaceRead, Never),
         ("get_receipt", WorkspaceRead, Safe),
-        ("report_delivery", WorkspaceWrite, Never),
+        ("report_delivery", WorkspaceRead, Never),
         ("replay_context", WorkspaceRead, Safe),
         ("get_sharing", WorkspaceAdminUser, Safe),
         ("set_default_sharing", WorkspaceVerifyUser, Never),

@@ -1342,7 +1342,7 @@
       "tag": "context"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_read",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,

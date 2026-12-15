@@ -8,7 +8,7 @@
 
 | Property | Result |
 | --- | --- |
-| Authorization class (as the service checks it; corrected after the review; the service may answer `NOT_FOUND` where existence must not leak) | none 1 (`health`), authenticated 2, self-or-admin 1 (`rotate_token`), workspace read 24, workspace write 17, user + write 2 (`process_events`, `capture`), user + write + verify 7 (evidence verification, sharing labels, candidates, redaction, session purge), workspace admin 2 (`create_project`, `set_grant`), user + workspace admin 11 (sharing policy, bindings, providers, consent, operation status, `resolve_event`, index spaces), global admin 10. Runtime-checked for every workspace-scoped GET with a read-only user (`read_only_principal_matches_the_catalogued_authorization`); the classes of mutations are code-reviewed, not yet probed |
+| Authorization class (as the service checks it; corrected after the review; the service may answer `NOT_FOUND` where existence must not leak) | none 1 (`health`), authenticated 2, self-or-admin 1 (`rotate_token`), workspace read 24, workspace write 17, user + write 2 (`process_events`, `capture`), user + write + verify 7 (evidence verification, sharing labels, candidates, redaction, session purge), workspace admin 2 (`create_project`, `set_grant`), user + workspace admin 11 (sharing policy, bindings, providers, consent, operation status, `resolve_event`, index spaces), global admin 10. Runtime-checked for the workspace-scoped GETs whose only path parameter is the workspace, with a read-only user (`read_only_principal_matches_the_catalogued_authorization`); the classes of mutations are code-reviewed, not yet probed |
 | Retry class | safe (read-only) 32; **same `Idempotency-Key` 10** (`create_memory`, `update_memory`, `archive_memory`, `revert_memory`, `revert_commit`, `revalidate_memory`, `add_evidence`, `verify_evidence`, `add_relation`, `remove_relation` — exactly the routes that pass the key on, test-checked); natural key 1 (`submit_events`: each event's own `idempotency_key`; same key with another payload is `IDEMPOTENCY_MISMATCH`); **never automatic 34** |
 | `expected_revision` mandatory | `update_memory`, `archive_memory`, `revert_memory`, `revalidate_memory` |
 | Pagination | cursor: `list_memories`, `list_commits`, `search`; limit only: `list_events`, `list_sessions`, `list_checkpoints`, `list_candidates`; **neither: `list_workspaces`, `list_projects`, `list_tags`, `list_evidence`, `list_relations`, `list_consents`, `list_spaces`** (gap G6) |
@@ -78,7 +78,7 @@ Observed 2026-12-15 from upstream READMEs and registry metadata.
 | Desktop | "Kaiwen Memory" installer; reverse-DNS bundle identifier to be decided with the organization domain | — |
 | Local Web assets | bundled in the core archive | — |
 
-SDK versions are independent of API (`v1`), contract (`1.0.0`) and schema versions.
+SDK versions are independent of API (`v1`), contract (`1.1.0`) and schema versions.
 
 ## G1–G10 disposition
 
@@ -102,6 +102,14 @@ No blocking finding; no breaking change, dependency or exposure found. High: (1)
 ## Verification
 
 See the PR for exact commands and CI. Focused: `memory-protocol` (catalogue 8 tests), `memory-daemon --test conformance` (13 cases), `memory-cli --test e2e version_reports…`. Full workspace tests, fmt, clippy `-D warnings`, rustdoc `-D warnings`, `gen-openapi --check` and doc links on the final HEAD; independent technical review (separate AI session, not an independent human review).
+
+## Follow-up after merge (PR #71 merged as `c6ccf41`, 2026-12-15)
+
+* **Re-review of the corrections** (separate AI session, advisory): no blocking or high finding; medium — `report_delivery` was catalogued `workspace_write` although the service needs only a read grant and being the compiling principal → corrected to `workspace_read`; low — ADR-0055 browser-storage wording, this report's contract version → corrected.
+* **Contract version is not visible to a running daemon's clients:** `GET /v1/health` reports `version` (product build), `api_version` (`v1`) and `schema_version`, not the contract version; only the offline `kaiwen-memory version` prints it. **SDK policy (conservative):** an SDK requires `api_version == "v1"` and declares the contract it was generated from; it cannot verify a minimum contract remotely and must not claim to. A `contract_version` field in `health` would be an additive change for a later, separately reviewed slice.
+* **Meaning of the catalogue flags for clients:** `retry` of an operation says when an automatic repeat is safe; `retry` of an error says what may follow it; `outcome_unknown: true` (only `TIMEOUT`, `INTERNAL`) means the write may or may not have been applied. A client must ALSO treat a connection loss after sending, a cancelled call and a malformed response as an unknown outcome, whatever the flags say; a `false` flag never proves that nothing was committed when the response itself was lost.
+* **Write-authorization probes** against the real daemon (`crates/memory-daemon/tests/authorization.rs`): representative writes of every class with synthetic principals — read grant, write grant, verify grant, workspace admin, user-only, agent, global admin, self-or-admin.
+* **Staging evidence binding:** the archive SHA-256 `34ab404b…d4ef` belongs to a pre-review working tree (dirty, before `6da00d8`); `95d0cd13…2a28` to `f3ad22d`; `a6abcaf1…78a0` to `081340f`. They differ because the script and the binary inputs changed; none is a release artifact.
 
 ## Remaining decisions and blockers
 
