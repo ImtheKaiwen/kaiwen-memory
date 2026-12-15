@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from typing_extensions import Self
 
 from ..types import UNSET, Unset
 
@@ -32,12 +31,8 @@ class FieldChangeDto:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.field_change_dto_after_type_0 import (
-            FieldChangeDtoAfterType0,
-        )
-        from ..models.field_change_dto_before_type_0 import (
-            FieldChangeDtoBeforeType0,
-        )
+        from ..models.field_change_dto_after_type_0 import FieldChangeDtoAfterType0
+        from ..models.field_change_dto_before_type_0 import FieldChangeDtoBeforeType0
 
         field = self.field
 
@@ -73,12 +68,8 @@ class FieldChangeDto:
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
-        from ..models.field_change_dto_after_type_0 import (
-            FieldChangeDtoAfterType0,
-        )
-        from ..models.field_change_dto_before_type_0 import (
-            FieldChangeDtoBeforeType0,
-        )
+        from ..models.field_change_dto_after_type_0 import FieldChangeDtoAfterType0
+        from ..models.field_change_dto_before_type_0 import FieldChangeDtoBeforeType0
 
         d = dict(src_dict)
         field = d.pop("field")

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 from attrs import define as _attrs_define
-from typing_extensions import Self
 
 from ..types import UNSET, Unset
 
@@ -110,9 +109,7 @@ class EventSubmitDto:
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.event_client_dto import EventClientDto
         from ..models.event_source_dto import EventSourceDto
-        from ..models.event_submit_dto_payload import (
-            EventSubmitDtoPayload,
-        )
+        from ..models.event_submit_dto_payload import EventSubmitDtoPayload
 
         d = dict(src_dict)
         client = EventClientDto.from_dict(d.pop("client"))
