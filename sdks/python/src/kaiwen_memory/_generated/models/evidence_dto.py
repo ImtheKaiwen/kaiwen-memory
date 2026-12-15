@@ -15,7 +15,12 @@ T = TypeVar("T", bound="EvidenceDto")
 class EvidenceDto:
     """
     Attributes:
-        kind (str): `user_decision`, `transcript`, `file_hash`, `git_commit`, `test_artifact`, `url`, `other`.
+        kind (str): Free text, NOT validated and kept as given in the memory body. The registry record made
+            from it uses `user_decision`, `agent_assertion`, `tool_result`, `test_result`,
+            `file_content`, `git_commit` or `external_source`, or the M1 aliases `transcript`/`other`
+            (agent_assertion), `file_hash` (file_content), `test_artifact` (test_result), `url`
+            (external_source); any other value is registered as `agent_assertion`. Use `POST
+            .../memories/{id}/evidence` for a validated kind.
         reference (str):
         note (None | str | Unset):
     """

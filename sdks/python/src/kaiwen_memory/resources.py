@@ -73,6 +73,7 @@ from ._generated.models import (
     CreateWorkspaceRequest,
     EndSessionRequest,
     EvidenceList,
+    EvidenceKindDto,
     EvidenceRequest,
     EvidenceWriteResponse,
     GrantConsentRequest,
@@ -181,8 +182,8 @@ class Evidence(_Resource):
     def list(self, workspace_id: str, memory_id: str, *, revision: int | None = None) -> EvidenceList:
         return self._t.run(_call("list_evidence", _list_evidence, EvidenceList, workspace_id, memory_id, revision=_u(revision)))
 
-    def add(self, workspace_id: str, memory_id: str, *, kind: str, reference: str, note: str | None = None, content: str | None = None, digest_sha256: str | None = None, revision: int | None = None, idempotency_key: str | None = None) -> EvidenceWriteResponse:
-        body = EvidenceRequest(kind=kind, reference=reference, note=_u(note), content=_u(content), digest_sha256=_u(digest_sha256), revision=_u(revision))
+    def add(self, workspace_id: str, memory_id: str, *, kind: EvidenceKindDto | str, reference: str, note: str | None = None, content: str | None = None, digest_sha256: str | None = None, revision: int | None = None, idempotency_key: str | None = None) -> EvidenceWriteResponse:
+        body = EvidenceRequest(kind=EvidenceKindDto(kind), reference=reference, note=_u(note), content=_u(content), digest_sha256=_u(digest_sha256), revision=_u(revision))
         return self._t.run(_call("add_evidence", _add_evidence, EvidenceWriteResponse, workspace_id, memory_id, body=body, idempotency_key=idempotency_key))
 
     def verify(self, workspace_id: str, evidence_id: str, *, state: str, note: str | None = None, idempotency_key: str | None = None) -> EvidenceWriteResponse:

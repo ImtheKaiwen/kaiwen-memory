@@ -77,6 +77,8 @@ sharing policy, event inbox/capture, relation removal, commit revert. Use the CL
 low-level `kaiwen_memory._transport.raw_call` exists for the conformance runner and diagnostics; it
 is private API and is never retried.
 
+Contract 1.2.0 notes: a cursor page's `next_cursor` is always present and `null` on the last page (the iterators stop on it); only `memories.iter_memories`, `commits.iter_commits` and `search.iter_results` page. The catalogue's `unbounded_lists` (consents, evidence, projects, relations, spaces, tags, workspaces) have neither `cursor` nor `limit` and have no iterator. Evidence `kind` is the closed enum `EvidenceKindDto` (an invalid value raises `ValueError` before anything is sent). Writes with a `Kaiwen-Operation` header need no `Idempotency-Key`; the SDK sends `mcpop-<id>`.
+
 ## Compatibility policy
 
 * `SUPPORTED_API = "v1"`. The client calls `GET /v1/health` once (before the first request) and

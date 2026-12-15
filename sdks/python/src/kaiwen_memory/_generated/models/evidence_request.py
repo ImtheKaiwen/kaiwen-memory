@@ -6,6 +6,7 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from typing_extensions import Self
 
+from ..models.evidence_kind_dto import EvidenceKindDto
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="EvidenceRequest")
@@ -15,7 +16,9 @@ T = TypeVar("T", bound="EvidenceRequest")
 class EvidenceRequest:
     """
     Attributes:
-        kind (str):
+        kind (EvidenceKindDto): The evidence kinds of the registry. Documentation type only: the wire fields stay
+            strings; a
+            test keeps this list equal to `memory_core::validity::EvidenceKind`.
         reference (str):
         content (None | str | Unset): Optional bytes (not stored): hashed and compared with the digest; a match records
             the
@@ -25,7 +28,7 @@ class EvidenceRequest:
         revision (int | None | Unset): Revision to bind to (default: current).
     """
 
-    kind: str
+    kind: EvidenceKindDto
     reference: str
     content: None | str | Unset = UNSET
     digest_sha256: None | str | Unset = UNSET
@@ -33,7 +36,7 @@ class EvidenceRequest:
     revision: int | None | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
-        kind = self.kind
+        kind = self.kind.value
 
         reference = self.reference
 
@@ -83,7 +86,7 @@ class EvidenceRequest:
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         d = dict(src_dict)
-        kind = d.pop("kind")
+        kind = EvidenceKindDto(d.pop("kind"))
 
         reference = d.pop("reference")
 

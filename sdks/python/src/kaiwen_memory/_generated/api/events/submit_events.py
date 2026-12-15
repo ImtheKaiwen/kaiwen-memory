@@ -9,15 +9,18 @@ from ...client import AuthenticatedClient, Client
 from ...models.error_body import ErrorBody
 from ...models.submit_events_request import SubmitEventsRequest
 from ...models.submit_events_response import SubmitEventsResponse
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     workspace_id: str,
     *,
     body: SubmitEventsRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(kaiwen_operation, Unset):
+        headers["Kaiwen-Operation"] = kaiwen_operation
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -104,11 +107,13 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: SubmitEventsRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[ErrorBody | SubmitEventsResponse]:
     """Durably accept events. Success means committed to the inbox, NOT processed.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (SubmitEventsRequest):
 
     Raises:
@@ -122,6 +127,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         workspace_id=workspace_id,
         body=body,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = client.get_httpx_client().request(
@@ -136,11 +142,13 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: SubmitEventsRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> ErrorBody | SubmitEventsResponse | None:
     """Durably accept events. Success means committed to the inbox, NOT processed.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (SubmitEventsRequest):
 
     Raises:
@@ -155,6 +163,7 @@ def sync(
         workspace_id=workspace_id,
         client=client,
         body=body,
+        kaiwen_operation=kaiwen_operation,
     ).parsed
 
 
@@ -163,11 +172,13 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: SubmitEventsRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[ErrorBody | SubmitEventsResponse]:
     """Durably accept events. Success means committed to the inbox, NOT processed.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (SubmitEventsRequest):
 
     Raises:
@@ -181,6 +192,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         workspace_id=workspace_id,
         body=body,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -193,11 +205,13 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: SubmitEventsRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> ErrorBody | SubmitEventsResponse | None:
     """Durably accept events. Success means committed to the inbox, NOT processed.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (SubmitEventsRequest):
 
     Raises:
@@ -213,5 +227,6 @@ async def asyncio(
             workspace_id=workspace_id,
             client=client,
             body=body,
+            kaiwen_operation=kaiwen_operation,
         )
     ).parsed

@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from typing_extensions import Self
 
+from ..models.evidence_kind_dto import EvidenceKindDto
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="EvidenceRecordDto")
@@ -20,8 +21,9 @@ class EvidenceRecordDto:
         commit_id (str):
         created_at (str):
         id (str):
-        kind (str): `user_decision`, `agent_assertion`, `tool_result`, `test_result`, `file_content`,
-            `git_commit`, `external_source`.
+        kind (EvidenceKindDto): The evidence kinds of the registry. Documentation type only: the wire fields stay
+            strings; a
+            test keeps this list equal to `memory_core::validity::EvidenceKind`.
         memory_id (str):
         reference (str):
         revision (int): The revision this evidence is bound to.
@@ -39,7 +41,7 @@ class EvidenceRecordDto:
     commit_id: str
     created_at: str
     id: str
-    kind: str
+    kind: EvidenceKindDto
     memory_id: str
     reference: str
     revision: int
@@ -62,7 +64,7 @@ class EvidenceRecordDto:
 
         id = self.id
 
-        kind = self.kind
+        kind = self.kind.value
 
         memory_id = self.memory_id
 
@@ -147,7 +149,7 @@ class EvidenceRecordDto:
 
         id = d.pop("id")
 
-        kind = d.pop("kind")
+        kind = EvidenceKindDto(d.pop("kind"))
 
         memory_id = d.pop("memory_id")
 

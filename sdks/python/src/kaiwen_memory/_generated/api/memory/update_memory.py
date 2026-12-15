@@ -18,10 +18,14 @@ def _get_kwargs(
     *,
     body: UpdateMemoryRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(idempotency_key, Unset):
         headers["Idempotency-Key"] = idempotency_key
+
+    if not isinstance(kaiwen_operation, Unset):
+        headers["Kaiwen-Operation"] = kaiwen_operation
 
     _kwargs: dict[str, Any] = {
         "method": "patch",
@@ -82,6 +86,11 @@ def _parse_response(
 
         return response_422
 
+    if response.status_code == 429:
+        response_429 = ErrorBody.from_dict(response.json())
+
+        return response_429
+
     if response.status_code == 503:
         response_503 = ErrorBody.from_dict(response.json())
 
@@ -116,6 +125,7 @@ def sync_detailed(
     client: AuthenticatedClient,
     body: UpdateMemoryRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[ErrorBody | MemoryWriteResponse]:
     """Update a memory. expected_revision is mandatory; a stale value yields 409. Supports Idempotency-Key.
 
@@ -123,6 +133,7 @@ def sync_detailed(
         workspace_id (str):
         memory_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (UpdateMemoryRequest):
 
     Raises:
@@ -138,6 +149,7 @@ def sync_detailed(
         memory_id=memory_id,
         body=body,
         idempotency_key=idempotency_key,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = client.get_httpx_client().request(
@@ -154,6 +166,7 @@ def sync(
     client: AuthenticatedClient,
     body: UpdateMemoryRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> ErrorBody | MemoryWriteResponse | None:
     """Update a memory. expected_revision is mandatory; a stale value yields 409. Supports Idempotency-Key.
 
@@ -161,6 +174,7 @@ def sync(
         workspace_id (str):
         memory_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (UpdateMemoryRequest):
 
     Raises:
@@ -177,6 +191,7 @@ def sync(
         client=client,
         body=body,
         idempotency_key=idempotency_key,
+        kaiwen_operation=kaiwen_operation,
     ).parsed
 
 
@@ -187,6 +202,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     body: UpdateMemoryRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[ErrorBody | MemoryWriteResponse]:
     """Update a memory. expected_revision is mandatory; a stale value yields 409. Supports Idempotency-Key.
 
@@ -194,6 +210,7 @@ async def asyncio_detailed(
         workspace_id (str):
         memory_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (UpdateMemoryRequest):
 
     Raises:
@@ -209,6 +226,7 @@ async def asyncio_detailed(
         memory_id=memory_id,
         body=body,
         idempotency_key=idempotency_key,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -223,6 +241,7 @@ async def asyncio(
     client: AuthenticatedClient,
     body: UpdateMemoryRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> ErrorBody | MemoryWriteResponse | None:
     """Update a memory. expected_revision is mandatory; a stale value yields 409. Supports Idempotency-Key.
 
@@ -230,6 +249,7 @@ async def asyncio(
         workspace_id (str):
         memory_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (UpdateMemoryRequest):
 
     Raises:
@@ -247,5 +267,6 @@ async def asyncio(
             client=client,
             body=body,
             idempotency_key=idempotency_key,
+            kaiwen_operation=kaiwen_operation,
         )
     ).parsed

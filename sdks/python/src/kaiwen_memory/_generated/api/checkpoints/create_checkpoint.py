@@ -9,15 +9,18 @@ from ...client import AuthenticatedClient, Client
 from ...models.checkpoint_created_dto import CheckpointCreatedDto
 from ...models.create_checkpoint_request import CreateCheckpointRequest
 from ...models.error_body import ErrorBody
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     workspace_id: str,
     *,
     body: CreateCheckpointRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(kaiwen_operation, Unset):
+        headers["Kaiwen-Operation"] = kaiwen_operation
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -67,6 +70,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 429:
+        response_429 = ErrorBody.from_dict(response.json())
+
+        return response_429
+
     if response.status_code == 503:
         response_503 = ErrorBody.from_dict(response.json())
 
@@ -94,11 +102,13 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: CreateCheckpointRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[CheckpointCreatedDto | ErrorBody]:
     """Save a checkpoint; identical state returns the latest one.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (CreateCheckpointRequest):
 
     Raises:
@@ -112,6 +122,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         workspace_id=workspace_id,
         body=body,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = client.get_httpx_client().request(
@@ -126,11 +137,13 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: CreateCheckpointRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> CheckpointCreatedDto | ErrorBody | None:
     """Save a checkpoint; identical state returns the latest one.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (CreateCheckpointRequest):
 
     Raises:
@@ -145,6 +158,7 @@ def sync(
         workspace_id=workspace_id,
         client=client,
         body=body,
+        kaiwen_operation=kaiwen_operation,
     ).parsed
 
 
@@ -153,11 +167,13 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: CreateCheckpointRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[CheckpointCreatedDto | ErrorBody]:
     """Save a checkpoint; identical state returns the latest one.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (CreateCheckpointRequest):
 
     Raises:
@@ -171,6 +187,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         workspace_id=workspace_id,
         body=body,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -183,11 +200,13 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: CreateCheckpointRequest,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> CheckpointCreatedDto | ErrorBody | None:
     """Save a checkpoint; identical state returns the latest one.
 
     Args:
         workspace_id (str):
+        kaiwen_operation (None | str | Unset):
         body (CreateCheckpointRequest):
 
     Raises:
@@ -203,5 +222,6 @@ async def asyncio(
             workspace_id=workspace_id,
             client=client,
             body=body,
+            kaiwen_operation=kaiwen_operation,
         )
     ).parsed

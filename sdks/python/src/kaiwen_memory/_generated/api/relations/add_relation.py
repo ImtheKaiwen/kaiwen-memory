@@ -17,10 +17,14 @@ def _get_kwargs(
     *,
     body: RelationRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(idempotency_key, Unset):
         headers["Idempotency-Key"] = idempotency_key
+
+    if not isinstance(kaiwen_operation, Unset):
+        headers["Kaiwen-Operation"] = kaiwen_operation
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -80,6 +84,11 @@ def _parse_response(
 
         return response_422
 
+    if response.status_code == 429:
+        response_429 = ErrorBody.from_dict(response.json())
+
+        return response_429
+
     if response.status_code == 503:
         response_503 = ErrorBody.from_dict(response.json())
 
@@ -113,6 +122,7 @@ def sync_detailed(
     client: AuthenticatedClient,
     body: RelationRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[ErrorBody | RelationWriteResponse]:
     """Create a typed relation (related_to, depends_on, derived_from, supports, contradicts, supersedes).
     Only depends_on and derived_from propagate invalidation. Supports Idempotency-Key.
@@ -120,6 +130,7 @@ def sync_detailed(
     Args:
         workspace_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (RelationRequest):
 
     Raises:
@@ -134,6 +145,7 @@ def sync_detailed(
         workspace_id=workspace_id,
         body=body,
         idempotency_key=idempotency_key,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = client.get_httpx_client().request(
@@ -149,6 +161,7 @@ def sync(
     client: AuthenticatedClient,
     body: RelationRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> ErrorBody | RelationWriteResponse | None:
     """Create a typed relation (related_to, depends_on, derived_from, supports, contradicts, supersedes).
     Only depends_on and derived_from propagate invalidation. Supports Idempotency-Key.
@@ -156,6 +169,7 @@ def sync(
     Args:
         workspace_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (RelationRequest):
 
     Raises:
@@ -171,6 +185,7 @@ def sync(
         client=client,
         body=body,
         idempotency_key=idempotency_key,
+        kaiwen_operation=kaiwen_operation,
     ).parsed
 
 
@@ -180,6 +195,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     body: RelationRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> Response[ErrorBody | RelationWriteResponse]:
     """Create a typed relation (related_to, depends_on, derived_from, supports, contradicts, supersedes).
     Only depends_on and derived_from propagate invalidation. Supports Idempotency-Key.
@@ -187,6 +203,7 @@ async def asyncio_detailed(
     Args:
         workspace_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (RelationRequest):
 
     Raises:
@@ -201,6 +218,7 @@ async def asyncio_detailed(
         workspace_id=workspace_id,
         body=body,
         idempotency_key=idempotency_key,
+        kaiwen_operation=kaiwen_operation,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -214,6 +232,7 @@ async def asyncio(
     client: AuthenticatedClient,
     body: RelationRequest,
     idempotency_key: None | str | Unset = UNSET,
+    kaiwen_operation: None | str | Unset = UNSET,
 ) -> ErrorBody | RelationWriteResponse | None:
     """Create a typed relation (related_to, depends_on, derived_from, supports, contradicts, supersedes).
     Only depends_on and derived_from propagate invalidation. Supports Idempotency-Key.
@@ -221,6 +240,7 @@ async def asyncio(
     Args:
         workspace_id (str):
         idempotency_key (None | str | Unset):
+        kaiwen_operation (None | str | Unset):
         body (RelationRequest):
 
     Raises:
@@ -237,5 +257,6 @@ async def asyncio(
             client=client,
             body=body,
             idempotency_key=idempotency_key,
+            kaiwen_operation=kaiwen_operation,
         )
     ).parsed

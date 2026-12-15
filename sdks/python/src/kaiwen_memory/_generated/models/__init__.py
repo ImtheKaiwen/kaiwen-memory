@@ -53,6 +53,7 @@ from .event_source_dto import EventSourceDto
 from .event_submit_dto import EventSubmitDto
 from .event_submit_dto_payload import EventSubmitDtoPayload
 from .evidence_dto import EvidenceDto
+from .evidence_kind_dto import EvidenceKindDto
 from .evidence_list import EvidenceList
 from .evidence_record_dto import EvidenceRecordDto
 from .evidence_request import EvidenceRequest
@@ -191,6 +192,7 @@ __all__ = (
     "EventSubmitDto",
     "EventSubmitDtoPayload",
     "EvidenceDto",
+    "EvidenceKindDto",
     "EvidenceList",
     "EvidenceRecordDto",
     "EvidenceRequest",

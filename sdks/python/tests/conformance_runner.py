@@ -22,7 +22,7 @@ from kaiwen_memory._transport import raw_call
 
 CASES = sorted((Path(__file__).resolve().parents[3] / "contracts" / "conformance" / "cases").glob("*.json"))
 INVALID_TOKEN = "kwn_" + "0" * 64  # well formed, unknown
-KNOWN_EXPECT = {"status", "code", "equals", "present", "absent", "length", "contains", "not_contains", "transport"}
+KNOWN_EXPECT = {"status", "code", "equals", "present", "absent", "null", "length", "contains", "not_contains", "transport"}
 KNOWN_STEP = {"as", "method", "path", "headers", "body", "raw_body", "content_type", "expect", "save", "eventually", "action"}
 
 
@@ -98,6 +98,10 @@ def check(step: dict[str, Any], status: int | None, body: Any, saved: dict[str, 
         ok, got = pointer(body, ptr)
         if ok and got is not None:
             raise Failure(f"{where}: {ptr} unexpectedly present")
+    for ptr in exp.get("null") or []:  # the key is present AND its value is JSON null
+        ok, got = pointer(body, ptr)
+        if not ok or got is not None:
+            raise Failure(f"{where}: {ptr} must be present and null (found={ok}, value={got!r})")
     for ptr, n in (exp.get("length") or {}).items():
         ok, got = pointer(body, ptr)
         if not ok or len(got) != n:

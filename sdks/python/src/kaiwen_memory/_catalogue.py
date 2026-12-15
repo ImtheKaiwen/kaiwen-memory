@@ -6,9 +6,9 @@ with the catalogue so that drift fails the build.
 
 from __future__ import annotations
 
-CATALOGUE_SHA256 = "badef77946c891451f08c6064a086cf64c97a7a34c85034edc24a87880f6ee19"
+CATALOGUE_SHA256 = "61a9e95145b44d72175eecdf8cd48cc3f14d00a66a555cf730b9f7744d75291d"
 API_VERSION = "v1"
-CONTRACT_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.2.0"
 
 # operation_id -> (method, path, auth, retry, idempotency_key, expected_revision_required, cursor_pagination)
 OPERATIONS: dict[str, tuple[str, str, str, str, bool, bool, bool]] = {
@@ -66,7 +66,7 @@ OPERATIONS: dict[str, tuple[str, str, str, str, bool, bool, bool]] = {
     "redact": ("POST", "/v1/workspaces/{workspace_id}/redactions", "workspace_verify_user", "never", False, False, False),
     "remove_relation": ("DELETE", "/v1/workspaces/{workspace_id}/relations/{relation_id}", "workspace_write", "same_idempotency_key", True, False, False),
     "replay_context": ("GET", "/v1/workspaces/{workspace_id}/context/{context_id}/replay", "workspace_read", "safe", False, False, False),
-    "report_delivery": ("POST", "/v1/workspaces/{workspace_id}/context/{context_id}/delivery", "workspace_write", "never", False, False, False),
+    "report_delivery": ("POST", "/v1/workspaces/{workspace_id}/context/{context_id}/delivery", "workspace_read", "never", False, False, False),
     "reset_context": ("POST", "/v1/workspaces/{workspace_id}/sessions/{session_id}/reset-context", "workspace_write", "never", False, False, False),
     "resolve_event": ("POST", "/v1/workspaces/{workspace_id}/events/{event_id}/resolve", "workspace_admin_user", "never", False, False, False),
     "resume_session": ("POST", "/v1/workspaces/{workspace_id}/sessions/{session_id}/resume", "workspace_write", "never", False, False, False),
