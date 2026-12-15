@@ -1,7 +1,7 @@
 import { SearchIcon, XIcon } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '../../lib/utils';
-import { Input } from '../ui/input';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../ui/input-group';
 
 export interface SearchInputProps extends Omit<
   React.ComponentProps<'input'>,
@@ -14,7 +14,10 @@ export interface SearchInputProps extends Omit<
   onValueChange: (value: string) => void;
 }
 
-/** Search field: a labelled input with a clear button; Escape clears it. */
+/**
+ * Thin wrapper over the official shadcn `InputGroup`: search icon, input and a clear button.
+ * Escape clears the field.
+ */
 export function SearchInput({
   label,
   clearLabel,
@@ -25,37 +28,39 @@ export function SearchInput({
   ...props
 }: SearchInputProps) {
   return (
-    <div role="search" className={cn('relative', className)} data-slot="search-input">
-      <SearchIcon
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-      />
-      <Input
-        type="search"
-        aria-label={label}
-        value={value}
-        onChange={(e) => onValueChange(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          onKeyDown?.(e);
-          if (e.key === 'Escape' && value !== '') {
-            e.preventDefault();
-            e.stopPropagation();
-            onValueChange('');
-          }
-        }}
-        className="px-8 [&::-webkit-search-cancel-button]:hidden"
-        {...props}
-      />
-      {value !== '' ? (
-        <button
-          type="button"
-          aria-label={clearLabel}
-          onClick={() => onValueChange('')}
-          className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <XIcon aria-hidden="true" className="size-4" />
-        </button>
-      ) : null}
+    <div role="search" className={cn(className)} data-slot="search-input">
+      <InputGroup>
+        <InputGroupAddon>
+          <SearchIcon aria-hidden="true" />
+        </InputGroupAddon>
+        <InputGroupInput
+          type="search"
+          aria-label={label}
+          value={value}
+          onChange={(e) => onValueChange(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            onKeyDown?.(e);
+            if (e.key === 'Escape' && value !== '') {
+              e.preventDefault();
+              e.stopPropagation();
+              onValueChange('');
+            }
+          }}
+          className="[&::-webkit-search-cancel-button]:hidden"
+          {...props}
+        />
+        {value !== '' ? (
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              size="icon-xs"
+              aria-label={clearLabel}
+              onClick={() => onValueChange('')}
+            >
+              <XIcon aria-hidden="true" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        ) : null}
+      </InputGroup>
     </div>
   );
 }

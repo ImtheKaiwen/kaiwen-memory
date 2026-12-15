@@ -449,3 +449,26 @@ describe('CommandPalette', () => {
     expect(await screen.findByRole('combobox')).toHaveValue('');
   });
 });
+
+describe('official primitives used by the composites', () => {
+  it('LoadingState spinner variant announces the label once and hides the spinner', () => {
+    render(<LoadingState label="Fetching" variant="spinner" />);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Fetching');
+  });
+
+  it('FormField error uses the official FieldError alert and marks the control invalid', () => {
+    render(
+      <FormField label="Name" error="Required">
+        {(c) => <Input {...c} />}
+      </FormField>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Required');
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('StatePanel title is a heading with the requested level', () => {
+    render(<EmptyState title="Nothing" headingLevel={3} />);
+    expect(screen.getByRole('heading', { level: 3, name: 'Nothing' })).toBeInTheDocument();
+  });
+});

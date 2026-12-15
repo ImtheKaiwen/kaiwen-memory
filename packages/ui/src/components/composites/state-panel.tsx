@@ -1,5 +1,13 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '../ui/empty';
 
 export type StateTone = 'neutral' | 'info' | 'warning' | 'danger';
 
@@ -22,7 +30,10 @@ export interface StatePanelProps extends Omit<React.ComponentProps<'div'>, 'titl
   headingLevel?: 2 | 3 | 4;
 }
 
-/** Shared layout of every standard state (empty, error, permission, disconnected, read-only). */
+/**
+ * Shared layout of every standard state (empty, error, permission, disconnected, read-only): a composition of
+ * the official shadcn `Empty` parts. The title is a real heading (`Empty` renders a div).
+ */
 export function StatePanel({
   icon,
   title,
@@ -34,24 +45,21 @@ export function StatePanel({
   ...props
 }: StatePanelProps) {
   return (
-    <div
-      data-slot="state-panel"
-      className={cn(
-        'flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-8 text-center',
-        className,
-      )}
-      {...props}
-    >
-      {icon ? (
-        <div aria-hidden="true" className={cn('[&_svg]:size-8', toneClass[tone])}>
-          {icon}
-        </div>
+    <Empty data-slot="state-panel" className={cn('border border-dashed', className)} {...props}>
+      <EmptyHeader>
+        {icon ? (
+          <EmptyMedia aria-hidden="true" className={cn('[&_svg]:size-8', toneClass[tone])}>
+            {icon}
+          </EmptyMedia>
+        ) : null}
+        <EmptyTitle role="heading" aria-level={headingLevel} className="text-base">
+          {title}
+        </EmptyTitle>
+        {description ? <EmptyDescription>{description}</EmptyDescription> : null}
+      </EmptyHeader>
+      {action ? (
+        <EmptyContent className="flex-row flex-wrap justify-center">{action}</EmptyContent>
       ) : null}
-      {React.createElement(`h${headingLevel}`, { className: 'text-base font-medium' }, title)}
-      {description ? (
-        <p className="max-w-prose text-sm text-muted-foreground">{description}</p>
-      ) : null}
-      {action ? <div className="mt-1 flex flex-wrap justify-center gap-2">{action}</div> : null}
-    </div>
+    </Empty>
   );
 }

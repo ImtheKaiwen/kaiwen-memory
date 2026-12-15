@@ -1,12 +1,14 @@
 import { SearchIcon } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group';
+import { Kbd } from '../ui/kbd';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 
 /*
- * Command palette built from the Base UI dialog plus a combobox/listbox (ARIA 1.2 pattern). The official
- * shadcn "command" component depends on `cmdk`, which in turn depends on Radix packages; Base UI is the only
- * primitive foundation here, so this component is written in-house (not an upstream source).
+ * Justified custom (docs/ui/COMPONENT-COVERAGE.md, decision CP-1). The official shadcn base-vega "command" item
+ * depends on `cmdk` (which pulls Radix packages), so it is not adopted. This palette composes the official
+ * Dialog, InputGroup and Kbd around an ARIA 1.2 combobox/listbox written in-house.
  */
 
 export interface CommandItemData {
@@ -129,9 +131,11 @@ function CommandPaletteBody({
 
   return (
     <>
-      <div className="flex items-center gap-2 border-b px-3">
-        <SearchIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <input
+      <InputGroup className="h-11 rounded-none border-0 border-b shadow-none">
+        <InputGroupAddon>
+          <SearchIcon aria-hidden="true" />
+        </InputGroupAddon>
+        <InputGroupInput
           role="combobox"
           aria-expanded="true"
           aria-controls={listId}
@@ -147,9 +151,8 @@ function CommandPaletteBody({
             setActive(0);
           }}
           onKeyDown={onKeyDown}
-          className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         />
-      </div>
+      </InputGroup>
       <div role="status" aria-live="polite" className="sr-only">
         {resultsText(results.length)}
       </div>
@@ -196,11 +199,7 @@ function CommandPaletteBody({
                         </span>
                       ) : null}
                       <span className="flex-1 truncate">{item.label}</span>
-                      {item.shortcut ? (
-                        <kbd className="font-mono text-xs text-muted-foreground">
-                          {item.shortcut}
-                        </kbd>
-                      ) : null}
+                      {item.shortcut ? <Kbd>{item.shortcut}</Kbd> : null}
                     </div>
                   );
                 })}

@@ -4,6 +4,17 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   Accordion,
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  ButtonGroup,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Kbd,
+  Spinner,
+  ToggleGroup,
+  ToggleGroupItem,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
@@ -108,6 +119,29 @@ function Gallery() {
       <FilterBar label="Filters" resetLabel="Reset" activeCount={1} onReset={() => {}}>
         <Button variant="outline">Filter</Button>
       </FilterBar>
+      <Alert variant="destructive">
+        <AlertTitle>Alert title</AlertTitle>
+        <AlertDescription>Alert description</AlertDescription>
+      </Alert>
+      <ButtonGroup aria-label="Actions">
+        <Button variant="outline">One</Button>
+        <Button variant="outline">Two</Button>
+      </ButtonGroup>
+      <ToggleGroup aria-label="View" defaultValue={['list']}>
+        <ToggleGroupItem value="list" aria-label="List">
+          L
+        </ToggleGroupItem>
+        <ToggleGroupItem value="grid" aria-label="Grid">
+          G
+        </ToggleGroupItem>
+      </ToggleGroup>
+      <InputGroup>
+        <InputGroupAddon>@</InputGroupAddon>
+        <InputGroupInput aria-label="Handle" />
+      </InputGroup>
+      <Kbd>Ctrl</Kbd>
+      <Spinner aria-label="Working" />
+      <LoadingState label="Loading spinner" variant="spinner" />
       <StatusIndicator status="success" label="Healthy" />
       <StatusIndicator status="danger" label="Failed" />
       <EmptyState title="Empty" description="Nothing yet" />
