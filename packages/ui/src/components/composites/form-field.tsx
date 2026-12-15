@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
-import { Label } from '../ui/label';
+import { Field, FieldDescription, FieldError, FieldLabel } from '../ui/field';
 
 export interface FieldControlProps {
   id: string;
@@ -21,7 +21,10 @@ export interface FormFieldProps extends Omit<React.ComponentProps<'div'>, 'child
   children: (control: FieldControlProps) => React.ReactNode;
 }
 
-/** Label + control + description + error with the aria wiring done once. */
+/**
+ * Thin compatibility wrapper over the official shadcn `Field` (label, description, error): the render-prop
+ * hands the control its id and aria wiring so callers cannot forget it.
+ */
 export function FormField({
   label,
   description,
@@ -44,8 +47,13 @@ export function FormField({
     ...(required ? { 'aria-required': true as const } : {}),
   };
   return (
-    <div data-slot="form-field" className={cn('grid gap-2', className)} {...props}>
-      <Label htmlFor={id}>
+    <Field
+      data-slot="form-field"
+      data-invalid={error ? true : undefined}
+      className={cn(className)}
+      {...props}
+    >
+      <FieldLabel htmlFor={id}>
         {label}
         {required ? (
           <>
@@ -55,18 +63,10 @@ export function FormField({
             {requiredLabel ? <span className="sr-only">{requiredLabel}</span> : null}
           </>
         ) : null}
-      </Label>
+      </FieldLabel>
       {children(control)}
-      {description ? (
-        <p id={descriptionId} className="text-sm text-muted-foreground">
-          {description}
-        </p>
-      ) : null}
-      {error ? (
-        <p id={errorId} role="alert" className="text-sm font-medium text-danger">
-          {error}
-        </p>
-      ) : null}
-    </div>
+      {description ? <FieldDescription id={descriptionId}>{description}</FieldDescription> : null}
+      {error ? <FieldError id={errorId}>{error}</FieldError> : null}
+    </Field>
   );
 }

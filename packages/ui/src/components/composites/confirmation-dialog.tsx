@@ -9,8 +9,8 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog';
 import { Button } from '../ui/button';
+import { Field, FieldLabel } from '../ui/field';
 import { Input } from '../ui/input';
-import { Label } from '../ui/label';
 
 export interface ConfirmationDialogProps {
   open: boolean;
@@ -80,8 +80,8 @@ function ConfirmationBody({
         <AlertDialogDescription>{description}</AlertDialogDescription>
       </AlertDialogHeader>
       {typedConfirmation ? (
-        <div className="grid gap-2">
-          <Label htmlFor={inputId}>{typedConfirmation.label}</Label>
+        <Field>
+          <FieldLabel htmlFor={inputId}>{typedConfirmation.label}</FieldLabel>
           <Input
             id={inputId}
             value={typed}
@@ -89,7 +89,7 @@ function ConfirmationBody({
             spellCheck={false}
             onChange={(e) => setTyped(e.currentTarget.value)}
           />
-        </div>
+        </Field>
       ) : null}
       <AlertDialogFooter>
         <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>

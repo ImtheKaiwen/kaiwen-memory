@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import { Badge } from '../ui/badge';
 
 export type Status = 'success' | 'warning' | 'info' | 'danger' | 'neutral';
 
@@ -32,21 +33,19 @@ export interface StatusIndicatorProps extends Omit<React.ComponentProps<'span'>,
   label: string;
 }
 
+/** Thin wrapper over the official shadcn `Badge`: semantic tone classes plus an icon and text. */
 export function StatusIndicator({ status, label, className, ...props }: StatusIndicatorProps) {
   const Icon = icons[status];
   return (
-    <span
+    <Badge
+      variant="secondary"
       data-slot="status-indicator"
       data-status={status}
-      className={cn(
-        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium',
-        tone[status],
-        className,
-      )}
+      className={cn('h-auto gap-1.5 px-2.5 py-0.5', tone[status], className)}
       {...props}
     >
       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
       {label}
-    </span>
+    </Badge>
   );
 }

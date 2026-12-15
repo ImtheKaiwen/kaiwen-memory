@@ -50,7 +50,7 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 
 | Candidate                            | Decision                                                                                                                                                                                     |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| cmdk                                 | Not installed: it depends on Radix packages. The command palette is written in-house from the Base UI dialog plus a combobox/listbox.                                                        |
+| cmdk                                 | Not installed: it depends on Radix packages (official base-vega `command` needs it). The command palette stays a documented custom composition (decision CP-1 in `docs/ui/COMPONENT-COVERAGE.md`) over official Dialog, InputGroup and Kbd.                                                        |
 | sonner, next-themes                  | Not installed: the official Base UI `toast` component is used instead.                                                                                                                       |
 | Radix UI (`radix-ui`, `@radix-ui/*`) | Forbidden (lint rule and test).                                                                                                                                                              |
 | Zustand                              | Not installed: no shared client-state need exists yet (theme and locale use React context).                                                                                                  |
@@ -65,4 +65,4 @@ place of the registry icon placeholder, removal of `"use client"`, prettier form
 defaults (close, previous, next, "more pages", toast close and notification-region names) by required props, plus
 `role="link"` on the pagination anchor. Components: accordion, alert-dialog, badge, button, card, checkbox, dialog,
 dropdown-menu, input, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet,
-skeleton, switch, table, tabs, textarea, toast, tooltip.
+skeleton, switch, table, tabs, textarea, toast, tooltip, plus (added 2026-12-15, no new npm dependency) alert, button-group, empty, field, input-group, kbd, spinner, toggle, toggle-group. The Spinner English `Loading` label is a required `aria-label` prop. See `docs/ui/COMPONENT-COVERAGE.md` for the audit and the shadcn-first policy.

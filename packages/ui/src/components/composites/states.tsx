@@ -9,6 +9,7 @@ import {
 import * as React from 'react';
 import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
+import { Spinner } from '../ui/spinner';
 import { cn } from '../../lib/utils';
 import { StatePanel, type StatePanelProps } from './state-panel';
 
@@ -27,22 +28,40 @@ export interface LoadingStateProps extends Omit<React.ComponentProps<'div'>, 'ch
   /** Accessible text announced while loading (e.g. "Loading memories"). */
   label: string;
   rows?: number;
+  /** `skeleton` (default) reserves layout with official Skeleton rows; `spinner` suits short, size-less waits. */
+  variant?: 'skeleton' | 'spinner';
 }
 
-export function LoadingState({ label, rows = 3, className, ...props }: LoadingStateProps) {
+/** Loading composition over the official Skeleton and Spinner; one polite status announcement either way. */
+export function LoadingState({
+  label,
+  rows = 3,
+  variant = 'skeleton',
+  className,
+  ...props
+}: LoadingStateProps) {
   return (
     <div
       role="status"
       aria-live="polite"
       aria-busy="true"
       data-state="loading"
-      className={cn('flex flex-col gap-3', className)}
+      className={cn('flex flex-col gap-3', variant === 'spinner' && 'items-center p-6', className)}
       {...props}
     >
       <span className="sr-only">{label}</span>
-      {Array.from({ length: rows }, (_, i) => (
-        <Skeleton key={i} aria-hidden="true" className="h-10 w-full" />
-      ))}
+      {variant === 'spinner' ? (
+        <Spinner
+          aria-label=""
+          aria-hidden="true"
+          role="presentation"
+          className="size-6 text-muted-foreground"
+        />
+      ) : (
+        Array.from({ length: rows }, (_, i) => (
+          <Skeleton key={i} aria-hidden="true" className="h-10 w-full" />
+        ))
+      )}
     </div>
   );
 }
