@@ -1,1 +1,40 @@
 export { cn } from './lib/utils';
+
+// primitives (official shadcn/ui base-vega sources, Base UI)
+export * from './components/ui/accordion';
+export * from './components/ui/alert-dialog';
+export * from './components/ui/badge';
+export * from './components/ui/button';
+export * from './components/ui/card';
+export * from './components/ui/checkbox';
+export * from './components/ui/dialog';
+export * from './components/ui/dropdown-menu';
+export * from './components/ui/input';
+export * from './components/ui/label';
+export * from './components/ui/pagination';
+export * from './components/ui/popover';
+export * from './components/ui/progress';
+export * from './components/ui/radio-group';
+export * from './components/ui/scroll-area';
+export * from './components/ui/select';
+export * from './components/ui/separator';
+export * from './components/ui/sheet';
+export * from './components/ui/skeleton';
+export * from './components/ui/switch';
+export * from './components/ui/table';
+export * from './components/ui/tabs';
+export * from './components/ui/textarea';
+export * from './components/ui/toast';
+export * from './components/ui/tooltip';
+
+// composites (written in-house, generic, no memory-domain logic)
+export * from './components/composites/command-palette';
+export * from './components/composites/confirmation-dialog';
+export * from './components/composites/data-table';
+export * from './components/composites/filter-bar';
+export * from './components/composites/form-field';
+export * from './components/composites/search-input';
+export * from './components/composites/state-panel';
+export * from './components/composites/states';
+export * from './components/composites/status-indicator';
+export * from './components/composites/virtual-list';

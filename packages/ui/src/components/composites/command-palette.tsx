@@ -1,0 +1,214 @@
+import { SearchIcon } from 'lucide-react';
+import * as React from 'react';
+import { cn } from '../../lib/utils';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
+
+/*
+ * Command palette built from the Base UI dialog plus a combobox/listbox (ARIA 1.2 pattern). The official
+ * shadcn "command" component depends on `cmdk`, which in turn depends on Radix packages; Base UI is the only
+ * primitive foundation here, so this component is written in-house (not an upstream source).
+ */
+
+export interface CommandItemData {
+  id: string;
+  label: string;
+  /** Group heading; items with the same group are listed together. */
+  group?: string;
+  /** Extra search terms. */
+  keywords?: readonly string[];
+  /** Shortcut hint shown at the end of the row (display only). */
+  shortcut?: string;
+  icon?: React.ReactNode;
+  disabled?: boolean;
+}
+
+export interface CommandPaletteProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  items: readonly CommandItemData[];
+  onSelect: (item: CommandItemData) => void;
+  title: string;
+  description: string;
+  /** Accessible name and placeholder of the search field. */
+  searchLabel: string;
+  searchPlaceholder?: string;
+  emptyText: string;
+  /** Live-region text for the number of matches, e.g. (n) => `${n} results`. */
+  resultsText: (count: number) => string;
+}
+
+export function matches(item: CommandItemData, query: string): boolean {
+  const q = query.trim().toLocaleLowerCase();
+  if (q === '') return true;
+  const hay = [item.label, item.group ?? '', ...(item.keywords ?? [])]
+    .join(' ')
+    .toLocaleLowerCase();
+  return q.split(/\s+/).every((part) => hay.includes(part));
+}
+
+export function CommandPalette(props: CommandPaletteProps) {
+  const { open, onOpenChange, title, description } = props;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="top-1/3 translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {/* mounted only while open: the query and the active row reset on every opening */}
+        <CommandPaletteBody {...props} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CommandPaletteBody({
+  onOpenChange,
+  items,
+  onSelect,
+  title,
+  searchLabel,
+  searchPlaceholder,
+  emptyText,
+  resultsText,
+}: CommandPaletteProps) {
+  const [query, setQuery] = React.useState('');
+  const [active, setActive] = React.useState(0);
+  const uid = React.useId();
+  const listId = `${uid}-list`;
+
+  const results = React.useMemo(() => items.filter((i) => matches(i, query)), [items, query]);
+  const enabled = results.filter((r) => !r.disabled);
+  const activeItem = enabled[Math.min(active, Math.max(enabled.length - 1, 0))];
+  const optionId = (id: string) => `${uid}-opt-${id}`;
+
+  const groups = React.useMemo(() => {
+    const map = new Map<string, CommandItemData[]>();
+    for (const r of results) {
+      const g = r.group ?? '';
+      map.set(g, [...(map.get(g) ?? []), r]);
+    }
+    return [...map.entries()];
+  }, [results]);
+
+  function move(delta: number) {
+    if (enabled.length === 0) return;
+    setActive((a) => (Math.min(a, enabled.length - 1) + delta + enabled.length) % enabled.length);
+  }
+
+  function choose(item: CommandItemData | undefined) {
+    if (!item || item.disabled) return;
+    onOpenChange(false);
+    onSelect(item);
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault();
+        move(1);
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        move(-1);
+        break;
+      case 'Home':
+        e.preventDefault();
+        setActive(0);
+        break;
+      case 'End':
+        e.preventDefault();
+        setActive(Math.max(enabled.length - 1, 0));
+        break;
+      case 'Enter':
+        e.preventDefault();
+        choose(activeItem);
+        break;
+    }
+  }
+
+  return (
+    <>
+      <div className="flex items-center gap-2 border-b px-3">
+        <SearchIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <input
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-label={searchLabel}
+          aria-activedescendant={activeItem ? optionId(activeItem.id) : undefined}
+          placeholder={searchPlaceholder}
+          value={query}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => {
+            setQuery(e.currentTarget.value);
+            setActive(0);
+          }}
+          onKeyDown={onKeyDown}
+          className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+      </div>
+      <div role="status" aria-live="polite" className="sr-only">
+        {resultsText(results.length)}
+      </div>
+      <div id={listId} role="listbox" aria-label={title} className="max-h-72 overflow-y-auto p-1">
+        {results.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
+        ) : (
+          groups.map(([group, groupItems]) => {
+            const headingId = `${uid}-g-${group}`;
+            return (
+              <div key={group} role="group" aria-labelledby={group ? headingId : undefined}>
+                {group ? (
+                  <div
+                    id={headingId}
+                    className="px-2 py-1.5 text-xs font-medium text-muted-foreground"
+                  >
+                    {group}
+                  </div>
+                ) : null}
+                {groupItems.map((item) => {
+                  const isActive = item === activeItem;
+                  return (
+                    <div
+                      key={item.id}
+                      id={optionId(item.id)}
+                      role="option"
+                      aria-selected={isActive}
+                      aria-disabled={item.disabled || undefined}
+                      data-active={isActive || undefined}
+                      onPointerMove={() => {
+                        const i = enabled.indexOf(item);
+                        if (i >= 0) setActive(i);
+                      }}
+                      onClick={() => choose(item)}
+                      className={cn(
+                        'flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm select-none',
+                        isActive && 'bg-accent text-accent-foreground',
+                        item.disabled && 'opacity-50',
+                      )}
+                    >
+                      {item.icon ? (
+                        <span aria-hidden="true" className="[&_svg]:size-4">
+                          {item.icon}
+                        </span>
+                      ) : null}
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {item.shortcut ? (
+                        <kbd className="font-mono text-xs text-muted-foreground">
+                          {item.shortcut}
+                        </kbd>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </>
+  );
+}

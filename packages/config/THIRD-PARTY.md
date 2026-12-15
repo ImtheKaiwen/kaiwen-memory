@@ -15,6 +15,12 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 | react-dom | 19.3.1 | MIT | ui, app, web | runtime |
 | @tanstack/react-query | 5.108.7 | MIT | api-client, app | runtime |
 | react-router | 7.18.7 | MIT | app | runtime (react-router 8 needs Node >= 22.22) |
+| @base-ui/react | 1.9.0 | MIT | ui | runtime; the only primitive foundation (no Radix) |
+| lucide-react | 1.91.0 | ISC | ui | runtime (icons) |
+| @tanstack/react-table | 8.21.3 | MIT | ui | runtime (v9 is too new for the cooldown and a major change) |
+| @tanstack/react-virtual | 3.14.34 | MIT | ui | runtime (3.15.0 was inside the release-age cooldown) |
+| tw-animate-css | 1.4.0 | MIT | ui | build (CSS animation utilities used by the shadcn sources) |
+| axe-core | 4.14.1 | MPL-2.0 | ui, app | dev, test only (not shipped) |
 | clsx | 2.1.1 | MIT | ui | runtime |
 | tailwind-merge | 3.7.3 | MIT | ui | runtime |
 | class-variance-authority | 0.7.1 | Apache-2.0 | ui | runtime |
@@ -37,3 +43,24 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 | eslint-plugin-react-hooks | 7.1.1 | MIT | config | dev |
 | globals | 17.15.0 | MIT | config | dev |
 | prettier | 3.10.2 | MIT | root | dev |
+
+## Not installed, with reason
+
+| Candidate | Decision |
+| --- | --- |
+| cmdk | Not installed: it depends on Radix packages. The command palette is written in-house from the Base UI dialog plus a combobox/listbox. |
+| sonner, next-themes | Not installed: the official Base UI `toast` component is used instead. |
+| Radix UI (`radix-ui`, `@radix-ui/*`) | Forbidden (lint rule and test). |
+| Zustand | Not installed: no shared client-state need exists yet (theme and locale use React context). |
+| shadcn CLI | Not run. The official registry JSON (`https://ui.shadcn.com/r/styles/base-vega/<name>.json`, style `base-vega`) was read with HTTP GET and the sources transcribed with a provenance header. |
+| Storybook | Not installed (an in-app `/preview` showcase is used). |
+
+## shadcn/ui sources in `packages/ui/src/components/ui`
+
+Upstream: shadcn/ui (https://github.com/shadcn-ui/ui), style `base-vega` (Base UI variant), MIT licence, Copyright (c) 2023 shadcn.
+Each file carries a provenance header. Differences from upstream are limited to: import paths, lucide-react icons in
+place of the registry icon placeholder, removal of `"use client"`, prettier formatting, and replacing built-in English
+defaults (close, previous, next, "more pages", toast close and notification-region names) by required props, plus
+`role="link"` on the pagination anchor. Components: accordion, alert-dialog, badge, button, card, checkbox, dialog,
+dropdown-menu, input, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet,
+skeleton, switch, table, tabs, textarea, toast, tooltip.
