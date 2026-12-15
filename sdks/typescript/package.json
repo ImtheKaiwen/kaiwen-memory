@@ -32,7 +32,7 @@
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:daemon": "vitest run --project daemon",
-    "check": "pnpm run check:generated && pnpm run typecheck && pnpm run test",
+    "check": "pnpm run check:generated && pnpm run build && pnpm run typecheck && pnpm run test",
     "pack:tarball": "node scripts/pack.mjs",
     "consumer-smoke": "node scripts/consumer-smoke.mjs"
   },
