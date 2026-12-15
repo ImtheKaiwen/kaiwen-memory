@@ -1,0 +1,4 @@
+packages:
+  - sdks/typescript
+allowBuilds:
+  esbuild: set this to true or false
