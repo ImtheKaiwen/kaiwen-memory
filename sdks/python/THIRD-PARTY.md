@@ -18,6 +18,11 @@ downloaded from anywhere else.
 | `attrs` | 26.1.0 | MIT | the generated models are `attrs` classes |
 | `typing-extensions` | 4.16.0 | PSF-2.0 | the generated code imports `typing_extensions.Self`; `httpx2` only pulls it in on Python < 3.13, so it is declared explicitly |
 
+Declared lower bounds (`pyproject.toml`): `httpx2>=2.18,<3`, `attrs>=23.1`, `typing-extensions>=4.5`; the transitive
+packages above are constrained by `httpx2` 2.18.x itself (for example `anyio>=4.10`, `idna>=3.18`, `truststore>=0.10`,
+`httpcore2==2.18.x`, `h11>=0.16`), and only the versions in the table were tested besides the dependency-floor run in the README.
+The wheel carries `LICENSE` and `THIRD-PARTY.md` under `dist-info/licenses/` (`license-files`); the sdist includes them too (`MANIFEST.in`).
+
 Not needed and therefore not depended on: `pydantic`, `python-dateutil` (timestamps stay strings),
 `httpx`. No telemetry, no network access other than the configured loopback daemon.
 
