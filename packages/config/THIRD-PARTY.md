@@ -7,6 +7,8 @@ rolldown/lightningcss/oxide if present) arrive as prebuilt optional platform pac
 satisfy Node 22.16 engines and the pnpm release-age cooldown (no release younger than one day was accepted).
 Transitive dependencies are recorded in `pnpm-lock.yaml`.
 
+Reconciled 2026-12-16 against the installed lockfile: every direct dependency declared by `apps/*`, `packages/*` and the root `package.json` appears below with the same exact version and the licence declared in its installed `package.json` (MIT, ISC, Apache-2.0; `axe-core` MPL-2.0, dev and test only). The TypeScript SDK's own direct dependencies (including `openapi-typescript`) are in `sdks/typescript/THIRD-PARTY.md`, the Python SDK's in `sdks/python/THIRD-PARTY.md`, the Rust crates' in `docs/licensing/THIRD-PARTY.md`. Transitive licences are not enumerated here; a distribution artefact needs a generated notice file (not yet produced).
+
 `@kaiwen-technologies/*` packages are workspace-internal (Apache-2.0).
 
 | Package                        | Version        | Licence    | Used by                        | Kind                                                        |
