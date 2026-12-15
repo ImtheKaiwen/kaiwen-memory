@@ -6,7 +6,9 @@
   "type": "module",
   "private": false,
   "sideEffects": false,
-  "engines": { "node": ">=22.16.0" },
+  "engines": {
+    "node": ">=22.16.0"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -16,7 +18,12 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "THIRD-PARTY.md", "LICENSE"],
+  "files": [
+    "dist",
+    "README.md",
+    "THIRD-PARTY.md",
+    "LICENSE"
+  ],
   "scripts": {
     "generate": "node scripts/generate.mjs",
     "check:generated": "node scripts/generate.mjs --check",
@@ -34,5 +41,13 @@
     "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
     "vitest": "3.2.7"
+  },
+  "peerDependencies": {
+    "@types/node": ">=22.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/node": {
+      "optional": true
+    }
   }
 }
