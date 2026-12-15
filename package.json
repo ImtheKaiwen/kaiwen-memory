@@ -1,0 +1,10 @@
+{
+  "name": "kaiwen-memory-workspace",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "sdk:ts:generate": "pnpm --filter @kaiwen-technologies/memory run generate",
+    "sdk:ts:check": "pnpm --filter @kaiwen-technologies/memory run check",
+    "sdk:ts:test": "pnpm --filter @kaiwen-technologies/memory run test"
+  }
+}

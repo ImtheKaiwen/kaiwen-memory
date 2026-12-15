@@ -1,0 +1,7 @@
+packages:
+  - sdks/typescript
+
+# Dependency lifecycle scripts are never run. esbuild (a transitive dev dependency of vitest) has an
+# optional postinstall check; its platform binary arrives as a prebuilt optional package without it.
+allowBuilds:
+  esbuild: false

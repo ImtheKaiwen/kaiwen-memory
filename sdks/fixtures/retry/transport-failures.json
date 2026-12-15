@@ -1,0 +1,875 @@
+{
+ "format": "kaiwen-sdk-retry/1",
+ "description": "transport-failures.json",
+ "config": {
+  "max_attempts": 3,
+  "max_retry_after_ms": 10000,
+  "timeout_ms": 100
+ },
+ "cases": [
+  {
+   "id": "never.connect_refused_once",
+   "description": "a never operation is attempted once",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "DaemonUnavailable",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.after_send_connection_lost_then_ok",
+   "description": "connection_lost after the request may have been delivered, then success where the operation may repeat",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.after_send_connection_lost_exhausted",
+   "description": "connection_lost on every attempt",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.after_send_timeout_then_ok",
+   "description": "timeout after the request may have been delivered, then success where the operation may repeat",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.after_send_timeout_exhausted",
+   "description": "timeout on every attempt",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "never.timeout_504_then_queue_full",
+   "description": "a never write stops at the first unknown outcome",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.connect_refused_then_ok",
+   "description": "nothing sent on attempt 1, attempt 2 succeeds",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.connect_refused_exhausted",
+   "description": "nothing could be sent in any attempt: DaemonUnavailable",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "DaemonUnavailable",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.after_send_connection_lost_then_ok",
+   "description": "connection_lost after the request may have been delivered, then success where the operation may repeat",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.after_send_connection_lost_exhausted",
+   "description": "connection_lost on every attempt",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.after_send_timeout_then_ok",
+   "description": "timeout after the request may have been delivered, then success where the operation may repeat",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.after_send_timeout_exhausted",
+   "description": "timeout on every attempt",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.after_send_then_connect_refused",
+   "description": "a possibly delivered attempt then attempts that could not connect: a write stays unknown, a read is DaemonUnavailable",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.after_send_then_queue_full",
+   "description": "a possibly delivered attempt then QUEUE_FULL on every retry: a write stays unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.after_send_then_definite_conflict",
+   "description": "a possibly delivered attempt then a definite CONFLICT: the earlier attempt may still have been applied",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "http",
+     "status": 409,
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.connect_refused_then_ok",
+   "description": "nothing sent on attempt 1, attempt 2 succeeds",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.connect_refused_exhausted",
+   "description": "nothing could be sent in any attempt: DaemonUnavailable",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "DaemonUnavailable",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.after_send_connection_lost_then_ok",
+   "description": "connection_lost after the request may have been delivered, then success where the operation may repeat",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.after_send_connection_lost_exhausted",
+   "description": "connection_lost on every attempt",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.after_send_timeout_then_ok",
+   "description": "timeout after the request may have been delivered, then success where the operation may repeat",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.after_send_timeout_exhausted",
+   "description": "timeout on every attempt",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.after_send_then_connect_refused",
+   "description": "a possibly delivered attempt then attempts that could not connect: a write stays unknown, a read is DaemonUnavailable",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "DaemonUnavailable",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.after_send_then_queue_full",
+   "description": "a possibly delivered attempt then QUEUE_FULL on every retry: a write stays unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUEUE_FULL"
+   }
+  },
+  {
+   "id": "safe.after_send_then_definite_conflict",
+   "description": "a possibly delivered attempt then a definite CONFLICT: the earlier attempt may still have been applied",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "http",
+     "status": 409,
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "CONFLICT"
+   }
+  },
+  {
+   "id": "natural.connect_refused_then_ok",
+   "description": "nothing sent on attempt 1, attempt 2 succeeds",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.connect_refused_exhausted",
+   "description": "nothing could be sent in any attempt: DaemonUnavailable",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "DaemonUnavailable",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.after_send_connection_lost_then_ok",
+   "description": "connection_lost after the request may have been delivered, then success where the operation may repeat",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.after_send_connection_lost_exhausted",
+   "description": "connection_lost on every attempt",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.after_send_timeout_then_ok",
+   "description": "timeout after the request may have been delivered, then success where the operation may repeat",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.after_send_timeout_exhausted",
+   "description": "timeout on every attempt",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.after_send_then_connect_refused",
+   "description": "a possibly delivered attempt then attempts that could not connect: a write stays unknown, a read is DaemonUnavailable",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "transport_error_before_send"
+    },
+    {
+     "kind": "transport_error_before_send"
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.after_send_then_queue_full",
+   "description": "a possibly delivered attempt then QUEUE_FULL on every retry: a write stays unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.after_send_then_definite_conflict",
+   "description": "a possibly delivered attempt then a definite CONFLICT: the earlier attempt may still have been applied",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "http",
+     "status": 409,
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  }
+ ]
+}
