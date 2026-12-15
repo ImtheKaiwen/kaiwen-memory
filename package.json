@@ -5,6 +5,16 @@
   "scripts": {
     "sdk:ts:generate": "pnpm --filter @kaiwen-technologies/memory run generate",
     "sdk:ts:check": "pnpm --filter @kaiwen-technologies/memory run check",
-    "sdk:ts:test": "pnpm --filter @kaiwen-technologies/memory run test"
+    "sdk:ts:test": "pnpm --filter @kaiwen-technologies/memory run test",
+    "fe:prepare": "pnpm --filter @kaiwen-technologies/memory run build",
+    "fe:typecheck": "pnpm run fe:prepare && pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" run typecheck",
+    "fe:lint": "pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" run lint && pnpm run fe:format",
+    "fe:format": "prettier --config packages/config/prettier.json --ignore-path packages/config/prettierignore --check apps packages",
+    "fe:test": "pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" run test",
+    "fe:build": "pnpm --filter @kaiwen-technologies/web run build",
+    "fe:dev": "pnpm --filter @kaiwen-technologies/web run dev"
+  },
+  "devDependencies": {
+    "prettier": "catalog:"
   }
 }
