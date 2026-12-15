@@ -349,3 +349,136 @@ fn every_emitted_error_code_is_catalogued() {
         emitted.len()
     );
 }
+
+// ---------------------------------------------------------------- contract 1.2.0 documentation
+
+#[test]
+fn the_evidence_kind_enum_is_the_one_the_daemon_validates() {
+    let d = doc();
+    let schemas = &d["components"]["schemas"];
+    let documented: Vec<&str> = schemas["EvidenceKindDto"]["enum"]
+        .as_array()
+        .expect("EvidenceKindDto is an enum")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let validated: Vec<&str> = memory_core::validity::EvidenceKind::ALL
+        .iter()
+        .map(|k| k.as_str())
+        .collect();
+    assert_eq!(documented, validated);
+    for (schema, field) in [("EvidenceRequest", "kind"), ("EvidenceRecordDto", "kind")] {
+        let p = &schemas[schema]["properties"][field];
+        assert!(
+            p.to_string().contains("EvidenceKindDto"),
+            "{schema}.{field}: {p}"
+        );
+    }
+    // inline evidence of a memory body is free text and stays a string
+    assert_eq!(
+        schemas["EvidenceDto"]["properties"]["kind"]["type"],
+        "string"
+    );
+}
+
+#[test]
+fn the_operation_header_is_documented_on_exactly_the_routes_that_take_it() {
+    let d = doc();
+    let mut with = BTreeSet::new();
+    for (path, item) in d["paths"].as_object().unwrap() {
+        for (method, op) in item.as_object().unwrap() {
+            let has = op["parameters"].as_array().is_some_and(|ps| {
+                ps.iter().any(|p| {
+                    p["name"] == "Kaiwen-Operation" && p["in"] == "header" && p["required"] != true
+                })
+            });
+            if has {
+                with.insert(format!("{} {path}", method.to_uppercase()));
+            }
+        }
+    }
+    // mirrors `takes` in `memory-daemon/src/lib.rs` (guard, step 4)
+    let expected: BTreeSet<String> = [
+        "POST /v1/workspaces/{workspace_id}/memories",
+        "PATCH /v1/workspaces/{workspace_id}/memories/{memory_id}",
+        "POST /v1/workspaces/{workspace_id}/relations",
+        "POST /v1/workspaces/{workspace_id}/checkpoints",
+        "POST /v1/workspaces/{workspace_id}/events",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(with, expected);
+}
+
+#[test]
+fn retry_after_is_documented_on_every_429_and_503_as_an_optional_integer() {
+    let d = doc();
+    let (mut n429, mut n503) = (0, 0);
+    for item in d["paths"].as_object().unwrap().values() {
+        for op in item.as_object().unwrap().values() {
+            for (code, count) in [("429", &mut n429), ("503", &mut n503)] {
+                let Some(r) = op["responses"].get(code) else {
+                    continue;
+                };
+                *count += 1;
+                let h = &r["headers"]["Retry-After"];
+                assert_eq!(h["schema"]["type"], "integer", "{code}: {r}");
+                assert_eq!(h["schema"]["minimum"], 1);
+            }
+        }
+    }
+    // every operation has a 503 (connection limit); every authenticated one a 429 (rate limit)
+    assert_eq!(n503, 77);
+    assert_eq!(n429, 77 - 1, "all but health");
+}
+
+#[test]
+fn a_last_page_always_carries_next_cursor_as_null() {
+    let d = doc();
+    for schema in ["MemoryPageDto", "SearchPageDto", "CommitPageDto"] {
+        let s = &d["components"]["schemas"][schema];
+        assert!(
+            s["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r == "next_cursor"),
+            "{schema} must require next_cursor"
+        );
+        let t = s["properties"]["next_cursor"]["type"].to_string();
+        assert!(t.contains("string") && t.contains("null"), "{schema}: {t}");
+    }
+    // serialization: the key is written, as null (no `skip_serializing_if`)
+    let last = memory_protocol::MemoryPageDto {
+        items: vec![],
+        next_cursor: None,
+    };
+    let v = serde_json::to_value(&last).unwrap();
+    assert!(v.as_object().unwrap().contains_key("next_cursor") && v["next_cursor"].is_null());
+}
+
+#[test]
+fn the_unbounded_lists_are_exactly_those_without_cursor_or_limit() {
+    let c: Value = serde_json::from_str(&catalogue_json()).unwrap();
+    let mut found: Vec<&str> = c["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| {
+            o["method"] == "GET"
+                && o["operation_id"].as_str().unwrap().starts_with("list_")
+                && o["cursor_pagination"] == false
+                && o["bounded_limit"] == false
+        })
+        .map(|o| o["operation_id"].as_str().unwrap())
+        .collect();
+    found.sort();
+    let mut listed: Vec<&str> = memory_protocol::catalogue::UNBOUNDED_LISTS.to_vec();
+    listed.sort();
+    assert_eq!(found, listed);
+    assert_eq!(
+        c["pagination"]["unbounded_lists"].as_array().unwrap().len(),
+        7
+    );
+}

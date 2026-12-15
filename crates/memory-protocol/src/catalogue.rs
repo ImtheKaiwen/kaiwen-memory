@@ -392,7 +392,7 @@ pub const ERRORS: &[ErrorSpec] = {
             AfterChange,
             false,
             Http,
-            "the destination's sharing policy is not known; configure it first",
+            "an AGENT principal has no destination binding, or its destination is not a configured provider (users are never affected): nothing is shared. Nothing in the request can fix it (a destination claim is refused or must not be wider than the binding); the workspace owner must register the provider and bind the principal (sharing/providers, sharing/bindings)",
         ),
         (
             "AUTHORIZATION_CHANGED",
@@ -826,6 +826,38 @@ pub fn versions() -> Value {
 }
 
 /// The catalogue as generated JSON: operations joined with their OpenAPI facts, errors, versions.
+/// Operations that return every visible item in one response: no `cursor`, no `limit`.
+/// Documented, not changed (gap G6): a client must not assume a bound, and an SDK must not offer
+/// automatic fetching ("fetch all") for them.
+pub const UNBOUNDED_LISTS: &[&str] = &[
+    "list_consents",
+    "list_evidence",
+    "list_projects",
+    "list_relations",
+    "list_spaces",
+    "list_tags",
+    "list_workspaces",
+];
+
+fn pagination(ops: &[Value]) -> Value {
+    let with = |key: &str| -> Vec<&str> {
+        ops.iter()
+            .filter(|o| o[key] == json!(true))
+            .filter_map(|o| o["operation_id"].as_str())
+            .collect()
+    };
+    json!({
+        "cursor_pages": with("cursor_pagination"),
+        "unbounded_lists": UNBOUNDED_LISTS,
+        "rules": [
+            "a cursor page is {\"items\": [...], \"next_cursor\": string|null}; `next_cursor` is ALWAYS present, and `null` on the last page (never absent)",
+            "`limit` is 1-200 (default 50); 0 or above 200 is 400; the cursor is opaque and valid only for the same query",
+            "unbounded_lists have neither `cursor` nor `limit`: one response holds every item the caller may see, with no bound the client can rely on; they are excluded from automatic fetching and must not be paged by an SDK",
+            "list_events, list_sessions, list_checkpoints and list_candidates take `limit` but no cursor: one bounded response, not a way to read everything"
+        ],
+    })
+}
+
 pub fn catalogue_json() -> String {
     let doc: Value = serde_json::from_str(&crate::openapi_json()).expect("generated");
     let mut ops = Vec::new();
@@ -897,6 +929,7 @@ pub fn catalogue_json() -> String {
                 "NOT_FOUND is also the answer for objects the caller may not see"
             ]
         },
+        "pagination": pagination(&ops),
         "operations": ops,
         "errors": errors,
         "not_exposed": not_exposed,
