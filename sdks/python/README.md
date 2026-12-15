@@ -139,7 +139,7 @@ accept `token_provider=` (a callable returning the token; for `AsyncKaiwenMemory
 key) of the credential of the first attempt. If the provider returns another token, raises or does not answer before a retry, the call
 stops and nothing more is sent: you get the prior `UnknownOutcome` (when an attempt may have been delivered; its `__cause__` is a
 `CredentialContinuity`) or a `CredentialContinuity` (`prior` is the last daemon error). The causes are sanitized descriptions, never
-the token or the provider's own exception. A read may re-read its credential between retries (a failing provider is a
+the token or the provider's own exception. The provider deadline is the client-wide `timeout` (TypeScript: `timeoutMs`, also per call). A provider that does not answer in time leaves its helper thread behind (one daemon thread per timed-out call, never joined, never blocking interpreter or `asyncio.run` exit); a provider that hangs on every call therefore leaks one thread per call, so make it fail fast. A read may re-read its credential between retries (a failing provider is a
 `ConfigurationError`), but the `iter_*` iterators read every page under one principal and stop with `CredentialContinuity` when it changes.
 
 The cases above are pinned by the language-neutral fixtures in [`sdks/fixtures/retry`](../fixtures/retry/README.md)

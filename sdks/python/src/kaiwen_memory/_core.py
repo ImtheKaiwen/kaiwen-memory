@@ -346,7 +346,11 @@ class CallState:
     # -- exceptions from the transport --
     def on_exception(self, exc: Exception) -> Step:
         if not isinstance(exc, httpx2.HTTPError):
-            raise exc  # a bug or a cancellation-adjacent error is not a transport condition
+            if self.call.info.is_write:  # something else went wrong while the request may have been on the wire
+                self.maybe_delivered = True
+                self.delivered_reason = "transport_error"
+                return Fail(self._unknown_or_transport(f"unexpected {type(exc).__name__} while sending", "transport_error", exc))
+            raise exc  # a read: nothing is at stake and the error is not a transport condition
         name = type(exc).__name__
         # not sent: the connection was never established
         not_sent = isinstance(exc, (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout))

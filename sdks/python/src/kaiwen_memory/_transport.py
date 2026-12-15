@@ -73,12 +73,44 @@ def _sync_provider(provider: Callable[[], str], timeout: float) -> Token:
     return _as_token(value)
 
 
+class _ProviderRaised(Exception):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+def _in_daemon_thread(fn: Callable[[], Any]) -> asyncio.Future[Any]:
+    """Run a synchronous provider in its own DAEMON thread and bridge the answer to the running loop. (``asyncio.to_thread``
+    would use the loop's non-daemon executor, and a hung provider would then block ``asyncio.run`` from returning.)"""
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future[Any] = loop.create_future()
+
+    def deliver(ok: bool, value: Any) -> None:
+        if not fut.done():  # not cancelled by the deadline
+            fut.set_result((ok, value))
+
+    def run() -> None:
+        try:
+            outcome = (True, fn())
+        except BaseException as exc:  # noqa: BLE001 - by type only: the exception may hold the credential
+            outcome = (False, type(exc).__name__)
+        try:
+            loop.call_soon_threadsafe(deliver, *outcome)
+        except RuntimeError:
+            pass  # the loop is already closed: nobody is waiting
+
+    threading.Thread(target=run, name="kaiwen-token-provider", daemon=True).start()
+    return fut
+
+
 async def _async_provider(provider: Callable[[], Any], timeout: float) -> Token:
     async def run() -> Any:
         if inspect.iscoroutinefunction(provider):
             value = await provider()
         else:
-            value = await asyncio.to_thread(provider)
+            ok, value = await _in_daemon_thread(provider)
+            if not ok:
+                raise _ProviderRaised(value)
         return (await value) if inspect.isawaitable(value) else value
 
     failure: str | None = None
@@ -87,6 +119,8 @@ async def _async_provider(provider: Callable[[], Any], timeout: float) -> Token:
         value = await asyncio.wait_for(run(), timeout)
     except TimeoutError:
         failure = f"the token provider did not answer within {timeout:g} s"
+    except _ProviderRaised as pr:
+        failure = f"the token provider raised {pr.name}"
     except Exception as exc:  # reported by type only: the exception may hold the credential
         failure = f"the token provider raised {type(exc).__name__}"
     if failure is not None:  # raised outside the handler: no __context__ keeps the provider's exception
