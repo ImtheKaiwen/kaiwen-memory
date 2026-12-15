@@ -1,4 +1,5 @@
 import { tKey, useTranslation, type ParseKeys } from '@kaiwen-technologies/i18n';
+import { registerPreviewCatalogs } from '@kaiwen-technologies/i18n/preview';
 import {
   Button,
   Select,
@@ -18,6 +19,7 @@ import { isThemePreference } from '../state/preferences';
 import { SECTION_IDS, type SectionId } from './data';
 import { DataSectionsTable, DataSectionsVirtual } from './sections';
 import { ButtonsSection, FormsSection, ValidationSection } from './FormSections';
+import { PrimitivesSection } from './PrimitivesSection';
 import { FeedbackSection, MenusSection, OverlaysSection } from './OverlaySections';
 import { SyntheticBadge } from './Section';
 import { StatesSection, StatusSection } from './StateSections';
@@ -110,12 +112,18 @@ function Controls() {
   );
 }
 
+/** Marker string used by `pnpm run fe:check-bundle` to prove the showcase is absent from production. */
+export const SHOWCASE_SENTINEL = 'kaiwen-showcase-sentinel';
+
 /**
  * Internal component showcase. Not a product page: synthetic data only, no daemon calls, excluded from
  * production builds unless VITE_KAIWEN_PREVIEW=1.
  */
 export default function PreviewPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  // The preview strings are not part of the main catalogues (they must not reach production bundles): register
+  // them before anything on this page is translated. Idempotent.
+  if (!i18n.exists('preview.title')) registerPreviewCatalogs(i18n);
   React.useEffect(() => {
     document.title = `${t('preview.title')} · ${t('app.name')}`;
   }, [t]);
@@ -133,7 +141,7 @@ export default function PreviewPage() {
   useCommands(commands);
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen" data-showcase={SHOWCASE_SENTINEL}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-80 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
@@ -172,6 +180,7 @@ export default function PreviewPage() {
           </div>
           <ButtonsSection />
           <FormsSection />
+          <PrimitivesSection />
           <ValidationSection />
           <OverlaysSection />
           <MenusSection />

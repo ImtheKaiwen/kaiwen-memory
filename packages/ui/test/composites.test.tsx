@@ -475,7 +475,10 @@ describe('CommandPalette details', () => {
   it('group heading ids come from the group index, not from the translated text', async () => {
     render(<Open />);
     await screen.findByRole('combobox');
-    for (const group of screen.getAllByRole('group')) {
+    // the search field is an official InputGroup (also role=group, no label reference): only result groups count
+    const groups = screen.getAllByRole('group').filter((g) => g.hasAttribute('aria-labelledby'));
+    expect(groups).toHaveLength(2);
+    for (const group of groups) {
       const id = group.getAttribute('aria-labelledby')!;
       expect(id).toMatch(/-g-\d+$/);
       expect(document.getElementById(id)).not.toBeNull();
@@ -509,6 +512,8 @@ describe('CommandPalette details', () => {
     const normal = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     input.dispatchEvent(normal);
     expect(onSelect).toHaveBeenCalledOnce();
+  });
+});
 
 describe('official primitives used by the composites', () => {
   it('LoadingState spinner variant announces the label once and hides the spinner', () => {

@@ -5,6 +5,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { en } from '@kaiwen-technologies/i18n';
+import { previewEn } from '@kaiwen-technologies/i18n/preview';
 import { SECTION_IDS, SYNTHETIC_ROW_COUNT } from '../src/preview/data';
 import { expectNoA11yViolations, mockLayout, renderApp } from './helpers';
 
@@ -21,11 +22,11 @@ describe('preview showcase', () => {
     await openPreview();
     const nav = screen.getByRole('navigation', { name: 'Preview sections' });
     for (const id of SECTION_IDS) {
-      const title = en.preview.sections[id];
+      const title = previewEn.sections[id];
       expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
       expect(within(nav).getByRole('link', { name: title })).toHaveAttribute('href', `#${id}`);
     }
-    expect(SECTION_IDS).toHaveLength(15);
+    expect(SECTION_IDS).toHaveLength(16);
   });
 
   it('labels synthetic data sections with "Synthetic preview data"', async () => {
@@ -242,9 +243,10 @@ describe('catalogue usage', () => {
     });
   }
   const has = (path: string) =>
-    path
-      .split('.')
-      .reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) !== undefined;
+    path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], {
+      ...en,
+      preview: previewEn,
+    }) !== undefined;
 
   it('every literal translation key used in the application exists in the English catalogue', () => {
     const missing: string[] = [];

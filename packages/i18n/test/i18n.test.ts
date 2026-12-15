@@ -15,6 +15,7 @@ import {
   resolveLocale,
   tr,
 } from '../src';
+import { previewEn, previewTr, registerPreviewCatalogs } from '../src/preview';
 
 type Tree = { [k: string]: string | Tree };
 function leaves(tree: Tree, prefix = ''): Record<string, string> {
@@ -23,8 +24,8 @@ function leaves(tree: Tree, prefix = ''): Record<string, string> {
     return typeof v === 'string' ? { ...acc, [key]: v } : { ...acc, ...leaves(v, key) };
   }, {});
 }
-const enKeys = leaves(en as unknown as Tree);
-const trKeys = leaves(tr as unknown as Tree);
+const enKeys = leaves({ ...en, preview: previewEn } as unknown as Tree);
+const trKeys = leaves({ ...tr, preview: previewTr } as unknown as Tree);
 const vars = (s: string) => [...s.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]!).sort();
 
 describe('catalogues', () => {
@@ -56,6 +57,16 @@ describe('catalogues', () => {
   });
 });
 
+describe('preview catalogue separation', () => {
+  it('the main catalogues and instance carry no preview strings until they are registered', () => {
+    expect('preview' in en).toBe(false);
+    const i = createI18n('en');
+    expect(i.exists('preview.title')).toBe(false);
+    registerPreviewCatalogs(i);
+    expect(i.exists('preview.title')).toBe(true);
+  });
+});
+
 describe('locale switching', () => {
   it('translates, switches language at runtime and falls back to English for unknown keys', async () => {
     const i = createI18n('en');
@@ -69,6 +80,7 @@ describe('locale switching', () => {
 
   it('plurals and interpolation work in both languages', async () => {
     const i = createI18n('en');
+    registerPreviewCatalogs(i);
     expect(i.t('palette.results', { count: 1 })).toBe('1 command available');
     expect(i.t('palette.results', { count: 4 })).toBe('4 commands available');
     await i.changeLanguage('tr');

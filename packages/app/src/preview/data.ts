@@ -32,6 +32,7 @@ export function syntheticPage(pageIndex: number, pageSize: number): SyntheticRow
 export const SECTION_IDS = [
   'buttons',
   'forms',
+  'primitives',
   'validation',
   'overlays',
   'menus',
