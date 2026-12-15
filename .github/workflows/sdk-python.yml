@@ -1,11 +1,10 @@
 name: sdk-python
 
 # Python SDK (sdks/python): generated-contract drift, unit/mock tests, real-daemon conformance,
-# wheel build and install smoke test, on the oldest and newest supported interpreters from the
+# wheel build and install smoke test, on every supported interpreter from the
 # runner tool cache (no setup-python: only actions/checkout is allow-listed). Synthetic data only.
 on:
   pull_request:
-    paths: ["sdks/python/**", "sdks/fixtures/**", "contracts/**", "crates/**", "Cargo.lock", ".github/workflows/sdk-python.yml"]
   push:
     branches: [main]
 
@@ -29,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     defaults:
       run:
         working-directory: sdks/python
