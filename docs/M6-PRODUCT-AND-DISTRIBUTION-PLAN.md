@@ -39,7 +39,7 @@
 | `contracts/openapi.json` | generated artifact | drift-checked by a test |
 | CI | `.github/workflows/ci.yml`, `diag-windows.yml` (manual) | fmt, clippy, tests, candle tests, rustdoc (Ubuntu), doc links; third-party actions pinned by SHA |
 
-Workspace: Rust edition 2024, `rust-version = 1.99`, **`publish = false` for every crate**, `unsafe_code = "deny"`. No SDK, frontend, installer, package or release exists. Nothing above is a public package: whether a crate is ever published is a decision per crate (§13).
+Workspace: Rust edition 2024, `rust-version = 1.99`, **`publish = false` for every crate**, `unsafe_code = "deny"`. No SDK, frontend, installer, package or release exists on `main` (baseline at the time of writing). *Correction 2026-12-16:* WP-06C to WP-06H are implemented on candidate branches (PRs #72 to #77) and none is merged into `main`; see CURRENT-STATE for the status vocabulary (implemented on a candidate branch, merged, internally accepted, experimentally distributable, production accepted). Nothing above is a public package: whether a crate is ever published is a decision per crate (§13).
 
 ## 4. API feature-exposure matrix and gaps
 

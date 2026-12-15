@@ -26,9 +26,13 @@ M1 implemented `crates/memory-core`, `memory-storage`, `memory-protocol`, `memor
 
 Before writing UI code, follow the permanent order in [UI-AND-UX](UI-AND-UX.md#component-policy-shadcn-first-permanent): existing shared shadcn component, official base-vega item, official block or documented pattern, thin composition, custom only with a documented justification in [ui/COMPONENT-COVERAGE.md](ui/COMPONENT-COVERAGE.md). Fetch the current item from `https://ui.shadcn.com/r/styles/base-vega/<name>.json` (do not rely on remembered lists), transcribe it into `packages/ui/src/components/ui` with a provenance header (registry URL, item, retrieval date), export it from `packages/ui/src/index.ts`, add it to the audit and `packages/config/THIRD-PARTY.md`, and add behaviour and axe tests. Do not run a bulk registry install, do not add Radix or cmdk, and review any new npm dependency (npm and GitHub identity, exact version, licence, lifecycle scripts, pinned, lockfile frozen-installable) before adding it. Frontend checks: `pnpm run fe:typecheck`, `fe:lint`, `fe:test`, `fe:build`, `fe:check-bundle`.
 
-Generated artifacts must be reproducible; never manually patch generated SDKs. Changes to a contract require compatibility review, regeneration and tests. Do not duplicate business logic in Tauri or JS. Keep adapters small. Use versioned migrations and test old vault upgrades. No actual workflows or source files are included yet.
+Generated artifacts must be reproducible; never manually patch generated SDKs. Changes to a contract require compatibility review, regeneration and tests. Do not duplicate business logic in Tauri or JS. Keep adapters small. Use versioned migrations and test old vault upgrades. *Update 2026-12-16:* the repository has Rust crates, SDK workspaces and a frontend workspace (the latter on candidate branches, not merged).
 
-## Planned CI
+## CI
+
+Implemented workflows: `ci.yml` (jobs `rust (<os>)` on Windows, Ubuntu and macOS, and `docs links`), `diag-windows.yml` (manual). Candidate workflows on unmerged branches: `sdk-typescript.yml`, `sdk-python.yml`, `frontend.yml` (job `frontend (ubuntu-latest)`; no workflow-level path filter, so a required check is never left "Expected"). Which checks are required, and how they would be added to the ruleset, is a proposal only: [CI-REQUIRED-CHECKS](CI-REQUIRED-CHECKS.md). The table below is the longer-term plan; files other than those named here do not exist.
+
+### Planned CI
 
 | Workflow | Checks |
 |---|---|
@@ -46,7 +50,7 @@ Prefer fast PR checks and separate expensive release/benchmark jobs. No external
 
 ## Commands (once workspace exists)
 
-`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, plus frontend scripts once defined. These are planned commands, not recorded execution. Report exact results. Use synthetic fixtures and local mock clients. Keep benchmark scripts separate from unit tests.
+`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, plus the frontend scripts `pnpm run fe:typecheck`, `fe:lint` (includes the format check), `fe:test`, `fe:build`, `fe:check-bundle` and `fe:dev` (after `pnpm install --frozen-lockfile`). Record exact results when run; this list is not evidence. Report exact results. Use synthetic fixtures and local mock clients. Keep benchmark scripts separate from unit tests.
 
 ## Release checklist
 
