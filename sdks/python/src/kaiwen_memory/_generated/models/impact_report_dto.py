@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from typing_extensions import Self
 
 from ..types import UNSET, Unset
 
@@ -165,9 +164,7 @@ class ImpactReportDto:
         from ..models.evidence_record_dto import EvidenceRecordDto
         from ..models.impact_node_dto import ImpactNodeDto
         from ..models.unaffected_edge_dto import UnaffectedEdgeDto
-        from ..models.unaffected_support_dto import (
-            UnaffectedSupportDto,
-        )
+        from ..models.unaffected_support_dto import UnaffectedSupportDto
         from ..models.validity_change_dto import ValidityChangeDto
 
         d = dict(src_dict)
