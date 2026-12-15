@@ -40,11 +40,16 @@ def generate_into(out: Path, tool: str) -> None:
     version = _run([tool, "--version"]).strip()
     with tempfile.TemporaryDirectory() as tmp:
         gen = Path(tmp) / "gen"
+        # The generator's post-hooks call `ruff` through PATH. Put the generator's own environment
+        # first so the pinned ruff from generator.lock.txt formats the output, never a global one.
+        resolved = shutil.which(tool) or tool
+        env = {**os.environ, "PATH": os.pathsep.join([str(Path(resolved).resolve().parent), os.environ.get("PATH", "")])}
         subprocess.run(
             [tool, "generate", "--path", str(SPEC), "--meta", "none", "--output-path", str(gen), "--overwrite"],
             check=True,
             capture_output=True,
             text=True,
+            env=env,
         )
         if out.exists():
             shutil.rmtree(out)
