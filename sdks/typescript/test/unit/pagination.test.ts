@@ -23,6 +23,14 @@ describe('pagination iterators (mock)', () => {
     expect(t.requests).toHaveLength(3);
   });
 
+  it('next_cursor: null on the last page (contract 1.2.0: always present, null when last) ends the walk', async () => {
+    const t = new MockTransport([json(200, { items: [{ id: 'a' }], next_cursor: 'c1' }), json(200, { items: [{ id: 'b' }], next_cursor: null })]);
+    const ids: string[] = [];
+    for await (const m of client(t).memories.iterate('ws', {}, { maxItems: 100 })) ids.push((m as any).id);
+    expect(ids).toEqual(['a', 'b']);
+    expect(t.requests).toHaveLength(2);
+  });
+
   it('maxItems bounds the result and the requested page size', async () => {
     const t = new MockTransport([paged(50, 200) as never]);
     const out: unknown[] = [];

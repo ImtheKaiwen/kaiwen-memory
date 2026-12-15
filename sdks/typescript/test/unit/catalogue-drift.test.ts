@@ -10,6 +10,16 @@ describe('generated decision table vs contracts/ (unit)', () => {
   const cat = read('api-catalogue.json');
   const oa = read('openapi.json');
 
+  it('the catalogue pagination block agrees with the table: unbounded lists have no cursor and are never walked by an iterator', () => {
+    const cursor = Object.keys(OPERATIONS).filter((k) => OPERATIONS[k as keyof typeof OPERATIONS].cursorPagination).sort();
+    expect(cursor).toEqual([...cat.pagination.cursor_pages].sort());
+    for (const id of cat.pagination.unbounded_lists) {
+      expect(OPERATIONS[id as keyof typeof OPERATIONS].cursorPagination, id).toBe(false);
+    }
+    // no SDK iterator exists for an unbounded list (they return one response; the SDK does not pretend it is bounded)
+    for (const id of cat.pagination.unbounded_lists) expect(cursor).not.toContain(id);
+  });
+
   it('every catalogue operation is in the table with identical retry and idempotency facts, and nothing else', () => {
     expect(Object.keys(OPERATIONS).sort()).toEqual(cat.operations.map((o: any) => o.operation_id).sort());
     for (const o of cat.operations) {

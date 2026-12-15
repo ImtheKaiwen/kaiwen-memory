@@ -100,6 +100,14 @@ async function remember(ws: string): Promise<Memory> {
   Types are aliases of the generated schema (`Memory`, `MemoryWriteResult`, ...). Only SDK options are camelCase.
 - Every call takes an options object last: `{ signal, timeoutMs, idempotencyKey }` (`idempotencyKey` only where the operation honours it).
 - `workspaceId` is the first argument of everything workspace-scoped.
+- Contract 1.2.0: a cursor page is `{ items, next_cursor }` where `next_cursor` is always present and `null` on the last page (the iterators stop on
+  `null`). Only `memories.iterate`, `commits.iterate` and `search.iterate` walk pages. The catalogue's `unbounded_lists` (`list_consents`, `list_evidence`,
+  `list_projects`, `list_relations`, `list_spaces`, `list_tags`, `list_workspaces`) have neither `cursor` nor `limit`: one response holds everything the
+  caller may see, with no bound the SDK can rely on, so the SDK offers no iterator for them (a drift test pins this against `contracts/api-catalogue.json`).
+- Evidence `kind` is the closed enum `EvidenceKindDto` (`user_decision`, `agent_assertion`, `tool_result`, `test_result`, `file_content`, `git_commit`,
+  `external_source`) on `evidence.add` and on evidence records; the `kind` of the inline `memory.evidence[]` stays a string.
+- Writes that carry a `Kaiwen-Operation` identity (`operation` option) need no `Idempotency-Key`: the SDK sends the required `mcpop-<operation id>`.
+- `429`/`503` answers carry an integer `Retry-After`, which the retry engine honours.
 
 ### Surface
 

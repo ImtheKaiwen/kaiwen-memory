@@ -313,7 +313,7 @@ fn a_provider_bound_agent_gets_nothing_withheld_from_any_operation() {
     assert_eq!(status, 200, "{got}");
     let (_, list) = call(&w.agent, "GET", &format!("{b}/memories?validity=any"), None);
     assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
-    assert!(list["next_cursor"].is_null());
+    assert!(list.as_object().unwrap().contains_key("next_cursor") && list["next_cursor"].is_null());
     // withheld and nonexistent records are indistinguishable
     let missing = "mem_00000000000000000000000000000000";
     let hid = call(&w.agent, "GET", &format!("{b}/memories/{h}"), None);

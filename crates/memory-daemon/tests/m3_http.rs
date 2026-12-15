@@ -231,6 +231,15 @@ fn a_runaway_agent_is_rate_limited_and_the_owner_is_not() {
     }
     let r = call(&agent, "GET", "/v1/me", None);
     assert_eq!(code(&r), (429, "RATE_LIMITED"));
+    // `Retry-After` is whole seconds until the one-minute window ends (contract: 1..=60)
+    let again = agent.send("GET", "/v1/me", None, &[]).unwrap();
+    assert_eq!(again.status, 429);
+    let secs: u64 = again
+        .header("retry-after")
+        .expect("Retry-After on a rate-limited response")
+        .parse()
+        .expect("Retry-After is an integer number of seconds");
+    assert!((1..=60).contains(&secs), "{secs}");
     for _ in 0..10 {
         assert_eq!(call(&f.owner, "GET", "/v1/me", None).0, 200);
     }
