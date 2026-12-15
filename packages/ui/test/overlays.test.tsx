@@ -107,6 +107,8 @@ describe.each([
     await user.click(screen.getByRole('button', { name: triggerName }));
     const dialog = await screen.findByRole(role);
     const trigger = screen.getByRole('button', { name: triggerName, hidden: true });
+    // Base UI moves the initial focus inside asynchronously; tabbing before that starts from the trigger.
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
     for (let i = 0; i < 6; i++) {
       await user.tab();
       const el = document.activeElement as HTMLElement;
