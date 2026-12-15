@@ -83,16 +83,20 @@ export function useOperationMutation<TData = unknown, TVars = void>(
     () => store.snapshot(options.workspaceId),
     () => store.snapshot(options.workspaceId),
   );
-  const mutation = useMutation<TData, ApiCallError | StaleMutationError, TVars>({
+  // The epoch is captured when the caller invokes mutate()/mutateAsync(), not when the mutation function runs:
+  // a discard between the call and the execution (queued, scheduled, retried by the cache) already makes it stale.
+  type Wrapped = { readonly variables: TVars; readonly startedIn: string };
+  const mutation = useMutation<TData, ApiCallError | StaleMutationError, Wrapped>({
     mutationKey: [...queryKeys.workspace(options.workspaceId).all(), 'mutation', options.name],
     retry: false,
-    mutationFn: async (variables) => {
-      const startedIn = store.snapshot(options.workspaceId);
+    mutationFn: async ({ variables, startedIn }) => {
       const data = await readOperation<TData>(options.adapter, options.buildCall(variables));
       if (store.snapshot(options.workspaceId) !== startedIn) throw new StaleMutationError();
       return data;
     },
-    ...(options.onSuccess ? { onSuccess: options.onSuccess } : {}),
+    ...(options.onSuccess
+      ? { onSuccess: (data: TData, w: Wrapped) => options.onSuccess?.(data, w.variables) }
+      : {}),
   });
   const { reset } = mutation;
   const seen = React.useRef(epoch);
@@ -102,5 +106,17 @@ export function useOperationMutation<TData = unknown, TVars = void>(
       reset();
     }
   }, [epoch, reset]);
-  return mutation;
+  const wrap = (variables: TVars): Wrapped => ({
+    variables,
+    startedIn: store.snapshot(options.workspaceId),
+  });
+  const { mutate, mutateAsync } = mutation;
+  return {
+    ...mutation,
+    variables: mutation.variables?.variables,
+    mutate: (variables: TVars, callbacks?: Parameters<typeof mutate>[1]) =>
+      mutate(wrap(variables), callbacks),
+    mutateAsync: (variables: TVars, callbacks?: Parameters<typeof mutateAsync>[1]) =>
+      mutateAsync(wrap(variables), callbacks),
+  };
 }

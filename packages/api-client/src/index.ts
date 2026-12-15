@@ -14,6 +14,8 @@ export {
   ApiCallError,
   createQueryClient,
   readOperation,
+  RETRYABLE_READ_ERRORS,
+  MAX_READ_RETRIES,
   shouldRetryRead,
   QUERY_GC_TIME_MS,
   QUERY_STALE_TIME_MS,

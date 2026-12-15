@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient } from '@tanstack/react-query';
 import type { InMemoryDraftStore } from './drafts';
 import { epochStoreFor } from './epoch';
 import { queryKeys } from './keys';
@@ -72,6 +72,11 @@ export interface InvalidationController {
   discard(reason: DiscardReason, workspaceId?: string): Promise<void>;
   /** Feed the daemon-reported identity; discards everything when it changes. Returns the reason if it did. */
   observeIdentity(identity: VaultIdentityLike | undefined): Promise<DiscardReason | undefined>;
+  /**
+   * Called synchronously, just before a discard removes a query from the cache, with that query's key. Lets
+   * `attachErrorDiscard` tell the removals a discard makes from unrelated ones. Returns the unsubscribe function.
+   */
+  onRemoved(listener: (queryKey: readonly unknown[]) => void): () => void;
 }
 
 export function createInvalidationController(
@@ -79,21 +84,34 @@ export function createInvalidationController(
   drafts?: InMemoryDraftStore,
 ): InvalidationController {
   let last: VaultIdentityLike | undefined;
+  const removalListeners = new Set<(queryKey: readonly unknown[]) => void>();
   const discard = async (reason: DiscardReason, workspaceId?: string): Promise<void> => {
     const scoped = !GLOBAL.has(reason) && workspaceId !== undefined;
     const queryKey = scoped ? queryKeys.workspace(workspaceId).all() : queryKeys.all();
     // Only queries that hold data or are loading need discarding. A query that merely ended in an error holds
     // nothing to hide and is kept: removing it would make its mounted observer refetch and fail again (a loop
     // when the discard itself was triggered by that error).
-    const affected = queryClient
-      .getQueryCache()
-      .findAll({ queryKey })
-      .filter((q) => q.state.data !== undefined || q.state.fetchStatus !== 'idle');
-    await queryClient.cancelQueries({ queryKey });
-    for (const q of affected) queryClient.removeQueries({ queryKey: q.queryKey, exact: true });
+    const needsDiscard = (q: Query) => q.state.data !== undefined || q.state.fetchStatus !== 'idle';
+    const find = () => queryClient.getQueryCache().findAll({ queryKey }).filter(needsDiscard);
+    // Taken BEFORE the cancellation: a read that is loading now holds no data afterwards, but its observer must
+    // still be re-keyed.
+    const loading = find();
+    let failure: { error: unknown } | undefined;
+    try {
+      await queryClient.cancelQueries({ queryKey });
+    } catch (error) {
+      failure = { error }; // the privacy work below still has to happen
+    }
+    // Taken AFTER it: data written into the cache while the cancellation was pending must not survive.
+    const affected = new Map<string, Query>();
+    for (const q of [...loading, ...find()]) affected.set(q.queryHash, q);
+    for (const q of affected.values()) {
+      for (const listener of [...removalListeners]) listener(q.queryKey);
+      queryClient.removeQueries({ queryKey: q.queryKey, exact: true });
+    }
     const mutationsRemoved = discardMutations(queryClient, scoped ? workspaceId : undefined);
     // mounted observers re-key onto a fresh query, so the discarded data leaves the screen (see epoch.ts)
-    if (affected.length > 0 || mutationsRemoved > 0)
+    if (affected.size > 0 || mutationsRemoved > 0)
       epochStoreFor(queryClient).bump(scoped ? workspaceId : undefined);
     if (reason === 'redaction' || reason === 'session_purge' || reason === 'vault_replaced') {
       drafts?.clear(scoped ? workspaceId : undefined);
@@ -103,9 +121,14 @@ export function createInvalidationController(
       // without a workspace id every workspace is affected: clear all drafts
       drafts?.clear(workspaceId);
     }
+    if (failure) throw failure.error;
   };
   return {
     discard,
+    onRemoved(listener) {
+      removalListeners.add(listener);
+      return () => removalListeners.delete(listener);
+    },
     async observeIdentity(identity) {
       const reason = detectVaultReplacement(last, identity);
       last = identity ?? last;

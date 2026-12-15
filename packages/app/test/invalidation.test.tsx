@@ -64,7 +64,7 @@ describe('InvalidationProvider', () => {
       platform.setConnection({
         state: 'connected',
         apiVersion: 'v1',
-        contractVersion: '1.1.0',
+        expectedContractVersion: '1.1.0',
         identity: { ...SYNTHETIC_IDENTITY, lineageId: 'a-different-lineage' },
       }),
     );

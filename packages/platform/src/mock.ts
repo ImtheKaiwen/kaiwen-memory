@@ -29,7 +29,7 @@ export const SYNTHETIC_IDENTITY = {
 export const SYNTHETIC_CONNECTION: DaemonConnection = {
   state: 'connected',
   apiVersion: 'v1',
-  contractVersion: '1.1.0',
+  expectedContractVersion: '1.1.0',
   identity: SYNTHETIC_IDENTITY,
 };
 

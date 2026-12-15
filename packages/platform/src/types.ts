@@ -22,7 +22,12 @@ export type DaemonConnection =
   | {
       readonly state: 'connected';
       readonly apiVersion: string;
-      readonly contractVersion: string;
+      /**
+       * The contract version this application was BUILT against (a build-time constant of the bundled contract).
+       * The daemon's health answer reports only `api_version` and its own `version`: it does not report a contract
+       * version, so this value is never evidence of what the daemon implements and must not be shown as verified.
+       */
+      readonly expectedContractVersion: string;
       readonly identity: VaultIdentity;
     }
   | { readonly state: 'unavailable'; readonly reason: DaemonUnavailableReason };

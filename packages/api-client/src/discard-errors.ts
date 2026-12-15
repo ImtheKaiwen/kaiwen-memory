@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { epochStoreFor } from './epoch';
 import type { DiscardReason, InvalidationController } from './invalidation';
 
 /**
@@ -28,11 +29,19 @@ function workspaceOfKey(key: readonly unknown[] | undefined): string | undefined
     : undefined;
 }
 
+/** The discard epoch `useOperationQuery` appends to its keys (`{ epoch }`), or undefined for any other key. */
+function epochOfKey(key: readonly unknown[] | undefined): string | undefined {
+  const last = key?.[key.length - 1];
+  if (typeof last === 'object' && last !== null && 'epoch' in last) {
+    const epoch = (last as { epoch?: unknown }).epoch;
+    return typeof epoch === 'string' ? epoch : undefined;
+  }
+  return undefined;
+}
+
 /** The logical query key: the key the caller wrote, without the discard epoch `useOperationQuery` appends. */
 function logicalKey(key: readonly unknown[] | undefined): string {
-  const last = key?.[key.length - 1];
-  const base =
-    key && typeof last === 'object' && last !== null && 'epoch' in last ? key.slice(0, -1) : key;
+  const base = key && epochOfKey(key) !== undefined ? key.slice(0, -1) : key;
   return JSON.stringify(base ?? null);
 }
 
@@ -44,17 +53,43 @@ function codeOf(error: unknown): string | undefined {
   return undefined;
 }
 
+/** Upper bound of the memo; the oldest entry is dropped first. */
+export const MAX_DISCARD_MEMO_ENTRIES = 256;
+
+interface MemoEntry {
+  /** `reason|workspace` of the discard that the query's failure caused or was covered by. */
+  readonly id: string;
+  /** Workspace of the query (the epoch of a query is the epoch of its workspace). */
+  readonly workspaceId: string | undefined;
+  /** Epoch (`EpochStore.snapshot`) the discard produced; only a failure of a query KEYED with it is suppressed. */
+  epoch: string;
+}
+
+interface InFlight {
+  /** True once the discard bumped the epoch: later reports are new events, not part of this discard. */
+  bumped: boolean;
+  /** Logical queries this discard answers for: the one that failed, and every query it removed or cancelled. */
+  readonly covered: Map<string, string | undefined>;
+}
+
 /**
  * Watches the query and mutation caches and runs the mapped discard when a request fails with one of the codes
  * above. Redaction and purge discards are scoped to the workspace in the failing request's key when it has one.
  *
  * - A failing MUTATION always discards (a write never repeats by itself, so it cannot loop).
- * - A failing QUERY discards, except when that same logical query already caused this same discard and has not
- *   succeeded or left the cache since. Its refetch (triggered by the re-key) fails the same way; the failure is the
- *   same event, and discarding again would remove the fresh data of its healthy neighbours, forever.
- * - Any other query, reason or workspace failing is always a new event. There is no cooldown and nothing is
- *   suppressed over time. The memo is pruned when its query succeeds or is removed from the cache, so it cannot
- *   grow without bound.
+ * - A failing QUERY discards, except for the echo of an event already handled. A discard re-keys the mounted
+ *   observers (the epoch in their key) and they refetch, failing the same way. Each query the discard covered
+ *   (the one that failed, and every one it removed or cancelled) gets a memo entry tagged with the epoch the
+ *   discard PRODUCED; a failure is an echo, and is suppressed, only when it comes from a query keyed with exactly
+ *   that epoch and the same reason and workspace. Anything else is new: another query, reason or workspace, or a
+ *   query that was not covered (data fetched after the discard).
+ * - A failure of a query keyed with an epoch that is no longer current was started before the latest bump: its
+ *   observer was already re-keyed, so it is ignored.
+ * - Discards of the same reason and workspace are coalesced until the one in flight has bumped the epoch.
+ * - The memo advances with every bump this attacher causes, is cleared by any other bump (an application-level
+ *   discard), forgets an entry only when the current-epoch query succeeds or is removed (never for a removal by
+ *   the running discard, nor for the garbage collection of a superseded key), and is size-capped.
+ *   Nothing is suppressed over time.
  *
  * Returns the unsubscribe function.
  */
@@ -62,24 +97,53 @@ export function attachErrorDiscard(
   queryClient: QueryClient,
   controller: InvalidationController,
 ): () => void {
-  // identical (reason, scope) reports within one tick are one event
-  const pending = new Set<string>();
-  // logical query key -> the (reason|scope) discards that query's failure already caused
-  const handledFailures = new Map<string, Set<string>>();
-  // >0 while a discard started here is running: its own cache removals must not forget the memo
-  let discarding = 0;
+  const store = epochStoreFor(queryClient);
+  // logical query key -> what its failure (or the discard that covered it) recorded
+  const memo = new Map<string, MemoEntry>();
+  // reason|workspace -> the latest discard started here and not yet finished
+  const inFlight = new Map<string, InFlight>();
 
-  const schedule = (reason: DiscardReason, workspaceId: string | undefined) => {
+  const remember = (logical: string, entry: MemoEntry) => {
+    memo.delete(logical); // re-insert: the newest entries survive the cap
+    memo.set(logical, entry);
+    while (memo.size > MAX_DISCARD_MEMO_ENTRIES) {
+      const oldest = memo.keys().next();
+      if (oldest.done) break;
+      memo.delete(oldest.value);
+    }
+  };
+
+  /** Records the epoch the covered queries now have (after a bump, or when the discard finished). */
+  const record = (id: string, flight: InFlight) => {
+    for (const [logical, ws] of flight.covered) {
+      remember(logical, { id, workspaceId: ws, epoch: store.snapshot(ws) });
+    }
+  };
+
+  const schedule = (
+    reason: DiscardReason,
+    workspaceId: string | undefined,
+    trigger?: { logical: string; workspaceId: string | undefined },
+  ) => {
     const id = `${reason}|${workspaceId ?? '*'}`;
-    if (pending.has(id)) return;
-    pending.add(id);
+    const running = inFlight.get(id);
+    if (running && !running.bumped) {
+      // identical report while its discard has not bumped yet: one event
+      if (trigger) running.covered.set(trigger.logical, trigger.workspaceId);
+      return;
+    }
+    const flight: InFlight = { bumped: false, covered: new Map() };
+    if (trigger) flight.covered.set(trigger.logical, trigger.workspaceId);
+    inFlight.set(id, flight);
     // run after the cache has finished notifying about this error
     queueMicrotask(() => {
-      pending.delete(id);
-      discarding += 1;
-      void controller.discard(reason, workspaceId).finally(() => {
-        discarding -= 1;
-      });
+      void controller
+        .discard(reason, workspaceId)
+        .catch(() => undefined) // a failed discard must not become an unhandled rejection
+        .finally(() => {
+          if (inFlight.get(id) === flight) inFlight.delete(id);
+          record(id, flight); // also covers a discard that bumped nothing
+        });
     });
   };
 
@@ -87,23 +151,55 @@ export function attachErrorDiscard(
     const reason = discardReasonForError(codeOf(error));
     if (!reason) return;
     const workspaceId = workspaceOfKey(key);
+    const keyEpoch = epochOfKey(key);
+    const current = store.snapshot(workspaceId);
+    // started before the latest bump: the observer was re-keyed and this answer is about discarded state
+    if (keyEpoch !== undefined && keyEpoch !== current) return;
     const id = `${reason}|${workspaceId ?? '*'}`;
     const logical = logicalKey(key);
-    const handled = handledFailures.get(logical) ?? new Set<string>();
-    if (handled.has(id)) return; // the same failure of the same query: already discarded for it
-    handled.add(id);
-    handledFailures.set(logical, handled);
-    schedule(reason, workspaceId);
+    const entry = memo.get(logical);
+    if (entry && entry.id === id && entry.epoch === current) return; // the echo of the discard that made this epoch
+    // a new event: remembered now, re-tagged with the epoch the discard produces when it bumps
+    remember(logical, { id, workspaceId, epoch: current });
+    schedule(reason, workspaceId, { logical, workspaceId });
   };
 
-  const forget = (key: readonly unknown[]) => handledFailures.delete(logicalKey(key));
+  const forget = (key: readonly unknown[]) => {
+    const logical = logicalKey(key);
+    const entry = memo.get(logical);
+    if (!entry) return;
+    // only the success or removal of the CURRENT-epoch query forgets; an old-epoch query going away (garbage
+    // collection of a superseded key) says nothing about the live one
+    const keyEpoch = epochOfKey(key);
+    if (keyEpoch === undefined || keyEpoch === entry.epoch) memo.delete(logical);
+  };
+
+  // removals a discard is about to make (announced by the controller just before them)
+  const ownRemovals = new Set<string>();
+  const offRemoved = controller.onRemoved((key) => {
+    ownRemovals.add(JSON.stringify(key));
+    for (const flight of inFlight.values())
+      flight.covered.set(logicalKey(key), workspaceOfKey(key));
+  });
+  const offEpoch = store.subscribe(() => {
+    if (inFlight.size === 0) {
+      memo.clear(); // a bump this attacher did not cause: what it remembers is about a vanished state
+      return;
+    }
+    for (const entry of memo.values()) entry.epoch = store.snapshot(entry.workspaceId);
+    for (const [id, flight] of inFlight) {
+      flight.bumped = true;
+      record(id, flight);
+    }
+  });
 
   const offQueries = queryClient.getQueryCache().subscribe((event) => {
     if (event.type === 'updated') {
       if (event.action.type === 'error') onQueryError(event.action.error, event.query.queryKey);
       else if (event.action.type === 'success') forget(event.query.queryKey);
-    } else if (event.type === 'removed' && discarding === 0) {
-      forget(event.query.queryKey);
+    } else if (event.type === 'removed') {
+      // a removal made by a discard is not an end of the query's life: its memo stays (and advances with the bump)
+      if (!ownRemovals.delete(JSON.stringify(event.query.queryKey))) forget(event.query.queryKey);
     }
   });
   const offMutations = queryClient.getMutationCache().subscribe((event) => {
@@ -113,8 +209,12 @@ export function attachErrorDiscard(
     }
   });
   return () => {
+    offEpoch();
+    offRemoved();
+    ownRemovals.clear();
     offQueries();
     offMutations();
-    handledFailures.clear();
+    memo.clear();
+    inFlight.clear();
   };
 }

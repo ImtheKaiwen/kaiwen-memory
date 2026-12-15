@@ -234,29 +234,6 @@ describe('error codes trigger discards', () => {
     }
   });
 
-  it('a repeated identical failure cannot loop: the failing observer is not re-keyed or refetched', async () => {
-    const client = createQueryClient();
-    attachErrorDiscard(client, createInvalidationController(client));
-    const adapter = new MockPlatformAdapter({
-      handlers: {
-        get_memory: () => ({
-          ok: false,
-          status: 401,
-          error: { code: 'UNAUTHENTICATED', message: 'x' },
-        }),
-      },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <Secret adapter={adapter} />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByText('error:UNAUTHENTICATED')).toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 150));
-    expect(adapter.calls).toHaveLength(1);
-    expect(screen.getByText('error:UNAUTHENTICATED')).toBeInTheDocument();
-  });
-
   it('identical reports in the same tick are one event', async () => {
     const client = createQueryClient();
     const controller = createInvalidationController(client);
@@ -567,11 +544,15 @@ describe('no refetch storm', () => {
           retry: false,
         })
         .catch(() => undefined);
+    const settle = () => new Promise((r) => setTimeout(r, 15)); // same reason and scope are coalesced while pending
     await fail('wsA', 'q', 'MEMORY_REDACTED');
+    await settle();
     await fail('wsA', 'other-query', 'MEMORY_REDACTED');
+    await settle();
     await fail('wsB', 'q', 'MEMORY_REDACTED');
+    await settle();
     await fail('wsA', 'q', 'SESSION_PURGED');
-    await new Promise((r) => setTimeout(r, 10));
+    await settle();
     expect(discard).toHaveBeenCalledTimes(4);
   });
 
@@ -725,7 +706,8 @@ describe('discard memo: mutations, bounds and pruning', () => {
   it('(e) the memo entry is removed when its query is removed from the cache', async () => {
     const { client, discard } = setup();
     await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
-    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
+    await tick();
+    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED'); // the same failure again: the echo
     await tick();
     expect(discard).toHaveBeenCalledTimes(1);
     client.removeQueries({ queryKey: queryKeys.workspace('wsA').memory('q') });

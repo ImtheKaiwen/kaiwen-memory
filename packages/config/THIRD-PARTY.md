@@ -48,14 +48,14 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 
 ## Not installed, with reason
 
-| Candidate                            | Decision                                                                                                                                                                                     |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| cmdk                                 | Not installed: it depends on Radix packages (official base-vega `command` needs it). The command palette stays a documented custom composition (decision CP-1 in `docs/ui/COMPONENT-COVERAGE.md`) over official Dialog, InputGroup and Kbd.                                                        |
-| sonner, next-themes                  | Not installed: the official Base UI `toast` component is used instead.                                                                                                                       |
-| Radix UI (`radix-ui`, `@radix-ui/*`) | Forbidden (lint rule and test).                                                                                                                                                              |
-| Zustand                              | Not installed: no shared client-state need exists yet (theme and locale use React context).                                                                                                  |
-| shadcn CLI                           | Not run. The official registry JSON (`https://ui.shadcn.com/r/styles/base-vega/<name>.json`, style `base-vega`) was read with HTTP GET and the sources transcribed with a provenance header. |
-| Storybook                            | Not installed (an in-app `/preview` showcase is used).                                                                                                                                       |
+| Candidate                            | Decision                                                                                                                                                                                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| cmdk                                 | Not installed: it depends on Radix packages (official base-vega `command` needs it). The command palette stays a documented custom composition (decision CP-1 in `docs/ui/COMPONENT-COVERAGE.md`) over official Dialog, InputGroup and Kbd. |
+| sonner, next-themes                  | Not installed: the official Base UI `toast` component is used instead.                                                                                                                                                                      |
+| Radix UI (`radix-ui`, `@radix-ui/*`) | Forbidden (lint rule and test).                                                                                                                                                                                                             |
+| Zustand                              | Not installed: no shared client-state need exists yet (theme and locale use React context).                                                                                                                                                 |
+| shadcn CLI                           | Not run. The official registry JSON (`https://ui.shadcn.com/r/styles/base-vega/<name>.json`, style `base-vega`) was read with HTTP GET and the sources transcribed with a provenance header.                                                |
+| Storybook                            | Not installed (an in-app `/preview` showcase is used).                                                                                                                                                                                      |
 
 ## shadcn/ui sources in `packages/ui/src/components/ui`
 

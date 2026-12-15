@@ -221,7 +221,7 @@ export function CacheSection() {
               mock.setConnection({
                 state: 'connected',
                 apiVersion: 'v1',
-                contractVersion: '1.1.0',
+                expectedContractVersion: '1.1.0',
                 identity: SYNTHETIC_IDENTITY,
               })
             }
@@ -235,7 +235,7 @@ export function CacheSection() {
               mock.setConnection({
                 state: 'connected',
                 apiVersion: 'v1',
-                contractVersion: '1.1.0',
+                expectedContractVersion: '1.1.0',
                 identity: { ...SYNTHETIC_IDENTITY, instanceId: `synthetic-instance-${Date.now()}` },
               })
             }
