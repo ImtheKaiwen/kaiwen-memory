@@ -425,6 +425,22 @@ describe('CommandPalette', () => {
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
   });
 
+  it('reopening during the close transition starts a fresh search (no stale query, field focused)', async () => {
+    // hold animation frames back so the dialog is still mounted, closing, when it is reopened
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const user = userEvent.setup();
+    render(<Demo onSelect={() => {}} />);
+    const input = await screen.findByRole('combobox');
+    await user.type(input, 'tables');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Open palette', hidden: true }));
+    const again = await screen.findByRole('combobox');
+    expect(again).toHaveValue('');
+    expect(again, `active element: ${document.activeElement?.tagName}`).toHaveFocus();
+    expect(screen.getAllByRole('option')).toHaveLength(4);
+  });
+
   it('arrow keys move the active option (aria-activedescendant), Enter selects and closes', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

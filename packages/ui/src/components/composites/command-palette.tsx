@@ -50,6 +50,15 @@ export function matches(item: CommandItemData, query: string): boolean {
 
 export function CommandPalette(props: CommandPaletteProps) {
   const { open, onOpenChange, title, description } = props;
+  // Base UI keeps the content mounted during the close transition. Reopening inside that window (Ctrl+K again
+  // right after choosing a command) would otherwise keep the previous query and active row, so each opening
+  // gets its own body instance: it starts empty, with the first row active and the field focused.
+  const [wasOpen, setWasOpen] = React.useState(open);
+  const [opening, setOpening] = React.useState(0);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setOpening((n) => n + 1);
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="top-1/3 translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg">
@@ -57,8 +66,8 @@ export function CommandPalette(props: CommandPaletteProps) {
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {/* mounted only while open: the query and the active row reset on every opening */}
-        <CommandPaletteBody {...props} />
+        {/* a fresh body per opening: the query and the active row reset every time */}
+        <CommandPaletteBody key={opening} {...props} />
       </DialogContent>
     </Dialog>
   );
