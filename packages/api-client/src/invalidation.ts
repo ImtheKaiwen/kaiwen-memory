@@ -25,6 +25,14 @@ const GLOBAL: ReadonlySet<DiscardReason> = new Set([
   'vault_replaced',
 ]);
 
+/** The scope a discard bumps: its workspace for the workspace-scoped reasons, undefined (everything) otherwise. */
+export function discardScope(
+  reason: DiscardReason,
+  workspaceId: string | undefined,
+): string | undefined {
+  return !GLOBAL.has(reason) && workspaceId !== undefined ? workspaceId : undefined;
+}
+
 /** Returns `vault_replaced` when vault, lineage or instance id differ, else undefined. */
 export function detectVaultReplacement(
   previous: VaultIdentityLike | undefined,

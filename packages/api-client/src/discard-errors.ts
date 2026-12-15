@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { epochStoreFor } from './epoch';
-import type { DiscardReason, InvalidationController } from './invalidation';
+import { discardScope, type DiscardReason, type InvalidationController } from './invalidation';
 
 /**
  * Daemon error codes (contracts/api-catalogue.json) that mean cached data may no longer be shown, and the discard
@@ -68,8 +68,15 @@ interface MemoEntry {
 interface InFlight {
   /** True once the discard bumped the epoch: later reports are new events, not part of this discard. */
   bumped: boolean;
-  /** Logical queries this discard answers for: the one that failed, and every query it removed or cancelled. */
-  readonly covered: Map<string, string | undefined>;
+  /** The epoch scope this discard bumps (a workspace id, or undefined for everything). */
+  readonly scope: string | undefined;
+  /**
+   * Logical queries this discard answers for: the one that failed, and every query it removed or cancelled. Only
+   * queries with a mounted observer qualify (an unobserved query is not re-keyed and does not refetch by itself,
+   * so no automatic echo of it can arrive; a pending entry for it would swallow an unrelated later failure).
+   * `key` is set for the trigger, whose observers are counted when the epoch bumps (it may still be in the cache).
+   */
+  readonly covered: Map<string, { workspaceId: string | undefined; key?: readonly unknown[] }>;
 }
 
 /**
@@ -119,27 +126,41 @@ export function attachErrorDiscard(
     }
   };
 
+  const isObserved = (key: readonly unknown[]) =>
+    (queryClient.getQueryCache().find({ queryKey: key, exact: true })?.getObserversCount() ?? 0) >
+    0;
+
   /** Records the epoch the covered queries now have. Called only when a bump produced that epoch. */
   const record = (id: string, flight: InFlight) => {
-    for (const [logical, ws] of flight.covered) {
-      remember(logical, { id, workspaceId: ws, epoch: store.snapshot(ws) });
+    for (const [logical, c] of flight.covered) {
+      if (c.key && !isObserved(c.key)) continue;
+      remember(logical, { id, workspaceId: c.workspaceId, epoch: store.snapshot(c.workspaceId) });
     }
   };
 
   const schedule = (
     reason: DiscardReason,
     workspaceId: string | undefined,
-    trigger?: { logical: string; workspaceId: string | undefined },
+    trigger?: { logical: string; workspaceId: string | undefined; key: readonly unknown[] },
   ) => {
     const id = `${reason}|${workspaceId ?? '*'}`;
     const running = inFlight.get(id);
     if (running && !running.bumped) {
       // identical report while its discard has not bumped yet: one event
-      if (trigger) running.covered.set(trigger.logical, trigger.workspaceId);
+      if (trigger)
+        running.covered.set(trigger.logical, {
+          workspaceId: trigger.workspaceId,
+          key: trigger.key,
+        });
       return;
     }
-    const flight: InFlight = { bumped: false, covered: new Map() };
-    if (trigger) flight.covered.set(trigger.logical, trigger.workspaceId);
+    const flight: InFlight = {
+      bumped: false,
+      scope: discardScope(reason, workspaceId),
+      covered: new Map(),
+    };
+    if (trigger)
+      flight.covered.set(trigger.logical, { workspaceId: trigger.workspaceId, key: trigger.key });
     inFlight.set(id, flight);
     // run after the cache has finished notifying about this error
     queueMicrotask(() => {
@@ -169,7 +190,7 @@ export function attachErrorDiscard(
       return;
     }
     // a new event. Nothing is remembered here: only a discard that really bumps the epoch makes echoes possible.
-    schedule(reason, workspaceId, { logical, workspaceId });
+    schedule(reason, workspaceId, { logical, workspaceId, key });
   };
 
   const forget = (key: readonly unknown[]) => {
@@ -186,16 +207,21 @@ export function attachErrorDiscard(
   const ownRemovals = new Set<string>();
   const offRemoved = controller.onRemoved((key) => {
     ownRemovals.add(JSON.stringify(key));
+    if (!isObserved(key)) return;
+    const ws = workspaceOfKey(key);
     for (const flight of inFlight.values())
-      flight.covered.set(logicalKey(key), workspaceOfKey(key));
+      if (flight.scope === undefined || flight.scope === ws)
+        flight.covered.set(logicalKey(key), { workspaceId: ws });
   });
-  const offEpoch = store.subscribe(() => {
-    if (inFlight.size === 0) {
+  const offEpoch = store.subscribe((bumpedWorkspaceId) => {
+    // only a discard of exactly the bumped scope made this bump; a concurrent one of another scope did not
+    const causes = [...inFlight].filter(([, f]) => !f.bumped && f.scope === bumpedWorkspaceId);
+    if (causes.length === 0) {
       memo.clear(); // a bump this attacher did not cause: what it remembers is about a vanished state
       return;
     }
     for (const entry of memo.values()) entry.epoch = store.snapshot(entry.workspaceId);
-    for (const [id, flight] of inFlight) {
+    for (const [id, flight] of causes) {
       flight.bumped = true;
       record(id, flight);
     }

@@ -1,4 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { MockPlatformAdapter } from '@kaiwen-technologies/platform';
 import { describe, expect, it, vi } from 'vitest';
@@ -50,6 +50,14 @@ function Reader({
           : `${id}:${q.data.title}`}
     </p>
   );
+}
+
+/** A mounted observer of a key (without fetching): only observed queries can have an automatic echo. */
+function observe(client: Client, ws: string, id: string): () => void {
+  return new QueryObserver(client, {
+    queryKey: queryKeys.workspace(ws).memory(id),
+    enabled: false,
+  }).subscribe(() => {});
 }
 
 const failQuery = (client: Client, ws: string, id: string, code: string) =>
@@ -196,6 +204,7 @@ describe('memo bookkeeping', () => {
     // one workspace per query: distinct events, so nothing is coalesced
     for (let i = 0; i < total; i++) {
       client.setQueryData(queryKeys.workspace(`ws${i}`).memory('q'), 'had data'); // each discard really bumps
+      observe(client, `ws${i}`, 'q');
       await failQuery(client, `ws${i}`, 'q', 'MEMORY_REDACTED');
     }
     await tick(50);
@@ -224,10 +233,54 @@ describe('echo suppression is one-shot and only after a real bump', () => {
     expect(client.getQueryData(sibling)).toBeUndefined();
   });
 
+  it('an unobserved covered query gets no echo entry: a fresh mount that fails is a new event', async () => {
+    const { client, discard } = setup();
+    const sibling = queryKeys.workspace('wsA').memory('S');
+    client.setQueryData(sibling, 'sibling data'); // makes the first discard bump
+    client.setQueryData(queryKeys.workspace('wsA').memory('Q'), 'had data'); // Q: cached, nobody mounted
+    await failQuery(client, 'wsA', 'Q', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(sibling)).toBeUndefined();
+    client.setQueryData(sibling, { secret: 'LOADED-AFTER' }); // a sibling loads data at the new epoch
+    await failQuery(client, 'wsA', 'Q', 'MEMORY_REDACTED'); // Q is mounted later and fails: not swallowed
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(sibling)).toBeUndefined();
+  });
+
+  it('two overlapping discards of different workspaces: the one that bumps nothing records no echo', async () => {
+    const { client, real, discard } = setup();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    discard.mockImplementation(async (reason, ws) => {
+      if (ws === 'wsB') await gate; // wsB's discard (no data there) stays in flight
+      return real(reason, ws);
+    });
+    observe(client, 'wsA', 'QA');
+    observe(client, 'wsB', 'QB');
+    client.setQueryData(queryKeys.workspace('wsA').memory('QA'), 'had data'); // wsA's discard bumps wsA
+    await failQuery(client, 'wsB', 'QB', 'MEMORY_REDACTED'); // wsB: in flight, will bump nothing
+    await failQuery(client, 'wsA', 'QA', 'MEMORY_REDACTED'); // wsA: bumps while wsB's discard is in flight
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+    release();
+    await tick();
+    expect(epochStoreFor(client).snapshot('wsB')).toBe('0.0'); // wsB never bumped
+    // a sibling in wsB loads data, then QB fails again: wsB's earlier discard left no echo, so this is new
+    const sibling = queryKeys.workspace('wsB').memory('S');
+    client.setQueryData(sibling, { secret: 'LOADED-AFTER' });
+    await failQuery(client, 'wsB', 'QB', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(3);
+    expect(client.getQueryData(sibling)).toBeUndefined();
+  });
+
   it('the first re-keyed failure is the echo and is consumed; the next failure at that epoch is new', async () => {
     const { client, discard } = setup();
     const key = queryKeys.workspace('wsA').memory('Q');
     client.setQueryData(key, 'had data');
+    observe(client, 'wsA', 'Q');
     await failQuery(client, 'wsA', 'Q', 'MEMORY_REDACTED'); // bumps
     await tick();
     expect(discard).toHaveBeenCalledTimes(1);

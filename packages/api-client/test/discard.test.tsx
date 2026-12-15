@@ -1,4 +1,4 @@
-import { QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { QueryClientProvider, QueryObserver, useMutation } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { MockPlatformAdapter } from '@kaiwen-technologies/platform';
 import * as React from 'react';
@@ -613,6 +613,12 @@ describe('discard memo: mutations, bounds and pruning', () => {
       })
       .execute(undefined)
       .catch(() => undefined);
+  /** A mounted observer of a key (without fetching): only observed queries can have an automatic echo. */
+  const observe = (client: ReturnType<typeof createQueryClient>, ws: string, id: string) =>
+    new QueryObserver(client, {
+      queryKey: queryKeys.workspace(ws).memory(id),
+      enabled: false,
+    }).subscribe(() => {});
   const setup = () => {
     const client = createQueryClient();
     const controller = createInvalidationController(client);
@@ -687,6 +693,7 @@ describe('discard memo: mutations, bounds and pruning', () => {
 
   it('(d) data fetched after the first discard is discarded when a DIFFERENT query fails with a privacy code', async () => {
     const { client, discard } = setup();
+    observe(client, 'wsA', 'q3');
     await failQuery(client, 'wsA', 'q2', 'MEMORY_REDACTED');
     await tick();
     expect(discard).toHaveBeenCalledTimes(1); // nothing held data: no bump, so nothing to echo
@@ -723,6 +730,7 @@ describe('discard memo: mutations, bounds and pruning', () => {
   it('removal done by the discard itself does not forget the memo (no extra cycle for a query that had data)', async () => {
     const { client, discard } = setup();
     client.setQueryData(queryKeys.workspace('wsA').memory('q'), { had: 'data' });
+    observe(client, 'wsA', 'q'); // mounted: its re-keyed refetch is the echo
     await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED'); // data + error: removed by the discard
     await tick();
     await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
