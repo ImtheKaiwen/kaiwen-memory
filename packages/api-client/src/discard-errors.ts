@@ -47,53 +47,74 @@ function codeOf(error: unknown): string | undefined {
 /**
  * Watches the query and mutation caches and runs the mapped discard when a request fails with one of the codes
  * above. Redaction and purge discards are scoped to the workspace in the failing request's key when it has one.
- * Every report from a NEW (reason, scope, query) is acted on (there is no cooldown: a privacy discard is never suppressed for a scope that has not
- * been discarded). Repeated failures cannot loop because a discard keeps queries that only hold an error, so
- * their observers do not refetch. Returns the unsubscribe function.
+ *
+ * - A failing MUTATION always discards (a write never repeats by itself, so it cannot loop).
+ * - A failing QUERY discards, except when that same logical query already caused this same discard and has not
+ *   succeeded or left the cache since. Its refetch (triggered by the re-key) fails the same way; the failure is the
+ *   same event, and discarding again would remove the fresh data of its healthy neighbours, forever.
+ * - Any other query, reason or workspace failing is always a new event. There is no cooldown and nothing is
+ *   suppressed over time. The memo is pruned when its query succeeds or is removed from the cache, so it cannot
+ *   grow without bound.
+ *
+ * Returns the unsubscribe function.
  */
 export function attachErrorDiscard(
   queryClient: QueryClient,
   controller: InvalidationController,
 ): () => void {
-  // identical (reason, scope) reports within one tick are one event; nothing is ever suppressed over time
+  // identical (reason, scope) reports within one tick are one event
   const pending = new Set<string>();
-  // (reason, scope, logical query) whose failure already caused a discard. The same query failing the same way
-  // again after that discard (its refetch, triggered by the re-key) must not discard again: that would remove the
-  // fresh data of its healthy neighbours and loop forever. Forgotten when that query later succeeds.
-  const discardedFor = new Set<string>();
+  // logical query key -> the (reason|scope) discards that query's failure already caused
+  const handledFailures = new Map<string, Set<string>>();
+  // >0 while a discard started here is running: its own cache removals must not forget the memo
+  let discarding = 0;
 
-  const handle = (error: unknown, key: readonly unknown[] | undefined) => {
-    const reason = discardReasonForError(codeOf(error));
-    if (!reason) return;
-    const workspaceId = workspaceOfKey(key);
+  const schedule = (reason: DiscardReason, workspaceId: string | undefined) => {
     const id = `${reason}|${workspaceId ?? '*'}`;
-    const memo = `${id}|${logicalKey(key)}`;
-    if (discardedFor.has(memo)) return;
-    discardedFor.add(memo);
     if (pending.has(id)) return;
     pending.add(id);
     // run after the cache has finished notifying about this error
     queueMicrotask(() => {
       pending.delete(id);
-      void controller.discard(reason, workspaceId);
+      discarding += 1;
+      void controller.discard(reason, workspaceId).finally(() => {
+        discarding -= 1;
+      });
     });
   };
 
+  const onQueryError = (error: unknown, key: readonly unknown[]) => {
+    const reason = discardReasonForError(codeOf(error));
+    if (!reason) return;
+    const workspaceId = workspaceOfKey(key);
+    const id = `${reason}|${workspaceId ?? '*'}`;
+    const logical = logicalKey(key);
+    const handled = handledFailures.get(logical) ?? new Set<string>();
+    if (handled.has(id)) return; // the same failure of the same query: already discarded for it
+    handled.add(id);
+    handledFailures.set(logical, handled);
+    schedule(reason, workspaceId);
+  };
+
+  const forget = (key: readonly unknown[]) => handledFailures.delete(logicalKey(key));
+
   const offQueries = queryClient.getQueryCache().subscribe((event) => {
-    if (event.type !== 'updated') return;
-    if (event.action.type === 'error') handle(event.action.error, event.query.queryKey);
-    else if (event.action.type === 'success') {
-      const logical = `|${logicalKey(event.query.queryKey)}`;
-      for (const m of [...discardedFor]) if (m.endsWith(logical)) discardedFor.delete(m);
+    if (event.type === 'updated') {
+      if (event.action.type === 'error') onQueryError(event.action.error, event.query.queryKey);
+      else if (event.action.type === 'success') forget(event.query.queryKey);
+    } else if (event.type === 'removed' && discarding === 0) {
+      forget(event.query.queryKey);
     }
   });
   const offMutations = queryClient.getMutationCache().subscribe((event) => {
     if (event.type === 'updated' && event.action.type === 'error') {
-      handle(event.action.error, event.mutation.options.mutationKey);
+      const reason = discardReasonForError(codeOf(event.action.error));
+      if (reason) schedule(reason, workspaceOfKey(event.mutation.options.mutationKey));
     }
   });
   return () => {
     offQueries();
     offMutations();
+    handledFailures.clear();
   };
 }

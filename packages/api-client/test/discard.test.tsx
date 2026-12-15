@@ -599,3 +599,148 @@ describe('no refetch storm', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('discard memo: mutations, bounds and pruning', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const failQuery = (
+    client: ReturnType<typeof createQueryClient>,
+    ws: string,
+    id: string,
+    code: string,
+  ) =>
+    client
+      .fetchQuery({
+        queryKey: queryKeys.workspace(ws).memory(id),
+        queryFn: () => {
+          throw new ApiCallError({ code, message: 'x', status: 409 });
+        },
+        retry: false,
+        staleTime: 0,
+      })
+      .catch(() => undefined);
+  const failMutation = (
+    client: ReturnType<typeof createQueryClient>,
+    key: readonly unknown[] | undefined,
+    code: string,
+  ) =>
+    client
+      .getMutationCache()
+      .build(client, {
+        ...(key ? { mutationKey: key } : {}),
+        mutationFn: () => Promise.reject(new ApiCallError({ code, message: 'x', status: 409 })),
+      })
+      .execute(undefined)
+      .catch(() => undefined);
+  const setup = () => {
+    const client = createQueryClient();
+    const controller = createInvalidationController(client);
+    const discard = vi.spyOn(controller, 'discard');
+    attachErrorDiscard(client, controller);
+    return { client, discard };
+  };
+
+  it('(a) the same mutation name failing twice with MEMORY_REDACTED discards twice', async () => {
+    const { client, discard } = setup();
+    const key = [...queryKeys.workspace('wsA').all(), 'mutation', 'write'];
+    await failMutation(client, key, 'MEMORY_REDACTED');
+    await tick();
+    await failMutation(client, key, 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+    expect(discard).toHaveBeenNthCalledWith(2, 'redaction', 'wsA');
+  });
+
+  it('(b) an unkeyed mutation failing twice with UNAUTHENTICATED discards twice', async () => {
+    const { client, discard } = setup();
+    await failMutation(client, undefined, 'UNAUTHENTICATED');
+    await tick();
+    await failMutation(client, undefined, 'UNAUTHENTICATED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+    expect(discard).toHaveBeenCalledWith('credential_changed', undefined);
+  });
+
+  it('(c) two persistently failing queries and a healthy one in one workspace stay bounded', async () => {
+    const client = createQueryClient();
+    attachErrorDiscard(client, createInvalidationController(client));
+    const calls = { healthy: 0, a: 0, b: 0 };
+    const adapter = new MockPlatformAdapter({
+      handlers: {
+        get_memory: (call) => {
+          const id = call.path?.memory_id as 'healthy' | 'a' | 'b';
+          calls[id]++;
+          return id === 'healthy'
+            ? { ok: true, status: 200, data: { title: `fresh-${calls.healthy}` } }
+            : { ok: false, status: 409, error: { code: 'MEMORY_REDACTED', message: 'x' } };
+        },
+      },
+    });
+    function R({ id }: { id: 'healthy' | 'a' | 'b' }) {
+      const q = useOperationQuery<{ title: string }>({
+        adapter,
+        queryKey: queryKeys.workspace('wsA').memory(id),
+        call: { operationId: 'get_memory', path: { memory_id: id } },
+      });
+      return (
+        <p>{q.isError ? `${id}:error` : q.isPending ? `${id}:pending` : `${id}:${q.data.title}`}</p>
+      );
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <R id="healthy" />
+        <R id="a" />
+        <R id="b" />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('a:error');
+    await screen.findByText('b:error');
+    await new Promise((r) => setTimeout(r, 400));
+    const snapshot = { ...calls };
+    expect(snapshot.healthy).toBeLessThanOrEqual(3);
+    expect(snapshot.a).toBeLessThanOrEqual(3);
+    expect(snapshot.b).toBeLessThanOrEqual(3);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls).toEqual(snapshot); // stable: no storm
+  });
+
+  it('(d) data fetched after the first discard is discarded when a DIFFERENT query fails with a privacy code', async () => {
+    const { client, discard } = setup();
+    await failQuery(client, 'wsA', 'q2', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(1);
+    client.setQueryData(queryKeys.workspace('wsA').memory('fetched-after'), {
+      maybeRedactedNow: true,
+    });
+    await failQuery(client, 'wsA', 'q3', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(queryKeys.workspace('wsA').memory('fetched-after'))).toBeUndefined();
+    // and the same failures repeated are still not new events
+    await failQuery(client, 'wsA', 'q2', 'MEMORY_REDACTED');
+    await failQuery(client, 'wsA', 'q3', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it('(e) the memo entry is removed when its query is removed from the cache', async () => {
+    const { client, discard } = setup();
+    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
+    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(1);
+    client.removeQueries({ queryKey: queryKeys.workspace('wsA').memory('q') });
+    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it('removal done by the discard itself does not forget the memo (no extra cycle for a query that had data)', async () => {
+    const { client, discard } = setup();
+    client.setQueryData(queryKeys.workspace('wsA').memory('q'), { had: 'data' });
+    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED'); // data + error: removed by the discard
+    await tick();
+    await failQuery(client, 'wsA', 'q', 'MEMORY_REDACTED');
+    await tick();
+    expect(discard).toHaveBeenCalledTimes(1);
+  });
+});
