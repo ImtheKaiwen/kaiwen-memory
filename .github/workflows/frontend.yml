@@ -3,8 +3,9 @@ name: frontend
 # Frontend workspace (apps/web, packages/*): typecheck, lint and format, component tests (these include the
 # automated accessibility checks with axe-core), production build. No daemon, no secrets, nothing is published.
 on:
+  # No workflow-level `paths` filter: a required check that a path filter skips stays "Expected - waiting" and blocks
+  # the merge (docs/CI-REQUIRED-CHECKS.md). The job always runs and reports.
   pull_request:
-    paths: ["apps/**", "packages/**", "sdks/typescript/**", "contracts/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", ".github/workflows/frontend.yml"]
   push:
     branches: [main]
 
