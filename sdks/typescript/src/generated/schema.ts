@@ -1305,7 +1305,8 @@ export interface components {
         };
         CommitPageDto: {
             items: components["schemas"]["CommitSummaryDto"][];
-            next_cursor?: string | null;
+            /** @description Always present; `null` on the last page. */
+            next_cursor: string | null;
         };
         CommitResultDto: {
             commit: components["schemas"]["CommitDto"];
@@ -1558,11 +1559,24 @@ export interface components {
             source: components["schemas"]["EventSourceDto"];
         };
         EvidenceDto: {
-            /** @description `user_decision`, `transcript`, `file_hash`, `git_commit`, `test_artifact`, `url`, `other`. */
+            /**
+             * @description Free text, NOT validated and kept as given in the memory body. The registry record made
+             *     from it uses `user_decision`, `agent_assertion`, `tool_result`, `test_result`,
+             *     `file_content`, `git_commit` or `external_source`, or the M1 aliases `transcript`/`other`
+             *     (agent_assertion), `file_hash` (file_content), `test_artifact` (test_result), `url`
+             *     (external_source); any other value is registered as `agent_assertion`. Use `POST
+             *     .../memories/{id}/evidence` for a validated kind.
+             */
             kind: string;
             note?: string | null;
             reference: string;
         };
+        /**
+         * @description The evidence kinds of the registry. Documentation type only: the wire fields stay strings; a
+         *     test keeps this list equal to `memory_core::validity::EvidenceKind`.
+         * @enum {string}
+         */
+        EvidenceKindDto: "user_decision" | "agent_assertion" | "tool_result" | "test_result" | "file_content" | "git_commit" | "external_source";
         EvidenceList: {
             items: components["schemas"]["EvidenceRecordDto"][];
         };
@@ -1573,10 +1587,10 @@ export interface components {
             digest_sha256?: string | null;
             id: string;
             /**
-             * @description `user_decision`, `agent_assertion`, `tool_result`, `test_result`, `file_content`,
-             *     `git_commit`, `external_source`.
+             * @description Always one of [`EvidenceKindDto`]: the registry stores only values the daemon validated
+             *     (a row outside the set is an internal error on read, never returned).
              */
-            kind: string;
+            kind: components["schemas"]["EvidenceKindDto"];
             memory_id: string;
             note?: string | null;
             reference: string;
@@ -1602,7 +1616,12 @@ export interface components {
              */
             content?: string | null;
             digest_sha256?: string | null;
-            kind: string;
+            /**
+             * @description One of [`EvidenceKindDto`], exactly as written (case-sensitive; M1 aliases such as `url`
+             *     or `other` are NOT accepted here). Any other value is `400 INVALID_ARGUMENT` with
+             *     `error.field = "kind"` and nothing is recorded.
+             */
+            kind: components["schemas"]["EvidenceKindDto"];
             note?: string | null;
             reference: string;
             /**
@@ -1847,7 +1866,8 @@ export interface components {
         };
         MemoryPageDto: {
             items: components["schemas"]["MemoryDto"][];
-            next_cursor?: string | null;
+            /** @description Always present; `null` on the last page. */
+            next_cursor: string | null;
         };
         MemoryRefDto: {
             memory_id: string;
@@ -2172,7 +2192,8 @@ export interface components {
         };
         SearchPageDto: {
             items: components["schemas"]["SearchHitDto"][];
-            next_cursor?: string | null;
+            /** @description Always present; `null` on the last page. */
+            next_cursor: string | null;
         };
         SearchRequest: {
             cursor?: string | null;
@@ -2460,6 +2481,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     indexing_status: {
@@ -2492,6 +2535,28 @@ export interface operations {
             /** @description Authenticated but not permitted */
             403: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2545,6 +2610,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     indexing_resume: {
@@ -2592,6 +2679,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     shutdown: {
@@ -2630,6 +2739,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     health: {
@@ -2648,6 +2779,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthDto"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -2673,6 +2815,28 @@ export interface operations {
             /** @description Missing or invalid bearer token */
             401: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2733,6 +2897,28 @@ export interface operations {
             /** @description Revision conflict or name already exists */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2802,6 +2988,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     revoke_principal: {
@@ -2861,6 +3069,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     rotate_token: {
@@ -2896,6 +3126,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2940,6 +3192,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_workspaces: {
@@ -2963,6 +3237,28 @@ export interface operations {
             /** @description Missing or invalid bearer token */
             401: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3029,6 +3325,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_candidates: {
@@ -3078,6 +3396,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3152,6 +3492,28 @@ export interface operations {
             /** @description No longer pending */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3233,6 +3595,19 @@ export interface operations {
             /** @description Quota exceeded */
             429: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3298,12 +3673,37 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     create_checkpoint: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Logical-operation claim of the MCP adapter (ADR-0052 B): a JSON object with id (32 lowercase hex), tool, client, conversation (8-64 hex), session_id and generation. Accepted only on POST memories, relations, checkpoints and events and on PATCH memory (any other route: 400 INVALID_ARGUMENT, field Kaiwen-Operation); a malformed claim is 400 too. Idempotency-Key is optional with it; if present it must equal mcpop-<id>, otherwise 400. The prefix mcpop- is reserved: without this header such a key is 400. The writer checks the claim against the consent registry the owner granted, inside the writing transaction: a consent generation that is not current is 403 CONSENT_NOT_CURRENT and nothing is written. On events an operation is exactly one event. */
+                "Kaiwen-Operation"?: string | null;
+            };
             path: {
                 /** @description workspace id */
                 workspace_id: string;
@@ -3370,9 +3770,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3416,6 +3829,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3505,6 +3940,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_commits: {
@@ -3556,6 +4013,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3614,6 +4093,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     diff_commit: {
@@ -3660,6 +4161,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3752,9 +4275,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3829,6 +4365,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     grant_consent: {
@@ -3892,6 +4450,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     revoke_consent: {
@@ -3949,6 +4529,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4027,9 +4629,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4073,6 +4688,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4153,6 +4790,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     replay_context: {
@@ -4199,6 +4858,28 @@ export interface operations {
             /** @description State conflict or structured refusal */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4260,12 +4941,37 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     submit_events: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Logical-operation claim of the MCP adapter (ADR-0052 B): a JSON object with id (32 lowercase hex), tool, client, conversation (8-64 hex), session_id and generation. Accepted only on POST memories, relations, checkpoints and events and on PATCH memory (any other route: 400 INVALID_ARGUMENT, field Kaiwen-Operation); a malformed claim is 400 too. Idempotency-Key is optional with it; if present it must equal mcpop-<id>, otherwise 400. The prefix mcpop- is reserved: without this header such a key is 400. The writer checks the claim against the consent registry the owner granted, inside the writing transaction: a consent generation that is not current is 403 CONSENT_NOT_CURRENT and nothing is written. On events an operation is exactly one event. */
+                "Kaiwen-Operation"?: string | null;
+            };
             path: {
                 /** @description workspace id */
                 workspace_id: string;
@@ -4344,6 +5050,8 @@ export interface operations {
             /** @description Quota exceeded */
             429: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4353,6 +5061,8 @@ export interface operations {
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4422,6 +5132,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     get_event: {
@@ -4459,6 +5191,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4533,6 +5287,28 @@ export interface operations {
             /** @description State conflict or structured refusal */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4625,9 +5401,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4708,6 +5497,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_spaces: {
@@ -4752,6 +5563,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4821,6 +5654,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     activate_space: {
@@ -4876,6 +5731,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4943,6 +5820,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     create_memory: {
@@ -4951,6 +5850,8 @@ export interface operations {
             header?: {
                 /** @description Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe */
                 "Idempotency-Key"?: string | null;
+                /** @description Logical-operation claim of the MCP adapter (ADR-0052 B): a JSON object with id (32 lowercase hex), tool, client, conversation (8-64 hex), session_id and generation. Accepted only on POST memories, relations, checkpoints and events and on PATCH memory (any other route: 400 INVALID_ARGUMENT, field Kaiwen-Operation); a malformed claim is 400 too. Idempotency-Key is optional with it; if present it must equal mcpop-<id>, otherwise 400. The prefix mcpop- is reserved: without this header such a key is 400. The writer checks the claim against the consent registry the owner granted, inside the writing transaction: a consent generation that is not current is 403 CONSENT_NOT_CURRENT and nothing is written. On events an operation is exactly one event. */
+                "Kaiwen-Operation"?: string | null;
             };
             path: {
                 /** @description Workspace id */
@@ -5045,9 +5946,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5106,6 +6020,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     update_memory: {
@@ -5114,6 +6050,8 @@ export interface operations {
             header?: {
                 /** @description Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe */
                 "Idempotency-Key"?: string | null;
+                /** @description Logical-operation claim of the MCP adapter (ADR-0052 B): a JSON object with id (32 lowercase hex), tool, client, conversation (8-64 hex), session_id and generation. Accepted only on POST memories, relations, checkpoints and events and on PATCH memory (any other route: 400 INVALID_ARGUMENT, field Kaiwen-Operation); a malformed claim is 400 too. Idempotency-Key is optional with it; if present it must equal mcpop-<id>, otherwise 400. The prefix mcpop- is reserved: without this header such a key is 400. The writer checks the claim against the consent registry the owner granted, inside the writing transaction: a consent generation that is not current is 403 CONSENT_NOT_CURRENT and nothing is written. On events an operation is exactly one event. */
+                "Kaiwen-Operation"?: string | null;
             };
             path: {
                 /** @description Workspace id */
@@ -5201,9 +6139,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5305,9 +6256,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5360,6 +6324,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5423,6 +6409,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_evidence: {
@@ -5472,6 +6480,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5582,9 +6612,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5646,6 +6689,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     impact: {
@@ -5696,6 +6761,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5788,9 +6875,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5892,9 +6992,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5978,6 +7091,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_projects: {
@@ -6013,6 +7148,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6076,6 +7233,28 @@ export interface operations {
             /** @description Revision conflict or name already exists */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6154,6 +7333,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_relations: {
@@ -6209,6 +7410,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     add_relation: {
@@ -6217,6 +7440,8 @@ export interface operations {
             header?: {
                 /** @description Client-chosen key (1-128 chars of A-Z a-z 0-9 . _ : -) making retries safe */
                 "Idempotency-Key"?: string | null;
+                /** @description Logical-operation claim of the MCP adapter (ADR-0052 B): a JSON object with id (32 lowercase hex), tool, client, conversation (8-64 hex), session_id and generation. Accepted only on POST memories, relations, checkpoints and events and on PATCH memory (any other route: 400 INVALID_ARGUMENT, field Kaiwen-Operation); a malformed claim is 400 too. Idempotency-Key is optional with it; if present it must equal mcpop-<id>, otherwise 400. The prefix mcpop- is reserved: without this header such a key is 400. The writer checks the claim against the consent registry the owner granted, inside the writing transaction: a consent generation that is not current is 403 CONSENT_NOT_CURRENT and nothing is written. On events an operation is exactly one event. */
+                "Kaiwen-Operation"?: string | null;
             };
             path: {
                 /** @description Workspace id */
@@ -6302,9 +7527,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6402,9 +7640,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Write queue full: retry with backoff */
             503: {
                 headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6474,6 +7725,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_sessions: {
@@ -6521,6 +7794,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6590,6 +7885,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     get_session: {
@@ -6627,6 +7944,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6698,6 +8037,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     purge_session: {
@@ -6763,6 +8124,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     reset_context: {
@@ -6809,6 +8192,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6867,6 +8272,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     get_sharing: {
@@ -6911,6 +8338,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6980,6 +8429,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     set_default_sharing: {
@@ -7037,6 +8508,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -7108,6 +8601,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     set_provider: {
@@ -7171,6 +8686,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_tags: {
@@ -7206,6 +8743,28 @@ export interface operations {
             /** @description Not found, or not visible to the caller */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -7278,6 +8837,28 @@ export interface operations {
             /** @description Revision conflict or name already exists */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many requests or failed authentications (RATE_LIMITED): wait Retry-After seconds. Also a count quota (QUOTA_EXCEEDED, EVENT_QUOTA_EXCEEDED) where the operation has one */
+            429: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            503: {
+                headers: {
+                    /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

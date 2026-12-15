@@ -77,7 +77,7 @@
         "length": {
           "/items": 1
         },
-        "absent": [
+        "null": [
           "/next_cursor"
         ]
       }

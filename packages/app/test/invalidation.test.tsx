@@ -6,6 +6,7 @@ import {
 import {
   MockPlatformAdapter,
   SYNTHETIC_CONNECTION,
+  EXPECTED_CONTRACT_VERSION,
   SYNTHETIC_IDENTITY,
 } from '@kaiwen-technologies/platform';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
@@ -64,7 +65,7 @@ describe('InvalidationProvider', () => {
       platform.setConnection({
         state: 'connected',
         apiVersion: 'v1',
-        expectedContractVersion: '1.1.0',
+        expectedContractVersion: EXPECTED_CONTRACT_VERSION,
         identity: { ...SYNTHETIC_IDENTITY, lineageId: 'a-different-lineage' },
       }),
     );

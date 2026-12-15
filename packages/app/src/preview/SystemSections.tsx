@@ -9,7 +9,11 @@ import {
   useTranslation,
 } from '@kaiwen-technologies/i18n';
 import { queryKeys, type DiscardReason } from '@kaiwen-technologies/api-client';
-import { MockPlatformAdapter, SYNTHETIC_IDENTITY } from '@kaiwen-technologies/platform';
+import {
+  EXPECTED_CONTRACT_VERSION,
+  MockPlatformAdapter,
+  SYNTHETIC_IDENTITY,
+} from '@kaiwen-technologies/platform';
 import {
   Button,
   Table,
@@ -221,7 +225,7 @@ export function CacheSection() {
               mock.setConnection({
                 state: 'connected',
                 apiVersion: 'v1',
-                expectedContractVersion: '1.1.0',
+                expectedContractVersion: EXPECTED_CONTRACT_VERSION,
                 identity: SYNTHETIC_IDENTITY,
               })
             }
@@ -235,7 +239,7 @@ export function CacheSection() {
               mock.setConnection({
                 state: 'connected',
                 apiVersion: 'v1',
-                expectedContractVersion: '1.1.0',
+                expectedContractVersion: EXPECTED_CONTRACT_VERSION,
                 identity: { ...SYNTHETIC_IDENTITY, instanceId: `synthetic-instance-${Date.now()}` },
               })
             }

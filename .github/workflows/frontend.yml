@@ -1,0 +1,62 @@
+name: frontend
+
+# Frontend workspace (apps/web, packages/*): typecheck, lint and format, component tests (these include the
+# automated accessibility checks with axe-core), production build. No daemon, no secrets, nothing is published.
+on:
+  pull_request:
+    paths: ["apps/**", "packages/**", "sdks/typescript/**", "contracts/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", ".github/workflows/frontend.yml"]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  frontend:
+    name: frontend (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No setup-* actions: the repository allow-list admits only actions/checkout (pinned SHA).
+      # Node 22 is taken from the runner's preinstalled tool cache; pnpm comes from Node's bundled
+      # Corepack, which verifies the exact tarball against the sha512 pinned in package.json.
+      - name: Node 22 and pnpm (runner tool cache + Corepack)
+        run: |
+          NODE_DIR=$(ls -d /opt/hostedtoolcache/node/22.*/x64 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NODE_DIR" ]; then echo "::error::Node 22 is not in the runner tool cache"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/bin"
+          "$NODE_DIR/bin/corepack" enable --install-directory "$RUNNER_TEMP/bin" pnpm
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$NODE_DIR/bin" >> "$GITHUB_PATH"
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      - name: Toolchain versions
+        run: node --version && pnpm --version
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      - name: Install (frozen lockfile, lifecycle scripts disabled by .npmrc)
+        run: pnpm install --frozen-lockfile
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      - name: Typecheck (builds the SDK types the frontend imports first)
+        run: pnpm run fe:typecheck
+      - name: Lint and format check
+        run: pnpm run fe:lint
+      - name: Component tests (include axe accessibility checks)
+        run: pnpm run fe:test
+      - name: Production build
+        run: pnpm run fe:build
+      # Accessibility (axe-core) already runs inside fe:test above. This step proves the internal /preview
+      # showcase (code and strings) is absent from the production bundle.
+      - name: Showcase excluded from the production bundle
+        run: pnpm run fe:check-bundle

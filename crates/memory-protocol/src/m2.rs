@@ -66,6 +66,20 @@ impl From<&EvidenceSummary> for EvidenceSummaryDto {
     }
 }
 
+/// The evidence kinds of the registry. Documentation type only: the wire fields stay strings; a
+/// test keeps this list equal to `memory_core::validity::EvidenceKind`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKindDto {
+    UserDecision,
+    AgentAssertion,
+    ToolResult,
+    TestResult,
+    FileContent,
+    GitCommit,
+    ExternalSource,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EvidenceRecordDto {
     pub workspace_id: String,
@@ -73,8 +87,9 @@ pub struct EvidenceRecordDto {
     pub memory_id: String,
     /// The revision this evidence is bound to.
     pub revision: u64,
-    /// `user_decision`, `agent_assertion`, `tool_result`, `test_result`, `file_content`,
-    /// `git_commit`, `external_source`.
+    /// Always one of [`EvidenceKindDto`]: the registry stores only values the daemon validated
+    /// (a row outside the set is an internal error on read, never returned).
+    #[schema(value_type = EvidenceKindDto)]
     pub kind: String,
     pub reference: String,
     pub digest_sha256: Option<String>,
@@ -240,6 +255,8 @@ impl From<&CommitSummary> for CommitSummaryDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CommitPageDto {
     pub items: Vec<CommitSummaryDto>,
+    /// Always present; `null` on the last page.
+    #[schema(required = true)]
     pub next_cursor: Option<String>,
 }
 
@@ -486,6 +503,10 @@ pub struct EvidenceRequest {
     /// Revision to bind to (default: current).
     #[serde(default)]
     pub revision: Option<u64>,
+    /// One of [`EvidenceKindDto`], exactly as written (case-sensitive; M1 aliases such as `url`
+    /// or `other` are NOT accepted here). Any other value is `400 INVALID_ARGUMENT` with
+    /// `error.field = "kind"` and nothing is recorded.
+    #[schema(value_type = EvidenceKindDto)]
     pub kind: String,
     pub reference: String,
     #[serde(default)]

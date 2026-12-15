@@ -1,0 +1,309 @@
+{
+ "format": "kaiwen-sdk-retry/1",
+ "description": "pagination.json",
+ "config": {
+  "max_attempts": 3,
+  "max_retry_after_ms": 10000,
+  "timeout_ms": 100
+ },
+ "cases": [
+  {
+   "id": "pagination.two_pages",
+   "description": "two pages under one credential",
+   "operation": "list_memories",
+   "mode": "paginate",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m1"
+       }
+      ],
+      "next_cursor": "c1"
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m2"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "pagination.retry_within_page",
+   "description": "a QUEUE_FULL on page 2 is retried",
+   "operation": "list_memories",
+   "mode": "paginate",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m1"
+       }
+      ],
+      "next_cursor": "c1"
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m2"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 3,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "pagination.token_change_between_pages",
+   "description": "the provider returns another token for page 2: stop before sending it",
+   "operation": "list_memories",
+   "mode": "paginate",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m1"
+       }
+      ],
+      "next_cursor": "c1"
+     }
+    },
+    {
+     "kind": "token_change",
+     "to": "B"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m2"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "CredentialContinuity",
+    "continuity_stopped": true
+   }
+  },
+  {
+   "id": "pagination.token_change_on_page_retry",
+   "description": "another token before the retry of page 2",
+   "operation": "list_memories",
+   "mode": "paginate",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m1"
+       }
+      ],
+      "next_cursor": "c1"
+     }
+    },
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "token_change",
+     "to": "B"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m2"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "CredentialContinuity",
+    "continuity_stopped": true
+   }
+  },
+  {
+   "id": "pagination.provider_failure_between_pages",
+   "description": "the provider fails before page 2",
+   "operation": "list_memories",
+   "mode": "paginate",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m1"
+       }
+      ],
+      "next_cursor": "c1"
+     }
+    },
+    {
+     "kind": "token_provider_failure",
+     "mode": "raise"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m2"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "CredentialContinuity",
+    "continuity_stopped": true
+   }
+  },
+  {
+   "id": "pagination.provider_timeout_between_pages",
+   "description": "the provider times out before page 2",
+   "operation": "list_memories",
+   "mode": "paginate",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m1"
+       }
+      ],
+      "next_cursor": "c1"
+     }
+    },
+    {
+     "kind": "token_provider_failure",
+     "mode": "timeout"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m2"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "CredentialContinuity",
+    "continuity_stopped": true
+   }
+  },
+  {
+   "id": "pagination.same_token_between_pages",
+   "description": "the provider returns the same token for page 2",
+   "operation": "list_memories",
+   "mode": "paginate",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m1"
+       }
+      ],
+      "next_cursor": "c1"
+     }
+    },
+    {
+     "kind": "token_change",
+     "to": "A"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "items": [
+       {
+        "id": "m2"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "Done",
+    "continuity_stopped": false
+   }
+  }
+ ]
+}

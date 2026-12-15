@@ -38,7 +38,7 @@ export function loadCases(): Case[] {
     .map((f) => JSON.parse(readFileSync(new URL(f, CASES_DIR), 'utf8')) as Case);
 }
 
-const ALLOWED_EXPECT = new Set(['status', 'code', 'equals', 'present', 'absent', 'length', 'contains', 'not_contains', 'transport']);
+const ALLOWED_EXPECT = new Set(['status', 'code', 'equals', 'present', 'absent', 'null', 'length', 'contains', 'not_contains', 'transport']);
 
 function subst(v: any, vars: Map<string, unknown>): any {
   if (typeof v === 'string') {
@@ -178,6 +178,7 @@ export class ConformanceRun {
     }
     for (const ptr of ex['present'] ?? []) { const g = pointer(out.body, ptr); if (!g.found || g.value === null) return `${ptr} is absent`; }
     for (const ptr of ex['absent'] ?? []) { const g = pointer(out.body, ptr); if (g.found && g.value !== null) return `${ptr} is present`; } // null counts as absent, as in the reference runner
+    for (const ptr of ex['null'] ?? []) { const g = pointer(out.body, ptr); if (!g.found || g.value !== null) return `${ptr} must be present and null`; } // key present AND JSON null
     for (const [ptr, n] of Object.entries<any>(ex['length'] ?? {})) {
       const got = pointer(out.body, ptr);
       if (!got.found || !Array.isArray(got.value) || got.value.length !== n) return `${ptr}: length ${Array.isArray(got.value) ? got.value.length : 'n/a'} != ${n}`;

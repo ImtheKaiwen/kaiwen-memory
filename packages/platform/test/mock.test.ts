@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MockPlatformAdapter } from '../src';
+import { MockPlatformAdapter, SYNTHETIC_CONNECTION } from '../src';
 
 describe('MockPlatformAdapter', () => {
   it('answers NOT_FOUND for an operation without a synthetic handler', async () => {
@@ -56,5 +56,18 @@ describe('MockPlatformAdapter', () => {
     a.subscribeSystemTheme((t) => themes.push(t));
     a.setSystemTheme('dark');
     expect(themes).toEqual(['dark']);
+  });
+});
+
+describe('synthetic connection', () => {
+  it('reports the contract version of the bundled catalogue', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const catalogue = JSON.parse(
+      readFileSync(join(__dirname, '../../../contracts/api-catalogue.json'), 'utf8'),
+    ) as { versions: { contract: { value: string } } };
+    expect(SYNTHETIC_CONNECTION).toMatchObject({
+      expectedContractVersion: catalogue.versions.contract.value,
+    });
   });
 });

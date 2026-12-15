@@ -220,7 +220,7 @@ describe('timeouts and cancellation (mock)', () => {
     const { c } = mk([fail('timeout'), MEM], retry({ sleep: async () => { ac.abort(); throw ac.signal.reason; } }));
     const err = await c.memories.create('ws', { title: 'x' }, { signal: ac.signal }).then(() => undefined, (e) => e);
     expect(err).toBeInstanceOf(UnknownOutcomeError);
-    expect(err.reason).toBe('aborted');
+    expect(err.reason).toBe('timeout'); // the prior unknown outcome is preserved, not replaced by the abort
   });
 
   it('aborting during the backoff after a certain non-delivery (503) is not unknown', async () => {
