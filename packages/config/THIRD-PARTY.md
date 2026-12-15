@@ -16,11 +16,13 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 | @tanstack/react-query | 5.108.7 | MIT | api-client, app | runtime |
 | react-router | 7.18.7 | MIT | app | runtime (react-router 8 needs Node >= 22.22) |
 | @base-ui/react | 1.9.0 | MIT | ui | runtime; the only primitive foundation (no Radix) |
-| lucide-react | 1.91.0 | ISC | ui | runtime (icons) |
+| lucide-react | 1.91.0 | ISC | ui, app | runtime (icons) |
 | @tanstack/react-table | 8.21.3 | MIT | ui | runtime (v9 is too new for the cooldown and a major change) |
 | @tanstack/react-virtual | 3.14.34 | MIT | ui | runtime (3.15.0 was inside the release-age cooldown) |
 | tw-animate-css | 1.4.0 | MIT | ui | build (CSS animation utilities used by the shadcn sources) |
 | axe-core | 4.14.1 | MPL-2.0 | ui, app | dev, test only (not shipped) |
+| i18next | 27.2.12 | MIT | i18n | runtime |
+| react-i18next | 18.0.3 | MIT | i18n | runtime |
 | clsx | 2.1.1 | MIT | ui | runtime |
 | tailwind-merge | 3.7.3 | MIT | ui | runtime |
 | class-variance-authority | 0.7.1 | Apache-2.0 | ui | runtime |

@@ -14,7 +14,7 @@ const internal = (p: string): string[] => {
 
 /** Allowed internal dependencies (runtime and dev) per workspace package. */
 const ALLOWED: Record<string, string[]> = {
-  'apps/web': ['app', 'ui', 'config'],
+  'apps/web': ['app', 'ui', 'platform', 'config'],
   'packages/app': ['ui', 'i18n', 'platform', 'api-client', 'memory', 'config'],
   'packages/ui': ['config'],
   'packages/i18n': ['config'],

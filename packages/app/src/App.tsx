@@ -1,16 +1,19 @@
-import { QueryClientProvider } from '@tanstack/react-query';
-import { createQueryClient } from '@kaiwen-technologies/api-client';
-import { useState } from 'react';
+import type { PlatformAdapter } from '@kaiwen-technologies/platform';
+import { BrowserRouter, useRoutes } from 'react-router';
+import { AppProviders } from './AppProviders';
+import { defaultRoutes } from './routes';
 
-/** Foundation placeholder; routes and providers arrive with WP-06H. No product page exists yet. */
-export function App() {
-  const [queryClient] = useState(createQueryClient);
+function AppRoutes() {
+  return useRoutes(defaultRoutes());
+}
+
+/** The shared application: providers + routes. The host (web or desktop) supplies the platform adapter. */
+export function App({ platform }: { platform: PlatformAdapter }) {
   return (
-    <QueryClientProvider client={queryClient}>
-      <main>
-        <h1>Kaiwen Memory</h1>
-        <p>Frontend foundation. No product pages yet.</p>
-      </main>
-    </QueryClientProvider>
+    <AppProviders platform={platform}>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </AppProviders>
   );
 }

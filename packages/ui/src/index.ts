@@ -38,3 +38,6 @@ export * from './components/composites/state-panel';
 export * from './components/composites/states';
 export * from './components/composites/status-indicator';
 export * from './components/composites/virtual-list';
+
+// column definition type used with DataTable (TanStack Table)
+export type { ColumnDef } from '@tanstack/react-table';
