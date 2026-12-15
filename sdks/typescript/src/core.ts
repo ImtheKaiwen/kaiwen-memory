@@ -103,6 +103,7 @@ function fillPath(template: string, params: Record<string, string> | undefined):
   return template.replace(/\{([a-z_]+)\}/g, (_m, name: string) => {
     const v = params?.[name];
     if (typeof v !== 'string' || v === '') throw new ConfigurationError(`path parameter ${name} is required`);
+    if (v === '.' || v === '..') throw new ConfigurationError(`path parameter ${name} must not be "." or ".."`);
     return encodeURIComponent(v);
   });
 }
@@ -250,6 +251,7 @@ export class HttpCore {
     const { signal } = options;
     const timeoutMs = options.timeoutMs ?? this.#timeoutMs;
     let maybeDelivered = false;
+    let deliveredReason: UnknownOutcomeReason = 'connection_lost'; // why an earlier attempt may have been delivered
 
     const unknown = (reason: UnknownOutcomeReason, extra: { apiError?: KaiwenError; cause?: unknown } = {}) =>
       new UnknownOutcomeError({
@@ -272,6 +274,11 @@ export class HttpCore {
       if (signal?.aborted) throw aborted(signal.reason);
 
       const headers: Record<string, string> = { accept: 'application/json', 'user-agent': `${SDK_NAME}/${SDK_VERSION}`, ...p.headers };
+      for (const [k, v] of Object.entries(headers)) {
+        if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(k) || !/^[\t\x20-\x7e]*$/.test(v)) {
+          throw new ConfigurationError(`header ${JSON.stringify(k)} has an invalid name or value (ASCII only); nothing was sent`);
+        }
+      }
       if (p.body !== undefined && !('content-type' in lowerKeys(headers))) headers['content-type'] = 'application/json';
       if (!p.anonymous) {
         if (this.#token) headers['authorization'] = `Bearer ${await this.#token()}`;
@@ -291,7 +298,10 @@ export class HttpCore {
         });
       } catch (err) {
         const f = err instanceof TransportFailure ? err : new TransportFailure('connection_lost', 'transport failed', { cause: err });
-        if (f.kind !== 'connect_failed') maybeDelivered = true;
+        if (f.kind !== 'connect_failed') {
+          maybeDelivered = true;
+          deliveredReason = f.kind === 'timeout' ? 'timeout' : 'connection_lost';
+        }
         if (f.kind === 'aborted') throw aborted(f.cause);
         if (f.kind === 'response_too_large') throw malformed('response too large', f);
         if (attempt < maxAttempts) {
@@ -302,6 +312,8 @@ export class HttpCore {
           }
           continue;
         }
+        // once any attempt of a write may have been delivered, nothing later can promise it was not applied
+        if (f.kind === 'connect_failed' && mutating && maybeDelivered) throw unknown(deliveredReason, { cause: f });
         if (f.kind === 'connect_failed') throw new DaemonUnavailableError(`${f.message}; is the daemon running at ${this.#base.origin}?`, { cause: f });
         if (f.kind === 'timeout') throw mutating ? unknown('timeout', { cause: f }) : new RequestTimeoutError(f.message, { cause: f });
         throw mutating ? unknown('connection_lost', { cause: f }) : new ConnectionLostError(f.message, { cause: f });
@@ -326,7 +338,10 @@ export class HttpCore {
       const retryAfterMs = parseRetryAfter(res.headers['retry-after']);
       const cls = classifyErrorResponse(res.status, parsed.code);
       if (cls !== 'never' && attempt < maxAttempts && (retryAfterMs === undefined || retryAfterMs <= this.#retry.maxRetryAfterMs)) {
-        if (cls === 'idempotent_only') maybeDelivered = true; // 500/504: the write may have been applied; 429/503: nothing was admitted
+        if (cls === 'idempotent_only') {
+          maybeDelivered = true; // 500/504: the write may have been applied; 429/503: nothing was admitted
+          deliveredReason = parsed.code === 'TIMEOUT' ? 'server_timeout' : 'server_internal';
+        }
         try {
           await this.#retry.sleep(retryAfterMs ?? backoffDelay(attempt, this.#retry), signal);
         } catch (e) {
@@ -337,8 +352,11 @@ export class HttpCore {
 
       const apiError = makeKaiwenError({ ...parsed, status: res.status, retryAfterMs });
       const info = apiError.catalogue;
-      if (mutating && info?.outcomeUnknown === true && info.status === res.status) {
-        throw unknown(parsed.code === 'TIMEOUT' ? 'server_timeout' : 'server_internal', { apiError });
+      if (mutating) {
+        const catalogueUnknown = info?.outcomeUnknown === true && info.status === res.status;
+        if (maybeDelivered) throw unknown(deliveredReason, { apiError, cause: apiError }); // an earlier attempt may have been applied
+        const definitive = info !== undefined && info.status === res.status && info.outcomeUnknown === false; // e.g. QUEUE_FULL: nothing admitted
+        if (catalogueUnknown || (res.status >= 500 && !definitive)) throw unknown(parsed.code === 'TIMEOUT' ? 'server_timeout' : 'server_internal', { apiError, cause: apiError });
       }
       throw apiError;
     }

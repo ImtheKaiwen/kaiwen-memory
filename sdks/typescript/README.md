@@ -145,7 +145,7 @@ The base URL must be **loopback** (`localhost`, `127.0.0.0/8`, `[::1]`), without
 | Class | When |
 | --- | --- |
 | `KaiwenError` and subclasses `InvalidArgumentError`, `UnauthenticatedError`, `ForbiddenError`, `NotFoundError`, `ConflictError`, `AlreadyExistsError`, `IdempotencyMismatchError`, `PayloadTooLargeError`, `QueueFullError`, `RateLimitedError`, `ServerTimeoutError`, `InternalServerError` | the daemon answered with an error. Fields: `code`, `status`, `message`, `field`, `items`, `expectedRevision`, `currentRevision`, `retryAfterMs`. Domain codes (`STALE_PLAN`, `CONSENT_NOT_CURRENT`, ...) and codes this SDK does not know are a plain `KaiwenError` with the code kept verbatim (`known`, `catalogue` tell you what the contract says). |
-| `DaemonUnavailableError` | the connection could not be opened (daemon stopped). Nothing was sent; **not** a `NotFoundError`, never an empty result. |
+| `DaemonUnavailableError` | the connection could not be opened (daemon stopped) and **no earlier attempt of the same call may have been delivered**; nothing was sent; **not** a `NotFoundError`, never an empty result. |
 | `UnknownOutcomeError` | a write may or may not have been applied (see below). |
 | `RequestTimeoutError`, `RequestAbortedError`, `ConnectionLostError`, `ProtocolError` | the same failures for reads, where no outcome is at stake. |
 | `ConfigurationError`, `UnsupportedEnvironmentError`, `IncompatibleDaemonError` | client-side misuse or an unsupported peer. |
@@ -167,9 +167,9 @@ Retry rules are not guessed: `src/generated/catalogue.ts` is generated from `con
   **Never** retried: `CONFLICT`, `FORBIDDEN`, `INVALID_ARGUMENT`, any other `4xx`, codes the SDK does not know.
 - No automatic "fetch the latest and overwrite" on `CONFLICT`: you get `ConflictError` with `currentRevision`.
 
-**Unknown outcome.** A timeout, a connection reset after the request was sent, an unreadable answer, `TIMEOUT`/`INTERNAL` from the
-daemon, or an `AbortSignal` that fires after the request left, all mean the write **may have been applied**. The SDK throws
-`UnknownOutcomeError` (`reason`, `operationId`, `idempotencyKey`, `resolvableByRepeat`). Aborting a call is **never a rollback**; the
+**Unknown outcome.** A timeout, a connection reset after the request was sent, an unreadable answer, `TIMEOUT`/`INTERNAL`/any `5xx` from the
+daemon (except codes that promise nothing was admitted, such as `QUEUE_FULL`), or an `AbortSignal` that fires after the request left, all mean the write **may have been applied**. The SDK throws
+`UnknownOutcomeError` (`reason`, `operationId`, `idempotencyKey`, `resolvableByRepeat`). Once any attempt of a write may have been delivered, every later failure of that call (refused connection, `503`, `429`, ...) is still an `UnknownOutcomeError` (the later error is kept in `apiError`/`cause`). Aborting a call is **never a rollback**; the
 SDK never tries to undo anything. If `resolvableByRepeat` is true, repeating the same call with the same key returns the first outcome or
 applies it once; otherwise read the state back before acting. An abort that fires before anything was sent is a plain `RequestAbortedError`.
 
@@ -185,5 +185,6 @@ pnpm --filter @kaiwen-technologies/memory run pack:tarball && pnpm --filter @kai
 ```
 
 Daemon tests create a temp vault (`KAIWEN_MEMORY_DIR`, `KAIWEN_ANCHOR_DIR` in a temp dir), run `init`/`start --port <free>`, always `stop`
-it in teardown, and use synthetic data only. They run the shared `contracts/conformance/cases/*.json` through the SDK's own request,
-auth and error-mapping layer (`test/helpers/conformance.ts`). Tests that use a scripted transport are labelled **(mock)**.
+it in teardown, and use synthetic data only. They run the shared `contracts/conformance/cases/*.json` through `HttpCore.execute` (the SDK's retry, error mapping, credential and transport)
+against the real daemon (`test/helpers/conformance.ts`); the resource layer is covered by `test/daemon/sdk.test.ts`. The `send_and_drop` steps use a
+`DropTransport` (raw socket, request sent then dropped unread): a mock-level stand-in for a lost response, not a real reset after send. Tests that use a scripted transport are labelled **(mock)**.

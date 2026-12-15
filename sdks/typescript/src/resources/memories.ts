@@ -7,6 +7,7 @@ import type {
   MemoryWriteResult,
   UpdateMemoryChanges,
 } from '../types.js';
+import { ConfigurationError } from '../errors.js';
 import { Resource, paginate, requireId, requireRevision, type CallOptions, type PageOptions } from './base.js';
 
 export interface WriteOptions extends CallOptions {
@@ -23,7 +24,11 @@ export interface ListMemoriesParams {
 }
 
 function headersOf(o: WriteOptions | undefined): Record<string, string> | undefined {
-  return o?.operation ? { 'Kaiwen-Operation': JSON.stringify(o.operation) } : undefined;
+  if (!o?.operation) return undefined;
+  if (typeof o.operation.id !== 'string' || o.operation.id === '') throw new ConfigurationError('operation.id must be a non-empty string');
+  // JSON text with every non-ASCII character \u-escaped: still the same JSON, and a valid HTTP header value
+  const json = JSON.stringify(o.operation).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  return { 'Kaiwen-Operation': json };
 }
 
 /**
@@ -31,8 +36,13 @@ function headersOf(o: WriteOptions | undefined): Record<string, string> | undefi
  * refuses any other `Idempotency-Key`; every attempt of that operation therefore carries exactly this key.
  */
 function callOptions(o: WriteOptions | undefined): CallOptions | undefined {
-  if (!o?.operation || o.idempotencyKey !== undefined) return o;
-  return { ...o, idempotencyKey: `mcpop-${o.operation.id}` };
+  if (!o?.operation) return o;
+  const key = `mcpop-${o.operation.id}`;
+  if (o.idempotencyKey !== undefined) {
+    if (o.idempotencyKey !== key) throw new ConfigurationError(`with an operation the idempotency key must be exactly ${JSON.stringify(key)} (the daemon refuses any other); omit idempotencyKey`);
+    return o;
+  }
+  return { ...o, idempotencyKey: key };
 }
 
 /**
