@@ -206,7 +206,7 @@ which the Python SDK runs through its own retry engine as well.
 ```sh
 pnpm install                       # lifecycle scripts of dependencies are disabled (.npmrc, pnpm-workspace.yaml)
 pnpm --filter @kaiwen-technologies/memory run generate          # regenerate src/generated from ../../contracts (never edit them)
-pnpm --filter @kaiwen-technologies/memory run check             # check:generated, typecheck, all tests
+pnpm --filter @kaiwen-technologies/memory run check             # check:generated, build, typecheck, all tests (works from a clean checkout without dist/; the daemon tests need KAIWEN_MEMORY_BIN)
 pnpm --filter @kaiwen-technologies/memory run test:unit         # mock + fake-peer tests, no daemon needed
 pnpm --filter @kaiwen-technologies/memory run test:daemon       # real daemon: KAIWEN_MEMORY_BIN=<path to a prebuilt kaiwen-memory binary>
 pnpm --filter @kaiwen-technologies/memory run pack:tarball && pnpm --filter @kaiwen-technologies/memory run consumer-smoke
