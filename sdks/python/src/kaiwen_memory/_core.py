@@ -42,6 +42,7 @@ class OpInfo:
     idempotency_key: bool = False
     expected_revision_required: bool = False
     cursor_pagination: bool = False
+    write: bool | None = None  # explicit for raw calls; otherwise derived from the contract
 
     @property
     def retriable(self) -> bool:
@@ -50,7 +51,7 @@ class OpInfo:
     @property
     def is_write(self) -> bool:
         """A call whose lost outcome would be unknown (everything but the contract's `safe`)."""
-        return self.retry != "safe"
+        return self.write if self.write is not None else self.retry != "safe"
 
 
 def info_for(operation_id: str) -> OpInfo:
@@ -60,7 +61,7 @@ def info_for(operation_id: str) -> OpInfo:
 
 def raw_info(method: str) -> OpInfo:
     """An operation the SDK has no catalogue entry for (low-level path): never retried."""
-    return OpInfo(None, method.upper(), "safe" if method.upper() in ("GET", "HEAD") else "never")
+    return OpInfo(None, method.upper(), "never", write=method.upper() not in ("GET", "HEAD"))
 
 
 @dataclass
@@ -77,11 +78,40 @@ class Call:
     with_status: bool = False
 
     def __post_init__(self) -> None:
+        self._bind_operation_header()
         if self.idempotency_key is not None and not IDEMPOTENCY_KEY_RE.match(self.idempotency_key):
             raise ValueError("idempotency_key must be 1-128 characters of A-Z a-z 0-9 . _ : -")
         # one key per logical call, reused on every attempt
         if self.idempotency_key is None and self.info.idempotency_key:
             self.idempotency_key = "kwpy-" + uuid.uuid4().hex
+
+
+def _bind_operation_header(self: Call) -> None:
+    """MCP operation contract: with a ``Kaiwen-Operation`` header the Idempotency-Key MUST be exactly
+    ``mcpop-<operation id>``; a different key is refused here, the header must be ASCII."""
+    headers = self.kwargs.get("headers") or {}
+    op = next((v for k, v in headers.items() if k.lower() == "kaiwen-operation"), None)
+    ik_header = next((k for k in headers if k.lower() == "idempotency-key"), None)
+    if op is None:
+        return
+    if not isinstance(op, str) or not op.isascii():
+        raise ValueError("the Kaiwen-Operation header must be an ASCII string")
+    try:
+        op_id = json.loads(op)["id"]
+    except (ValueError, KeyError, TypeError):
+        raise ValueError("the Kaiwen-Operation header must be a JSON object with an 'id'") from None
+    if not isinstance(op_id, str) or not op_id:
+        raise ValueError("the Kaiwen-Operation id must be a non-empty string")
+    want = "mcpop-" + op_id
+    given = self.idempotency_key if self.idempotency_key is not None else (headers[ik_header] if ik_header else None)
+    if given is not None and given != want:
+        raise ValueError(f"with a Kaiwen-Operation header the Idempotency-Key must be exactly {want!r}")
+    if ik_header:
+        self.kwargs["headers"] = {k: v for k, v in headers.items() if k != ik_header}
+    self.idempotency_key = want
+
+
+Call._bind_operation_header = _bind_operation_header  # type: ignore[attr-defined]
 
 
 def build_request(call: Call, token: Token | None, user_agent: str) -> dict[str, Any]:
@@ -143,6 +173,7 @@ class CallState:
     token: Token | None = None
     rng: random.Random = field(default_factory=random.Random)
     attempt: int = 0
+    maybe_delivered: bool = False  # some attempt of this (mutating) call may have reached the daemon
 
     def begin(self) -> None:
         self.attempt += 1
@@ -160,6 +191,22 @@ class CallState:
             text = text.replace(self.token.reveal(), "[credential]")
         return text
 
+    def _fail(self, err: KaiwenError) -> Fail:
+        """Once an attempt of a write may have been delivered, EVERY later failure is an unknown
+        outcome (the last error stays as the cause): a definite-looking 503/409/refused on the
+        retry says nothing about the first attempt, and the caller must not resubmit blindly."""
+        if self.call.info.is_write and self.maybe_delivered and not isinstance(err, UnknownOutcome):
+            return Fail(
+                self._unknown_or_transport(
+                    f"an earlier attempt may have been delivered; the last error was {type(err).__name__}" + (f" {err.code}" if err.code else ""),
+                    "after_possible_delivery",
+                    err,
+                    server_code=err.code,
+                    status=err.status,
+                )
+            )
+        return Fail(err)
+
     def _op(self) -> str | None:
         return self.call.info.operation_id
 
@@ -170,6 +217,8 @@ class CallState:
         name = type(exc).__name__
         # not sent: the connection was never established
         not_sent = isinstance(exc, (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout))
+        if not not_sent and self.call.info.is_write:
+            self.maybe_delivered = True
         if self._can_retry():
             return Retry(self._backoff(), name)
         if not_sent:
@@ -179,7 +228,7 @@ class CallState:
             else:
                 err = DaemonUnavailable(msg, reason="unavailable", operation=self._op())
             err.__cause__ = exc
-            return Fail(err)
+            return self._fail(err)
         reason = "timeout" if isinstance(exc, httpx2.TimeoutException) else "connection_lost"
         return Fail(self._unknown_or_transport(f"{reason} ({name})", reason, exc))
 
@@ -207,11 +256,16 @@ class CallState:
                 data = json.loads(content) if content else None
                 value = self.call.parse(data) if self.call.parse else data
             except Exception as exc:  # malformed JSON or a body that does not fit the contract
+                if self.call.info.is_write:
+                    self.maybe_delivered = True
                 if self._can_retry():
                     return Retry(self._backoff(), "malformed")
                 return Fail(self._unknown_or_transport(f"malformed response ({type(exc).__name__})", "malformed_response", exc, status=status))
             return Done((status, value) if self.call.with_status else value)
         err = self.error_from_response(status, headers, content)
+        unknown = self.call.info.is_write and self._outcome_unknown(status, err.code)
+        if unknown:
+            self.maybe_delivered = True
         retriable_status = status in (429, 503, 500, 504)
         if retriable_status and self._can_retry():
             ra = err.retry_after
@@ -219,17 +273,19 @@ class CallState:
                 return Retry(self._backoff(), f"http {status}")
             if ra <= self.policy.max_retry_after:
                 return Retry(ra, f"http {status}")
-        if self.call.info.is_write and self._outcome_unknown(status, err.code):
+        if unknown:
             return Fail(self._unknown_or_transport(f"the daemon answered {status} {err.code or ''}".strip(), "server_" + str(status), err, server_code=err.code, status=status))
-        return Fail(err)
+        return self._fail(err)
 
     @staticmethod
     def _outcome_unknown(status: int, code: str | None) -> bool:
+        """A server-side failure is definite only when the catalogue lists exactly this code with
+        exactly this status and says its outcome is known. Any other status >= 500 (unknown code,
+        mismatching status, no error object) leaves a write's outcome unknown."""
         entry = _catalogue.ERRORS.get(code or "")
-        if entry is not None and entry[2]:
-            return True
-        return status >= 500 and status != 503
-
+        if entry is not None and entry[0] == status:
+            return bool(entry[2])
+        return status >= 500
     def error_from_response(self, status: int, headers: Any, content: bytes) -> KaiwenError:
         body: Any = None
         try:

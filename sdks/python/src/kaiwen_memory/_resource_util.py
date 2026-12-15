@@ -14,7 +14,14 @@ def _u(value: Any) -> Any:
     return UNSET if value is None else value
 
 
+def _check_path_param(value: Any) -> None:
+    if not isinstance(value, str) or value in ("", ".", ".."):
+        raise ValueError(f"invalid identifier {value!r}: path parameters must be non-empty strings other than '.' and '..'")
+
+
 def _call(op: str, module: Any, parse: Any, *args: Any, idempotency_key: str | None = None, **kw: Any) -> Call:
+    for a in args:  # positional arguments of the generated builders are exactly the path parameters
+        _check_path_param(a)
     return Call(info_for(op), module._get_kwargs(*args, **kw), parse.from_dict, idempotency_key)
 
 
@@ -30,7 +37,7 @@ class ErasurePlan:
     kind: str  # "redaction" | "session_purge"
     workspace_id: str
     selection: dict[str, Any]
-    preview: PurgeDto
+    preview: PurgeDto = field(repr=False)
     token: str = field(repr=False)
 
 

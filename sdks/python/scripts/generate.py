@@ -75,7 +75,7 @@ def generate_into(out: Path, tool: str) -> None:
 
 
 def _tree(root: Path) -> dict[str, bytes]:
-    return {str(p.relative_to(root)).replace("\\", "/"): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file() and "__pycache__" not in p.parts and ".ruff_cache" not in p.parts}
+    return {str(p.relative_to(root)).replace("\\", "/"): p.read_bytes().replace(b"\r\n", b"\n") for p in sorted(root.rglob("*")) if p.is_file() and "__pycache__" not in p.parts and ".ruff_cache" not in p.parts}
 
 
 def main() -> int:
