@@ -78,6 +78,12 @@ function CommandPaletteBody({
   const [active, setActive] = React.useState(0);
   const uid = React.useId();
   const listId = `${uid}-list`;
+  // Focus the field the moment it mounts. Base UI's own initial focus runs in an animation frame, so a key pressed
+  // right after opening (Ctrl+K then typing, or an arrow) would otherwise go to the page behind the dialog and be
+  // lost. Stable identity: runs once per opening (the body is mounted only while open).
+  const focusOnMount = React.useCallback((el: HTMLInputElement | null) => {
+    el?.focus({ preventScroll: true });
+  }, []);
 
   const results = React.useMemo(() => items.filter((i) => matches(i, query)), [items, query]);
   const enabled = results.filter((r) => !r.disabled);
@@ -144,6 +150,7 @@ function CommandPaletteBody({
           <SearchIcon aria-hidden="true" />
         </InputGroupAddon>
         <InputGroupInput
+          ref={focusOnMount}
           role="combobox"
           aria-expanded="true"
           aria-controls={listId}
