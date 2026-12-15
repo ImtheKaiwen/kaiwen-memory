@@ -9,7 +9,7 @@ export class CommitsApi extends Resource {
 
   iterate(workspaceId: string, params: { memory_id?: string; limit?: number }, options: PageOptions): AsyncGenerator<Commit, void, undefined> {
     return paginate<Commit>(
-      (limit, cursor) => this.list(workspaceId, { ...params, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) }, options),
+      (limit, cursor, o) => this.list(workspaceId, { ...params, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) }, o),
       params.limit,
       options,
     );

@@ -4,8 +4,10 @@ import {
   ConfigurationError,
   IncompatibleDaemonError,
   KaiwenError,
+  KaiwenSdkError,
   KaiwenTransportError,
   ConnectionLostError,
+  CredentialContinuityError,
   DaemonUnavailableError,
   ProtocolError,
   RequestAbortedError,
@@ -28,7 +30,7 @@ import {
   type ResolvedRetry,
   type RetryOptions,
 } from './retry.js';
-import { Secret, assertTokenShape, type TokenSource } from './secret.js';
+import { CredentialScope, Secret, assertTokenShape } from './secret.js';
 import { NodeFetchTransport, type Transport } from './transport.js';
 
 /** The API generation this SDK speaks (`health.api_version`). */
@@ -60,6 +62,11 @@ export interface CallOptions {
    * Default: one random key per logical call, reused by every automatic retry.
    */
   idempotencyKey?: string;
+  /**
+   * Internal: the pagination iterators set this so every page of one walk is read under one principal.
+   * Do not set it yourself.
+   */
+  credentialScope?: CredentialScope;
 }
 
 export interface CallParams {
@@ -103,6 +110,7 @@ function fillPath(template: string, params: Record<string, string> | undefined):
   return template.replace(/\{([a-z_]+)\}/g, (_m, name: string) => {
     const v = params?.[name];
     if (typeof v !== 'string' || v === '') throw new ConfigurationError(`path parameter ${name} is required`);
+    if (v === '.' || v === '..') throw new ConfigurationError(`path parameter ${name} must not be "." or ".."`);
     return encodeURIComponent(v);
   });
 }
@@ -135,10 +143,76 @@ function parseErrorBody(text: string): ParsedError | undefined {
   };
 }
 
+/** Internal: a wait on the token provider ended by the deadline or the caller's signal. */
+class TokenWaitEnded extends Error {
+  readonly kind: 'timeout' | 'aborted';
+  constructor(kind: 'timeout' | 'aborted', readonly reason?: unknown) {
+    super(kind);
+    this.kind = kind;
+  }
+}
+
+function waitFor<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) return reject(new TokenWaitEnded('aborted', signal.reason));
+    const done = () => {
+      clearTimeout(t);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const t = setTimeout(() => {
+      done();
+      reject(new TokenWaitEnded('timeout'));
+    }, ms);
+    const onAbort = () => {
+      done();
+      reject(new TokenWaitEnded('aborted', signal!.reason));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        done();
+        resolve(v);
+      },
+      (e) => {
+        done();
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Removes the credential and any `Bearer ...` from text that came from outside (daemon messages, transport errors). */
+export function redact(text: string, token?: string): string {
+  if (token !== undefined && token !== '') text = text.split(token).join('[REDACTED]');
+  return text.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
+}
+
+/** A copy of an error for a `cause` chain: name, message (credential removed), `code`/`kind` and a sanitized cause. Never the request, headers or original object. */
+export function sanitizeCause(err: unknown, token?: string, depth = 0): Error | undefined {
+  if (err === undefined || err === null) return undefined;
+  let msg: string;
+  try {
+    msg = err instanceof Error ? err.message : typeof err === 'string' ? err : `non-error value (${typeof err})`;
+  } catch {
+    msg = 'unreadable error';
+  }
+  if (token !== undefined && token !== '') msg = msg.split(token).join('[REDACTED]');
+  msg = msg.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
+  const inner = depth < 3 && err instanceof Error ? sanitizeCause((err as { cause?: unknown }).cause, token, depth + 1) : undefined;
+  const opts = inner ? { cause: inner } : undefined;
+  const out = err instanceof TransportFailure ? new TransportFailure(err.kind, msg, opts) : new Error(msg, opts);
+  if (err instanceof Error) {
+    out.name = err.name;
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)) (out as { code?: string }).code = code;
+  }
+  return out;
+}
+
 /** The request pipeline: loopback policy, credential, idempotency, retry, error mapping. No resource knowledge. */
 export class HttpCore {
   readonly #base: URL;
-  readonly #token: (() => Promise<string>) | undefined;
+  readonly #token: ((timeoutMs: number, signal?: AbortSignal) => Promise<string>) | undefined;
   readonly #transport: Transport;
   readonly #timeoutMs: number;
   readonly #retry: ResolvedRetry;
@@ -169,16 +243,22 @@ export class HttpCore {
       this.#token = async () => t.reveal();
     } else if (opts.tokenProvider !== undefined) {
       const p = opts.tokenProvider;
-      this.#token = async () => {
-        let v: string;
+      this.#token = async (timeoutMs, signal) => {
+        let v: unknown;
         try {
-          v = await p();
+          v = await waitFor(Promise.resolve().then(p), timeoutMs, signal);
+        } catch (e) {
+          if (e instanceof TokenWaitEnded) {
+            if (e.kind === 'aborted') throw e;
+            throw new ConfigurationError(`tokenProvider did not answer within ${timeoutMs} ms`);
+          }
+          // the provider's own error is not chained: it could carry the credential it was handling
+          throw new ConfigurationError(`tokenProvider failed (${e instanceof Error ? e.name : typeof e})`);
+        }
+        try {
           assertTokenShape(v);
         } catch (e) {
-          throw new ConfigurationError(
-            e instanceof TypeError ? e.message : 'tokenProvider failed',
-            e instanceof TypeError ? undefined : { cause: e },
-          );
+          throw new ConfigurationError((e as Error).message);
         }
         return v;
       };
@@ -250,6 +330,13 @@ export class HttpCore {
     const { signal } = options;
     const timeoutMs = options.timeoutMs ?? this.#timeoutMs;
     let maybeDelivered = false;
+    let deliveredReason: UnknownOutcomeReason = 'connection_lost'; // why an earlier attempt may have been delivered
+    let lastApiError: KaiwenError | undefined;
+    let token: string | undefined;
+    // a write is never repeated under another credential; a paginated read must not change principal mid-walk
+    const scope = options.credentialScope ?? new CredentialScope();
+    const strict = mutating || options.credentialScope !== undefined;
+    const clean = (c: unknown): Error | undefined => sanitizeCause(c, token);
 
     const unknown = (reason: UnknownOutcomeReason, extra: { apiError?: KaiwenError; cause?: unknown } = {}) =>
       new UnknownOutcomeError({
@@ -257,25 +344,49 @@ export class HttpCore {
         operationId: operation,
         idempotencyKey: key,
         resolvableByRepeat: key !== undefined && rule === 'same_idempotency_key',
+        ...(lastApiError ? { apiError: lastApiError } : {}),
         ...extra,
+        ...(extra.cause === undefined || extra.cause instanceof KaiwenSdkError ? {} : { cause: clean(extra.cause) }),
       });
-    const aborted = (cause?: unknown): KaiwenTransportError =>
+    // `preserve`: the abort or a failure came while waiting to retry, so the earlier unknown outcome keeps its own reason
+    const aborted = (cause?: unknown, preserve = false): KaiwenTransportError =>
       mutating && maybeDelivered
-        ? unknown('aborted', { cause })
-        : new RequestAbortedError(maybeDelivered ? 'request aborted by the caller' : 'request aborted before it was sent', cause === undefined ? undefined : { cause });
+        ? unknown(preserve ? deliveredReason : 'aborted', { cause: clean(cause) })
+        : new RequestAbortedError(maybeDelivered ? 'request aborted by the caller' : 'request aborted before it was sent', cause === undefined ? undefined : { cause: clean(cause) });
+    const stopForCredential = (what: string, cause?: unknown): KaiwenTransportError | CredentialContinuityError => {
+      const stop = new CredentialContinuityError(
+        `${what}; the ${mutating ? 'write' : 'paginated read'} ${operation} was not repeated under another credential`,
+        { cause: clean(cause), prior: lastApiError },
+      );
+      return mutating && maybeDelivered ? unknown(deliveredReason, { cause: stop }) : stop;
+    };
     const malformed = (what: string, cause?: unknown): KaiwenTransportError =>
       mutating
         ? unknown('malformed_response', { cause })
-        : new ProtocolError(`daemon response is not the documented shape (${what})`, cause === undefined ? undefined : { cause });
+        : new ProtocolError(`daemon response is not the documented shape (${what})`, cause === undefined ? undefined : { cause: clean(cause) });
 
     for (let attempt = 1; ; attempt++) {
-      if (signal?.aborted) throw aborted(signal.reason);
+      if (signal?.aborted) throw aborted(signal.reason, attempt > 1);
 
       const headers: Record<string, string> = { accept: 'application/json', 'user-agent': `${SDK_NAME}/${SDK_VERSION}`, ...p.headers };
+      for (const [k, v] of Object.entries(headers)) {
+        if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(k) || !/^[\t\x20-\x7e]*$/.test(v)) {
+          throw new ConfigurationError(`header ${JSON.stringify(k)} has an invalid name or value (ASCII only); nothing was sent`);
+        }
+      }
       if (p.body !== undefined && !('content-type' in lowerKeys(headers))) headers['content-type'] = 'application/json';
       if (!p.anonymous) {
-        if (this.#token) headers['authorization'] = `Bearer ${await this.#token()}`;
-        else if (!p.anonymousOk) throw new ConfigurationError('this operation needs a credential: pass token or tokenProvider');
+        if (this.#token) {
+          try {
+            token = await this.#token(timeoutMs, signal);
+          } catch (e) {
+            if (e instanceof TokenWaitEnded) throw aborted(e.reason, attempt > 1);
+            if (strict && scope.established) throw stopForCredential('the credential could not be read again', e);
+            throw e;
+          }
+          if (strict && !scope.accept(token)) throw stopForCredential('the token provider returned a different credential');
+          headers['authorization'] = `Bearer ${token}`;
+        } else if (!p.anonymousOk) throw new ConfigurationError('this operation needs a credential: pass token or tokenProvider');
       }
 
       let res;
@@ -291,20 +402,26 @@ export class HttpCore {
         });
       } catch (err) {
         const f = err instanceof TransportFailure ? err : new TransportFailure('connection_lost', 'transport failed', { cause: err });
-        if (f.kind !== 'connect_failed') maybeDelivered = true;
+        const fc = sanitizeCause(f, token)!;
+        if (f.kind !== 'connect_failed') {
+          maybeDelivered = true;
+          deliveredReason = f.kind === 'timeout' ? 'timeout' : 'connection_lost';
+        }
         if (f.kind === 'aborted') throw aborted(f.cause);
         if (f.kind === 'response_too_large') throw malformed('response too large', f);
         if (attempt < maxAttempts) {
           try {
             await this.#retry.sleep(backoffDelay(attempt, this.#retry), signal);
           } catch (e) {
-            throw aborted(e);
+            throw aborted(e, true);
           }
           continue;
         }
-        if (f.kind === 'connect_failed') throw new DaemonUnavailableError(`${f.message}; is the daemon running at ${this.#base.origin}?`, { cause: f });
-        if (f.kind === 'timeout') throw mutating ? unknown('timeout', { cause: f }) : new RequestTimeoutError(f.message, { cause: f });
-        throw mutating ? unknown('connection_lost', { cause: f }) : new ConnectionLostError(f.message, { cause: f });
+        // once any attempt of a write may have been delivered, nothing later can promise it was not applied
+        if (f.kind === 'connect_failed' && mutating && maybeDelivered) throw unknown(deliveredReason, { cause: fc });
+        if (f.kind === 'connect_failed') throw new DaemonUnavailableError(`${fc.message}; is the daemon running at ${this.#base.origin}?`, { cause: fc });
+        if (f.kind === 'timeout') throw mutating ? unknown('timeout', { cause: fc }) : new RequestTimeoutError(fc.message, { cause: fc });
+        throw mutating ? unknown('connection_lost', { cause: fc }) : new ConnectionLostError(fc.message, { cause: fc });
       }
 
       if (res.status >= 200 && res.status < 300) {
@@ -324,21 +441,44 @@ export class HttpCore {
       }
 
       const retryAfterMs = parseRetryAfter(res.headers['retry-after']);
+      const apiError = makeKaiwenError({
+        ...parsed,
+        message: redact(parsed.message, token),
+        field: typeof parsed.field === 'string' ? redact(parsed.field, token) : null,
+        items: parsed.items ? parsed.items.map((i) => redact(i, token)) : null,
+        status: res.status,
+        retryAfterMs,
+      });
+      lastApiError = apiError;
       const cls = classifyErrorResponse(res.status, parsed.code);
       if (cls !== 'never' && attempt < maxAttempts && (retryAfterMs === undefined || retryAfterMs <= this.#retry.maxRetryAfterMs)) {
-        if (cls === 'idempotent_only') maybeDelivered = true; // 500/504: the write may have been applied; 429/503: nothing was admitted
+        if (cls === 'idempotent_only') {
+          maybeDelivered = true; // 500/504: the write may have been applied; 429/503: nothing was admitted
+          deliveredReason = parsed.code === 'TIMEOUT' ? 'server_timeout' : 'server_internal';
+        }
         try {
           await this.#retry.sleep(retryAfterMs ?? backoffDelay(attempt, this.#retry), signal);
         } catch (e) {
-          throw aborted(e);
+          throw aborted(e, true);
         }
         continue;
       }
 
-      const apiError = makeKaiwenError({ ...parsed, status: res.status, retryAfterMs });
-      const info = apiError.catalogue;
-      if (mutating && info?.outcomeUnknown === true && info.status === res.status) {
-        throw unknown(parsed.code === 'TIMEOUT' ? 'server_timeout' : 'server_internal', { apiError });
+      if (mutating) {
+        // only a catalogued code on its catalogued status with outcome_unknown=false proves the write was not applied;
+        // an unknown code, a status/code mismatch or any 5xx without that proof leaves the outcome open
+        const info = apiError.catalogue;
+        const definitive = info !== undefined && info.status === res.status && !info.outcomeUnknown;
+        if (maybeDelivered || !definitive) {
+          const reason: UnknownOutcomeReason = maybeDelivered
+            ? deliveredReason
+            : res.status >= 500
+              ? parsed.code === 'TIMEOUT'
+                ? 'server_timeout'
+                : 'server_internal'
+              : 'unrecognised_response';
+          throw unknown(reason, { apiError, cause: apiError });
+        }
       }
       throw apiError;
     }

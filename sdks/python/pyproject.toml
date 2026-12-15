@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kaiwen-memory"
+version = "0.1.0.dev0"
+description = "EXPERIMENTAL, unreleased Python SDK for the local Kaiwen Memory daemon (loopback HTTP API v1)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD-PARTY.md"]
+authors = [{ name = "Kaiwen Memory contributors" }]
+keywords = ["kaiwen", "memory", "agents", "sdk", "local-first"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+]
+# What the generated transport/schema layer genuinely imports: httpx2, attrs, typing_extensions.
+# (No pydantic, no python-dateutil: timestamps stay strings.) Lower bounds are those exercised by
+# the "floor" test run recorded in README.md; exact tested versions are in constraints-dev.txt.
+dependencies = [
+  "httpx2>=2.18,<3",
+  "attrs>=23.1",
+  "typing-extensions>=4.5",
+]
+
+[project.urls]
+Source = "https://github.com/kaiwen-ai/kaiwen-memory"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kaiwen_memory = ["py.typed", "_generated/GENERATION.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+  "mock: uses httpx2.MockTransport only (no daemon); simulated server behaviour",
+  "daemon: needs a real kaiwen-memory binary (env KAIWEN_MEMORY_BIN) and starts a throwaway daemon",
+  "conformance: runs the shared contracts/conformance cases through the SDK against a real daemon",
+  "packaging: builds a wheel/sdist and installs it into a fresh venv (slow)",
+]

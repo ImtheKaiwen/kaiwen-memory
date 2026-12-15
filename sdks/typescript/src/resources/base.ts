@@ -1,4 +1,5 @@
 import type { CallOptions, HttpCore } from '../core.js';
+import { CredentialScope } from '../secret.js';
 import { ConfigurationError, ProtocolError } from '../errors.js';
 
 export type { CallOptions };
@@ -32,18 +33,19 @@ export interface PageOptions extends CallOptions {
  * than still needed; stops when the daemon returns no cursor.
  */
 export async function* paginate<T>(
-  fetchPage: (limit: number | undefined, cursor: string | undefined) => Promise<{ items: T[]; next_cursor?: string | null }>,
+  fetchPage: (limit: number | undefined, cursor: string | undefined, callOptions: CallOptions) => Promise<{ items: T[]; next_cursor?: string | null }>,
   pageSize: number | undefined,
   options: PageOptions,
 ): AsyncGenerator<T, void, undefined> {
   const max = options.maxItems;
   if (!Number.isSafeInteger(max) || max < 1) throw new ConfigurationError('maxItems is required and must be a positive integer');
+  const scoped: CallOptions = { ...options, credentialScope: new CredentialScope() }; // one principal for the whole walk
   let remaining = max;
   let cursor: string | undefined;
   const seen = new Set<string>();
   while (remaining > 0) {
     const want = Math.min(pageSize ?? 100, remaining, 200);
-    const page = await fetchPage(want, cursor);
+    const page = await fetchPage(want, cursor, scoped);
     for (const item of page.items) {
       if (remaining === 0) return;
       remaining -= 1;

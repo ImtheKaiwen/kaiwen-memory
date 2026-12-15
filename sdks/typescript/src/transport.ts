@@ -88,7 +88,7 @@ export class NodeFetchTransport implements Transport {
       if (code !== undefined && CONNECT_CODES.has(code)) {
         throw new TransportFailure('connect_failed', `cannot connect to the daemon (${code})`, { cause: err });
       }
-      throw new TransportFailure('connection_lost', `connection failed after the request may have been sent${code ? ` (${code})` : ''}`, { cause: err });
+      throw new TransportFailure('connection_lost', `the request failed (connection error, or the request could not be sent); it may have been delivered${code ? ` (${code})` : ''}`, { cause: err });
     }
   }
 }
