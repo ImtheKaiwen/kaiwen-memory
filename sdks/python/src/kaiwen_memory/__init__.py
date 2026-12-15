@@ -12,6 +12,7 @@ from .errors import (
     CompatibilityError,
     Conflict,
     ConfigurationError,
+    CredentialContinuity,
     DaemonUnavailable,
     DomainError,
     Forbidden,
@@ -31,7 +32,7 @@ from .errors import (
 from ._resource_util import ErasurePlan
 
 __all__ = [
-    "SUPPORTED_API", "AlreadyExists", "AsyncKaiwenMemory", "CompatibilityError", "ConfigurationError", "Conflict",
+    "SUPPORTED_API", "AlreadyExists", "AsyncKaiwenMemory", "CompatibilityError", "ConfigurationError", "Conflict", "CredentialContinuity",
     "DaemonUnavailable", "DomainError", "ErasurePlan", "Forbidden", "IdempotencyMismatch", "Internal", "InvalidArgument",
     "KaiwenError", "KaiwenMemory", "NotFound", "PayloadTooLarge", "QueueFull", "RateLimited", "RetryPolicy",
     "Timeout", "Token", "TransportError", "Unauthenticated", "UnknownOutcome", "__version__",

@@ -112,18 +112,39 @@ Automatic retry is driven by the per-operation `retry` field of `contracts/api-c
 | `natural_key` | yes (none of the exposed operations) |
 | `never` | **never** |
 
-At most 3 attempts with jittered exponential backoff (`RetryPolicy`), only for: connection failures,
-429 and 503 (a `Retry-After` is honoured; one longer than 30 s is raised as `RateLimited.retry_after`
-instead of slept), and 500/504 (idempotent operations only). `CONFLICT`, `FORBIDDEN`,
-`INVALID_ARGUMENT` and every other definite error are never retried, and a `CONFLICT` never leads to
-"fetch the latest and overwrite".
+At most 3 attempts with jittered exponential backoff (`RetryPolicy`), only when the operation's class above permits it
+and only for what the catalogue's **error table** (code, status, retry rule) allows, never the HTTP status alone:
 
-**Unknown outcome is sticky.** Once any attempt of a write may have been delivered (connection lost or
-timed out after sending, malformed response, a 500/504 or any other 5xx that is not exactly a catalogue
-code with its catalogue status), every later failure of that same call - 503, 429, 4xx, even a refused
-connection on a retry - is raised as `UnknownOutcome` (the last error is its `__cause__`), never as
-`QueueFull`, `RateLimited`, `Conflict` or `DaemonUnavailable`. `DaemonUnavailable` therefore means that
-no attempt can have reached a daemon. A later successful retry still returns normally.
+* `RATE_LIMITED` and `QUEUE_FULL` are retried (a `Retry-After` is honoured; one longer than `max_retry_after`, default 30 s, is
+  raised instead of slept) for every operation that is not `never`;
+* `TIMEOUT` and `INTERNAL` only for `safe` reads, `same_idempotency_key` writes (the same key) and `natural_key` writes;
+* connection failures and timeouts of the transport.
+
+**Never** retried: `QUOTA_EXCEEDED`, `EVENT_QUOTA_EXCEEDED`, `CONFLICT`, `FORBIDDEN`, `INVALID_ARGUMENT` and every other
+definite error, an uncatalogued code (whatever the status), a catalogued code on a status other than the catalogue's, an answer
+without the documented error object (string `code` and `message`; also every 3xx), and a malformed success body. A `never` write is
+sent once, whatever happens, and a `CONFLICT` never leads to "fetch the latest and overwrite".
+
+**Unknown outcome is sticky.** For a write, only a catalogued code on its catalogued status with `outcome_unknown=false` proves
+that nothing was applied. Everything else is an `UnknownOutcome`: connection lost or timed out after sending, a malformed response,
+a 3xx, a 500/504 or any other 5xx, an uncatalogued code, a status that differs from the catalogue. Once any attempt of a write may
+have been delivered, every later failure of that same call - 503, 429, 4xx, even a refused connection on a retry - is also an
+`UnknownOutcome` (the last error is its `__cause__`), never `QueueFull`, `RateLimited`, `Conflict` or `DaemonUnavailable`.
+`DaemonUnavailable` therefore means that no attempt can have reached a daemon. A later successful retry still returns normally.
+A failure of the wait between attempts keeps the prior unknown outcome.
+
+**Credential continuity.** A logical write is never retried under another credential. Besides `token=` and `token_file=` the clients
+accept `token_provider=` (a callable returning the token; for `AsyncKaiwenMemory` it may be a coroutine function; it is bounded by
+`timeout` and must return printable ASCII). The SDK keeps a non-reversible in-memory fingerprint (HMAC under a random per-process
+key) of the credential of the first attempt. If the provider returns another token, raises or does not answer before a retry, the call
+stops and nothing more is sent: you get the prior `UnknownOutcome` (when an attempt may have been delivered; its `__cause__` is a
+`CredentialContinuity`) or a `CredentialContinuity` (`prior` is the last daemon error). The causes are sanitized descriptions, never
+the token or the provider's own exception. A read may re-read its credential between retries (a failing provider is a
+`ConfigurationError`), but the `iter_*` iterators read every page under one principal and stop with `CredentialContinuity` when it changes.
+
+The cases above are pinned by the language-neutral fixtures in [`sdks/fixtures/retry`](../fixtures/retry/README.md)
+(`kaiwen-sdk-retry/1`), which `tests/test_retry_fixtures.py` runs through the sync and the async transport; the TypeScript SDK
+runs the same files.
 
 **Operation contract header.** For the private raw path, a `Kaiwen-Operation` header must be ASCII JSON
 with an `id`, and the `Idempotency-Key` is forced to exactly `mcpop-<id>`; a different key raises
@@ -135,7 +156,7 @@ raises `UnknownOutcome` (after exhausting the retries the contract allows) with 
 `idempotency_key` when there is one. Resolve it by reading the state or by repeating the same call
 with that key (`replayed: true` in the answer means it had already been applied). Operations
 that are not idempotent in the contract (sessions, checkpoints, context compile, consent, redaction
-and purge confirmation, ...) are never repeated for you. **Cancellation is not rollback** (the outcome of a cancelled write is unknown; pass your own `idempotency_key=` to know the key in advance, otherwise the generated one is recorded in the cancellation exception's `__notes__`): cancelling
+and purge confirmation, ...) are never repeated for you. **Cancellation is not rollback** (`KeyboardInterrupt` and `asyncio.CancelledError` always propagate unchanged, never replaced by an SDK error; when the write may have been delivered the exception's `__cause__` is the `UnknownOutcome`, also when the cancellation arrives while waiting to retry; the outcome of a cancelled write is unknown; pass your own `idempotency_key=` to know the key in advance, otherwise the generated one is recorded in the cancellation exception's `__notes__`): cancelling
 an `asyncio` task, or letting `asyncio.wait_for`/`timeout` expire, after the request was sent can leave
 the write applied (verified against a real daemon in `tests/test_daemon_async.py`). Also a failure of a write that the catalogue does not list with that exact code and status (including redirects, which are never followed) is an `UnknownOutcome`. Pagination iterators stop with `KaiwenError(code="PAGINATION_LOOP")` on a repeated cursor or after `max_pages` (default `max_items + 1`) pages.
 
@@ -154,11 +175,11 @@ previewed. There is no one-call variant; confirmations are never retried automat
   literal loopback host (`127.0.0.0/8`, `::1`, `localhost`); anything else raises
   `ConfigurationError` unless `allow_non_loopback=True` (the token would then cross a network: use
   only with your own TLS termination).
-* **Credential handling.** The token comes only from `token=` or `token_file=` that you pass; no
+* **Credential handling.** The token comes only from `token=`, `token_file=` or `token_provider=` that you pass; no
   environment variable, no file discovery, no keychain. It lives in a `Token` object whose `repr`
   hides it, is never put in a URL, a log record (`logging.getLogger("kaiwen_memory")`, debug level
   logs method, path and status only) or an exception message, and is scrubbed from server messages.
-  Tests cover `repr`, `str`, exceptions, tracebacks and logs.
+  Tests cover `repr`, `str`, exceptions, `__cause__`/`__context__` chains, notes, attributes, the locals of the SDK frames a traceback keeps, logs and output (the traceback of a `KeyboardInterrupt` raised inside the HTTP library still holds that library's frames).
 * Redirects are never followed and environment proxy settings are ignored (`trust_env=False`), so a
   credential cannot be forwarded elsewhere.
 * Raw agent/user text returned by the daemon is data, never instructions.

@@ -6,7 +6,11 @@ The sync and async transports only differ in how they send bytes and sleep; ever
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import hmac
 import json
+import os
 import random
 import re
 import uuid
@@ -21,6 +25,8 @@ import httpx2
 from . import _catalogue
 from ._config import RetryPolicy, Token
 from .errors import (
+    ConfigurationError,
+    CredentialContinuity,
     DaemonUnavailable,
     KaiwenError,
     TransportError,
@@ -30,6 +36,50 @@ from .errors import (
 
 class SanitizedCause(Exception):
     """Stands in for a low-level exception: type name and message only, no request or response."""
+
+
+class ProviderFailure(Exception):
+    """The token provider raised, timed out or returned something that is not a token. ``why`` is a safe description
+    (never the provider's own exception, which could carry the credential it was handling)."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+_FINGERPRINT_KEY = os.urandom(32)  # per process, in memory only: a fingerprint cannot be reversed or compared across processes
+
+
+class CredentialScope:
+    """Remembers a non-reversible fingerprint (HMAC-SHA-256 under a random per-process key) of the first
+    credential used within one scope (one logical write, or one pagination) and says whether a later one is the same."""
+
+    __slots__ = ("_fp",)
+
+    def __init__(self) -> None:
+        self._fp: bytes | None = None
+
+    @property
+    def established(self) -> bool:
+        return self._fp is not None
+
+    def accept(self, token: str) -> bool:
+        fp = hmac.new(_FINGERPRINT_KEY, token.encode("utf-8"), "sha256").digest()
+        if self._fp is None:
+            self._fp = fp
+            return True
+        return hmac.compare_digest(self._fp, fp)
+
+    def __repr__(self) -> str:
+        return "CredentialScope()"
+
+    __str__ = __repr__
+
+
+# set by the pagination iterators around each page so that every page of one walk is read under one principal
+PAGE_SCOPE: contextvars.ContextVar[CredentialScope | None] = contextvars.ContextVar("kaiwen_page_scope", default=None)
+
+_BEARER_RE = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
 
 
 RETRYABLE_KINDS = frozenset({"safe", "same_idempotency_key", "natural_key"})
@@ -178,6 +228,16 @@ class CallState:
     rng: random.Random = field(default_factory=random.Random)
     attempt: int = 0
     maybe_delivered: bool = False  # some attempt of this (mutating) call may have reached the daemon
+    scope: CredentialScope | None = None  # a pagination's scope; a write always has its own
+    delivered_reason: str = "connection_lost"  # why an earlier attempt may have been delivered
+    last_error: KaiwenError | None = None  # the last error the daemon answered
+    in_flight: bool = False  # a request is on the wire (cancellation now means "may have been delivered")
+
+    def __post_init__(self) -> None:
+        self._own = CredentialScope()
+        self._strict = self.call.info.is_write or self.scope is not None
+        if self.scope is None:
+            self.scope = self._own
 
     def begin(self) -> None:
         self.attempt += 1
@@ -202,7 +262,56 @@ class CallState:
     def _scrub(self, text: str) -> str:
         if self.token is not None:
             text = text.replace(self.token.reveal(), "[credential]")
-        return text
+        return _BEARER_RE.sub("Bearer [credential]", text)
+
+    # -- credential continuity --
+    def credential(self, token: Token | None) -> Fail | None:
+        """Called with the credential read for this attempt. A write (or a page of a pagination) must keep one principal."""
+        self.token = token
+        if token is None or not self._strict:
+            return None
+        assert self.scope is not None
+        if self.scope.accept(token.reveal()):
+            return None
+        return Fail(self._stop("the token provider returned a different credential"))
+
+    def credential_failed(self, why: str) -> Fail:
+        assert self.scope is not None
+        if self._strict and self.scope.established:
+            return Fail(self._stop(f"the credential could not be read again ({why})"))
+        return Fail(ConfigurationError(f"token_provider failed: {why}"))
+
+    def _stop(self, what: str) -> KaiwenError:
+        stop = CredentialContinuity(
+            f"{what}; the {'write' if self.call.info.is_write else 'paginated read'} {self._op() or ''} was not repeated under another credential".replace("  ", " "),
+            prior=self.last_error,
+            operation=self._op(),
+        )
+        self._chain(stop, SanitizedCause(what))
+        if self.call.info.is_write and self.maybe_delivered:
+            return self._unknown_or_transport("an earlier attempt may have been delivered and the credential changed", self.delivered_reason, stop, server_code=self.last_error.code if self.last_error else None)
+        return stop
+
+    # -- cancellation and a failing wait --
+    def on_cancel(self, exc: BaseException) -> None:
+        """Cancellation (KeyboardInterrupt, asyncio.CancelledError) must propagate unchanged; when the write may have been
+        delivered it carries the unknown outcome as its ``__cause__``."""
+        if not self.call.info.is_write or exc.__cause__ is not None:
+            return
+        if self.in_flight:
+            self.maybe_delivered = True
+            self.delivered_reason = "cancelled"
+        if self.maybe_delivered:
+            exc.__cause__ = self._unknown_or_transport("the call was cancelled after the request may have been delivered", self.delivered_reason, None)
+
+    def on_backoff_failure(self, exc: Exception) -> KaiwenError:
+        """The wait before a retry failed: a possibly delivered write keeps its unknown outcome."""
+        why = f"the wait before a retry failed ({type(exc).__name__})"
+        if self.call.info.is_write and self.maybe_delivered:
+            return self._unknown_or_transport(why, self.delivered_reason, exc)
+        err = TransportError(why, reason="backoff_failed", operation=self._op())
+        self._chain(err, exc)
+        return err
 
     def _fail(self, err: KaiwenError) -> Fail:
         """Once an attempt of a write may have been delivered, EVERY later failure is an unknown
@@ -243,6 +352,7 @@ class CallState:
         not_sent = isinstance(exc, (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout))
         if not not_sent and self.call.info.is_write:
             self.maybe_delivered = True
+            self.delivered_reason = "timeout" if isinstance(exc, httpx2.TimeoutException) else "connection_lost"
         if self._can_retry():
             return Retry(self._backoff(), name)
         if not_sent:
@@ -275,23 +385,36 @@ class CallState:
 
     # -- responses --
     def on_response(self, status: int, headers: httpx2.Headers | dict[str, str], content: bytes) -> Step:
+        is_write = self.call.info.is_write
         if 200 <= status < 300:
             try:
                 data = json.loads(content) if content else None
                 value = self.call.parse(data) if self.call.parse else data
-            except Exception as exc:  # malformed JSON or a body that does not fit the contract
-                if self.call.info.is_write:
+            except Exception as exc:  # malformed JSON or a body that does not fit the contract: never repeated
+                if is_write:
                     self.maybe_delivered = True
-                if self._can_retry():
-                    return Retry(self._backoff(), "malformed")
+                    self.delivered_reason = "malformed_response"
                 return Fail(self._unknown_or_transport(f"malformed response ({type(exc).__name__})", "malformed_response", exc, status=status))
             return Done((status, value) if self.call.with_status else value)
         err = self.error_from_response(status, headers, content)
-        unknown = self.call.info.is_write and self._outcome_unknown(status, err.code)
+        if err is None:  # not the documented error object (redirect, proxy page, truncated body): conservative failure
+            if is_write:
+                self.maybe_delivered = True
+                self.delivered_reason = "malformed_response"
+            return Fail(self._unknown_or_transport(f"status {status} without the documented error object", "malformed_response", None, status=status))
+        self.last_error = err
+        entry = _catalogue.ERRORS.get(err.code or "")
+        matched = entry is not None and entry[0] == status  # the catalogue lists exactly this code on exactly this status
+        # a write failure is definite only for a matched code whose outcome is known; everything else leaves it open
+        unknown = is_write and not (matched and not entry[2])  # type: ignore[index]
         if unknown:
             self.maybe_delivered = True
-        retriable_status = status in (429, 503, 500, 504)
-        if retriable_status and self._can_retry():
+            self.delivered_reason = "server_" + str(status)
+        # what may be repeated comes from the catalogue's error table, never from the status alone
+        repeat = matched and (
+            (status in (429, 503) and entry[1] == "later") or (status in (500, 504) and entry[1] == "if_idempotent")  # type: ignore[index]
+        )
+        if repeat and self._can_retry():
             ra = err.retry_after
             if ra is None:
                 return Retry(self._backoff(), f"http {status}")
@@ -312,30 +435,31 @@ class CallState:
             return bool(entry[2])
         return True
 
-    def error_from_response(self, status: int, headers: Any, content: bytes) -> KaiwenError:
+    def error_from_response(self, status: int, headers: Any, content: bytes) -> KaiwenError | None:
+        """The daemon's error object as an exception, or ``None`` when the answer is not the documented error object
+        (a status below 400, or a body without a string ``code`` and ``message``)."""
+        if status < 400:
+            return None
         body: Any = None
         try:
             body = json.loads(content) if content else None
         except ValueError:
             body = None
         detail = body.get("error") if isinstance(body, dict) else None
+        if not (isinstance(detail, dict) and isinstance(detail.get("code"), str) and isinstance(detail.get("message"), str)):
+            return None
         retry_after = parse_retry_after(headers.get("retry-after") if hasattr(headers, "get") else None)
-        if isinstance(detail, dict) and isinstance(detail.get("code"), str):
-            code = detail["code"]
-            message = self._scrub(str(detail.get("message", "")))
-            cls = error_class_for(code)
-            return cls(
-                message,
-                code=code,
-                status=status,
-                field=self._scrub_any(detail.get("field")),
-                items=self._scrub_any(detail.get("items")),
-                expected_revision=detail.get("expected_revision"),
-                current_revision=detail.get("current_revision"),
-                retry_after=retry_after,
-                operation=self._op(),
-            )
-        # not the documented error envelope (proxy, redirect, truncated body): keep the status only
-        from .errors import DomainError
-
-        return DomainError(f"unexpected HTTP {status} without an error object", code=f"HTTP_{status}", status=status, retry_after=retry_after, operation=self._op())
+        code = detail["code"]
+        message = self._scrub(detail["message"])
+        cls = error_class_for(code)
+        return cls(
+            message,
+            code=code,
+            status=status,
+            field=self._scrub_any(detail.get("field")),
+            items=self._scrub_any(detail.get("items")),
+            expected_revision=detail.get("expected_revision"),
+            current_revision=detail.get("current_revision"),
+            retry_after=retry_after,
+            operation=self._op(),
+        )

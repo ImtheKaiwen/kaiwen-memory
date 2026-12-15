@@ -157,8 +157,9 @@ def test_catalogued_failures_of_a_write_stay_definite_and_reads_stay_mapped():
     with sync_client(Recorder(lambda: json_response(403, err("CONSENT_NOT_CURRENT")))) as c, pytest.raises(kwm.DomainError) as ei:
         c.sessions.create("w", client_type="t")
     assert type(ei.value) is kwm.DomainError
-    with sync_client(Recorder(lambda: httpx2.Response(307))) as c, pytest.raises(kwm.DomainError):
-        c.workspaces.list()  # a read: not unknown
+    with sync_client(Recorder(lambda: httpx2.Response(307))) as c, pytest.raises(kwm.TransportError) as te:
+        c.workspaces.list()  # a read: not unknown, and not the documented error object
+    assert not isinstance(te.value, kwm.UnknownOutcome) and te.value.status == 307
 
 
 # 5. scrubbing of field and items

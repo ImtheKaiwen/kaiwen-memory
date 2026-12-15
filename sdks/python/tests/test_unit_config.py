@@ -128,7 +128,7 @@ def test_token_never_in_logs(caplog):
 
 def test_no_redirects_followed_with_credential():
     rec = Recorder(httpx2.Response(307, headers={"location": "http://evil.example/steal"}))
-    with sync_client(rec) as c, pytest.raises(kwm.DomainError) as ei:
+    with sync_client(rec) as c, pytest.raises(kwm.TransportError) as ei:
         c.workspaces.list()
     assert ei.value.status == 307
     assert len(rec.requests) == 1  # never followed; the credential did not leave

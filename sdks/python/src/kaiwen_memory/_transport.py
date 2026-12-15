@@ -7,8 +7,10 @@ idempotency, error mapping). The conformance runner uses the same path via ``run
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import random
+import re
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -17,7 +19,7 @@ from typing import Any
 import httpx2
 
 from ._config import SUPPORTED_API, RetryPolicy, Token
-from ._core import Call, CallState, Done, Fail, OpInfo, build_request, info_for, raw_info
+from ._core import PAGE_SCOPE, Call, CallState, CredentialScope, Done, Fail, OpInfo, ProviderFailure, build_request, info_for, raw_info
 from ._generated.api.system import health as _gen_health
 from ._generated.models.health_dto import HealthDto
 from ._version import __version__
@@ -39,6 +41,57 @@ def _check_api(h: HealthDto) -> None:
             f"the daemon speaks API {h.api_version!r}; this SDK supports {SUPPORTED_API!r} only",
             code="API_VERSION_UNSUPPORTED",
         )
+
+
+_TOKEN_SHAPE = re.compile(r"[\x21-\x7e]+")
+
+
+def _as_token(value: Any) -> Token:
+    if not isinstance(value, str) or not _TOKEN_SHAPE.fullmatch(value):
+        raise ProviderFailure("the provider did not return a printable ASCII token")
+    return Token(value)
+
+
+def _sync_provider(provider: Callable[[], str], timeout: float) -> Token:
+    """Run the provider in a helper thread so that a hanging provider is bounded by ``timeout``."""
+    box: list[Any] = []
+
+    def run() -> None:
+        try:
+            box.append(("ok", provider()))
+        except BaseException as exc:  # noqa: BLE001 - reported by type only: the exception may hold the credential
+            box.append(("err", type(exc).__name__))
+
+    th = threading.Thread(target=run, name="kaiwen-token-provider", daemon=True)
+    th.start()
+    th.join(timeout)
+    if th.is_alive():
+        raise ProviderFailure(f"the token provider did not answer within {timeout:g} s")
+    kind, value = box[0]
+    if kind == "err":
+        raise ProviderFailure(f"the token provider raised {value}")
+    return _as_token(value)
+
+
+async def _async_provider(provider: Callable[[], Any], timeout: float) -> Token:
+    async def run() -> Any:
+        if inspect.iscoroutinefunction(provider):
+            value = await provider()
+        else:
+            value = await asyncio.to_thread(provider)
+        return (await value) if inspect.isawaitable(value) else value
+
+    failure: str | None = None
+    value: Any = None
+    try:
+        value = await asyncio.wait_for(run(), timeout)
+    except TimeoutError:
+        failure = f"the token provider did not answer within {timeout:g} s"
+    except Exception as exc:  # reported by type only: the exception may hold the credential
+        failure = f"the token provider raised {type(exc).__name__}"
+    if failure is not None:  # raised outside the handler: no __context__ keeps the provider's exception
+        raise ProviderFailure(failure)
+    return _as_token(value)
 
 
 def _make_http(cls: type, base_url: str, timeout: float, transport: Any) -> Any:
@@ -65,8 +118,11 @@ class SyncTransport:
         transport: httpx2.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
+        token_provider: Callable[[], str] | None = None,
     ) -> None:
         self._token = token
+        self._provider = token_provider
+        self._timeout = timeout
         self._retry = retry or RetryPolicy()
         self._sleep = sleep
         self._rng = rng or random.Random()
@@ -79,31 +135,54 @@ class SyncTransport:
         self._http.close()
 
     def _attempts(self, call: Call) -> Any:
+        state = CallState(call, self._retry, self._token, self._rng, scope=PAGE_SCOPE.get())
         try:
-            return self._attempts_inner(call)
-        except KeyboardInterrupt as e:
+            return self._attempts_inner(call, state)
+        except (KeyboardInterrupt, asyncio.CancelledError) as e:
+            state.on_cancel(e)
             _note_key(e, call)
             raise
 
-    def _attempts_inner(self, call: Call) -> Any:
-        state = CallState(call, self._retry, self._token, self._rng)
+    def _attempts_inner(self, call: Call, state: CallState) -> Any:
         while True:
             state.begin()
-            req = build_request(call, self._token, USER_AGENT)
+            token: Token | None = None
+            failed: KaiwenError | None = None
+            try:
+                token = _sync_provider(self._provider, self._timeout) if self._provider is not None else self._token
+            except ProviderFailure as pf:
+                failed = state.credential_failed(pf.why).error
+            if failed is not None:
+                raise failed
+            stop = state.credential(token)
+            if stop is not None:
+                raise stop.error
+            req = build_request(call, token, USER_AGENT)
             log.debug("request %s %s attempt=%d", req["method"], req["url"], state.attempt)
+            state.in_flight = True
             try:
                 resp = self._http.request(**req)
             except Exception as exc:
+                state.in_flight = False
                 step = state.on_exception(exc)
             else:
+                state.in_flight = False
                 log.debug("response %s attempt=%d", resp.status_code, state.attempt)
                 step = state.on_response(resp.status_code, resp.headers, resp.content)
+            finally:
+                req = {}  # the request holds the Authorization header: do not leave it in the frame of a raised error
             if isinstance(step, Done):
                 return step.value
             if isinstance(step, Fail):
                 raise step.error
             log.debug("retrying after %.2fs (%s)", step.delay, step.why)
-            self._sleep(step.delay)
+            failed = None
+            try:
+                self._sleep(step.delay)
+            except Exception as exc:
+                failed = state.on_backoff_failure(exc)
+            if failed is not None:
+                raise failed
 
     def _ensure_compatible(self) -> None:
         if not self._verify or self._compat_ok:
@@ -140,8 +219,11 @@ class AsyncTransport:
         transport: httpx2.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Any] = asyncio.sleep,
         rng: random.Random | None = None,
+        token_provider: Callable[[], Any] | None = None,
     ) -> None:
         self._token = token
+        self._provider = token_provider
+        self._timeout = timeout
         self._retry = retry or RetryPolicy()
         self._sleep = sleep
         self._rng = rng or random.Random()
@@ -154,33 +236,56 @@ class AsyncTransport:
         await self._http.aclose()
 
     async def _attempts(self, call: Call) -> Any:
+        state = CallState(call, self._retry, self._token, self._rng, scope=PAGE_SCOPE.get())
         try:
-            return await self._attempts_inner(call)
-        except asyncio.CancelledError as e:
+            return await self._attempts_inner(call, state)
+        except (KeyboardInterrupt, asyncio.CancelledError) as e:
+            state.on_cancel(e)
             _note_key(e, call)
             raise
 
-    async def _attempts_inner(self, call: Call) -> Any:
+    async def _attempts_inner(self, call: Call, state: CallState) -> Any:
         # Cancellation (asyncio.CancelledError) is a BaseException and is never caught here:
         # it propagates at once, and the request may already have been applied by the daemon.
-        state = CallState(call, self._retry, self._token, self._rng)
         while True:
             state.begin()
-            req = build_request(call, self._token, USER_AGENT)
+            token: Token | None = None
+            failed: KaiwenError | None = None
+            try:
+                token = await _async_provider(self._provider, self._timeout) if self._provider is not None else self._token
+            except ProviderFailure as pf:
+                failed = state.credential_failed(pf.why).error
+            if failed is not None:
+                raise failed
+            stop = state.credential(token)
+            if stop is not None:
+                raise stop.error
+            req = build_request(call, token, USER_AGENT)
             log.debug("request %s %s attempt=%d", req["method"], req["url"], state.attempt)
+            state.in_flight = True
             try:
                 resp = await self._http.request(**req)
             except Exception as exc:
+                state.in_flight = False
                 step = state.on_exception(exc)
             else:
+                state.in_flight = False
                 log.debug("response %s attempt=%d", resp.status_code, state.attempt)
                 step = state.on_response(resp.status_code, resp.headers, resp.content)
+            finally:
+                req = {}  # the request holds the Authorization header: do not leave it in the frame of a raised error
             if isinstance(step, Done):
                 return step.value
             if isinstance(step, Fail):
                 raise step.error
             log.debug("retrying after %.2fs (%s)", step.delay, step.why)
-            await self._sleep(step.delay)
+            failed = None
+            try:
+                await self._sleep(step.delay)
+            except Exception as exc:
+                failed = state.on_backoff_failure(exc)
+            if failed is not None:
+                raise failed
 
     async def _ensure_compatible(self) -> None:
         if not self._verify or self._compat_ok:
@@ -245,8 +350,13 @@ def _paginate(fetch: Callable[[str | None, int], Any], max_items: int, page_size
     cursor: str | None = None
     seen: set[str] = set()
     remaining, pages = max_items, 0
+    scope = CredentialScope()  # one principal for the whole walk
     while remaining > 0:
-        page = fetch(cursor, min(page_size, remaining))
+        marker = PAGE_SCOPE.set(scope)
+        try:
+            page = fetch(cursor, min(page_size, remaining))
+        finally:
+            PAGE_SCOPE.reset(marker)
         pages += 1
         for item in page.items[:remaining]:
             remaining -= 1
@@ -261,8 +371,13 @@ async def _apaginate(fetch: Callable[[str | None, int], Any], max_items: int, pa
     cursor: str | None = None
     seen: set[str] = set()
     remaining, pages = max_items, 0
+    scope = CredentialScope()  # one principal for the whole walk
     while remaining > 0:
-        page = await fetch(cursor, min(page_size, remaining))
+        marker = PAGE_SCOPE.set(scope)
+        try:
+            page = await fetch(cursor, min(page_size, remaining))
+        finally:
+            PAGE_SCOPE.reset(marker)
         pages += 1
         for item in page.items[:remaining]:
             remaining -= 1

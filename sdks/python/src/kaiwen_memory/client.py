@@ -45,6 +45,7 @@ class KaiwenMemory:
         port: int | None = None,
         token: str | Token | None = None,
         token_file: str | os.PathLike[str] | None = None,
+        token_provider: Any = None,
         allow_non_loopback: bool = False,
         timeout: float = 10.0,
         retry: RetryPolicy | None = None,
@@ -54,8 +55,16 @@ class KaiwenMemory:
         _rng: Any = None,
     ) -> None:
         self._base_url = resolve_base_url(base_url, port, allow_non_loopback)
+        if token_provider is not None:
+            if token is not None or token_file is not None:
+                raise ConfigurationError("pass only one of token=, token_file= and token_provider=")
+            if not callable(token_provider):
+                raise ConfigurationError("token_provider must be a callable returning the token")
         self._token = resolve_token(token, token_file)
+        self._has_provider = token_provider is not None
         extra: dict[str, Any] = {}
+        if token_provider is not None:
+            extra["token_provider"] = token_provider
         if _sleep is not None:
             extra["sleep"] = _sleep
         if _rng is not None:
@@ -78,7 +87,7 @@ class KaiwenMemory:
         self.admin = r.Admin(t)
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}(base_url={self._base_url!r}, authenticated={self._token is not None})"
+        return f"{type(self).__name__}(base_url={self._base_url!r}, authenticated={self._token is not None or self._has_provider})"
 
     __str__ = __repr__
 

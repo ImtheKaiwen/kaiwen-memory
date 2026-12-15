@@ -157,6 +157,20 @@ class UnknownOutcome(TransportError):
         self.server_code = server_code
 
 
+class CredentialContinuity(KaiwenError):
+    """A logical call was stopped because its credential could not be proven to be the one of its first attempt.
+
+    Raised when the ``token_provider`` returns another token, fails or times out before a retry of a write, or
+    before the next page of a paginated read. Nothing was sent after the stop. ``prior`` is the last error the
+    daemon answered for this call (if any); ``__cause__`` is a sanitized description, never a token. A write
+    that may already have been delivered raises :class:`UnknownOutcome` instead, with this error as its cause.
+    """
+
+    def __init__(self, message: str, *, prior: KaiwenError | None = None, **kw: Any) -> None:
+        super().__init__(message, **kw)
+        self.prior = prior
+
+
 _BY_CODE: dict[str, type[KaiwenError]] = {
     "INVALID_ARGUMENT": InvalidArgument,
     "UNAUTHENTICATED": Unauthenticated,

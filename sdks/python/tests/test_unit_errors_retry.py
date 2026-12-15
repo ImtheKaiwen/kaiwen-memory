@@ -87,9 +87,9 @@ def test_unknown_future_code_is_representable():
 
 
 @pytest.mark.parametrize("body", [b"", b"not json", b"[]", b'{"error": "x"}', b'{"error": {"message": "no code"}}', b'{"error": {"code": 7}}'])
-def test_non_envelope_errors_keep_status(body):
-    err = _state().error_from_response(502, {}, body)
-    assert type(err) is errors.DomainError and err.code == "HTTP_502" and err.status == 502
+def test_non_envelope_errors_are_not_errors_of_the_daemon(body):
+    # not the documented error object (string code and message): no daemon error is invented; the engine fails conservatively
+    assert _state().error_from_response(502, {}, body) is None
 
 
 def test_daemon_unavailable_is_not_not_found():
