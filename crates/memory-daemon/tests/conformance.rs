@@ -121,13 +121,14 @@ fn check(
     body: &Value,
     raw: &str,
 ) -> Result<(), String> {
-    const KNOWN: [&str; 8] = [
+    const KNOWN: [&str; 9] = [
         "status",
         "code",
         "equals",
         "length",
         "present",
         "absent",
+        "null",
         "contains",
         "not_contains",
     ];
@@ -181,6 +182,15 @@ fn check(
             let p = p.as_str().unwrap();
             if body.pointer(p).is_some_and(|v| !v.is_null()) {
                 return at(format!("{p} absent expected"));
+            }
+        }
+    }
+    // the key is PRESENT in the body and its value is JSON null (`absent` also accepts a missing key)
+    if let Some(ptrs) = expect["null"].as_array() {
+        for p in ptrs {
+            let p = p.as_str().unwrap();
+            if !body.pointer(p).is_some_and(Value::is_null) {
+                return at(format!("{p} must be present and null"));
             }
         }
     }
