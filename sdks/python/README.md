@@ -208,7 +208,7 @@ environment outside the repository (`generator.lock.txt` lists its dependencies)
 
 Python results were run by the author on 2026-12-15 (3.11.9, 3.12.13, 3.13.5, 3.14.2), local Windows
 only, against a real daemon `kaiwen-memory 0.1.0 (api v1, contract 1.1.0, vault schema 20)`; no Linux or
-macOS run. 3.10 and earlier are not supported (`httpx2` requires 3.11). Dependency floors `httpx2==2.18.0`,
+macOS run. Re-run on 2026-12-16 against a daemon built from the contract 1.2.0 commit: unit, mock and daemon suites (907 tests, packaging excluded) passed on 3.11.9, 3.12.13, 3.13.5 and 3.14.2 and on the dependency-floor environment (3.11.9 with httpx2 2.18.0, attrs 23.1.0, typing-extensions 4.5.0); the packaging test passed on 3.13. CI (`sdk-python`, ubuntu-latest, interpreters from the runner tool cache) runs 3.11, 3.12, 3.13 and 3.14 on every pull request; the dependency-floor run is local only. 3.10 and earlier are not supported (`httpx2` requires 3.11). Dependency floors `httpx2==2.18.0`,
 `attrs==23.1.0`, `typing-extensions==4.5.0` also passed on 3.11. Exact tested versions: `constraints-dev.txt`.
 The tests only check `_generated/GENERATION.json` and the catalogue table; the generated-layer drift check
 (`scripts/check_generated.py`) needs the external `openapi-python-client` and is not part of the test suite.

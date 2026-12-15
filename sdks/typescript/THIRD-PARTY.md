@@ -4,7 +4,7 @@ Status: experimental, unreleased (`0.1.0-dev.0`). Nothing here is published.
 
 ## Runtime dependencies of the published package
 
-**None.** `dependencies` is empty; the tarball contains only compiled SDK code, `LICENSE`, `README.md` and this file.
+**None.** `dependencies` is empty; the tarball (56 files in the 0.1.0-dev.0 `pack:tarball` output) contains only compiled SDK code (`dist/`), `package.json`, `LICENSE`, `README.md` and this file.
 The SDK uses Node.js built-ins only (`fetch`, `node:crypto`, `node:util`, `node:fs/promises`, `AbortSignal`).
 
 `@types/node` is an optional peer dependency: TypeScript consumers need it for the `.d.ts` files (`peerDependenciesMeta.optional`).

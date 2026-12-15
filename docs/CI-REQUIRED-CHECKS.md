@@ -16,15 +16,16 @@ A required check is identified by the exact job name as GitHub reports it. The n
 | `sdk python <version> (ubuntu-latest)`, one per interpreter in the final `sdk-python` matrix | `.github/workflows/sdk-python.yml` | proposed | after the workflow is on `main` and has passed there |
 | `frontend (ubuntu-latest)` | `.github/workflows/frontend.yml` | proposed | after the workflow is on `main` and has passed there |
 
-Python rows (to be completed from the final matrix of `sdk-python.yml`; the job name is `sdk python ${{ matrix.python }} (ubuntu-latest)`). The matrix on the candidate branch at the time of writing was `3.11` and `3.13`, but it is being finalised elsewhere, so the list below is deliberately left open:
+Python rows: the job name is `sdk python ${{ matrix.python }} (ubuntu-latest)`; the final matrix in `.github/workflows/sdk-python.yml` is `3.11`, `3.12`, `3.13`, `3.14` (all four present in the ubuntu-latest runner tool cache; first green on the candidate branch in run 49653551420):
 
 | Interpreter | Exact check name | Confirmed against the final workflow? |
 |---|---|---|
-| (fill in) | `sdk python <version> (ubuntu-latest)` | no |
-| (fill in) | `sdk python <version> (ubuntu-latest)` | no |
-| (add rows as needed) | | |
+| 3.11 | `sdk python 3.11 (ubuntu-latest)` | yes |
+| 3.12 | `sdk python 3.12 (ubuntu-latest)` | yes |
+| 3.13 | `sdk python 3.13 (ubuntu-latest)` | yes |
+| 3.14 | `sdk python 3.14 (ubuntu-latest)` | yes |
 
-**Open item before these checks can be required:** at the time of writing `sdk-typescript.yml` and `sdk-python.yml` still carry a workflow-level `pull_request.paths` filter. They must lose it (same reasoning as below) before they are added to the ruleset; `frontend.yml` already lost it in this branch.
+Workflow-level path filters: removed from all three workflows (`sdk-typescript.yml` and `sdk-python.yml` on their own candidate branches, `frontend.yml` here), so every pull request reports every check.
 
 ## Action and toolchain sources
 
@@ -44,7 +45,7 @@ The repository allow-list admits only `actions/checkout`. No `setup-*` action is
 A required status check that the workflow never reports because a `paths` filter skipped the whole workflow stays at "Expected, waiting for status" and blocks the merge of every pull request that does not touch those paths (a docs-only PR would wait forever). The alternatives:
 
 * A path filter plus an aggregate "always runs" job that reports success when the real jobs were skipped risks reporting a skipped check as success, and adds a second place where the logic can drift.
-* **Recommendation (adopted for `frontend.yml`; to be applied to the SDK workflows): no path filters; the jobs always run.** The cost is a few minutes of runner time on documentation-only pull requests, and `concurrency` already cancels superseded runs. If cost ever matters, filter inside the job (steps skipped, job still reports) rather than at workflow level, and review that design first.
+* **Recommendation (adopted for all three workflows): no path filters; the jobs always run.** The cost is a few minutes of runner time on documentation-only pull requests, and `concurrency` already cancels superseded runs. If cost ever matters, filter inside the job (steps skipped, job still reports) rather than at workflow level, and review that design first.
 
 ## Ruleset migration order
 

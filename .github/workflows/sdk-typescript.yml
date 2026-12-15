@@ -5,7 +5,6 @@ name: sdk-typescript
 # Synthetic throw-away vaults only. Read-only token; no secrets; nothing is published.
 on:
   pull_request:
-    paths: ["sdks/typescript/**", "sdks/fixtures/**", "contracts/**", "crates/**", "Cargo.lock", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", ".github/workflows/sdk-typescript.yml"]
   push:
     branches: [main]
 
@@ -70,3 +69,10 @@ jobs:
         run: |
           pnpm --filter @kaiwen-technologies/memory run pack:tarball
           pnpm --filter @kaiwen-technologies/memory run consumer-smoke
+      # clean-checkout proof: `check` must work without a prebuilt dist/ (order: drift, build, typecheck, tests)
+      - name: Aggregate check from a clean dist
+        run: |
+          rm -rf sdks/typescript/dist
+          pnpm --filter @kaiwen-technologies/memory run check
+        env:
+          KAIWEN_MEMORY_BIN: ${{ github.workspace }}/target/debug/kaiwen-memory
