@@ -181,6 +181,12 @@ function waitFor<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T>
   });
 }
 
+/** Removes the credential and any `Bearer ...` from text that came from outside (daemon messages, transport errors). */
+export function redact(text: string, token?: string): string {
+  if (token !== undefined && token !== '') text = text.split(token).join('[REDACTED]');
+  return text.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
+}
+
 /** A copy of an error for a `cause` chain: name, message (credential removed), `code`/`kind` and a sanitized cause. Never the request, headers or original object. */
 export function sanitizeCause(err: unknown, token?: string, depth = 0): Error | undefined {
   if (err === undefined || err === null) return undefined;
@@ -435,7 +441,14 @@ export class HttpCore {
       }
 
       const retryAfterMs = parseRetryAfter(res.headers['retry-after']);
-      const apiError = makeKaiwenError({ ...parsed, status: res.status, retryAfterMs });
+      const apiError = makeKaiwenError({
+        ...parsed,
+        message: redact(parsed.message, token),
+        field: typeof parsed.field === 'string' ? redact(parsed.field, token) : null,
+        items: parsed.items ? parsed.items.map((i) => redact(i, token)) : null,
+        status: res.status,
+        retryAfterMs,
+      });
       lastApiError = apiError;
       const cls = classifyErrorResponse(res.status, parsed.code);
       if (cls !== 'never' && attempt < maxAttempts && (retryAfterMs === undefined || retryAfterMs <= this.#retry.maxRetryAfterMs)) {

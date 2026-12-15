@@ -62,6 +62,16 @@ describe('credential exposure (mock)', () => {
     }
   });
 
+  it('a daemon message, field and items that echo the token or a Bearer value are scrubbed', async () => {
+    const { c } = mk([apiError(400, 'INVALID_ARGUMENT', { field: `h ${TOKEN}`, items: [`Bearer ${OTHER}`, TOKEN] })]);
+    const e = await c.memories.create('ws', { title: 'x' }).then(() => undefined, (x) => x);
+    expect((e as Error).message).toBe('mock INVALID_ARGUMENT');
+    const e2 = await mk([apiError(400, 'INVALID_ARGUMENT', { message: `echo ${TOKEN} Bearer ${OTHER}` })]).c.memories.get('ws', 'm1').then(() => undefined, (x) => x);
+    expect((e2 as Error).message).toBe('echo [REDACTED] Bearer [REDACTED]');
+    audit(e, [TOKEN, OTHER]);
+    audit(e2, [TOKEN, OTHER]);
+  });
+
   it('a failing token provider is not chained (its error may hold the credential)', async () => {
     const { c } = mk([MEM], () => { throw Object.assign(new Error(`cannot refresh ${OTHER}`), { token: OTHER }); });
     const e = await c.memories.get('ws', 'm1').then(() => undefined, (x) => x);
