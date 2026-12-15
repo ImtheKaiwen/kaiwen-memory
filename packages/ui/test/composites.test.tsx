@@ -411,6 +411,20 @@ describe('CommandPalette', () => {
     expect(screen.getByText('No results')).toBeInTheDocument();
   });
 
+  it('the search field has focus as soon as the palette is open, before any animation frame (no lost first key)', async () => {
+    // Base UI focuses the dialog content in an animation frame; hold every frame back to prove we do not rely on it
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<Demo onSelect={onSelect} />);
+    const input = await screen.findByRole('combobox');
+    expect(input, `active element: ${document.activeElement?.tagName}`).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{Enter}');
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
+  });
+
   it('arrow keys move the active option (aria-activedescendant), Enter selects and closes', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
