@@ -52,9 +52,32 @@ Classes: **P** official primitive (transcribed base-vega source), **B** official
 | virtual-list.tsx | C | Kept: `@tanstack/react-virtual` with a focusable scroller and `aria-posinset`/`aria-setsize`. | shadcn has no virtual list; TanStack Virtual is the library the official data-table documentation points to for large lists. Justification: rung 5, nothing official exists. |
 | command-palette.tsx | C | Kept as a **justified custom** (CP-1), now composed from official **Dialog**, **InputGroup** and **Kbd**. | See CP-1. |
 
-### CP-1: command palette decision
+### CP-1: command palette decision (re-evaluated 2026-12-16 against the current registry)
 
-The official base-vega **command** item (`https://ui.shadcn.com/r/styles/base-vega/command.json`) depends on `cmdk`, which depends on Radix packages. Radix is forbidden here (lint rule and test). The Base UI-compatible official alternatives are **combobox** (`@base-ui/react`, popup based) and Dialog; a combobox popup is not an inline, always-open, grouped command list, and the official Base UI Autocomplete/Combobox inline list needs separate evaluation (focus, IME, grouped results, live region). Until that evaluation, the palette keeps its audited ARIA 1.2 combobox/listbox (IME guard, scroll-into-view, EN/TR strings, axe-tested) inside the official Dialog. Re-evaluate when shadcn publishes a Base UI-native command, or when the Base UI Combobox inline mode is verified against `packages/ui/test/composites.test.tsx`. Not a new dependency, not a competing library.
+Evaluated in the order of the shadcn-first ladder against `https://ui.shadcn.com/r/styles/base-vega/command.json` (re-fetched 2026-12-16):
+
+1. **Official `command`**: still depends on `cmdk` (registry `dependencies: ["cn", "cmdk"]`), which depends on Radix packages. Radix is forbidden (lint rule and test). Not adopted.
+2. **Official Base UI composition**: `combobox` (popup based, `Combobox*` parts, `@base-ui/react` only) is the registry's Base UI-native picker; `@base-ui/react@1.9.0` also ships `Autocomplete` with an `inline` mode (types inspected, not spiked). Neither was adopted for the palette: they model a field plus a popup list, not an always-open grouped command list in a Dialog, and replacing the audited orchestration (IME guard on `isComposing`, Home/End, wrap-around skipping disabled rows, `aria-activedescendant`, results live region, field focused before any animation frame, a fresh body per opening) would need a behavioural spike against `packages/ui/test/composites.test.tsx`. That spike has not been done; `combobox` is still a candidate for entity pickers.
+3. **Custom orchestration kept**, now carrying the official command visuals: the class strings of the official `Command`, `CommandDialog`, `CommandInput`, `CommandList`, `CommandEmpty`, `CommandGroup`, `CommandItem` and `CommandShortcut` (rounded-xl surface with `p-1`, input row as a quiet `InputGroup` `h-8 border-input/30 bg-input/30`, list `no-scrollbar max-h-72 scroll-py-1 overflow-y-auto`, group headings `px-2 py-1.5 text-xs font-medium text-muted-foreground`, rows `px-2 py-1.5` with `data-selected:bg-muted`, shortcut as muted text). The former native scrollbar with arrow buttons, the heavy full-width bottom border and the non-official spacing are gone. The official list uses native scrolling with a hidden scrollbar (`no-scrollbar`, defined by the official `shadcn/tailwind.css`); this follows the official command rather than a visible ScrollArea. Not a new dependency, not a competing library.
+
+Re-evaluate when shadcn publishes a Base UI-native command, or after the combobox/autocomplete spike above.
+
+### 2.2a WP-E: component-by-component audit against the registry (2026-12-16)
+
+Method: every file in `packages/ui/src/components/ui` was compared with the raw `base-vega` registry JSON (token-level diff after removing comments, imports, `"use client"`, quotes, semicolons and the registry `IconPlaceholder`). Findings:
+
+| Component(s) | Deviation found | Decision |
+| --- | --- | --- |
+| all 34 | No class, variant, padding, radius, animation or focus-state difference. `cn-menu-target`, `cn-menu-translucent`, `cn-rtl-flip` are unresolved style placeholders in the registry JSON (the CLI resolves them per style); kept verbatim, they are no-ops here | Kept official |
+| accordion | **Deviation**: the icons lost `data-slot="accordion-trigger-icon"` when `IconPlaceholder` was replaced by lucide icons, so `ml-auto size-4 text-muted-foreground` never applied (24 px icon, not pushed right, not muted) | Restored |
+| pagination | **Deviation**: previous/next icons lost `data-icon="inline-start|end"` | Restored |
+| (stylesheet) | **Deviation**: the official `@import "shadcn/tailwind.css"` was missing: no `animate-accordion-*` keyframes, no `data-open`/`data-closed`/`data-disabled`/`data-active`/`data-horizontal`/`data-vertical`/`data-selected` custom variants (ScrollArea scrollbar sizing, `data-horizontal:`/`data-vertical:` rules and the `data-selected:` palette rows relied on them), no `no-scrollbar` | Transcribed unchanged to `src/styles/shadcn-tailwind.css` (no `shadcn` package dependency) |
+| dialog, sheet, pagination, spinner, toast, field, input-group... | Documented product requirement: built-in English strings (`Close`, `Previous`, `Next`, `Loading`, `Close toast`, `More pages`) became required props so EN and TR come from the app; `showCloseButton` became `closeLabel`; `aria-hidden` on decorative icons; `role="link"` on the pagination anchor; `aria-label` required on `Pagination` | Kept (documented, accessibility and i18n) |
+| select | `alignItemWithTrigger` default is `true` in the official source and is kept; the official `select-example` uses both values. The showcase passes `alignItemWithTrigger={false}` so the popup opens below the trigger without covering it | Official default kept; example uses the supported prop |
+| dropdown-menu | Compared separately: identical to the official source (Menu positioner, `sideOffset=4`, no item-aligned mode) | Kept |
+| composites (command-palette, confirmation-dialog, data-table, filter-bar, form-field, search-input, state-panel, status-indicator, virtual-list) | Not registry items; see section 2.2 | Kept (CP-1 for the palette) |
+
+Added: official `collapsible` (separate component; no dependency).
 
 ### 2.3 Other files
 
