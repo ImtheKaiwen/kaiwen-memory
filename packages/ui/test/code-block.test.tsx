@@ -97,6 +97,12 @@ describe('Code Block (official shadcn base-vega, Shiki)', () => {
     expect(pre.tabIndex).toBe(0); // keyboard-scrollable
   });
 
+  it('treats inherited object keys as unknown languages instead of failing', async () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      await expect(loadHighlighter(name)).resolves.toBeNull();
+    }
+  });
+
   it('falls back to plain escaped text for an unknown language', async () => {
     const code = 'let a = 1 < 2 && "x";';
     const { container } = render(<Sample code={code} language="cobol" />);
