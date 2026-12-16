@@ -27,7 +27,7 @@ Classes: **P** official primitive (transcribed base-vega source), **B** official
 
 ### 2.0 Count of adopted official components
 
-**34** official shadcn/ui `base-vega` components are adopted in `packages/ui/src/components/ui` (verified 2026-12-16: 34 `.tsx` files, each with a `// Provenance: shadcn/ui "base-vega"` header and the upstream MIT licence and copyright line; the maintainer's figure of 34 matches). List: accordion, alert, alert-dialog, badge, button, button-group, card, checkbox, dialog, dropdown-menu, empty, field, input, input-group, kbd, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet, skeleton, spinner, switch, table, tabs, textarea, toast, toggle, toggle-group, tooltip. The composites in `src/components/composites` are not counted (project wrappers, `CommandPalette` and `VirtualList` are the justified customs).
+**60** official shadcn/ui `base-vega` components are adopted (34 on 2026-12-15, `collapsible` and 25 more on 2026-12-16; the list below is the original 34, the complete list is section 6) in `packages/ui/src/components/ui` (34 at 2026-12-16, 60 after the second adoption: 60 `.tsx` files, each with a `// Provenance: shadcn/ui "base-vega"` header and the upstream MIT licence and copyright line; the maintainer's figure of 34 matches). List: accordion, alert, alert-dialog, badge, button, button-group, card, checkbox, dialog, dropdown-menu, empty, field, input, input-group, kbd, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet, skeleton, spinner, switch, table, tabs, textarea, toast, toggle, toggle-group, tooltip. The composites in `src/components/composites` are not counted (project wrappers, `CommandPalette` and `VirtualList` are the justified customs).
 
 ### 2.1 Official primitives (`src/components/ui`)
 
@@ -104,6 +104,8 @@ The showcase is internal (not a product page), synthetic data only, and not part
 
 ## 3. Coverage matrix for upcoming needs
 
+> Superseded on 2026-12-16 by the final per-entry status in section 6 (most items marked "later" below were adopted in the second adoption). Kept as the record of the 2026-12-15 analysis.
+
 "Verified" means the item exists in the base-vega registry listing fetched 2026-12-15 at `https://ui.shadcn.com/r/styles/base-vega/<item>.json`. "Extra deps" lists npm packages beyond the ones already installed; registry dependencies are other shadcn items.
 
 | Need | Base-vega item (verified) | Extra npm deps | Registry deps | Decision |
@@ -163,3 +165,82 @@ Blocks listed in the base-vega registry (`registry:block`) and the documented pa
 | Navigation variants | `sidebar-03`, `sidebar-05` (collapsible submenus), `sidebar-10` (popover), `sidebar-13` (dialog) | Candidates for narrow-width navigation. |
 
 Not run: the shadcn CLI, any block installation, `https://ui.shadcn.com/blocks` page rendering (the registry listing was used as the source of truth).
+
+## 6. Final per-entry status (2026-12-16, 68 entries)
+
+Source: the catalogue inventory of 2026-12-16 (66 live docs entries plus the registry-only `sonner` and `form`). Counts: EXISTING_OFFICIAL_VERIFIED 35, ADOPTED_OFFICIAL 25, BLOCKED_DEPENDENCY_APPROVAL 2, BLOCKED_COMPATIBILITY 2, DOCUMENTED_PATTERN 3, ADOPTED_OFFICIAL_COMPOSITION 1. Local-only items (not catalogue entries): the composites of section 2.2 (CommandPalette, ConfirmationDialog, DataTable, FilterBar, FormField, SearchInput, StatePanel and state presets, StatusIndicator, VirtualList), the `use-mobile` hook (registry hook used by Sidebar) and `shadcn-tailwind.css`. Official docs: `https://ui.shadcn.com/docs/components/base/<name>`. The `/preview` showcase lists every entry with its status and shows a working official-pattern example for each adopted one.
+
+| Entry | Status | Note |
+| --- | --- | --- |
+| accordion | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| alert | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| alert-dialog | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| aspect-ratio | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| attachment | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| avatar | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| badge | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| breadcrumb | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| bubble | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| button | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| button-group | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| calendar | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| card | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| carousel | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| chart | BLOCKED_DEPENDENCY_APPROVAL | Needs recharts 3.8.0 (38 transitive packages): founder approval (A2) required |
+| checkbox | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| code-block | BLOCKED_DEPENDENCY_APPROVAL | Needs shiki 4.6.1 (44 transitive packages, WASM): founder approval (A2) required |
+| collapsible | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| combobox | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| command | BLOCKED_COMPATIBILITY | Needs cmdk (Radix). CommandPalette custom kept (CP-1) |
+| context-menu | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| data-table | DOCUMENTED_PATTERN | Official Table + TanStack Table pattern kept (cursor pagination DataTable composite). @tanstack/react-table stays 8.21.3; the docs now show v9, no upgrade |
+| date-picker | ADOPTED_OFFICIAL_COMPOSITION | Popover + Calendar composition (official docs pattern), showcase section Inputs and pickers; no registry item |
+| dialog | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| direction | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| drawer | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| dropdown-menu | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| empty | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| field | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| hover-card | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| input | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| input-group | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| input-otp | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| item | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| kbd | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| label | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| marker | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| menubar | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| message | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| message-scroller | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| native-select | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| navigation-menu | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| pagination | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| popover | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| progress | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| questionnaire | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| radio-group | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| resizable | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| scroll-area | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| select | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| separator | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| sheet | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| sidebar | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| skeleton | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| slider | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| spinner | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| switch | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| table | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| tabs | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| textarea | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| toast | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| toggle | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| toggle-group | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| tooltip | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
+| trace | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
+| typography | DOCUMENTED_PATTERN | Docs-only utility-class examples; reproduced as a composition in the showcase, no primitive |
+| sonner | BLOCKED_COMPATIBILITY | Second toast library plus next-themes. Base UI toast kept |
+| form | DOCUMENTED_PATTERN | Registry stub without files; FormField composite over Field covers it |
+
+### 6.1 Adaptations common to the 25 components adopted on 2026-12-16
+
+Provenance header, import paths, lucide icons for `IconPlaceholder` (with `data-slot`/`data-icon` attributes kept and `aria-hidden`), no `"use client"`. Built-in English strings became required props (carousel previous/next `label`, sidebar `mobileTitle`/`mobileDescription` and trigger/rail `label`, breadcrumb `aria-label` and ellipsis `label`, message-scroller button `label`, questionnaire button children); Calendar text comes from the `locale` prop (date-fns) and the `@shadcn/react` Questionnaire primitive accepts translated `children` for progress and errors. Two official hooks needed an eslint exemption (`react-hooks/set-state-in-effect`, carousel and use-mobile), kept as transcribed. New exact dependencies (all MIT, A0): input-otp 1.5.0, embla-carousel-react 8.6.0, react-resizable-panels 4.27.2, react-day-picker 10.0.2, date-fns 4.4.0, @shadcn/react 0.3.1; details and publication dates in `packages/config/THIRD-PARTY.md`. Items whose newest release was under 7 days old at the time were pinned one release back (react-day-picker 10.0.3 and react-resizable-panels 4.27.3/4.27.4 were inside the cooldown). The Drawer is Base UI native (no vaul).
