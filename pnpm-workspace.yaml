@@ -32,5 +32,7 @@ allowBuilds:
   esbuild: false
 
 # Keep one @types/react (peer ranges would otherwise resolve to a release younger than the release-age cooldown).
+# recharts (official Chart) requires es-toolkit ^1.39.3; 1.54.0 was under the 7-day release-age cooldown on 2026-12-17.
 overrides:
   '@types/react': 19.3.3
+  es-toolkit: 1.53.2
