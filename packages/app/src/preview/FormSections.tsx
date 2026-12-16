@@ -84,7 +84,7 @@ export function FormsSection() {
               <SelectTrigger id={c.id} className="w-full">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent alignItemWithTrigger={false}>
                 {kinds.map((k) => (
                   <SelectItem key={k.value} value={k.value}>
                     {k.label}
@@ -117,7 +117,7 @@ export function FormsSection() {
             <SelectTrigger aria-label={t('preview.forms.filterKind')}>
               <SelectValue placeholder={t('preview.forms.filterKind')} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent alignItemWithTrigger={false}>
               {kinds.map((k) => (
                 <SelectItem key={k.value} value={k.value}>
                   {k.label}
@@ -211,7 +211,7 @@ export function ValidationSection() {
               >
                 <SelectValue placeholder={t('preview.forms.selectPlaceholder')} />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent alignItemWithTrigger={false}>
                 {kinds.map((k) => (
                   <SelectItem key={k.value} value={k.value}>
                     {k.label}

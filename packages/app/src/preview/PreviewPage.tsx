@@ -78,7 +78,7 @@ function Controls() {
         <SelectTrigger aria-label={t('theme.label')} size="sm">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent alignItemWithTrigger={false}>
           {themes.map((i) => (
             <SelectItem key={i.value} value={i.value}>
               {i.label}
@@ -96,7 +96,7 @@ function Controls() {
         <SelectTrigger aria-label={t('locale.label')} size="sm">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent alignItemWithTrigger={false}>
           {locales.map((i) => (
             <SelectItem key={i.value} value={i.value}>
               {i.label}
