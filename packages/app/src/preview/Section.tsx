@@ -9,13 +9,45 @@ export function SyntheticBadge() {
   return <Badge variant="outline">{t('common.syntheticData')}</Badge>;
 }
 
+function useReady(id: string, deferred: boolean, host: HTMLElement | null): boolean {
+  const [seen, setSeen] = React.useState(false);
+  const [hashed, setHashed] = React.useState(() => window.location.hash === `#${id}`);
+  React.useEffect(() => {
+    const onHash = () => setHashed(window.location.hash === `#${id}`);
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [id]);
+  React.useEffect(() => {
+    if (!deferred || !host || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setSeen(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '800px 0px' },
+    );
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [deferred, host]);
+  return !deferred || seen || hashed || typeof IntersectionObserver === 'undefined';
+}
+
 export function Section({
   id,
   synthetic = true,
   frame = true,
+  deferred = false,
   children,
 }: {
   id: SectionId;
+  /**
+   * Render the content only when the section is near the viewport (or targeted by the URL hash). The heading and the
+   * section element exist from the start, so navigation links and shortcuts keep working. Used by the heavy gallery
+   * sections so that the page does not mount every example at once.
+   */
+  deferred?: boolean;
   /** Wrap the content in one neutral card. Gallery sections pass `false`: every `Example` is its own card. */
   frame?: boolean;
   /** Sections that show synthetic data carry the "synthetic preview data" label. */
@@ -24,8 +56,10 @@ export function Section({
 }) {
   const { t } = useTranslation();
   const headingId = `section-${id}-title`;
+  const [host, setHost] = React.useState<HTMLElement | null>(null);
+  const ready = useReady(id, deferred, host);
   return (
-    <section id={id} aria-labelledby={headingId} className="min-w-0 scroll-mt-24">
+    <section ref={setHost} id={id} aria-labelledby={headingId} className="min-w-0 scroll-mt-24">
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h2
           id={headingId}
@@ -46,7 +80,7 @@ export function Section({
             : 'grid min-w-0 grid-cols-1 gap-6'
         }
       >
-        {children}
+        {ready ? children : <div aria-hidden="true" className="min-h-48" />}
       </div>
     </section>
   );

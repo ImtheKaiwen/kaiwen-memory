@@ -94,7 +94,7 @@ function DirectionExample() {
       <DirectionProvider direction={direction}>
         <div dir={direction} className="grid gap-4">
           <Slider aria-label={t('preview.gallery.inputs.slider')} defaultValue={[40]} />
-          <Breadcrumb aria-label={t('preview.gallery.display.breadcrumb')}>
+          <Breadcrumb aria-label={t('preview.gallery.inputs.rtlBreadcrumb')}>
             <BreadcrumbList>
               <BreadcrumbItem>
                 <BreadcrumbLink href="#inputs">
@@ -115,20 +115,21 @@ function DirectionExample() {
   );
 }
 
-export function InputsSection() {
+export function InputsSection({ deferred = false }: { deferred?: boolean }) {
   const { t } = useTranslation();
   const locale = useDateLocale();
   const [range, setRange] = React.useState<
     { from: Date | undefined; to?: Date | undefined } | undefined
   >();
   return (
-    <Section id="inputs" frame={false}>
+    <Section id="inputs" frame={false} deferred={deferred}>
       <Example slug="combobox" name="Combobox">
         <Field className="max-w-xs">
           <FieldLabel htmlFor="gallery-combobox">{t('preview.gallery.inputs.combobox')}</FieldLabel>
           <Combobox items={FRUITS as unknown as string[]}>
             <ComboboxInput
               id="gallery-combobox"
+              triggerLabel={t('preview.gallery.inputs.comboboxToggle')}
               placeholder={t('preview.gallery.inputs.comboboxPlaceholder')}
             />
             <ComboboxContent>

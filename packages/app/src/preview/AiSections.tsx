@@ -164,11 +164,11 @@ function MessageScrollerExample() {
   );
 }
 
-export function AiSection() {
+export function AiSection({ deferred = false }: { deferred?: boolean }) {
   const { t } = useTranslation();
   const [files, setFiles] = React.useState(['a', 'b']);
   return (
-    <Section id="ai" frame={false}>
+    <Section id="ai" frame={false} deferred={deferred}>
       <Example slug="bubble" name="Bubble">
         <div className="flex w-full max-w-md flex-col gap-4">
           {BUBBLE_VARIANTS.map((variant) => (

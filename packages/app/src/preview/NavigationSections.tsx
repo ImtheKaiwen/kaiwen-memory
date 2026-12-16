@@ -52,11 +52,11 @@ import { HomeIcon, InboxIcon, SettingsIcon } from 'lucide-react';
 import * as React from 'react';
 import { Example, Section } from './Section';
 
-export function NavigationSection() {
+export function NavigationSection({ deferred = false }: { deferred?: boolean }) {
   const { t } = useTranslation();
   const [showHidden, setShowHidden] = React.useState(false);
   return (
-    <Section id="navigation" frame={false}>
+    <Section id="navigation" frame={false} deferred={deferred}>
       <Example slug="navigation-menu" name="Navigation Menu" className="min-h-44">
         <NavigationMenu aria-label={t('preview.gallery.navigation.menuLabel')}>
           <NavigationMenuList>
@@ -189,10 +189,10 @@ export function NavigationSection() {
   );
 }
 
-export function PanelsSection() {
+export function PanelsSection({ deferred = false }: { deferred?: boolean }) {
   const { t } = useTranslation();
   return (
-    <Section id="panels" frame={false}>
+    <Section id="panels" frame={false} deferred={deferred}>
       <Example slug="resizable" name="Resizable">
         <ResizablePanelGroup
           orientation="horizontal"

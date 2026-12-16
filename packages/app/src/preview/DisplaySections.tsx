@@ -32,7 +32,6 @@ import {
   ItemDescription,
   ItemGroup,
   ItemMedia,
-  ItemSeparator,
   ItemTitle,
   ScrollArea,
   Separator,
@@ -101,10 +100,10 @@ function TypographyExample() {
   );
 }
 
-export function DisplaySection() {
+export function DisplaySection({ deferred = false }: { deferred?: boolean }) {
   const { t } = useTranslation();
   return (
-    <Section id="display" frame={false}>
+    <Section id="display" frame={false} deferred={deferred}>
       <Example slug="card" name="Card">
         <Card className="w-full max-w-sm">
           <CardHeader>
@@ -147,7 +146,7 @@ export function DisplaySection() {
       </Example>
       <Example slug="item" name="Item">
         <ItemGroup className="max-w-md">
-          <Item variant="outline">
+          <Item variant="outline" role="listitem">
             <ItemMedia variant="icon">
               <FileTextIcon aria-hidden="true" />
             </ItemMedia>
@@ -161,8 +160,7 @@ export function DisplaySection() {
               </Button>
             </ItemActions>
           </Item>
-          <ItemSeparator />
-          <Item variant="muted" size="sm">
+          <Item variant="muted" size="sm" role="listitem">
             <ItemMedia variant="icon">
               <InboxIcon aria-hidden="true" />
             </ItemMedia>

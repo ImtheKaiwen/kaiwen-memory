@@ -190,11 +190,11 @@ export default function PreviewPage() {
           <ValidationSection />
           <OverlaysSection />
           <MenusSection />
-          <DisplaySection />
-          <InputsSection />
-          <NavigationSection />
-          <PanelsSection />
-          <AiSection />
+          <DisplaySection deferred />
+          <InputsSection deferred />
+          <NavigationSection deferred />
+          <PanelsSection deferred />
+          <AiSection deferred />
           <FeedbackSection />
           <StatesSection />
           <StatusSection />
