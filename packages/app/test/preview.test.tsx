@@ -397,6 +397,16 @@ describe('component gallery (deferred sections)', () => {
         ).toBeInTheDocument();
       }
       expect(within(section).getAllByText('January to June 2026').length).toBeGreaterThan(0);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('combobox', { name: 'Language' }));
+      await user.click(await screen.findByRole('option', { name: 'Türkçe' }));
+      await waitFor(() =>
+        expect(within(section).getAllByText('Ocak – Haziran 2026').length).toBeGreaterThan(0),
+      );
+      expect(within(section).getAllByText('Bu ay %5,2 artış (sentetik)').length).toBe(6);
+      expect(
+        within(section).getByRole('heading', { level: 3, name: 'Chart · Pie' }),
+      ).toBeInTheDocument();
     } finally {
       window.location.hash = '';
     }
