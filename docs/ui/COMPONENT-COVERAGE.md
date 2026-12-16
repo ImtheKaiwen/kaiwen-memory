@@ -1,6 +1,6 @@
 # UI component coverage and shadcn-first policy
 
-> **Status:** WP-06G reconciliation (2026-12-15). Registry data was fetched from `https://ui.shadcn.com/r/styles/base-vega/registry.json` (221 items) on 2026-12-15; nothing here was taken from memory. Block entries are candidates only: no visual design, palette or product page is adopted.
+> **Status:** WP-06G, updated 2026-12-16 (60 official components adopted, 68 catalogue entries classified, section 6). Registry data was fetched from `https://ui.shadcn.com/r/styles/base-vega/registry.json` (221 items) and the per-item JSON on 2026-12-15 and 2026-12-16; nothing here was taken from memory. Block entries are candidates only: no visual design, palette or product page is adopted.
 
 ## 1. Policy: shadcn-first (permanent maintainer order)
 
@@ -27,7 +27,7 @@ Classes: **P** official primitive (transcribed base-vega source), **B** official
 
 ### 2.0 Count of adopted official components
 
-**60** official shadcn/ui `base-vega` components are adopted (34 on 2026-12-15, `collapsible` and 25 more on 2026-12-16; the list below is the original 34, the complete list is section 6) in `packages/ui/src/components/ui` (34 at 2026-12-16, 60 after the second adoption: 60 `.tsx` files, each with a `// Provenance: shadcn/ui "base-vega"` header and the upstream MIT licence and copyright line; the maintainer's figure of 34 matches). List: accordion, alert, alert-dialog, badge, button, button-group, card, checkbox, dialog, dropdown-menu, empty, field, input, input-group, kbd, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet, skeleton, spinner, switch, table, tabs, textarea, toast, toggle, toggle-group, tooltip. The composites in `src/components/composites` are not counted (project wrappers, `CommandPalette` and `VirtualList` are the justified customs).
+**60** official shadcn/ui `base-vega` components are adopted in `packages/ui/src/components/ui` (counted 2026-12-16: 60 `.tsx` files; 34 were adopted on 2026-12-15, `collapsible` and 25 more on 2026-12-16). Each file carries a `// Provenance: shadcn/ui "base-vega"` header with the upstream MIT licence and copyright line. The complete list with per-entry status is section 6; the 34 first-adoption files are listed in section 2.1. The composites in `src/components/composites` are not counted (project wrappers; `CommandPalette` and `VirtualList` are the justified customs).
 
 ### 2.1 Official primitives (`src/components/ui`)
 
@@ -68,7 +68,7 @@ Method: every file in `packages/ui/src/components/ui` was compared with the raw 
 
 | Component(s) | Deviation found | Decision |
 | --- | --- | --- |
-| all 34 | No class, variant, padding, radius, animation or focus-state difference. `cn-menu-target`, `cn-menu-translucent`, `cn-rtl-flip` are unresolved style placeholders in the registry JSON (the CLI resolves them per style); kept verbatim, they are no-ops here | Kept official |
+| the 35 components present on 2026-12-16 | No class, variant, padding, radius, animation or focus-state difference. `cn-menu-target`, `cn-menu-translucent`, `cn-rtl-flip` are unresolved style placeholders in the registry JSON (the CLI resolves them per style); kept verbatim, they are no-ops here | Kept official |
 | accordion | **Deviation**: the icons lost `data-slot="accordion-trigger-icon"` when `IconPlaceholder` was replaced by lucide icons, so `ml-auto size-4 text-muted-foreground` never applied (24 px icon, not pushed right, not muted) | Restored |
 | pagination | **Deviation**: previous/next icons lost `data-icon="inline-start|end"` | Restored |
 | (stylesheet) | **Deviation**: the official `@import "shadcn/tailwind.css"` was missing: no `animate-accordion-*` keyframes, no `data-open`/`data-closed`/`data-disabled`/`data-active`/`data-horizontal`/`data-vertical`/`data-selected` custom variants (ScrollArea scrollbar sizing, `data-horizontal:`/`data-vertical:` rules and the `data-selected:` palette rows relied on them), no `no-scrollbar` | Transcribed unchanged to `src/styles/shadcn-tailwind.css` (no `shadcn` package dependency) |
@@ -244,3 +244,9 @@ Source: the catalogue inventory of 2026-12-16 (66 live docs entries plus the reg
 ### 6.1 Adaptations common to the 25 components adopted on 2026-12-16
 
 Provenance header, import paths, lucide icons for `IconPlaceholder` (with `data-slot`/`data-icon` attributes kept and `aria-hidden`), no `"use client"`. Built-in English strings became required props (carousel previous/next `label`, sidebar `mobileTitle`/`mobileDescription` and trigger/rail `label`, breadcrumb `aria-label` and ellipsis `label`, combobox `triggerLabel`/`clearLabel`/chip `removeLabel` (the upstream icon-only buttons have no accessible name; axe flags them), message-scroller button `label`, questionnaire button children); Calendar text comes from the `locale` prop (date-fns) and the `@shadcn/react` Questionnaire primitive accepts translated `children` for progress and errors. Two official hooks needed an eslint exemption (`react-hooks/set-state-in-effect`, carousel and use-mobile), kept as transcribed. New exact dependencies (all MIT, A0): input-otp 1.5.0, embla-carousel-react 8.6.0, react-resizable-panels 4.27.2, react-day-picker 10.0.2, date-fns 4.4.0, @shadcn/react 0.3.1; details and publication dates in `packages/config/THIRD-PARTY.md`. Items whose newest release was under 7 days old at the time were pinned one release back (react-day-picker 10.0.3 and react-resizable-panels 4.27.3/4.27.4 were inside the cooldown). The Drawer is Base UI native (no vaul).
+
+## 7. Known deviations, shortcuts and verification limits (2026-12-16)
+
+* **Sidebar cookie removed.** The upstream `sidebar.tsx` writes `document.cookie = sidebar_state=...; max-age=7d` on every toggle. That contradicts "nothing is stored", so the write is removed (documented in the file's provenance header and in `packages/config/THIRD-PARTY.md`). The controlled (`open`/`onOpenChange`) and uncontrolled (`defaultOpen`) state API is unchanged; a test asserts that toggling writes no cookie. Persisting the state is a decision for the future application shell.
+* **Sidebar global shortcut (known, to reconcile).** Upstream registers a global Ctrl/Cmd+B shortcut on `window` while a `SidebarProvider` is mounted. It is kept as transcribed and must be reconciled with the shortcut registry of the future application shell (it conflicts with browsers and editors that use Ctrl+B).
+* **Verification limits.** The coordinator verified in a visible real browser: Select, Dropdown Menu, Accordion, Collapsible, Command Palette, Combobox, Scroll Area and Sheet, in light and dark, EN and TR, at 1280 px and 375 px (no horizontal overflow in the 23 showcase sections, no console errors). Mouse-click selection of the header Select options could not be reproduced in the automation tool; the keyboard path was verified. That mouse path is NOT_VERIFIED. Drawer, Hover Card, Carousel, Navigation Menu, Menubar, Context Menu, Resizable and the embedded Sidebar are covered by jsdom tests and axe only.
