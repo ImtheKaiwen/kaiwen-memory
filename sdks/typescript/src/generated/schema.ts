@@ -2552,7 +2552,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -2781,7 +2781,7 @@ export interface operations {
                     "application/json": components["schemas"]["HealthDto"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -2832,7 +2832,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -3203,7 +3203,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -3254,7 +3254,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -3413,7 +3413,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -3684,7 +3684,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -3846,7 +3846,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -4030,7 +4030,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -4104,7 +4104,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -4178,7 +4178,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -4376,7 +4376,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -4705,7 +4705,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -4875,7 +4875,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -4952,7 +4952,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -5208,7 +5208,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -5580,7 +5580,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -5831,7 +5831,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -6031,7 +6031,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -6341,7 +6341,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -6420,7 +6420,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -6497,7 +6497,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -6700,7 +6700,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -7102,7 +7102,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -7165,7 +7165,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -7421,7 +7421,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -7811,7 +7811,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -7961,7 +7961,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -8355,7 +8355,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */
@@ -8760,7 +8760,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Write queue or connection limit full (QUEUE_FULL): retry with backoff */
+            /** @description Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be */
             503: {
                 headers: {
                     /** @description Whole seconds to wait before retrying (at least 1). Sent with every RATE_LIMITED (429) and with the QUEUE_FULL (503) refusal of a connection over the connection limit. NOT sent with QUOTA_EXCEEDED or EVENT_QUOTA_EXCEEDED (429, a count quota does not clear by waiting) nor with the QUEUE_FULL (503) of a full write queue: retry those with your own backoff. Clients must treat the header as optional. */

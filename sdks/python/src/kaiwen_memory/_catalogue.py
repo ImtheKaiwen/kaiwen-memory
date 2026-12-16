@@ -6,9 +6,9 @@ with the catalogue so that drift fails the build.
 
 from __future__ import annotations
 
-CATALOGUE_SHA256 = "61a9e95145b44d72175eecdf8cd48cc3f14d00a66a555cf730b9f7744d75291d"
+CATALOGUE_SHA256 = "218dc58e6fb28e51cbd86d381db73f8abc696dfedec0aaa0f72706605500f0b8"
 API_VERSION = "v1"
-CONTRACT_VERSION = "1.2.0"
+CONTRACT_VERSION = "1.2.1"
 
 # operation_id -> (method, path, auth, retry, idempotency_key, expected_revision_required, cursor_pagination)
 OPERATIONS: dict[str, tuple[str, str, str, str, bool, bool, bool]] = {
