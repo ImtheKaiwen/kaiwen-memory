@@ -172,7 +172,7 @@ Source: the catalogue inventory of 2026-12-16 (66 live docs entries plus the reg
 | calendar | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
 | card | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
 | carousel | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
-| chart | BLOCKED_DEPENDENCY_APPROVAL | Needs recharts 3.8.0 (38 transitive packages): founder approval (A2) required |
+| chart | ADOPTED_OFFICIAL | Transcribed 2026-12-17 into packages/ui from the base-vega registry (SHA-256 606103f0...e31db) with recharts 3.8.0 + react-is 19.3.1 (38 new lockfile packages), Founder-scoped A2 authorisation 2026-12-17 (Recharts for the official Chart only); chart tokens added; no showcase example yet |
 | checkbox | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
 | code-block | BLOCKED_DEPENDENCY_APPROVAL | Needs shiki 4.6.1 (44 transitive packages, WASM): founder approval (A2) required |
 | collapsible | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
@@ -236,3 +236,7 @@ Provenance header, import paths, lucide icons for `IconPlaceholder` (with `data-
 * **Sidebar cookie removed.** The upstream `sidebar.tsx` writes `document.cookie = sidebar_state=...; max-age=7d` on every toggle. That contradicts "nothing is stored", so the write is removed (documented in the file's provenance header and in `packages/config/THIRD-PARTY.md`). The controlled (`open`/`onOpenChange`) and uncontrolled (`defaultOpen`) state API is unchanged; a test asserts that toggling writes no cookie. Persisting the state is a decision for the future application shell.
 * **Sidebar global shortcut (known, to reconcile).** Upstream registers a global Ctrl/Cmd+B shortcut on `window` while a `SidebarProvider` is mounted. It is kept as transcribed and must be reconciled with the shortcut registry of the future application shell (it conflicts with browsers and editors that use Ctrl+B).
 * **Verification limits.** The coordinator verified in a visible real browser: Select, Dropdown Menu, Accordion, Collapsible, Command Palette, Combobox, Scroll Area and Sheet, in light and dark, EN and TR, at 1280 px and 375 px (no horizontal overflow in the 23 showcase sections, no console errors). Mouse-click selection of the header Select options could not be reproduced in the automation tool; the keyboard path was verified. That mouse path is NOT_VERIFIED. Drawer, Hover Card, Carousel, Navigation Menu, Menubar, Context Menu, Resizable and the embedded Sidebar are covered by jsdom tests and axe only.
+
+### Chart
+
+* **Chart (2026-12-17).** `chart.tsx` differs from the registry file only in the `cn` import path, the removed `"use client"` directive, prettier formatting and the provenance header. The registry item does not ship the `--chart-1..5` colour variables; they were added to `tokens.css` (light and dark) and mapped as `--color-chart-1..5` in `index.css` with the official shadcn neutral theme values. The tests use a local `ResizeObserver` shim because jsdom has no layout.
