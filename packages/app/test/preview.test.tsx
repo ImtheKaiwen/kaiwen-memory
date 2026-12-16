@@ -26,7 +26,7 @@ describe('preview showcase', () => {
       expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
       expect(within(nav).getByRole('link', { name: title })).toHaveAttribute('href', `#${id}`);
     }
-    expect(SECTION_IDS).toHaveLength(16);
+    expect(SECTION_IDS).toHaveLength(23);
   });
 
   it('labels synthetic data sections with "Synthetic preview data"', async () => {
@@ -278,5 +278,52 @@ describe('catalogue usage', () => {
         offenders.push(`${f}: ${m[0]}`);
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('component gallery (deferred sections)', () => {
+  const deferred = ['display', 'inputs', 'navigation', 'panels', 'ai'] as const;
+
+  it('keeps the heavy sections unmounted until they are near the viewport, but navigable', async () => {
+    window.location.hash = '';
+    await openPreview();
+    for (const id of deferred) {
+      const section = document.getElementById(id)!;
+      expect(within(section).getByRole('heading', { level: 2 })).toBeInTheDocument();
+      expect(section.querySelector('[data-slot=example]')).toBeNull();
+    }
+  });
+
+  it.each(deferred)(
+    'the %s section renders its examples with docs links and no axe violations',
+    async (id) => {
+      window.location.hash = `#${id}`;
+      try {
+        await openPreview();
+        const section = document.getElementById(id)!;
+        await waitFor(() =>
+          expect(section.querySelectorAll('[data-slot=example]').length).toBeGreaterThan(0),
+        );
+        for (const link of within(section).getAllByRole('link', { name: /Official docs/ })) {
+          expect(link.getAttribute('href')).toMatch(
+            /^https:\/\/ui\.shadcn\.com\/docs\/components\/base\//,
+          );
+          expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+        }
+        await expectNoA11yViolations(section);
+      } finally {
+        window.location.hash = '';
+      }
+    },
+  );
+
+  it('the catalogue lists all 68 entries and every blocked entry has a reason', async () => {
+    await openPreview();
+    const section = document.getElementById('catalogue')!;
+    expect(within(section).getByRole('list', { name: 'Catalogue entries' }).children).toHaveLength(
+      68,
+    );
+    const blocked = document.getElementById('blocked')!;
+    expect(within(blocked).getAllByRole('link')).toHaveLength(4);
   });
 });
