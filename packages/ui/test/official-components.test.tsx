@@ -391,6 +391,27 @@ describe('official components, behaviour', () => {
     expect(root).toHaveAttribute('data-state', 'collapsed');
   });
 
+  it('Sidebar toggling writes no cookie (upstream sidebar_state cookie removed)', async () => {
+    const user = userEvent.setup();
+    document.cookie = 'probe=1; path=/';
+    const before = document.cookie;
+    render(
+      <SidebarProvider>
+        <Sidebar mobileTitle="Navigation" mobileDescription="Sidebar navigation">
+          <SidebarContent>Items</SidebarContent>
+        </Sidebar>
+        <SidebarInset>
+          <SidebarTrigger label="Toggle sidebar" />
+        </SidebarInset>
+      </SidebarProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
+    await user.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
+    expect(document.cookie).toBe(before);
+    expect(document.cookie).not.toContain('sidebar_state');
+    document.cookie = 'probe=; path=/; max-age=0';
+  });
+
   it('Questionnaire: validates a required item, navigates and submits', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());

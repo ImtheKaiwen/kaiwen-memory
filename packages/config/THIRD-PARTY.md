@@ -9,57 +9,57 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 
 `@kaiwen-technologies/*` packages are workspace-internal (Apache-2.0).
 
-| Package | Version | Licence | Used by | Kind |
-| --- | --- | --- | --- | --- |
-| react | 19.3.1 | MIT | ui, i18n, api-client, app, web | runtime |
-| react-dom | 19.3.1 | MIT | ui, app, web | runtime |
-| @tanstack/react-query | 5.108.7 | MIT | api-client, app | runtime |
-| react-router | 7.18.7 | MIT | app | runtime (react-router 8 needs Node >= 22.22) |
-| @base-ui/react | 1.9.0 | MIT | ui | runtime; the only primitive foundation (no Radix) |
-| lucide-react | 1.91.0 | ISC | ui | runtime (icons) |
-| @tanstack/react-table | 8.21.3 | MIT | ui | runtime (v9 is too new for the cooldown and a major change) |
-| @tanstack/react-virtual | 3.14.34 | MIT | ui | runtime (3.15.0 was inside the release-age cooldown) |
-| tw-animate-css | 1.4.0 | MIT | ui | build (CSS animation utilities used by the shadcn sources) |
-| input-otp | 1.5.0 | MIT | ui | runtime (official `input-otp` item; published 2026-08-18; 0 transitive packages; npm provenance attestation) |
-| embla-carousel-react | 8.6.0 | MIT | ui | runtime (official `carousel` item; published 2025-04-04; transitive embla-carousel 8.6.0 and embla-carousel-reactive-utils 8.6.0, both MIT) |
-| react-resizable-panels | 4.27.2 | MIT | ui | runtime (official `resizable` item; 4.27.2 published 2026-12-07, the newest release at least 7 days old on 2026-12-16; 4.27.3 and 4.27.4 were inside the cooldown; 0 transitive packages) |
-| react-day-picker | 10.0.2 | MIT | ui | runtime (official `calendar` item; 10.0.2 published 2026-09-30, the newest release at least 7 days old; 10.0.3 published 2026-12-13 was inside the cooldown; transitive @date-fns/tz 1.5.0 MIT, date-fns) |
-| date-fns | 4.4.0 | MIT | ui | runtime (calendar/date picker; published 2026-05-29; 0 transitive packages) |
-| @shadcn/react | 0.3.1 | MIT | ui | runtime (official `message-scroller` and `questionnaire` items; first-party shadcn-ui/ui packages/react; published 2026-08-31; peer react >= 19; pre-1.0 API; 0 transitive packages; npm provenance attestation) |
-| axe-core | 4.14.1 | MPL-2.0 | ui, app | dev, test only (not shipped) |
-| clsx | 2.1.1 | MIT | ui | runtime |
-| tailwind-merge | 3.7.3 | MIT | ui | runtime |
-| class-variance-authority | 0.7.1 | Apache-2.0 | ui | runtime |
-| vite | 7.3.8 | MIT | web | build (same Vite major as vitest 3.2.7) |
-| @vitejs/plugin-react | 5.2.0 | MIT | web, config | build |
-| tailwindcss | 4.3.5 | MIT | web | build |
-| @tailwindcss/vite | 4.3.5 | MIT | web | build |
-| typescript | 5.9.3 | Apache-2.0 | all | dev (same as the SDK) |
-| vitest | 3.2.7 | MIT | all | dev (same as the SDK) |
-| jsdom | 29.1.1 | MIT | all | dev (jsdom 31 needs Node >= 22.22) |
-| @testing-library/react | 16.3.3 | MIT | all | dev |
-| @testing-library/dom | 10.4.2 | MIT | all | dev (peer of the above) |
-| @testing-library/user-event | 14.6.15 | MIT | all | dev |
-| @testing-library/jest-dom | 6.10.0 | MIT | all | dev (8.x requires vitest >= 5) |
-| @types/react, @types/react-dom | 19.3.3, 19.3.0 | MIT | all | dev |
-| @types/node | 22.20.8 | MIT | config | dev |
-| eslint | 10.17.0 | MIT | all | dev |
-| @eslint/js | 10.0.1 | MIT | config | dev |
-| typescript-eslint | 8.75.0 | MIT | config | dev |
-| eslint-plugin-react-hooks | 7.1.1 | MIT | config | dev |
-| globals | 17.15.0 | MIT | config | dev |
-| prettier | 3.10.2 | MIT | root | dev |
+| Package                        | Version        | Licence    | Used by                        | Kind                                                                                                                                                                                                             |
+| ------------------------------ | -------------- | ---------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| react                          | 19.3.1         | MIT        | ui, i18n, api-client, app, web | runtime                                                                                                                                                                                                          |
+| react-dom                      | 19.3.1         | MIT        | ui, app, web                   | runtime                                                                                                                                                                                                          |
+| @tanstack/react-query          | 5.108.7        | MIT        | api-client, app                | runtime                                                                                                                                                                                                          |
+| react-router                   | 7.18.7         | MIT        | app                            | runtime (react-router 8 needs Node >= 22.22)                                                                                                                                                                     |
+| @base-ui/react                 | 1.9.0          | MIT        | ui                             | runtime; the only primitive foundation (no Radix)                                                                                                                                                                |
+| lucide-react                   | 1.91.0         | ISC        | ui                             | runtime (icons)                                                                                                                                                                                                  |
+| @tanstack/react-table          | 8.21.3         | MIT        | ui                             | runtime (v9 is too new for the cooldown and a major change)                                                                                                                                                      |
+| @tanstack/react-virtual        | 3.14.34        | MIT        | ui                             | runtime (3.15.0 was inside the release-age cooldown)                                                                                                                                                             |
+| tw-animate-css                 | 1.4.0          | MIT        | ui                             | build (CSS animation utilities used by the shadcn sources)                                                                                                                                                       |
+| input-otp                      | 1.5.0          | MIT        | ui                             | runtime (official `input-otp` item; published 2026-08-18; 0 transitive packages; npm provenance attestation)                                                                                                     |
+| embla-carousel-react           | 8.6.0          | MIT        | ui                             | runtime (official `carousel` item; published 2025-04-04; transitive embla-carousel 8.6.0 and embla-carousel-reactive-utils 8.6.0, both MIT)                                                                      |
+| react-resizable-panels         | 4.27.2         | MIT        | ui                             | runtime (official `resizable` item; 4.27.2 published 2026-12-07, the newest release at least 7 days old on 2026-12-16; 4.27.3 and 4.27.4 were inside the cooldown; 0 transitive packages)                        |
+| react-day-picker               | 10.0.2         | MIT        | ui                             | runtime (official `calendar` item; 10.0.2 published 2026-09-30, the newest release at least 7 days old; 10.0.3 published 2026-12-13 was inside the cooldown; transitive @date-fns/tz 1.5.0 MIT, date-fns)        |
+| date-fns                       | 4.4.0          | MIT        | ui                             | runtime (calendar/date picker; published 2026-05-29; 0 transitive packages)                                                                                                                                      |
+| @shadcn/react                  | 0.3.1          | MIT        | ui                             | runtime (official `message-scroller` and `questionnaire` items; first-party shadcn-ui/ui packages/react; published 2026-08-31; peer react >= 19; pre-1.0 API; 0 transitive packages; npm provenance attestation) |
+| axe-core                       | 4.14.1         | MPL-2.0    | ui, app                        | dev, test only (not shipped)                                                                                                                                                                                     |
+| clsx                           | 2.1.1          | MIT        | ui                             | runtime                                                                                                                                                                                                          |
+| tailwind-merge                 | 3.7.3          | MIT        | ui                             | runtime                                                                                                                                                                                                          |
+| class-variance-authority       | 0.7.1          | Apache-2.0 | ui                             | runtime                                                                                                                                                                                                          |
+| vite                           | 7.3.8          | MIT        | web                            | build (same Vite major as vitest 3.2.7)                                                                                                                                                                          |
+| @vitejs/plugin-react           | 5.2.0          | MIT        | web, config                    | build                                                                                                                                                                                                            |
+| tailwindcss                    | 4.3.5          | MIT        | web                            | build                                                                                                                                                                                                            |
+| @tailwindcss/vite              | 4.3.5          | MIT        | web                            | build                                                                                                                                                                                                            |
+| typescript                     | 5.9.3          | Apache-2.0 | all                            | dev (same as the SDK)                                                                                                                                                                                            |
+| vitest                         | 3.2.7          | MIT        | all                            | dev (same as the SDK)                                                                                                                                                                                            |
+| jsdom                          | 29.1.1         | MIT        | all                            | dev (jsdom 31 needs Node >= 22.22)                                                                                                                                                                               |
+| @testing-library/react         | 16.3.3         | MIT        | all                            | dev                                                                                                                                                                                                              |
+| @testing-library/dom           | 10.4.2         | MIT        | all                            | dev (peer of the above)                                                                                                                                                                                          |
+| @testing-library/user-event    | 14.6.15        | MIT        | all                            | dev                                                                                                                                                                                                              |
+| @testing-library/jest-dom      | 6.10.0         | MIT        | all                            | dev (8.x requires vitest >= 5)                                                                                                                                                                                   |
+| @types/react, @types/react-dom | 19.3.3, 19.3.0 | MIT        | all                            | dev                                                                                                                                                                                                              |
+| @types/node                    | 22.20.8        | MIT        | config                         | dev                                                                                                                                                                                                              |
+| eslint                         | 10.17.0        | MIT        | all                            | dev                                                                                                                                                                                                              |
+| @eslint/js                     | 10.0.1         | MIT        | config                         | dev                                                                                                                                                                                                              |
+| typescript-eslint              | 8.75.0         | MIT        | config                         | dev                                                                                                                                                                                                              |
+| eslint-plugin-react-hooks      | 7.1.1          | MIT        | config                         | dev                                                                                                                                                                                                              |
+| globals                        | 17.15.0        | MIT        | config                         | dev                                                                                                                                                                                                              |
+| prettier                       | 3.10.2         | MIT        | root                           | dev                                                                                                                                                                                                              |
 
 ## Not installed, with reason
 
-| Candidate | Decision |
-| --- | --- |
-| cmdk | Not installed: it depends on Radix packages (official base-vega `command` needs it). The command palette stays a documented custom composition (decision CP-1 in `docs/ui/COMPONENT-COVERAGE.md`) over official Dialog, InputGroup and Kbd. |
-| sonner, next-themes | Not installed: the official Base UI `toast` component is used instead. |
-| Radix UI (`radix-ui`, `@radix-ui/*`) | Forbidden (lint rule and test). |
-| Zustand | Not installed: no shared client-state need exists yet (theme and locale use React context). |
-| shadcn CLI | Not run. The official registry JSON (`https://ui.shadcn.com/r/styles/base-vega/<name>.json`, style `base-vega`) was read with HTTP GET and the sources transcribed with a provenance header. |
-| Storybook | Not installed (an in-app `/preview` showcase is used). |
+| Candidate                            | Decision                                                                                                                                                                                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| cmdk                                 | Not installed: it depends on Radix packages (official base-vega `command` needs it). The command palette stays a documented custom composition (decision CP-1 in `docs/ui/COMPONENT-COVERAGE.md`) over official Dialog, InputGroup and Kbd. |
+| sonner, next-themes                  | Not installed: the official Base UI `toast` component is used instead.                                                                                                                                                                      |
+| Radix UI (`radix-ui`, `@radix-ui/*`) | Forbidden (lint rule and test).                                                                                                                                                                                                             |
+| Zustand                              | Not installed: no shared client-state need exists yet (theme and locale use React context).                                                                                                                                                 |
+| shadcn CLI                           | Not run. The official registry JSON (`https://ui.shadcn.com/r/styles/base-vega/<name>.json`, style `base-vega`) was read with HTTP GET and the sources transcribed with a provenance header.                                                |
+| Storybook                            | Not installed (an in-app `/preview` showcase is used).                                                                                                                                                                                      |
 
 ## shadcn/ui sources in `packages/ui/src/components/ui`
 
@@ -73,9 +73,9 @@ skeleton, switch, table, tabs, textarea, toast, tooltip, plus (added 2026-12-15,
 
 **Dependency additions of 2026-12-16 (routine A0, exact pins):** the six packages above plus 3 transitive packages (embla-carousel, embla-carousel-reactive-utils, @date-fns/tz) were added with `pnpm add --save-exact` (ignore-scripts kept, frozen lockfile verified). The resolved graph was checked against the audit: no `@radix-ui/*`, no `cmdk`, no lifecycle scripts, no `requiresBuild` entry. Side effect of the new date-fns/@date-fns/tz: the lockfile now resolves the optional peers of `@base-ui/react` 1.9.0 (date-fns, @date-fns/tz) and re-resolves a few build-tool entries (@babel/core, @babel/traverse). Not adopted for lack of approval: recharts (`chart`), shiki (`code-block`); blocked for compatibility: cmdk (`command`), sonner + next-themes (`sonner`).
 
-**Official stylesheet (added 2026-12-16):** `packages/ui/src/styles/shadcn-tailwind.css` is the unchanged `dist/tailwind.css` of the npm package `shadcn@4.24.1` (MIT), which the base-vega style imports as `@import "shadcn/tailwind.css"`. It supplies the custom variants (`data-open`, `data-closed`, `data-disabled`, `data-active`, `data-horizontal`, `data-vertical`, ...), the accordion keyframes and the `no-scrollbar` utility that the transcribed sources rely on. The file was fetched with HTTP GET (https://unpkg.com/shadcn@4.24.1/dist/tailwind.css) and committed as data; the `shadcn` package itself is NOT a dependency and was not installed or run. Added component: collapsible (2026-12-16, no npm dependency).
+**Official stylesheet (added 2026-12-16):** `packages/ui/src/styles/shadcn-tailwind.css` is the `dist/tailwind.css` of the npm package `shadcn@4.24.1` (MIT), which the base-vega style imports as `@import "shadcn/tailwind.css"`. Its content is unchanged from upstream (only a provenance header comment and prettier formatting were added). It supplies the custom variants (`data-open`, `data-closed`, `data-disabled`, `data-active`, `data-horizontal`, `data-vertical`, ...), the accordion keyframes and the `no-scrollbar` utility that the transcribed sources rely on. The file was fetched with HTTP GET (https://unpkg.com/shadcn@4.24.1/dist/tailwind.css) and committed as data; the `shadcn` package itself is NOT a dependency and was not installed or run. Added component: collapsible (2026-12-16, no npm dependency).
 
-**Adopted official components: 34** (counted 2026-12-16 by listing `packages/ui/src/components/ui/*.tsx`; every one of the 34 files carries a provenance header): accordion, alert, alert-dialog, badge, button, button-group, card, checkbox, dialog, dropdown-menu, empty, field, input, input-group, kbd, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet, skeleton, spinner, switch, table, tabs, textarea, toast, toggle, toggle-group, tooltip. The earlier "25 plus 9" wording in the WP-06G text means the same 34.
+**Adopted official components: 60** (counted 2026-12-16 by listing `packages/ui/src/components/ui/*.tsx`; every one of the 60 files carries a provenance header): accordion, alert, alert-dialog, aspect-ratio, attachment, avatar, badge, breadcrumb, bubble, button, button-group, calendar, card, carousel, checkbox, collapsible, combobox, context-menu, dialog, direction, drawer, dropdown-menu, empty, field, hover-card, input, input-group, input-otp, item, kbd, label, marker, menubar, message, message-scroller, native-select, navigation-menu, pagination, popover, progress, questionnaire, radio-group, resizable, scroll-area, select, separator, sheet, sidebar, skeleton, slider, spinner, switch, table, tabs, textarea, toast, toggle, toggle-group, tooltip, trace. Differences from upstream are the adaptations listed above plus, for the 25 components added on 2026-12-16, required label props instead of built-in English strings (see `docs/ui/COMPONENT-COVERAGE.md` sections 6.1 and 7) and one behavioural deviation: `sidebar.tsx` no longer writes the upstream `sidebar_state` cookie (nothing is stored); its global Ctrl/Cmd+B shortcut is kept as upstream.
 
 ### shadcn/ui licence notice (MIT)
 

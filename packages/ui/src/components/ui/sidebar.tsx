@@ -2,6 +2,8 @@
 // Upstream: https://ui.shadcn.com/r/styles/base-vega/sidebar.json (https://github.com/shadcn-ui/ui), MIT licence, Copyright (c) 2023 shadcn (full text in packages/config/THIRD-PARTY.md).
 // Retrieved 2026-12-16 from the official registry; adapted only to this package's layout (import paths for `cn`, sibling components and hooks,
 // lucide-react icons instead of the registry icon placeholder, no "use client", formatted with the workspace prettier config).
+// Deviation: the upstream `sidebar_state` cookie write on every toggle is removed (nothing is stored); the controlled and
+// uncontrolled state API is unchanged. The upstream global Ctrl/Cmd+B shortcut is kept.
 import { PanelLeftIcon } from 'lucide-react';
 import * as React from 'react';
 import { mergeProps } from '@base-ui/react/merge-props';
@@ -17,8 +19,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Skeleton } from './skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip';
 
-const SIDEBAR_COOKIE_NAME = 'sidebar_state';
-const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const SIDEBAR_WIDTH = '16rem';
 const SIDEBAR_WIDTH_MOBILE = '18rem';
 const SIDEBAR_WIDTH_ICON = '3rem';
@@ -74,8 +74,8 @@ function SidebarProvider({
         _setOpen(openState);
       }
 
-      // This sets the cookie to keep the sidebar state.
-      document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
+      // Deviation from upstream (documented in docs/ui/COMPONENT-COVERAGE.md): the upstream source also wrote
+      // `document.cookie = sidebar_state=...; max-age=7d` here. Nothing is stored by the design system.
     },
     [setOpenProp, open],
   );
