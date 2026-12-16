@@ -17,6 +17,19 @@ if (typeof window !== 'undefined') {
     disconnect() {}
   }
   window.ResizeObserver ??= RO as unknown as typeof ResizeObserver;
+  // embla-carousel (Carousel) observes slides with an IntersectionObserver on mount
+  window.IntersectionObserver ??= class IO {
+    readonly root = null;
+    readonly rootMargin = '';
+    readonly thresholds = [];
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
+  document.elementFromPoint ??= () => null;
   window.matchMedia ??= ((query: string) => ({
     matches: false,
     media: query,
