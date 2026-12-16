@@ -1,8 +1,7 @@
 import type { SectionId } from './data';
 
-/** Status of every shadcn/ui base-vega catalogue entry (inventory of 2026-12-16, docs/ui/COMPONENT-COVERAGE.md). */
-export type EntryStatus =
-  'existing' | 'adopted' | 'composition' | 'pattern' | 'blockedDeps' | 'blockedCompat';
+/** Status of every shadcn/ui base-vega catalogue entry (inventory of 2026-12-16, updated 2026-12-17; docs/ui/COMPONENT-COVERAGE.md). */
+export type EntryStatus = 'existing' | 'adopted' | 'composition' | 'pattern' | 'blockedCompat';
 
 export interface CatalogueEntry {
   /** Registry item name (also the docs slug). */
@@ -37,9 +36,9 @@ export const CATALOGUE: readonly CatalogueEntry[] = [
   { name: 'calendar', officialName: 'Calendar', status: 'adopted', section: 'inputs' },
   { name: 'card', officialName: 'Card', status: 'existing', section: 'display' },
   { name: 'carousel', officialName: 'Carousel', status: 'adopted', section: 'display' },
-  { name: 'chart', officialName: 'Chart', status: 'blockedDeps', section: null },
+  { name: 'chart', officialName: 'Chart', status: 'adopted', section: 'charts' },
   { name: 'checkbox', officialName: 'Checkbox', status: 'existing', section: 'forms' },
-  { name: 'code-block', officialName: 'Code Block', status: 'blockedDeps', section: null },
+  { name: 'code-block', officialName: 'Code Block', status: 'adopted', section: 'code' },
   { name: 'collapsible', officialName: 'Collapsible', status: 'existing', section: 'menus' },
   { name: 'combobox', officialName: 'Combobox', status: 'adopted', section: 'inputs' },
   { name: 'command', officialName: 'Command', status: 'blockedCompat', section: null },

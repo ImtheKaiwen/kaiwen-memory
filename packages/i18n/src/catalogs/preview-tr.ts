@@ -17,7 +17,9 @@ export const previewTr: DeepString<typeof previewEn> = {
     navigation: 'Gezinme ve menüler',
     panels: 'Paneller ve çekmeceler',
     ai: 'Konuşma bileşenleri',
-    blocked: 'Engellenen girdiler',
+    charts: 'Grafikler',
+    code: 'Kod blokları',
+    blocked: 'Uyumluluk istisnaları',
     buttons: 'Düğmeler ve rozetler',
     forms: 'Form denetimleri',
     primitives: 'Resmi bileşenler',
@@ -236,8 +238,7 @@ export const previewTr: DeepString<typeof previewEn> = {
       adopted: 'Benimsendi (resmi kaynak)',
       composition: 'Resmi kompozisyon',
       pattern: 'Belgelenmiş desen',
-      blockedDeps: 'Engelli: bağımlılık onayı',
-      blockedCompat: 'Engelli: uyumsuz',
+      blockedCompat: 'Uyumluluk istisnası (belgelenmiş)',
     },
     catalogue: {
       intro:
@@ -249,21 +250,43 @@ export const previewTr: DeepString<typeof previewEn> = {
     },
     blocked: {
       intro:
-        'Bu resmi girdiler burada uygulanmadı. Aşağıdakilerin hiçbiri sahte bir uygulama değildir.',
-      chart: {
-        reason:
-          'recharts gerektirir (yaklaşık 38 geçişli paket). Kapsam genişlemesi: kurucu onayı bekleniyor.',
-      },
-      'code-block': {
-        reason:
-          'shiki gerektirir (yaklaşık 44 geçişli paket ve WASM). Kapsam genişlemesi: kurucu onayı bekleniyor.',
-      },
+        'Bu iki resmi girdi bilinçli olarak kurulmadı. Aşağıdakilerin hiçbiri sahte bir uygulama değildir.',
       command: {
         reason: "Radix'e bağlı cmdk gerektirir. Dahili komut paleti (Komut paleti bölümü) korunur.",
       },
       sonner: {
         reason: 'next-themes de gerektiren ikinci bir bildirim kitaplığı. Base UI toast kalır.',
       },
+    },
+    loading: 'Örnekler yükleniyor',
+    charts: {
+      facts: 'Olgular',
+      decisions: 'Kararlar',
+      memories: 'Bellek kaydı',
+      reviewed: 'İncelendi',
+      kinds: {
+        fact: 'Olgu',
+        decision: 'Karar',
+        preference: 'Tercih',
+        procedure: 'Prosedür',
+        other: 'Diğer',
+      },
+      description: 'Aylara göre kaydedilen sentetik bellek kayıtları',
+      range: '{{from}} – {{to}} {{year}}',
+      trend: 'Bu ay {{value}} artış (sentetik)',
+      areaTitle: 'Alan grafiği',
+      barTitle: 'Çubuk grafik, birden çok seri',
+      lineTitle: 'Çizgi grafik, birden çok seri',
+      pieTitle: 'Pasta grafik, metinli halka',
+      radarTitle: 'Radar grafik, birden çok seri',
+      radialTitle: 'Dairesel grafik, şekil',
+    },
+    code: {
+      copy: 'Kopyala',
+      copied: 'Kopyalandı',
+      language: 'dil: {{language}}',
+      longNote:
+        'Uzun satırlar kaydırılmaz: kod bloğu yatay kayar ve klavyeyle kaydırmak için odaklanabilir.',
     },
     display: {
       cardTitle: 'Sentetik kart',

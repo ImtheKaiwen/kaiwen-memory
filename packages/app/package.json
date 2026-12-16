@@ -23,7 +23,8 @@
     "lucide-react": "1.91.0",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "react-router": "7.18.7"
+    "react-router": "7.18.7",
+    "recharts": "3.8.0"
   },
   "devDependencies": {
     "@kaiwen-technologies/config": "workspace:*",

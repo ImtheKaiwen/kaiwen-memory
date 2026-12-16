@@ -26,7 +26,7 @@ describe('preview showcase', () => {
       expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
       expect(within(nav).getByRole('link', { name: title })).toHaveAttribute('href', `#${id}`);
     }
-    expect(SECTION_IDS).toHaveLength(23);
+    expect(SECTION_IDS).toHaveLength(25);
   });
 
   it('labels synthetic data sections with "Synthetic preview data"', async () => {
@@ -282,7 +282,7 @@ describe('catalogue usage', () => {
 });
 
 describe('component gallery (deferred sections)', () => {
-  const deferred = ['display', 'inputs', 'navigation', 'panels', 'ai'] as const;
+  const deferred = ['display', 'inputs', 'navigation', 'panels', 'ai', 'charts', 'code'] as const;
 
   it('keeps the heavy sections unmounted until they are near the viewport, but navigable', async () => {
     window.location.hash = '';
@@ -317,14 +317,21 @@ describe('component gallery (deferred sections)', () => {
     },
   );
 
-  it('the catalogue lists all 68 entries and every blocked entry has a reason', async () => {
+  it('the catalogue lists all 68 entries and the two compatibility exceptions have a reason', async () => {
     await openPreview();
     const section = document.getElementById('catalogue')!;
     expect(within(section).getByRole('list', { name: 'Catalogue entries' }).children).toHaveLength(
       68,
     );
     const blocked = document.getElementById('blocked')!;
-    expect(within(blocked).getAllByRole('link')).toHaveLength(4);
+    expect(
+      within(blocked)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Command', 'Sonner']);
+    const list = within(section).getByRole('list', { name: 'Catalogue entries' });
+    expect(within(list).queryByText('Blocked: dependency approval')).toBeNull();
+    expect(within(list).getAllByText('Compatibility exception (documented)')).toHaveLength(2);
   });
 
   it('the combobox shows the localized label (not the raw value) after keyboard selection, in EN and TR', async () => {
@@ -346,6 +353,50 @@ describe('component gallery (deferred sections)', () => {
       await user.click(screen.getByRole('combobox', { name: 'Language' }));
       await user.click(await screen.findByRole('option', { name: 'Türkçe' }));
       await pick('Sentetik meyve', 'muz', 'Muz');
+    } finally {
+      window.location.hash = '';
+    }
+  });
+
+  it('the code section renders untrusted snippets as text, never as markup, with translated copy labels', async () => {
+    const user = userEvent.setup();
+    window.location.hash = '#code';
+    try {
+      await openPreview();
+      const section = document.getElementById('code')!;
+      const markdown = await waitFor(() => {
+        const block = section.querySelector<HTMLElement>('[data-language=markdown]');
+        expect(block).not.toBeNull();
+        return block!;
+      });
+      await waitFor(() => expect(markdown.textContent).toContain('<script>alert(1)</script>'));
+      expect(section.querySelector('script, img')).toBeNull();
+      expect(section.querySelectorAll('[data-language]').length).toBe(11);
+      expect(within(section).getAllByRole('button', { name: 'Copy' }).length).toBeGreaterThan(0);
+      await user.click(screen.getByRole('combobox', { name: 'Language' }));
+      await user.click(await screen.findByRole('option', { name: 'Türkçe' }));
+      await waitFor(() =>
+        expect(within(section).getAllByRole('button', { name: 'Kopyala' }).length).toBeGreaterThan(
+          0,
+        ),
+      );
+    } finally {
+      window.location.hash = '';
+    }
+  });
+
+  it('the charts section renders the six official chart types with locale-formatted labels', async () => {
+    window.location.hash = '#charts';
+    try {
+      await openPreview();
+      const section = document.getElementById('charts')!;
+      await waitFor(() => expect(section.querySelectorAll('[data-slot=chart]').length).toBe(6));
+      for (const name of ['Area', 'Bar', 'Line', 'Pie', 'Radar', 'Radial']) {
+        expect(
+          within(section).getByRole('heading', { level: 3, name: `Chart · ${name}` }),
+        ).toBeInTheDocument();
+      }
+      expect(within(section).getAllByText('January to June 2026').length).toBeGreaterThan(0);
     } finally {
       window.location.hash = '';
     }

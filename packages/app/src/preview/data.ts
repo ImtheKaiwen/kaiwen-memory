@@ -42,6 +42,8 @@ export const SECTION_IDS = [
   'navigation',
   'panels',
   'ai',
+  'charts',
+  'code',
   'feedback',
   'states',
   'status',

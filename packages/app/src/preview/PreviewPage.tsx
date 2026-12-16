@@ -20,6 +20,7 @@ import { SECTION_IDS, type SectionId } from './data';
 import { DataSectionsTable, DataSectionsVirtual } from './sections';
 import { ButtonsSection, FormsSection, ValidationSection } from './FormSections';
 import { AiSection } from './AiSections';
+import { ChartsSection, CodeSection } from './ChartCodeSections';
 import { BlockedSection, CatalogueSection } from './CatalogueSections';
 import { DisplaySection } from './DisplaySections';
 import { InputsSection } from './InputsSections';
@@ -195,6 +196,8 @@ export default function PreviewPage() {
           <NavigationSection deferred />
           <PanelsSection deferred />
           <AiSection deferred />
+          <ChartsSection deferred />
+          <CodeSection deferred />
           <FeedbackSection />
           <StatesSection />
           <StatusSection />

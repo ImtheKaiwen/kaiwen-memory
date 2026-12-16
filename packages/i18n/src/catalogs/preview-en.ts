@@ -17,7 +17,9 @@ export const previewEn = {
     navigation: 'Navigation and menus',
     panels: 'Panels and drawers',
     ai: 'Conversation components',
-    blocked: 'Blocked entries',
+    charts: 'Charts',
+    code: 'Code blocks',
+    blocked: 'Compatibility exceptions',
     buttons: 'Buttons and badges',
     forms: 'Form controls',
     primitives: 'Official primitives',
@@ -235,8 +237,7 @@ export const previewEn = {
       adopted: 'Adopted (official source)',
       composition: 'Official composition',
       pattern: 'Documented pattern',
-      blockedDeps: 'Blocked: dependency approval',
-      blockedCompat: 'Blocked: incompatible',
+      blockedCompat: 'Compatibility exception (documented)',
     },
     catalogue: {
       intro:
@@ -248,15 +249,7 @@ export const previewEn = {
     },
     blocked: {
       intro:
-        'These official entries are not implemented here. Nothing below is a fake implementation.',
-      chart: {
-        reason:
-          'Needs recharts (about 38 transitive packages). Material scope expansion: waiting for founder approval.',
-      },
-      'code-block': {
-        reason:
-          'Needs shiki (about 44 transitive packages plus WASM). Material scope expansion: waiting for founder approval.',
-      },
+        'These two official entries are deliberately not installed. Nothing below is a fake implementation.',
       command: {
         reason:
           'Depends on cmdk, which depends on Radix. The in-house command palette (Command palette section) is kept.',
@@ -264,6 +257,36 @@ export const previewEn = {
       sonner: {
         reason: 'A second toast library that also needs next-themes. The Base UI toast stays.',
       },
+    },
+    loading: 'Loading the examples',
+    charts: {
+      facts: 'Facts',
+      decisions: 'Decisions',
+      memories: 'Memories',
+      reviewed: 'Reviewed',
+      kinds: {
+        fact: 'Fact',
+        decision: 'Decision',
+        preference: 'Preference',
+        procedure: 'Procedure',
+        other: 'Other',
+      },
+      description: 'Synthetic memories saved per month',
+      range: '{{from}} to {{to}} {{year}}',
+      trend: 'Up {{value}} this month (synthetic)',
+      areaTitle: 'Area chart',
+      barTitle: 'Bar chart, multiple series',
+      lineTitle: 'Line chart, multiple series',
+      pieTitle: 'Pie chart, donut with text',
+      radarTitle: 'Radar chart, multiple series',
+      radialTitle: 'Radial chart, shape',
+    },
+    code: {
+      copy: 'Copy',
+      copied: 'Copied',
+      language: 'language: {{language}}',
+      longNote:
+        'Long lines do not wrap: the code block scrolls horizontally and can be focused for keyboard scrolling.',
     },
     display: {
       cardTitle: 'Synthetic card',

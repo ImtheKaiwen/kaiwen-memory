@@ -8,11 +8,11 @@ const STATUS_VARIANT: Record<EntryStatus, 'default' | 'secondary' | 'outline' | 
   adopted: 'default',
   composition: 'default',
   pattern: 'outline',
-  blockedDeps: 'destructive',
   blockedCompat: 'destructive',
 };
 
-const BLOCKED = ['chart', 'code-block', 'command', 'sonner'] as const;
+/** Documented compatibility exceptions (Founder decision 2026-12-17: no Radix or cmdk; the Base UI Toast is kept). */
+const BLOCKED = ['command', 'sonner'] as const;
 
 export function CatalogueSection() {
   const { t } = useTranslation();
