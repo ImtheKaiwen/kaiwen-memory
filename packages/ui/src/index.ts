@@ -16,6 +16,7 @@ export * from './components/ui/calendar';
 export * from './components/ui/card';
 export * from './components/ui/carousel';
 export * from './components/ui/checkbox';
+export * from './components/ui/code-block';
 export * from './components/ui/collapsible';
 export * from './components/ui/combobox';
 export * from './components/ui/context-menu';
@@ -62,6 +63,7 @@ export * from './components/ui/toggle-group';
 export * from './components/ui/tooltip';
 export * from './components/ui/trace';
 export { useIsMobile } from './hooks/use-mobile';
+export { useHighlightedCode } from './hooks/use-highlighted-code';
 
 // composites (written in-house, generic, no memory-domain logic)
 export * from './components/composites/command-palette';

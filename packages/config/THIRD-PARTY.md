@@ -108,3 +108,59 @@ SOFTWARE.
 ### Distribution notices (requirement for future artefacts)
 
 A distribution artefact (installer, desktop bundle, published web build, npm or PyPI package) must include: this shadcn/ui notice; the licence texts and copyright notices of the runtime dependencies listed above (MIT, ISC, Apache-2.0; `axe-core` MPL-2.0 is dev and test only and is not shipped); and the Rust notices of `docs/licensing/THIRD-PARTY.md` where binaries are shipped. None of this is generated yet. Nothing here is a release.
+
+
+## Code Block and Shiki (adopted 2026-12-17)
+
+**Authorization.** The Founder granted a scoped A2 dependency authorization on 2026-12-17 for `shiki` and its necessary transitive dependencies, exclusively for the official shadcn `code-block` component. It does not cover any other dependency or any upgrade. (The "Not adopted for lack of approval: ... shiki" note above is superseded for `code-block` only; `recharts`, `cmdk`, `sonner` and `next-themes` are unchanged.)
+
+**Component provenance.** `packages/ui/src/components/ui/code-block.tsx`, `packages/ui/src/hooks/use-highlighted-code.ts` and `packages/ui/src/lib/highlighter.tsx` are transcribed from the official registry (`https://ui.shadcn.com/r/styles/base-vega/code-block.json`, SHA-256 `45cbfdcbf6832886b821988530aebc0b4964d2ac7f1b44dfa966170678d23262`, and `https://ui.shadcn.com/r/styles/base-vega/use-highlighted-code.json`, SHA-256 `3d9dce405d31b3ce7cd6517a42f11e3f144681b69b535eee5d7cde859eae8819`), MIT, Copyright (c) 2023 shadcn (notice above). The deviations are listed in `docs/ui/COMPONENT-COVERAGE.md`, "Code Block".
+
+**Dependency.** `shiki` 4.6.1 (MIT, repository https://github.com/shikijs/shiki, published 2026-12-07, 10 days before adoption) is pinned exactly in `packages/ui/package.json`. Shiki's own licence notice: Copyright (c) 2021 Pine Wu, Copyright (c) 2023 Anthony Fu; `oniguruma-to-es`, `oniguruma-parser`, `regex`, `regex-recursion` and `regex-utilities`: Copyright (c) 2024-2026 Steven Levithan (and earlier years per package); the other packages carry their own MIT or ISC notice, which must ship with a future distribution artefact together with the shadcn notice. `pnpm audit --prod` reports the same 5 pre-existing advisories (vitest and tinypool via `packages/config`, none in these packages) before and after; an OSV batch query for all 44 new name@version pairs returned no advisory. No new package declares a `preinstall`, `install` or `postinstall` script; `ignore-scripts=true` and `allowBuilds` are unchanged. Of the 44, only `shiki` is a direct dependency; the grammar and theme data used are the dynamic imports listed in `packages/ui/src/lib/highlighter.tsx`.
+
+| Package (new in the lockfile)   | Version | Licence |
+| ------------------------------- | ------- | ------- |
+| @shikijs/core | 4.6.1 | MIT |
+| @shikijs/engine-javascript | 4.6.1 | MIT |
+| @shikijs/engine-oniguruma | 4.6.1 | MIT |
+| @shikijs/langs | 4.6.1 | MIT |
+| @shikijs/primitive | 4.6.1 | MIT |
+| @shikijs/themes | 4.6.1 | MIT |
+| @shikijs/types | 4.6.1 | MIT |
+| @shikijs/vscode-textmate | 10.1.0 | MIT |
+| @types/hast | 3.0.5 | MIT |
+| @types/mdast | 4.0.4 | MIT |
+| @types/unist | 3.0.3 | MIT |
+| @ungap/structured-clone | 1.4.0 | ISC |
+| ccount | 2.0.1 | MIT |
+| character-entities-html4 | 2.1.0 | MIT |
+| character-entities-legacy | 3.0.0 | MIT |
+| comma-separated-tokens | 2.0.3 | MIT |
+| devlop | 1.1.0 | MIT |
+| hast-util-to-html | 9.0.7 | MIT |
+| hast-util-whitespace | 3.0.0 | MIT |
+| html-void-elements | 3.0.0 | MIT |
+| mdast-util-to-hast | 13.2.2 | MIT |
+| micromark-util-character | 2.1.1 | MIT |
+| micromark-util-encode | 2.0.1 | MIT |
+| micromark-util-sanitize-uri | 2.0.1 | MIT |
+| micromark-util-symbol | 2.0.1 | MIT |
+| micromark-util-types | 2.0.3 | MIT |
+| oniguruma-parser | 0.12.2 | MIT |
+| oniguruma-to-es | 4.3.6 | MIT |
+| property-information | 7.2.0 | MIT |
+| regex-recursion | 6.0.2 | MIT |
+| regex-utilities | 2.3.0 | MIT |
+| regex | 6.1.0 | MIT |
+| shiki | 4.6.1 | MIT |
+| space-separated-tokens | 2.0.2 | MIT |
+| stringify-entities | 4.0.5 | MIT |
+| trim-lines | 3.0.1 | MIT |
+| unist-util-is | 6.0.1 | MIT |
+| unist-util-position | 5.0.0 | MIT |
+| unist-util-stringify-position | 4.0.0 | MIT |
+| unist-util-visit-parents | 6.1.0 | MIT |
+| unist-util-visit | 5.2.0 | MIT |
+| vfile-message | 4.0.4 | MIT |
+| vfile | 6.0.3 | MIT |
+| zwitch | 2.0.4 | MIT |
