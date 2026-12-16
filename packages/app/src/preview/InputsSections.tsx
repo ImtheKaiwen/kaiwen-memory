@@ -118,6 +118,11 @@ function DirectionExample() {
 export function InputsSection({ deferred = false }: { deferred?: boolean }) {
   const { t } = useTranslation();
   const locale = useDateLocale();
+  // official object-item pattern: items carry a localized label, so the input shows the label, not the raw value
+  const fruitItems = FRUITS.map((value) => ({
+    value,
+    label: t(`preview.gallery.inputs.fruits.${value}`),
+  }));
   const [range, setRange] = React.useState<
     { from: Date | undefined; to?: Date | undefined } | undefined
   >();
@@ -126,7 +131,7 @@ export function InputsSection({ deferred = false }: { deferred?: boolean }) {
       <Example slug="combobox" name="Combobox">
         <Field className="max-w-xs">
           <FieldLabel htmlFor="gallery-combobox">{t('preview.gallery.inputs.combobox')}</FieldLabel>
-          <Combobox items={FRUITS as unknown as string[]}>
+          <Combobox items={fruitItems}>
             <ComboboxInput
               id="gallery-combobox"
               triggerLabel={t('preview.gallery.inputs.comboboxToggle')}
@@ -135,9 +140,9 @@ export function InputsSection({ deferred = false }: { deferred?: boolean }) {
             <ComboboxContent>
               <ComboboxEmpty>{t('preview.gallery.inputs.comboboxEmpty')}</ComboboxEmpty>
               <ComboboxList>
-                {(item: string) => (
-                  <ComboboxItem key={item} value={item}>
-                    {t(`preview.gallery.inputs.fruits.${item as (typeof FRUITS)[number]}`)}
+                {(item: { value: string; label: string }) => (
+                  <ComboboxItem key={item.value} value={item}>
+                    {item.label}
                   </ComboboxItem>
                 )}
               </ComboboxList>

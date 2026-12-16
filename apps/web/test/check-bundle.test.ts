@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,5 +35,17 @@ describe('fe:check-bundle', () => {
 
   it('fails on a showcase chunk file name', () => {
     expect(findShowcaseLeaks(dist({ 'assets/PreviewPage-123.js': '' })).length).toBe(1);
+  });
+
+  it('the Turkish catalogue marker is valid UTF-8 and is found in a bundle that contains the catalogue string', () => {
+    const source = readFileSync(join(__dirname, '../../../scripts/check-bundle.mjs'));
+    // a lone cp1254 byte (0xFE) would make the file invalid UTF-8 and the marker never match
+    expect(() => new TextDecoder('utf-8', { fatal: true }).decode(source)).not.toThrow();
+    const turkish = SHOWCASE_MARKERS.find((m) => m.includes('sentetik'))!;
+    expect(turkish).toBe('Bu sayfadaki her şey sentetik');
+    const leaks = findShowcaseLeaks(
+      dist({ 'assets/index-abc.js': 'x="Bu sayfadaki her şey sentetik önizleme verisidir."' }),
+    );
+    expect(leaks.length).toBe(1);
   });
 });

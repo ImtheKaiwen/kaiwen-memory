@@ -326,4 +326,28 @@ describe('component gallery (deferred sections)', () => {
     const blocked = document.getElementById('blocked')!;
     expect(within(blocked).getAllByRole('link')).toHaveLength(4);
   });
+
+  it('the combobox shows the localized label (not the raw value) after keyboard selection, in EN and TR', async () => {
+    const user = userEvent.setup();
+    window.location.hash = '#inputs';
+    try {
+      await openPreview();
+      const pick = async (name: string, typed: string, label: string) => {
+        const input = await screen.findByRole('combobox', { name });
+        await user.click(input);
+        await user.clear(input);
+        await user.type(input, typed);
+        await screen.findByRole('listbox');
+        await user.keyboard('{ArrowDown}{Enter}');
+        await waitFor(() => expect(input).toHaveValue(label));
+        expect(input).not.toHaveValue('banana');
+      };
+      await pick('Synthetic fruit', 'ban', 'Banana');
+      await user.click(screen.getByRole('combobox', { name: 'Language' }));
+      await user.click(await screen.findByRole('option', { name: 'Türkçe' }));
+      await pick('Sentetik meyve', 'muz', 'Muz');
+    } finally {
+      window.location.hash = '';
+    }
+  });
 });
