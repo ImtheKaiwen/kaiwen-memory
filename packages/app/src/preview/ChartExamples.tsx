@@ -42,6 +42,9 @@ import { Example } from './Section';
  * official props, classes and colour tokens. Only the data and the strings differ: synthetic counts of synthetic
  * memories instead of browser visitors, translated labels, months and numbers formatted for the active locale.
  * This module is loaded lazily (React.lazy) only when the "charts" section is near the viewport.
+ * One class addition: the square charts (Pie, Radar, Radial) add `w-full max-w-[…]` next to the official
+ * `mx-auto aspect-square max-h-[…]`, because the base-vega CardContent is a flex column, where `mx-auto` alone
+ * shrinks the chart container to zero width (verified in a real browser on 2026-12-17).
  */
 
 /** Month index (0-based) of each synthetic data point, January to June 2026. */
@@ -320,7 +323,10 @@ function PieExample() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex-1 pb-0">
-          <ChartContainer config={config} className="mx-auto aspect-square max-h-[250px]">
+          <ChartContainer
+            config={config}
+            className="mx-auto aspect-square w-full max-w-[250px] max-h-[250px]"
+          >
             <PieChart>
               <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
               <Pie data={data} dataKey="count" nameKey="kind" innerRadius={60} strokeWidth={5}>
@@ -382,7 +388,10 @@ function RadarExample() {
           <CardDescription>{t('preview.gallery.charts.description')}</CardDescription>
         </CardHeader>
         <CardContent className="pb-0">
-          <ChartContainer config={config} className="mx-auto aspect-square max-h-[250px]">
+          <ChartContainer
+            config={config}
+            className="mx-auto aspect-square w-full max-w-[250px] max-h-[250px]"
+          >
             <RadarChart data={data}>
               <ChartTooltip
                 cursor={false}
@@ -442,7 +451,10 @@ function RadialExample() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex-1 pb-0">
-          <ChartContainer config={config} className="mx-auto aspect-square max-h-[210px]">
+          <ChartContainer
+            config={config}
+            className="mx-auto aspect-square w-full max-w-[210px] max-h-[210px]"
+          >
             <RadialBarChart data={data} endAngle={100} innerRadius={64} outerRadius={94}>
               <PolarGrid
                 gridType="circle"
