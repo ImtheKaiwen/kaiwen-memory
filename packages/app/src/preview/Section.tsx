@@ -1,6 +1,7 @@
 import { tKey, useTranslation, type ParseKeys } from '@kaiwen-technologies/i18n';
-import { Badge } from '@kaiwen-technologies/ui';
+import { Badge, cn } from '@kaiwen-technologies/ui';
 import * as React from 'react';
+import { docsUrl } from './catalogue';
 import type { SectionId } from './data';
 
 export function SyntheticBadge() {
@@ -11,9 +12,12 @@ export function SyntheticBadge() {
 export function Section({
   id,
   synthetic = true,
+  frame = true,
   children,
 }: {
   id: SectionId;
+  /** Wrap the content in one neutral card. Gallery sections pass `false`: every `Example` is its own card. */
+  frame?: boolean;
   /** Sections that show synthetic data carry the "synthetic preview data" label. */
   synthetic?: boolean;
   children: React.ReactNode;
@@ -35,11 +39,58 @@ export function Section({
       </div>
       {/* neutral preview frame (the official docs render every example on a plain card) */}
       <div
-        data-slot="preview-frame"
-        className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-6"
+        data-slot={frame ? 'preview-frame' : undefined}
+        className={
+          frame
+            ? 'grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-6'
+            : 'grid min-w-0 grid-cols-1 gap-6'
+        }
       >
         {children}
       </div>
     </section>
+  );
+}
+
+/**
+ * One official-pattern example: a neutral card headed by the official component name and a link to its docs page.
+ * The English component names and URLs are the upstream identifiers and are not translated.
+ */
+export function Example({
+  slug,
+  name,
+  children,
+  className,
+}: {
+  slug: string;
+  name: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div data-slot="example" data-example={slug} className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 px-1">
+        <h3 className="text-sm font-semibold">{name}</h3>
+        <a
+          href={docsUrl(slug)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+        >
+          {t('preview.gallery.docs')}
+          <span className="sr-only"> {name}</span>
+        </a>
+      </div>
+      <div
+        data-slot="example-content"
+        className={cn(
+          'flex min-w-0 flex-col items-start gap-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-6 *:[div:not([class*="w-"])]:w-full',
+          className,
+        )}
+      >
+        {children}
+      </div>
+    </div>
   );
 }

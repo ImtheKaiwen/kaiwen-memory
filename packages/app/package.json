@@ -14,29 +14,30 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@kaiwen-technologies/ui": "workspace:*",
+    "@kaiwen-technologies/api-client": "workspace:*",
     "@kaiwen-technologies/i18n": "workspace:*",
     "@kaiwen-technologies/platform": "workspace:*",
-    "@kaiwen-technologies/api-client": "workspace:*",
+    "@kaiwen-technologies/ui": "workspace:*",
     "@tanstack/react-query": "5.108.7",
-    "react-router": "7.18.7",
+    "date-fns": "4.4.0",
+    "lucide-react": "1.91.0",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "lucide-react": "1.91.0"
+    "react-router": "7.18.7"
   },
   "devDependencies": {
+    "@kaiwen-technologies/config": "workspace:*",
+    "@kaiwen-technologies/memory": "workspace:*",
+    "@testing-library/dom": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
-    "@testing-library/dom": "catalog:",
     "@testing-library/user-event": "catalog:",
-    "@kaiwen-technologies/config": "workspace:*",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "axe-core": "catalog:",
     "eslint": "catalog:",
     "jsdom": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "axe-core": "catalog:",
-    "@kaiwen-technologies/memory": "workspace:*"
+    "vitest": "catalog:"
   }
 }

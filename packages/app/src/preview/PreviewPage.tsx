@@ -19,6 +19,11 @@ import { isThemePreference } from '../state/preferences';
 import { SECTION_IDS, type SectionId } from './data';
 import { DataSectionsTable, DataSectionsVirtual } from './sections';
 import { ButtonsSection, FormsSection, ValidationSection } from './FormSections';
+import { AiSection } from './AiSections';
+import { BlockedSection, CatalogueSection } from './CatalogueSections';
+import { DisplaySection } from './DisplaySections';
+import { InputsSection } from './InputsSections';
+import { NavigationSection, PanelsSection } from './NavigationSections';
 import { PrimitivesSection } from './PrimitivesSection';
 import { FeedbackSection, MenusSection, OverlaysSection } from './OverlaySections';
 import { SyntheticBadge } from './Section';
@@ -178,17 +183,24 @@ export default function PreviewPage() {
               <span>{t('preview.syntheticNotice')}</span>
             </div>
           </div>
+          <CatalogueSection />
           <ButtonsSection />
           <FormsSection />
           <PrimitivesSection />
           <ValidationSection />
           <OverlaysSection />
           <MenusSection />
+          <DisplaySection />
+          <InputsSection />
+          <NavigationSection />
+          <PanelsSection />
+          <AiSection />
           <FeedbackSection />
           <StatesSection />
           <StatusSection />
           <DataSectionsTable />
           <DataSectionsVirtual />
+          <BlockedSection />
           <PaletteSection />
           <FormatSection />
           <KeyboardSection />
