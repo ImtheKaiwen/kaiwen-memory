@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "1.2.0"
+    "version": "1.2.1"
   },
   "paths": {
     "/v1/admin/backup": {
@@ -182,7 +182,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -499,7 +499,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -571,7 +571,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1104,7 +1104,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1178,7 +1178,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1414,7 +1414,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1835,7 +1835,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -2084,7 +2084,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -2371,7 +2371,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -2485,7 +2485,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -2599,7 +2599,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -2890,7 +2890,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -3377,7 +3377,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -3635,7 +3635,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -3759,7 +3759,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -4143,7 +4143,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -4702,7 +4702,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -5100,7 +5100,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -5401,7 +5401,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -5877,7 +5877,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -6013,7 +6013,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -6138,7 +6138,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -6445,7 +6445,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -7072,7 +7072,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -7167,7 +7167,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -7548,7 +7548,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -8131,7 +8131,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -8358,7 +8358,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -8959,7 +8959,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -9563,7 +9563,7 @@
             }
           },
           "503": {
-            "description": "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+            "description": "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be",
             "headers": {
               "Retry-After": {
                 "schema": {

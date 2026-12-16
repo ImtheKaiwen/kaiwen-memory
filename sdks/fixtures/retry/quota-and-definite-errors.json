@@ -686,6 +686,142 @@
     "continuity_stopped": false,
     "code": "INVALID_ARGUMENT"
    }
+  },
+  {
+   "id": "never.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
+  },
+  {
+   "id": "key.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
+  },
+  {
+   "id": "safe.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
+  },
+  {
+   "id": "natural.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
   }
  ]
 }
