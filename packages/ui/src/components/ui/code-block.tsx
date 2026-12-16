@@ -85,12 +85,20 @@ function CodeBlockActions({ className, ...props }: React.ComponentProps<'div'>) 
 
 function CodeBlockCopyButton({
   value,
+  label,
+  copiedLabel,
   variant = 'ghost',
   size = 'icon-xs',
   className,
   onClick,
   ...props
-}: React.ComponentProps<typeof Button> & { value: string }) {
+}: React.ComponentProps<typeof Button> & {
+  value: string;
+  /** Accessible name of the button (upstream: built-in English "Copy"). Required so every locale provides it. */
+  label: string;
+  /** Name and polite announcement after a successful copy (upstream: built-in English "Copied"). */
+  copiedLabel: string;
+}) {
   const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
@@ -109,7 +117,7 @@ function CodeBlockCopyButton({
         data-copied={copied || undefined}
         variant={variant}
         size={size}
-        aria-label={copied ? 'Copied' : 'Copy'}
+        aria-label={copied ? copiedLabel : label}
         className={cn(className)}
         onClick={(event) => {
           onClick?.(event);
@@ -123,7 +131,7 @@ function CodeBlockCopyButton({
         {copied ? <CheckIcon /> : <CopyIcon />}
       </Button>
       <span aria-live="polite" className="sr-only">
-        {copied ? 'Copied' : ''}
+        {copied ? copiedLabel : ''}
       </span>
     </>
   );

@@ -36,7 +36,7 @@ function Sample({ code, language, title }: { code: string; language: string; tit
         <CodeBlockTitle>{title ?? 'sample'}</CodeBlockTitle>
         <span data-testid="language">{language}</span>
         <CodeBlockActions>
-          <CodeBlockCopyButton value={code} />
+          <CodeBlockCopyButton value={code} label="Copy" copiedLabel="Copied" />
         </CodeBlockActions>
       </CodeBlockHeader>
       <CodeBlockContent aria-label={`${language} code`}>
