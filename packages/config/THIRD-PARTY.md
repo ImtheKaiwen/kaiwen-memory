@@ -20,6 +20,12 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 | @tanstack/react-table | 8.21.3 | MIT | ui | runtime (v9 is too new for the cooldown and a major change) |
 | @tanstack/react-virtual | 3.14.34 | MIT | ui | runtime (3.15.0 was inside the release-age cooldown) |
 | tw-animate-css | 1.4.0 | MIT | ui | build (CSS animation utilities used by the shadcn sources) |
+| input-otp | 1.5.0 | MIT | ui | runtime (official `input-otp` item; published 2026-08-18; 0 transitive packages; npm provenance attestation) |
+| embla-carousel-react | 8.6.0 | MIT | ui | runtime (official `carousel` item; published 2025-04-04; transitive embla-carousel 8.6.0 and embla-carousel-reactive-utils 8.6.0, both MIT) |
+| react-resizable-panels | 4.27.2 | MIT | ui | runtime (official `resizable` item; 4.27.2 published 2026-12-07, the newest release at least 7 days old on 2026-12-16; 4.27.3 and 4.27.4 were inside the cooldown; 0 transitive packages) |
+| react-day-picker | 10.0.2 | MIT | ui | runtime (official `calendar` item; 10.0.2 published 2026-09-30, the newest release at least 7 days old; 10.0.3 published 2026-12-13 was inside the cooldown; transitive @date-fns/tz 1.5.0 MIT, date-fns) |
+| date-fns | 4.4.0 | MIT | ui | runtime (calendar/date picker; published 2026-05-29; 0 transitive packages) |
+| @shadcn/react | 0.3.1 | MIT | ui | runtime (official `message-scroller` and `questionnaire` items; first-party shadcn-ui/ui packages/react; published 2026-08-31; peer react >= 19; pre-1.0 API; 0 transitive packages; npm provenance attestation) |
 | axe-core | 4.14.1 | MPL-2.0 | ui, app | dev, test only (not shipped) |
 | clsx | 2.1.1 | MIT | ui | runtime |
 | tailwind-merge | 3.7.3 | MIT | ui | runtime |
@@ -64,6 +70,8 @@ defaults (close, previous, next, "more pages", toast close and notification-regi
 `role="link"` on the pagination anchor. Components: accordion, alert-dialog, badge, button, card, checkbox, dialog,
 dropdown-menu, input, label, pagination, popover, progress, radio-group, scroll-area, select, separator, sheet,
 skeleton, switch, table, tabs, textarea, toast, tooltip, plus (added 2026-12-15, no new npm dependency, registry URL pattern as above) alert, button-group, empty, field, input-group, kbd, spinner, toggle, toggle-group. The Spinner English `Loading` label is a required `aria-label` prop. See `docs/ui/COMPONENT-COVERAGE.md` for the audit and the shadcn-first policy.
+
+**Dependency additions of 2026-12-16 (routine A0, exact pins):** the six packages above plus 3 transitive packages (embla-carousel, embla-carousel-reactive-utils, @date-fns/tz) were added with `pnpm add --save-exact` (ignore-scripts kept, frozen lockfile verified). The resolved graph was checked against the audit: no `@radix-ui/*`, no `cmdk`, no lifecycle scripts, no `requiresBuild` entry. Side effect of the new date-fns/@date-fns/tz: the lockfile now resolves the optional peers of `@base-ui/react` 1.9.0 (date-fns, @date-fns/tz) and re-resolves a few build-tool entries (@babel/core, @babel/traverse). Not adopted for lack of approval: recharts (`chart`), shiki (`code-block`); blocked for compatibility: cmdk (`command`), sonner + next-themes (`sonner`).
 
 **Official stylesheet (added 2026-12-16):** `packages/ui/src/styles/shadcn-tailwind.css` is the unchanged `dist/tailwind.css` of the npm package `shadcn@4.24.1` (MIT), which the base-vega style imports as `@import "shadcn/tailwind.css"`. It supplies the custom variants (`data-open`, `data-closed`, `data-disabled`, `data-active`, `data-horizontal`, `data-vertical`, ...), the accordion keyframes and the `no-scrollbar` utility that the transcribed sources rely on. The file was fetched with HTTP GET (https://unpkg.com/shadcn@4.24.1/dist/tailwind.css) and committed as data; the `shadcn` package itself is NOT a dependency and was not installed or run. Added component: collapsible (2026-12-16, no npm dependency).
 
