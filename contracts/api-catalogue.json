@@ -211,7 +211,7 @@
     },
     {
       "code": "SHARING_POLICY_UNKNOWN",
-      "meaning": "an AGENT principal has no destination binding, or its destination is not a configured provider (users are never affected): nothing is shared. Nothing in the request can fix it (a destination claim is refused or must not be wider than the binding); the workspace owner must register the provider and bind the principal (sharing/providers, sharing/bindings)",
+      "meaning": "the destination of the request is unknown, so nothing is shared. Two causes: (a) an AGENT principal has no destination binding, or its bound destination is not a configured provider (whatever the request names); (b) ANY principal, user or agent, names a `destination` that is neither `local` nor a configured provider. For (b) correct the destination or omit it where the operation accepts one (handoff, context compile): a user then means `local`, an agent its binding. For (a) the workspace owner must register the provider and bind the principal (sharing/providers, sharing/bindings). A destination wider than the binding is a different refusal (403 FORBIDDEN)",
       "outcome_unknown": false,
       "retry": "after_change",
       "status": 409,
@@ -1670,9 +1670,9 @@
       "value": "v1"
     },
     "contract": {
-      "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; an SDK may require a minimum; not a production release",
+      "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; corrections that change only descriptions or meanings (no shape, status, header or enum value) bump the patch version; adding a value to a closed response enum (for example EvidenceKindDto on EvidenceRecordDto.kind) can break strict generated clients and is treated as potentially breaking (reviewed, with SDK releases); an SDK may require a minimum; not a production release",
       "source": "openapi.json info.version",
-      "value": "1.2.0"
+      "value": "1.2.1"
     },
     "product": {
       "meaning": "the build; not a release (none exists)",
