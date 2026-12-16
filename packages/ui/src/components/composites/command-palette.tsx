@@ -2,13 +2,16 @@ import { SearchIcon } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '../../lib/utils';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group';
-import { Kbd } from '../ui/kbd';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 
 /*
- * Justified custom (docs/ui/COMPONENT-COVERAGE.md, decision CP-1). The official shadcn base-vega "command" item
- * depends on `cmdk` (which pulls Radix packages), so it is not adopted. This palette composes the official
- * Dialog, InputGroup and Kbd around an ARIA 1.2 combobox/listbox written in-house.
+ * Justified custom orchestration (docs/ui/COMPONENT-COVERAGE.md, decision CP-1, re-evaluated 2026-12-16). The official
+ * shadcn base-vega "command" item (https://ui.shadcn.com/r/styles/base-vega/command.json) still depends on `cmdk`
+ * (which pulls Radix packages), so it is not adopted. This palette composes the official Dialog and InputGroup around an
+ * ARIA 1.2 combobox/listbox written in-house, and carries the class strings of the official command parts
+ * (Command, CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem, CommandShortcut) so
+ * that it looks like the official command: a quiet input row, a list that scrolls without a native scrollbar
+ * (`no-scrollbar`, as in the official CommandList), official group headings, rows and shortcut text.
  */
 
 export interface CommandItemData {
@@ -61,7 +64,7 @@ export function CommandPalette(props: CommandPaletteProps) {
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="top-1/3 translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <DialogContent className="top-1/3 translate-y-0 gap-0 overflow-hidden rounded-xl! p-0 sm:max-w-lg">
         <DialogHeader className="sr-only">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -145,41 +148,62 @@ function CommandPaletteBody({
   }
 
   return (
-    <>
-      <InputGroup className="h-11 rounded-none border-0 border-b shadow-none">
-        <InputGroupAddon>
-          <SearchIcon aria-hidden="true" />
-        </InputGroupAddon>
-        <InputGroupInput
-          ref={focusOnMount}
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-autocomplete="list"
-          aria-label={searchLabel}
-          aria-activedescendant={activeItem ? optionId(activeItem.id) : undefined}
-          placeholder={searchPlaceholder}
-          value={query}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => {
-            setQuery(e.currentTarget.value);
-            setActive(0);
-          }}
-          onKeyDown={onKeyDown}
-        />
-      </InputGroup>
+    <div
+      data-slot="command"
+      className="flex size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground"
+    >
+      <div data-slot="command-input-wrapper" className="p-1 pb-0">
+        <InputGroup className="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
+          <InputGroupInput
+            ref={focusOnMount}
+            data-slot="command-input"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-label={searchLabel}
+            aria-activedescendant={activeItem ? optionId(activeItem.id) : undefined}
+            placeholder={searchPlaceholder}
+            value={query}
+            autoComplete="off"
+            spellCheck={false}
+            className="w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+            onChange={(e) => {
+              setQuery(e.currentTarget.value);
+              setActive(0);
+            }}
+            onKeyDown={onKeyDown}
+          />
+          <InputGroupAddon>
+            <SearchIcon aria-hidden="true" className="size-4 shrink-0 opacity-50" />
+          </InputGroupAddon>
+        </InputGroup>
+      </div>
       <div role="status" aria-live="polite" className="sr-only">
         {resultsText(results.length)}
       </div>
-      <div id={listId} role="listbox" aria-label={title} className="max-h-72 overflow-y-auto p-1">
+      <div
+        id={listId}
+        data-slot="command-list"
+        role="listbox"
+        aria-label={title}
+        className="no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none"
+      >
         {results.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
+          <p data-slot="command-empty" className="py-6 text-center text-sm">
+            {emptyText}
+          </p>
         ) : (
-          groups.map(([group, groupItems]) => {
-            const headingId = `${uid}-g-${group}`;
+          groups.map(([group, groupItems], groupIndex) => {
+            const headingId = `${uid}-g-${groupIndex}`;
             return (
-              <div key={group} role="group" aria-labelledby={group ? headingId : undefined}>
+              <div
+                key={group}
+                role="group"
+                data-slot="command-group"
+                aria-labelledby={group ? headingId : undefined}
+                className="overflow-hidden p-1 text-foreground"
+              >
                 {group ? (
                   <div
                     id={headingId}
@@ -194,28 +218,35 @@ function CommandPaletteBody({
                     <div
                       key={item.id}
                       id={optionId(item.id)}
+                      data-slot="command-item"
                       role="option"
                       aria-selected={isActive}
                       aria-disabled={item.disabled || undefined}
-                      data-active={isActive || undefined}
+                      data-selected={isActive ? 'true' : undefined}
+                      data-disabled={item.disabled ? 'true' : undefined}
                       onPointerMove={() => {
                         const i = enabled.indexOf(item);
                         if (i >= 0) setActive(i);
                       }}
                       onClick={() => choose(item)}
                       className={cn(
-                        'flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm select-none',
-                        isActive && 'bg-accent text-accent-foreground',
-                        item.disabled && 'opacity-50',
+                        "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:**:[svg]:text-foreground",
                       )}
                     >
                       {item.icon ? (
-                        <span aria-hidden="true" className="[&_svg]:size-4">
+                        <span aria-hidden="true" className="contents">
                           {item.icon}
                         </span>
                       ) : null}
                       <span className="flex-1 truncate">{item.label}</span>
-                      {item.shortcut ? <Kbd>{item.shortcut}</Kbd> : null}
+                      {item.shortcut ? (
+                        <span
+                          data-slot="command-shortcut"
+                          className="ml-auto text-xs tracking-widest text-muted-foreground group-data-selected/command-item:text-foreground"
+                        >
+                          {item.shortcut}
+                        </span>
+                      ) : null}
                     </div>
                   );
                 })}
@@ -224,6 +255,6 @@ function CommandPaletteBody({
           })
         )}
       </div>
-    </>
+    </div>
   );
 }
