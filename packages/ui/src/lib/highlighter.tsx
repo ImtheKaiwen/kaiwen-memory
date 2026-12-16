@@ -61,11 +61,13 @@ function getLanguage(language: string) {
     return name;
   }
 
-  if (name in languages) {
+  // Own properties only (deviation from upstream `in` / plain indexing): names such as `constructor` or
+  // `__proto__` must fall back to plain text instead of reaching `loadLanguage` with an inherited value.
+  if (Object.hasOwn(languages, name)) {
     return name as keyof typeof languages;
   }
 
-  return aliases[name] ?? null;
+  return Object.hasOwn(aliases, name) ? (aliases[name] ?? null) : null;
 }
 
 // Loads a language and returns a highlighter for it, or null for a language
