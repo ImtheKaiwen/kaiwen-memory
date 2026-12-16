@@ -32,7 +32,12 @@ function ComboboxTrigger({ className, children, ...props }: ComboboxPrimitive.Tr
   );
 }
 
-function ComboboxClear({ className, ...props }: ComboboxPrimitive.Clear.Props) {
+// Adaptation (accessibility and i18n): the icon-only trigger, clear and chip-remove buttons have no built-in label in the
+// upstream source; the application supplies the accessible names as props.
+function ComboboxClear({
+  className,
+  ...props
+}: ComboboxPrimitive.Clear.Props & { 'aria-label': string }) {
   return (
     <ComboboxPrimitive.Clear
       data-slot="combobox-clear"
@@ -51,10 +56,16 @@ function ComboboxInput({
   disabled = false,
   showTrigger = true,
   showClear = false,
+  triggerLabel,
+  clearLabel,
   ...props
 }: ComboboxPrimitive.Input.Props & {
   showTrigger?: boolean;
   showClear?: boolean;
+  /** Accessible name of the toggle button (required while `showTrigger` is not `false`). */
+  triggerLabel?: string;
+  /** Accessible name of the clear button (required when `showClear`). */
+  clearLabel?: string;
 }) {
   return (
     <InputGroup className={cn('w-auto', className)}>
@@ -68,9 +79,10 @@ function ComboboxInput({
             data-slot="input-group-button"
             className="group-has-data-[slot=combobox-clear]/input-group:hidden data-pressed:bg-transparent"
             disabled={disabled}
+            aria-label={triggerLabel}
           />
         )}
-        {showClear && <ComboboxClear disabled={disabled} />}
+        {showClear && <ComboboxClear disabled={disabled} aria-label={clearLabel ?? ''} />}
       </InputGroupAddon>
       {children}
     </InputGroup>
@@ -212,9 +224,12 @@ function ComboboxChip({
   className,
   children,
   showRemove = true,
+  removeLabel,
   ...props
 }: ComboboxPrimitive.Chip.Props & {
   showRemove?: boolean;
+  /** Accessible name of the remove button (required while `showRemove` is not `false`). */
+  removeLabel?: string;
 }) {
   return (
     <ComboboxPrimitive.Chip
@@ -231,6 +246,7 @@ function ComboboxChip({
           render={<Button variant="ghost" size="icon-xs" />}
           className="-ml-1 opacity-50 hover:opacity-100"
           data-slot="combobox-chip-remove"
+          aria-label={removeLabel}
         >
           <XIcon className="pointer-events-none" aria-hidden="true" />
         </ComboboxPrimitive.ChipRemove>
