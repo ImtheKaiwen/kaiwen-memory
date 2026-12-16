@@ -29,7 +29,6 @@ if (typeof window !== 'undefined') {
       return [];
     }
   } as unknown as typeof IntersectionObserver;
-  document.elementFromPoint ??= () => null;
   window.matchMedia ??= ((query: string) => ({
     matches: false,
     media: query,
