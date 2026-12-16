@@ -148,6 +148,9 @@ function Static() {
         <NativeSelectOption value="b">B</NativeSelectOption>
       </NativeSelect>
       <Slider aria-label="Volume" defaultValue={[30]} />
+      <Combobox items={['One', 'Two']}>
+        <ComboboxInput aria-label="Pick" triggerLabel="Show options" showClear clearLabel="Clear" />
+      </Combobox>
       <InputOTP maxLength={4} aria-label="Code">
         <InputOTPGroup>
           <InputOTPSlot index={0} />
