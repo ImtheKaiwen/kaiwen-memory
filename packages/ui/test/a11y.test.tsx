@@ -18,6 +18,9 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Badge,
   Button,
   Card,
@@ -114,6 +117,10 @@ function Gallery() {
           <AccordionContent>Answer</AccordionContent>
         </AccordionItem>
       </Accordion>
+      <Collapsible defaultOpen>
+        <CollapsibleTrigger>Details</CollapsibleTrigger>
+        <CollapsibleContent>Detail text</CollapsibleContent>
+      </Collapsible>
       <Progress value={30} aria-label="Progress" />
       <SearchInput label="Search" clearLabel="Clear" value="abc" onValueChange={() => {}} />
       <FilterBar label="Filters" resetLabel="Reset" activeCount={1} onReset={() => {}}>
