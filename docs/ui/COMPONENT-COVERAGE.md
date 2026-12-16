@@ -172,7 +172,7 @@ Source: the catalogue inventory of 2026-12-16 (66 live docs entries plus the reg
 | calendar | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
 | card | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
 | carousel | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
-| chart | BLOCKED_DEPENDENCY_APPROVAL | Needs recharts 3.8.0 (38 transitive packages): founder approval (A2) required |
+| chart | ADOPTED_OFFICIAL | Transcribed 2026-12-17 into packages/ui from the base-vega registry (SHA-256 606103f0...e31db) with recharts 3.8.0 + react-is 19.3.1 (38 new lockfile packages), Founder-scoped A2 authorisation 2026-12-17 (Recharts for the official Chart only); chart tokens added; no showcase example yet |
 | checkbox | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
 | code-block | ADOPTED_OFFICIAL | Adopted 2026-12-17 (registry SHA-256 45cbfdcbf683...d23262; hook use-highlighted-code 3d9dce405d31...8819). Founder scoped A2 2026-12-17: shiki 4.6.1 for this component only. Deviation: bounded 11-language table, JS regex engine (upstream default), see section 8 |
 | collapsible | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
@@ -246,3 +246,7 @@ Provenance header, import paths, lucide icons for `IconPlaceholder` (with `data-
 * **Additions beyond upstream.** Two read-only exports (`supportedLanguages`, `getLoadedLanguages`) for the bounded-registration test; `useHighlightedCode` is exported from the package index. Otherwise only the standard adaptations (section 6.1).
 * **Untrusted text.** Upstream does not use `dangerouslySetInnerHTML`: Shiki returns tokens and React renders each token's text as a text node, so markup in the code is escaped by React. A test renders `<script>` and `<img onerror>` payloads for several languages and for an unknown language and asserts that no element is created and the text is shown verbatim.
 * **Bundle.** Nothing from Shiki is in the application bundle while the component is unused (the JS bundle is byte-identical in size to the pre-adoption build; the CSS grows because Tailwind generates the component's utility classes from the package sources).
+
+## 9. Chart (adopted 2026-12-17)
+
+* **Chart (2026-12-17).** `chart.tsx` differs from the registry file only in the `cn` import path, the removed `"use client"` directive, prettier formatting and the provenance header. The registry item does not ship the `--chart-1..5` colour variables; they were added to `tokens.css` (light and dark) and mapped as `--color-chart-1..5` in `index.css` with the official shadcn neutral theme values. The tests use a local `ResizeObserver` shim because jsdom has no layout.
