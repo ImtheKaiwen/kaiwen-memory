@@ -211,7 +211,7 @@
     },
     {
       "code": "SHARING_POLICY_UNKNOWN",
-      "meaning": "the destination's sharing policy is not known; configure it first",
+      "meaning": "the destination of the request is unknown, so nothing is shared. Two causes: (a) an AGENT principal has no destination binding, or its bound destination is not a configured provider (whatever the request names); (b) ANY principal, user or agent, names a `destination` that is neither `local` nor a configured provider. For (b) correct the destination or omit it where the operation accepts one (handoff, context compile): a user then means `local`, an agent its binding. For (a) the workspace owner must register the provider and bind the principal (sharing/providers, sharing/bindings). A destination wider than the binding is a different refusal (403 FORBIDDEN)",
       "outcome_unknown": false,
       "retry": "after_change",
       "status": 409,
@@ -1342,7 +1342,7 @@
       "tag": "context"
     },
     {
-      "auth": "workspace_write",
+      "auth": "workspace_read",
       "bounded_limit": false,
       "cursor_pagination": false,
       "expected_revision_required": false,
@@ -1641,6 +1641,28 @@
       "tag": "evidence"
     }
   ],
+  "pagination": {
+    "cursor_pages": [
+      "list_commits",
+      "list_memories",
+      "search"
+    ],
+    "rules": [
+      "a cursor page is {\"items\": [...], \"next_cursor\": string|null}; `next_cursor` is ALWAYS present, and `null` on the last page (never absent)",
+      "`limit` is 1-200 (default 50); 0 or above 200 is 400; the cursor is opaque and valid only for the same query",
+      "unbounded_lists have neither `cursor` nor `limit`: one response holds every item the caller may see, with no bound the client can rely on; they are excluded from automatic fetching and must not be paged by an SDK",
+      "list_events, list_sessions, list_checkpoints and list_candidates take `limit` but no cursor: one bounded response, not a way to read everything"
+    ],
+    "unbounded_lists": [
+      "list_consents",
+      "list_evidence",
+      "list_projects",
+      "list_relations",
+      "list_spaces",
+      "list_tags",
+      "list_workspaces"
+    ]
+  },
   "versions": {
     "api": {
       "meaning": "breaking changes need a new prefix",
@@ -1648,9 +1670,9 @@
       "value": "v1"
     },
     "contract": {
-      "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; an SDK may require a minimum; not a production release",
+      "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; corrections that change only descriptions or meanings (no shape, status, header or enum value) bump the patch version; adding a value to a closed response enum (for example EvidenceKindDto on EvidenceRecordDto.kind) can break strict generated clients and is treated as potentially breaking (reviewed, with SDK releases); an SDK may require a minimum; not a production release",
       "source": "openapi.json info.version",
-      "value": "1.1.0"
+      "value": "1.2.1"
     },
     "product": {
       "meaning": "the build; not a release (none exists)",

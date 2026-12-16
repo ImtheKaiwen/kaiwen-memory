@@ -313,7 +313,7 @@ fn a_provider_bound_agent_gets_nothing_withheld_from_any_operation() {
     assert_eq!(status, 200, "{got}");
     let (_, list) = call(&w.agent, "GET", &format!("{b}/memories?validity=any"), None);
     assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
-    assert!(list["next_cursor"].is_null());
+    assert!(list.as_object().unwrap().contains_key("next_cursor") && list["next_cursor"].is_null());
     // withheld and nonexistent records are indistinguishable
     let missing = "mem_00000000000000000000000000000000";
     let hid = call(&w.agent, "GET", &format!("{b}/memories/{h}"), None);
@@ -514,4 +514,122 @@ fn a_commit_that_touches_only_hidden_records_changes_nothing_a_restricted_agent_
     {
         assert!(n.as_u64().is_some_and(|n| n > 0), "{n}");
     }
+}
+
+// ---------------------------------------------------------------- destination claims (WP-06C.6)
+
+/// A workspace with a registered external provider `cloud`, a session for the owner (a USER
+/// principal) and an agent with its own session. Synthetic data only.
+struct Dest {
+    f: Fx,
+    base: String,
+    owner_session: String,
+    agent_id: String,
+    agent: Client,
+    agent_session: String,
+}
+
+fn dest_world() -> Dest {
+    let f = fx();
+    let ws = s(&f.ok("POST", "/v1/workspaces", Some(json!({"name": "d"})))["id"]);
+    let base = format!("/v1/workspaces/{ws}");
+    f.ok(
+        "POST",
+        &format!("{base}/memories"),
+        Some(json!({"title": "codec public", "content": "codec public content"})),
+    );
+    f.ok(
+        "PUT",
+        &format!("{base}/sharing/providers"),
+        Some(json!({"name": "cloud", "level": "external"})),
+    );
+    let owner_session = s(&f.ok(
+        "POST",
+        &format!("{base}/sessions"),
+        Some(json!({"client_type": "owner"})),
+    )["id"]);
+    let (agent_id, agent) = f.agent(&ws, "dest-agent");
+    let agent_session = s(&call(
+        &agent,
+        "POST",
+        &format!("{base}/sessions"),
+        Some(json!({"client_type": "agent"})),
+    )
+    .1["id"]);
+    Dest {
+        f,
+        base,
+        owner_session,
+        agent_id,
+        agent,
+        agent_session,
+    }
+}
+
+impl Dest {
+    fn context(&self, c: &Client, session: &str, destination: Option<&str>) -> (u16, Value) {
+        let mut body = json!({"session_id": session, "query": "codec"});
+        if let Some(d) = destination {
+            body["destination"] = json!(d);
+        }
+        call(c, "POST", &format!("{}/context", self.base), Some(body))
+    }
+    fn bind(&self, destination: &str) {
+        self.f.ok(
+            "PUT",
+            &format!("{}/sharing/bindings", self.base),
+            Some(json!({"principal_id": self.agent_id, "destination": destination})),
+        );
+    }
+}
+
+fn code(r: &(u16, Value)) -> (u16, Option<&str>) {
+    (r.0, r.1["error"]["code"].as_str())
+}
+
+#[test]
+fn a_user_naming_an_unknown_destination_gets_sharing_policy_unknown() {
+    let d = dest_world();
+    let r = d.context(&d.f.owner, &d.owner_session, Some("nowhere"));
+    assert_eq!(code(&r), (409, Some("SHARING_POLICY_UNKNOWN")), "{}", r.1);
+    // the request-side fix: omit the destination (a user means `local`), or name `local`
+    let r = d.context(&d.f.owner, &d.owner_session, None);
+    assert_eq!(r.0, 201, "{}", r.1);
+    let r = d.context(&d.f.owner, &d.owner_session, Some("local"));
+    assert_eq!(r.0, 201, "{}", r.1);
+    // naming a registered provider is valid for a user too
+    let r = d.context(&d.f.owner, &d.owner_session, Some("cloud"));
+    assert_eq!(r.0, 201, "{}", r.1);
+}
+
+#[test]
+fn an_agent_without_a_binding_gets_sharing_policy_unknown_whatever_it_requests() {
+    let d = dest_world();
+    for requested in [None, Some("local"), Some("cloud"), Some("nowhere")] {
+        let r = d.context(&d.agent, &d.agent_session, requested);
+        assert_eq!(
+            code(&r),
+            (409, Some("SHARING_POLICY_UNKNOWN")),
+            "{requested:?}: {}",
+            r.1
+        );
+    }
+}
+
+#[test]
+fn a_bound_agent_may_narrow_but_not_widen_and_cannot_name_an_unknown_destination() {
+    let d = dest_world();
+    d.bind("cloud");
+    // its own binding, and an omitted destination (= the binding)
+    assert_eq!(d.context(&d.agent, &d.agent_session, None).0, 201);
+    assert_eq!(d.context(&d.agent, &d.agent_session, Some("cloud")).0, 201);
+    // wider than the binding (`local` is wider than an external provider): 403, not retryable
+    let r = d.context(&d.agent, &d.agent_session, Some("local"));
+    assert_eq!(code(&r), (403, Some("FORBIDDEN")), "{}", r.1);
+    // not a configured provider: 409 SHARING_POLICY_UNKNOWN (correct or omit the destination)
+    let r = d.context(&d.agent, &d.agent_session, Some("nowhere"));
+    assert_eq!(code(&r), (409, Some("SHARING_POLICY_UNKNOWN")), "{}", r.1);
+    // a binding to `local` then allows narrowing to the external provider
+    d.bind("local");
+    assert_eq!(d.context(&d.agent, &d.agent_session, Some("cloud")).0, 201);
 }

@@ -117,7 +117,7 @@ pub const OPERATIONS: &[(&str, Auth, Retry)] = {
         ("handoff", WorkspaceRead, Never),
         ("compile_context", WorkspaceRead, Never),
         ("get_receipt", WorkspaceRead, Safe),
-        ("report_delivery", WorkspaceWrite, Never),
+        ("report_delivery", WorkspaceRead, Never),
         ("replay_context", WorkspaceRead, Safe),
         ("get_sharing", WorkspaceAdminUser, Safe),
         ("set_default_sharing", WorkspaceVerifyUser, Never),
@@ -392,7 +392,7 @@ pub const ERRORS: &[ErrorSpec] = {
             AfterChange,
             false,
             Http,
-            "the destination's sharing policy is not known; configure it first",
+            "the destination of the request is unknown, so nothing is shared. Two causes: (a) an AGENT principal has no destination binding, or its bound destination is not a configured provider (whatever the request names); (b) ANY principal, user or agent, names a `destination` that is neither `local` nor a configured provider. For (b) correct the destination or omit it where the operation accepts one (handoff, context compile): a user then means `local`, an agent its binding. For (a) the workspace owner must register the provider and bind the principal (sharing/providers, sharing/bindings). A destination wider than the binding is a different refusal (403 FORBIDDEN)",
         ),
         (
             "AUTHORIZATION_CHANGED",
@@ -819,13 +819,45 @@ pub fn versions() -> Value {
     json!({
         "product": {"value": env!("CARGO_PKG_VERSION"), "source": "workspace crates; `health.version`", "meaning": "the build; not a release (none exists)"},
         "api": {"value": crate::API_VERSION, "source": "path prefix /v1; `health.api_version`", "meaning": "breaking changes need a new prefix"},
-        "contract": {"value": crate::openapi::CONTRACT_VERSION, "source": "openapi.json info.version", "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; an SDK may require a minimum; not a production release"},
+        "contract": {"value": crate::openapi::CONTRACT_VERSION, "source": "openapi.json info.version", "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; corrections that change only descriptions or meanings (no shape, status, header or enum value) bump the patch version; adding a value to a closed response enum (for example EvidenceKindDto on EvidenceRecordDto.kind) can break strict generated clients and is treated as potentially breaking (reviewed, with SDK releases); an SDK may require a minimum; not a production release"},
         "schema": {"value": null, "source": "`health.schema_version`", "meaning": "the vault's migration level (internal; a daemon refuses a newer vault)"},
         "sdk": {"value": null, "source": "each SDK package", "meaning": "independent SemVer; declares the api and the minimum contract it supports"},
     })
 }
 
 /// The catalogue as generated JSON: operations joined with their OpenAPI facts, errors, versions.
+/// Operations that return every visible item in one response: no `cursor`, no `limit`.
+/// Documented, not changed (gap G6): a client must not assume a bound, and an SDK must not offer
+/// automatic fetching ("fetch all") for them.
+pub const UNBOUNDED_LISTS: &[&str] = &[
+    "list_consents",
+    "list_evidence",
+    "list_projects",
+    "list_relations",
+    "list_spaces",
+    "list_tags",
+    "list_workspaces",
+];
+
+fn pagination(ops: &[Value]) -> Value {
+    let with = |key: &str| -> Vec<&str> {
+        ops.iter()
+            .filter(|o| o[key] == json!(true))
+            .filter_map(|o| o["operation_id"].as_str())
+            .collect()
+    };
+    json!({
+        "cursor_pages": with("cursor_pagination"),
+        "unbounded_lists": UNBOUNDED_LISTS,
+        "rules": [
+            "a cursor page is {\"items\": [...], \"next_cursor\": string|null}; `next_cursor` is ALWAYS present, and `null` on the last page (never absent)",
+            "`limit` is 1-200 (default 50); 0 or above 200 is 400; the cursor is opaque and valid only for the same query",
+            "unbounded_lists have neither `cursor` nor `limit`: one response holds every item the caller may see, with no bound the client can rely on; they are excluded from automatic fetching and must not be paged by an SDK",
+            "list_events, list_sessions, list_checkpoints and list_candidates take `limit` but no cursor: one bounded response, not a way to read everything"
+        ],
+    })
+}
+
 pub fn catalogue_json() -> String {
     let doc: Value = serde_json::from_str(&crate::openapi_json()).expect("generated");
     let mut ops = Vec::new();
@@ -897,6 +929,7 @@ pub fn catalogue_json() -> String {
                 "NOT_FOUND is also the answer for objects the caller may not see"
             ]
         },
+        "pagination": pagination(&ops),
         "operations": ops,
         "errors": errors,
         "not_exposed": not_exposed,
