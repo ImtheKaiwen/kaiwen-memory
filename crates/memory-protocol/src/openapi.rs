@@ -312,7 +312,7 @@ impl utoipa::Modify for TransientRefusals {
                 (
                     "503",
                     if read {
-                        "Connection limit full (QUEUE_FULL): retry after Retry-After seconds. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be"
+                        "Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be"
                     } else {
                         "Write queue or connection limit full (QUEUE_FULL): retry with backoff"
                     },
