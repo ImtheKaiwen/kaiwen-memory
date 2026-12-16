@@ -295,7 +295,7 @@ impl utoipa::Modify for TransientRefusals {
                 )
                 .build()
         };
-        let fix = |op: &mut Option<Operation>| {
+        let fix = |op: &mut Option<Operation>, read: bool| {
             let Some(op) = op else { return };
             let secured = op.security.as_ref().is_some_and(|s| {
                 s.iter().any(|r| {
@@ -311,7 +311,11 @@ impl utoipa::Modify for TransientRefusals {
                 ),
                 (
                     "503",
-                    "Write queue or connection limit full (QUEUE_FULL): retry with backoff",
+                    if read {
+                        "Connection limit full (QUEUE_FULL): retry after `Retry-After` seconds when sent. A pure read is not refused by the write queue; an operation that itself writes (for example a receipt) can be"
+                    } else {
+                        "Write queue or connection limit full (QUEUE_FULL): retry with backoff"
+                    },
                     true,
                 ),
             ] {
@@ -341,8 +345,9 @@ impl utoipa::Modify for TransientRefusals {
                 trace,
                 ..
             } = item;
-            for op in [get, put, post, delete, options, head, patch, trace] {
-                fix(op);
+            fix(get, true);
+            for op in [put, post, delete, options, head, patch, trace] {
+                fix(op, false);
             }
         }
     }
@@ -352,7 +357,7 @@ impl utoipa::Modify for TransientRefusals {
 #[openapi(
     info(
         title = "Kaiwen Memory local API",
-        version = "1.2.0",
+        version = "1.2.1",
         description = "Local-only, loopback HTTP API of the Kaiwen Memory daemon. All routes except /v1/health require a bearer token. Mutations are atomic commits; retries are safe with Idempotency-Key; updates require expected_revision. Version control, evidence, typed relations and a dependency engine (needs_review validity) are part of v1. M3 adds the durable event inbox, sessions, checkpoints, handoff, the sharing firewall and the context compiler with receipts."
     ),
     paths(health, me, status, create_workspace, list_workspaces, create_project, list_projects, create_memory, list_memories, get_memory, update_memory, archive_memory, memory_history, search, create_principal, set_grant, backup, shutdown, indexing_status, indexing_pause, indexing_resume, list_spaces, create_space, activate_space, list_commits, show_commit, diff_commit, revert_commit, diff_revisions, blame, revert_memory, revalidate_memory, impact, create_tag, list_tags, add_evidence, list_evidence, verify_evidence, add_relation, list_relations, remove_relation, rotate_token, set_token_expiry, revoke_principal, submit_events, list_events, get_event, process_events, resolve_event, capture, create_session, list_sessions, get_session, resume_session, purge_session, list_candidates, decide_candidate, redact, end_session, reset_context, create_checkpoint, list_checkpoints, get_checkpoint, handoff, get_sharing, set_provider, set_binding, set_default_sharing, set_sharing, compile_context, get_receipt, report_delivery, replay_context, grant_consent, revoke_consent, list_consents, operation_status),
@@ -364,4 +369,4 @@ pub struct ApiDoc;
 
 /// `info.version` of the generated contract (a document version of the `/v1` surface, not a
 /// product release). Kept equal to the attribute above by a test.
-pub const CONTRACT_VERSION: &str = "1.2.0";
+pub const CONTRACT_VERSION: &str = "1.2.1";

@@ -392,7 +392,7 @@ pub const ERRORS: &[ErrorSpec] = {
             AfterChange,
             false,
             Http,
-            "an AGENT principal has no destination binding, or its destination is not a configured provider (users are never affected): nothing is shared. Nothing in the request can fix it (a destination claim is refused or must not be wider than the binding); the workspace owner must register the provider and bind the principal (sharing/providers, sharing/bindings)",
+            "the destination of the request is unknown, so nothing is shared. Two causes: (a) an AGENT principal has no destination binding, or its bound destination is not a configured provider (whatever the request names); (b) ANY principal, user or agent, names a `destination` that is neither `local` nor a configured provider. For (b) correct the destination or omit it where the operation accepts one (handoff, context compile): a user then means `local`, an agent its binding. For (a) the workspace owner must register the provider and bind the principal (sharing/providers, sharing/bindings). A destination wider than the binding is a different refusal (403 FORBIDDEN)",
         ),
         (
             "AUTHORIZATION_CHANGED",
@@ -819,7 +819,7 @@ pub fn versions() -> Value {
     json!({
         "product": {"value": env!("CARGO_PKG_VERSION"), "source": "workspace crates; `health.version`", "meaning": "the build; not a release (none exists)"},
         "api": {"value": crate::API_VERSION, "source": "path prefix /v1; `health.api_version`", "meaning": "breaking changes need a new prefix"},
-        "contract": {"value": crate::openapi::CONTRACT_VERSION, "source": "openapi.json info.version", "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; an SDK may require a minimum; not a production release"},
+        "contract": {"value": crate::openapi::CONTRACT_VERSION, "source": "openapi.json info.version", "meaning": "the document of the v1 surface: additive changes bump the minor version and keep v1; corrections that change only descriptions or meanings (no shape, status, header or enum value) bump the patch version; adding a value to a closed response enum (for example EvidenceKindDto on EvidenceRecordDto.kind) can break strict generated clients and is treated as potentially breaking (reviewed, with SDK releases); an SDK may require a minimum; not a production release"},
         "schema": {"value": null, "source": "`health.schema_version`", "meaning": "the vault's migration level (internal; a daemon refuses a newer vault)"},
         "sdk": {"value": null, "source": "each SDK package", "meaning": "independent SemVer; declares the api and the minimum contract it supports"},
     })
