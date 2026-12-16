@@ -69,7 +69,7 @@ function PaginationPrevious({
 }: React.ComponentProps<typeof PaginationLink> & { text: string; 'aria-label': string }) {
   return (
     <PaginationLink size="default" className={cn('pl-2!', className)} {...props}>
-      <ChevronLeftIcon className="cn-rtl-flip" aria-hidden="true" />
+      <ChevronLeftIcon data-icon="inline-start" className="cn-rtl-flip" aria-hidden="true" />
       <span className="hidden sm:block">{text}</span>
     </PaginationLink>
   );
@@ -83,7 +83,7 @@ function PaginationNext({
   return (
     <PaginationLink size="default" className={cn('pr-2!', className)} {...props}>
       <span className="hidden sm:block">{text}</span>
-      <ChevronRightIcon className="cn-rtl-flip" aria-hidden="true" />
+      <ChevronRightIcon data-icon="inline-end" className="cn-rtl-flip" aria-hidden="true" />
     </PaginationLink>
   );
 }
