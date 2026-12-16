@@ -196,10 +196,10 @@ export function PanelsSection() {
       <Example slug="resizable" name="Resizable">
         <ResizablePanelGroup
           orientation="horizontal"
-          className="min-h-40 w-full max-w-md rounded-lg border"
+          className="min-h-[200px] w-full max-w-md rounded-lg border"
         >
           <ResizablePanel defaultSize="50%">
-            <div className="flex h-40 items-center justify-center p-6 text-sm font-semibold">
+            <div className="flex h-full items-center justify-center p-6 text-sm font-semibold">
               {t('preview.gallery.panels.one')}
             </div>
           </ResizablePanel>
