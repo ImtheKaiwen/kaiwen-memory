@@ -136,6 +136,11 @@ export const previewEn = {
     accordionOneBody: 'An internal page that exercises every shared component with synthetic data.',
     accordionTwo: 'Is any data stored?',
     accordionTwoBody: 'Only the appearance and language preferences are kept in local storage.',
+    collapsibleTitle: 'Synthetic items',
+    collapsibleToggle: 'Show or hide additional items',
+    collapsibleFirst: 'item-1 (synthetic)',
+    collapsibleSecond: 'item-2 (synthetic)',
+    collapsibleThird: 'item-3 (synthetic)',
   },
   feedback: {
     progress: 'Synthetic indexing progress',

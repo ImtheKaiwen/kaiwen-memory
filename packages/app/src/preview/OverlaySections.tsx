@@ -1,3 +1,4 @@
+import { ChevronsUpDownIcon } from 'lucide-react';
 import { useTranslation } from '@kaiwen-technologies/i18n';
 import {
   Accordion,
@@ -5,6 +6,9 @@ import {
   AccordionItem,
   AccordionTrigger,
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   ConfirmationDialog,
   Dialog,
   DialogContent,
@@ -174,6 +178,26 @@ export function MenusSection() {
           <AccordionContent>{t('preview.menus.accordionTwoBody')}</AccordionContent>
         </AccordionItem>
       </Accordion>
+      <Collapsible className="flex w-full max-w-sm flex-col gap-2">
+        <div className="flex items-center justify-between gap-4">
+          <h3 className="text-sm font-semibold">{t('preview.menus.collapsibleTitle')}</h3>
+          <CollapsibleTrigger render={<Button variant="ghost" size="icon" className="size-8" />}>
+            <ChevronsUpDownIcon aria-hidden="true" />
+            <span className="sr-only">{t('preview.menus.collapsibleToggle')}</span>
+          </CollapsibleTrigger>
+        </div>
+        <div className="rounded-md border px-4 py-2 font-mono text-sm">
+          {t('preview.menus.collapsibleFirst')}
+        </div>
+        <CollapsibleContent className="flex flex-col gap-2">
+          <div className="rounded-md border px-4 py-2 font-mono text-sm">
+            {t('preview.menus.collapsibleSecond')}
+          </div>
+          <div className="rounded-md border px-4 py-2 font-mono text-sm">
+            {t('preview.menus.collapsibleThird')}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </Section>
   );
 }

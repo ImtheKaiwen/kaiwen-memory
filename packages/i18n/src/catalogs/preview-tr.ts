@@ -136,6 +136,11 @@ export const previewTr: DeepString<typeof previewEn> = {
     accordionOneBody: 'Her ortak bileşeni sentetik verilerle deneyen dahili bir sayfa.',
     accordionTwo: 'Herhangi bir veri saklanıyor mu?',
     accordionTwoBody: 'Yerel depolamada yalnızca görünüm ve dil tercihleri tutulur.',
+    collapsibleTitle: 'Sentetik öğeler',
+    collapsibleToggle: 'Ek öğeleri göster veya gizle',
+    collapsibleFirst: 'öğe-1 (sentetik)',
+    collapsibleSecond: 'öğe-2 (sentetik)',
+    collapsibleThird: 'öğe-3 (sentetik)',
   },
   feedback: {
     progress: 'Sentetik dizinleme ilerlemesi',

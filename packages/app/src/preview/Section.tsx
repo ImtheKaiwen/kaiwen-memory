@@ -21,7 +21,7 @@ export function Section({
   const { t } = useTranslation();
   const headingId = `section-${id}-title`;
   return (
-    <section id={id} aria-labelledby={headingId} className="min-w-0 scroll-mt-24 border-b pb-8">
+    <section id={id} aria-labelledby={headingId} className="min-w-0 scroll-mt-24">
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h2
           id={headingId}
@@ -33,7 +33,13 @@ export function Section({
         </h2>
         {synthetic ? <SyntheticBadge /> : null}
       </div>
-      <div className="grid min-w-0 grid-cols-1 gap-4">{children}</div>
+      {/* neutral preview frame (the official docs render every example on a plain card) */}
+      <div
+        data-slot="preview-frame"
+        className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-6"
+      >
+        {children}
+      </div>
     </section>
   );
 }
