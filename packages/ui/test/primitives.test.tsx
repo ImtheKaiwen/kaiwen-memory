@@ -6,6 +6,9 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Badge,
   Button,
   Card,
@@ -266,5 +269,86 @@ describe('display primitives', () => {
     await user.click(screen.getByLabelText('Dismiss notification'));
     expect(screen.getByRole('region', { name: 'Messages' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Saved')).not.toBeInTheDocument());
+  });
+});
+
+describe('select positioning and closing', () => {
+  const items = [
+    { value: 'one', label: 'One' },
+    { value: 'two', label: 'Two' },
+    { value: 'three', label: 'Three' },
+  ];
+  function Demo({ aligned }: { aligned?: boolean }) {
+    return (
+      <Select defaultValue="two" items={items}>
+        <SelectTrigger aria-label="Kind">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent {...(aligned === undefined ? {} : { alignItemWithTrigger: aligned })}>
+          {items.map((i) => (
+            <SelectItem key={i.value} value={i.value}>
+              {i.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  it('keeps the official default (item aligned) and supports alignItemWithTrigger={false} (below the trigger)', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Demo />);
+    await user.click(screen.getByRole('combobox', { name: 'Kind' }));
+    expect(
+      (await screen.findByRole('listbox')).closest('[data-slot=select-content]'),
+    ).toHaveAttribute('data-align-trigger', 'true');
+    unmount();
+    render(<Demo aligned={false} />);
+    await user.click(screen.getByRole('combobox', { name: 'Kind' }));
+    const popup = (await screen.findByRole('listbox')).closest('[data-slot=select-content]');
+    expect(popup).toHaveAttribute('data-align-trigger', 'false');
+    expect(popup).toHaveAttribute('data-side', 'bottom');
+  });
+
+  it('keyboard: opens, moves, selects and restores focus; Escape closes without changing the value, also across a hash change', async () => {
+    const user = userEvent.setup();
+    render(<Demo aligned={false} />);
+    const trigger = screen.getByRole('combobox', { name: 'Kind' });
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('listbox');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    expect(trigger).toHaveTextContent('Three');
+    expect(trigger).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('listbox');
+    await user.keyboard('{Escape}');
+    window.location.hash = '#elsewhere';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    expect(trigger).toHaveTextContent('Three');
+    expect(trigger).toHaveFocus();
+    window.location.hash = '';
+  });
+});
+
+describe('collapsible', () => {
+  it('toggles with the keyboard and reflects aria-expanded', async () => {
+    const user = userEvent.setup();
+    render(
+      <Collapsible>
+        <CollapsibleTrigger>More</CollapsibleTrigger>
+        <CollapsibleContent>Hidden text</CollapsibleContent>
+      </Collapsible>,
+    );
+    const trigger = screen.getByRole('button', { name: 'More' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByText('Hidden text')).toBeVisible();
+    await user.keyboard(' ');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 });
