@@ -99,6 +99,8 @@ import {
 import { expectNoA11yViolations, setTheme } from './axe';
 
 beforeEach(() => {
+  // jsdom has no elementFromPoint; input-otp's password-manager badge probe calls it from a timer
+  document.elementFromPoint ??= () => null;
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(200);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300);
 });
