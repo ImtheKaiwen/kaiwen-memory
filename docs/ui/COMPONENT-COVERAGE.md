@@ -1,6 +1,6 @@
 # UI component coverage and shadcn-first policy
 
-> **Status:** WP-06G, updated 2026-12-16 (60 official components adopted, 68 catalogue entries classified, section 6). Registry data was fetched from `https://ui.shadcn.com/r/styles/base-vega/registry.json` (221 items) and the per-item JSON on 2026-12-15 and 2026-12-16; nothing here was taken from memory. Block entries are candidates only: no visual design, palette or product page is adopted.
+> **Status:** WP-06G, updated 2026-12-17 (62 official components installed, 68 catalogue entries classified: 66 adopted or documented, 2 documented compatibility exceptions; section 6). Registry data was fetched from `https://ui.shadcn.com/r/styles/base-vega/registry.json` (221 items) and the per-item JSON on 2026-12-15 and 2026-12-16; nothing here was taken from memory. Block entries are candidates only: no visual design, palette or product page is adopted.
 
 ## 1. Policy: shadcn-first (permanent maintainer order)
 
@@ -27,7 +27,7 @@ Classes: **P** official primitive (transcribed base-vega source), **B** official
 
 ### 2.0 Count of adopted official components
 
-**60** official shadcn/ui `base-vega` components are adopted in `packages/ui/src/components/ui` (counted 2026-12-16: 60 `.tsx` files; 34 were adopted on 2026-12-15, `collapsible` and 25 more on 2026-12-16). Each file carries a `// Provenance: shadcn/ui "base-vega"` header with the upstream MIT licence and copyright line. The complete list with per-entry status is section 6; the 34 first-adoption files are listed in section 2.1. The composites in `src/components/composites` are not counted (project wrappers; `CommandPalette` and `VirtualList` are the justified customs).
+**62** official shadcn/ui `base-vega` components are installed in `packages/ui/src/components/ui` (counted 2026-12-17: 62 `.tsx` files; 34 were adopted on 2026-12-15, `collapsible` and 25 more on 2026-12-16, `chart` and `code-block` on 2026-12-17; `code-block` also brings the official `use-highlighted-code` hook and `lib/highlighter.tsx`). These 62 are installed source files. They are distinct from the 4 catalogue entries that are satisfied without an installed file of the same name: `date-picker` (official composition of Calendar and Popover) and the documented patterns `data-table`, `typography` and `form`. Each file carries a `// Provenance: shadcn/ui "base-vega"` header with the upstream MIT licence and copyright line. The complete list with per-entry status is section 6; the 34 first-adoption files are listed in section 2.1. The composites in `src/components/composites` are not counted (project wrappers; `CommandPalette` and `VirtualList` are the justified customs).
 
 ### 2.1 Official primitives (`src/components/ui`)
 
@@ -68,7 +68,7 @@ Method: every file in `packages/ui/src/components/ui` was compared with the raw 
 
 | Component(s) | Deviation found | Decision |
 | --- | --- | --- |
-| the 35 components present on 2026-12-16 | No class, variant, padding, radius, animation or focus-state difference. `cn-menu-target`, `cn-menu-translucent`, `cn-rtl-flip` are unresolved style placeholders in the registry JSON (the CLI resolves them per style); kept verbatim, they are no-ops here | Kept official |
+| every other component file present before the 2026-12-16 additions (the 34 adopted on 2026-12-15 except accordion and pagination, which have their own rows; select and dropdown-menu are also detailed below) | No class, variant, padding, radius, animation or focus-state difference. `cn-menu-target`, `cn-menu-translucent`, `cn-rtl-flip` are unresolved style placeholders in the registry JSON (the CLI resolves them per style); kept verbatim, they are no-ops here | Kept official |
 | accordion | **Deviation**: the icons lost `data-slot="accordion-trigger-icon"` when `IconPlaceholder` was replaced by lucide icons, so `ml-auto size-4 text-muted-foreground` never applied (24 px icon, not pushed right, not muted) | Restored |
 | pagination | **Deviation**: previous/next icons lost `data-icon="inline-start|end"` | Restored |
 | (stylesheet) | **Deviation**: the official `@import "shadcn/tailwind.css"` was missing: no `animate-accordion-*` keyframes, no `data-open`/`data-closed`/`data-disabled`/`data-active`/`data-horizontal`/`data-vertical`/`data-selected` custom variants (ScrollArea scrollbar sizing, `data-horizontal:`/`data-vertical:` rules and the `data-selected:` palette rows relied on them), no `no-scrollbar` | Transcribed unchanged to `src/styles/shadcn-tailwind.css` (no `shadcn` package dependency) |
@@ -152,9 +152,9 @@ Blocks listed in the base-vega registry (`registry:block`) and the documented pa
 
 Not run: the shadcn CLI, any block installation, `https://ui.shadcn.com/blocks` page rendering (the registry listing was used as the source of truth).
 
-## 6. Final per-entry status (2026-12-16, 68 entries)
+## 6. Final per-entry status (updated 2026-12-17, 68 entries)
 
-Source: the catalogue inventory of 2026-12-16 (66 live docs entries plus the registry-only `sonner` and `form`). Counts: EXISTING_OFFICIAL_VERIFIED 35, ADOPTED_OFFICIAL 25, BLOCKED_DEPENDENCY_APPROVAL 2, BLOCKED_COMPATIBILITY 2, DOCUMENTED_PATTERN 3, ADOPTED_OFFICIAL_COMPOSITION 1. Local-only items (not catalogue entries): the composites of section 2.2 (CommandPalette, ConfirmationDialog, DataTable, FilterBar, FormField, SearchInput, StatePanel and state presets, StatusIndicator, VirtualList), the `use-mobile` hook (registry hook used by Sidebar) and `shadcn-tailwind.css`. Official docs: `https://ui.shadcn.com/docs/components/base/<name>`. The `/preview` showcase lists every entry with its status and shows a working official-pattern example for each adopted one.
+Source: the catalogue inventory of 2026-12-16 (66 live docs entries plus the registry-only `sonner` and `form`). Counts (2026-12-17): EXISTING_OFFICIAL_VERIFIED 35, ADOPTED_OFFICIAL 27 (25 on 2026-12-16, `chart` and `code-block` on 2026-12-17), ADOPTED_OFFICIAL_COMPOSITION 1, DOCUMENTED_PATTERN 3, BLOCKED_COMPATIBILITY 2, BLOCKED_DEPENDENCY_APPROVAL 0. That is 66 entries adopted or documented and 2 documented compatibility exceptions (`command`: needs cmdk and Radix; `sonner`: a second toast library; the Founder decided on 2026-12-17 to keep the Base UI Toast and the CommandPalette and not to add Radix or cmdk). Installed official components (62 files) and documented patterns or compositions (4 entries) are counted separately, see section 2.0. Local-only items (not catalogue entries): the composites of section 2.2 (CommandPalette, ConfirmationDialog, DataTable, FilterBar, FormField, SearchInput, StatePanel and state presets, StatusIndicator, VirtualList), the `use-mobile` hook (registry hook used by Sidebar) and `shadcn-tailwind.css`. Official docs: `https://ui.shadcn.com/docs/components/base/<name>`. The `/preview` showcase lists every entry with its status and shows a working official-pattern example for each adopted one.
 
 | Entry | Status | Note |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ Source: the catalogue inventory of 2026-12-16 (66 live docs entries plus the reg
 | calendar | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
 | card | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
 | carousel | ADOPTED_OFFICIAL | Transcribed 2026-12-16 into packages/ui; showcase example |
-| chart | ADOPTED_OFFICIAL | Transcribed 2026-12-17 into packages/ui from the base-vega registry (SHA-256 606103f0...e31db) with recharts 3.8.0 + react-is 19.3.1 (38 new lockfile packages), Founder-scoped A2 authorisation 2026-12-17 (Recharts for the official Chart only); chart tokens added; no showcase example yet |
+| chart | ADOPTED_OFFICIAL | Transcribed 2026-12-17 into packages/ui from the base-vega registry (SHA-256 606103f0...e31db) with recharts 3.8.0 + react-is 19.3.1 (38 new lockfile packages; es-toolkit pinned to 1.53.2), Founder-scoped A2 authorisation 2026-12-17 (Recharts for the official Chart only); chart tokens added; showcase examples in /preview (WP-06H) |
 | checkbox | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
 | code-block | ADOPTED_OFFICIAL | Adopted 2026-12-17 (registry SHA-256 45cbfdcbf683...d23262; hook use-highlighted-code 3d9dce405d31...8819). Founder scoped A2 2026-12-17: shiki 4.6.1 for this component only. Deviation: bounded 11-language table, JS regex engine (upstream default), see section 8 |
 | collapsible | EXISTING_OFFICIAL_VERIFIED | In packages/ui; diffed against the registry (section 2.2a) |
@@ -234,7 +234,7 @@ Provenance header, import paths, lucide icons for `IconPlaceholder` (with `data-
 ## 7. Known deviations, shortcuts and verification limits (2026-12-16)
 
 * **Sidebar cookie removed.** The upstream `sidebar.tsx` writes `document.cookie = sidebar_state=...; max-age=7d` on every toggle. That contradicts "nothing is stored", so the write is removed (documented in the file's provenance header and in `packages/config/THIRD-PARTY.md`). The controlled (`open`/`onOpenChange`) and uncontrolled (`defaultOpen`) state API is unchanged; a test asserts that toggling writes no cookie. Persisting the state is a decision for the future application shell.
-* **Sidebar global shortcut (known, to reconcile).** Upstream registers a global Ctrl/Cmd+B shortcut on `window` while a `SidebarProvider` is mounted. It is kept as transcribed and must be reconciled with the shortcut registry of the future application shell (it conflicts with browsers and editors that use Ctrl+B).
+* **Sidebar keyboard shortcut (kept as upstream, documented 2026-12-17).** While a `SidebarProvider` is mounted, a `keydown` listener on `window` toggles the sidebar when `event.key === "b"` and Ctrl (Windows, Linux) or Cmd (macOS) is held, and calls `preventDefault()`, so the browser's own Ctrl/Cmd+B (for example the Firefox bookmarks sidebar) does nothing while it is mounted. The comparison is case-sensitive: with Shift or Caps Lock the key is `"B"` and nothing happens. It also fires while focus is in a text field. It is not registered in the application's central shortcut registry (`packages/app/src/state/shortcuts.ts`), so that registry's duplicate detection does not see it. Today the only `SidebarProvider` is the `/preview` example. Before a product sidebar ships, the application shell must either register the shortcut in the central registry or drop the listener; that is a WP-06I shell decision, not a component change.
 * **Verification limits.** The coordinator verified in a visible real browser: Select, Dropdown Menu, Accordion, Collapsible, Command Palette, Combobox, Scroll Area and Sheet, in light and dark, EN and TR, at 1280 px and 375 px (no horizontal overflow in the 23 showcase sections, no console errors). Mouse-click selection of the header Select options could not be reproduced in the automation tool; the keyboard path was verified. That mouse path is NOT_VERIFIED. Drawer, Hover Card, Carousel, Navigation Menu, Menubar, Context Menu, Resizable and the embedded Sidebar are covered by jsdom tests and axe only.
 
 ## 8. Code Block (adopted 2026-12-17)
