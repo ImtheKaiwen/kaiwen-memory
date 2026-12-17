@@ -61,3 +61,9 @@ integrations/
 # Python caches embed local paths
 __pycache__/
 *.py[cod]
+
+# JavaScript / TypeScript workspace
+node_modules/
+dist/
+coverage/
+*.tgz

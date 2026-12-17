@@ -1,0 +1,670 @@
+{
+ "format": "kaiwen-sdk-retry/1",
+ "description": "cancellation.json",
+ "config": {
+  "max_attempts": 3,
+  "max_retry_after_ms": 10000,
+  "timeout_ms": 100
+ },
+ "cases": [
+  {
+   "id": "never.cancel_in_flight",
+   "description": "the caller cancels while the first attempt is in flight (it may have been delivered)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "cancel_during_attempt"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.cancel_in_flight",
+   "description": "the caller cancels while the first attempt is in flight (it may have been delivered)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "cancel_during_attempt"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.cancel_during_backoff_after_possible_delivery",
+   "description": "cancellation while waiting to retry after a lost connection: the prior unknown outcome is preserved",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.cancel_during_backoff_after_timeout_504",
+   "description": "cancellation while waiting to retry after a daemon TIMEOUT",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.cancel_during_backoff_after_queue_full",
+   "description": "cancellation while waiting after a definite QUEUE_FULL: nothing was applied, not unknown",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.backoff_error_after_possible_delivery",
+   "description": "the backoff wait itself fails after a possibly delivered attempt",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "backoff_error"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.backoff_error_after_queue_full",
+   "description": "the backoff wait fails after a definite QUEUE_FULL",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "backoff_error"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "key.cancel_in_flight_on_retry",
+   "description": "cancellation during the second attempt after a lost first attempt",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "cancel_during_attempt"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.cancel_in_flight",
+   "description": "the caller cancels while the first attempt is in flight (it may have been delivered)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "cancel_during_attempt"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.cancel_during_backoff_after_possible_delivery",
+   "description": "cancellation while waiting to retry after a lost connection: the prior unknown outcome is preserved",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.cancel_during_backoff_after_timeout_504",
+   "description": "cancellation while waiting to retry after a daemon TIMEOUT",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.cancel_during_backoff_after_queue_full",
+   "description": "cancellation while waiting after a definite QUEUE_FULL: nothing was applied, not unknown",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.backoff_error_after_possible_delivery",
+   "description": "the backoff wait itself fails after a possibly delivered attempt",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "backoff_error"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.backoff_error_after_queue_full",
+   "description": "the backoff wait fails after a definite QUEUE_FULL",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "backoff_error"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "safe.cancel_in_flight_on_retry",
+   "description": "cancellation during the second attempt after a lost first attempt",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "cancel_during_attempt"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.cancel_in_flight",
+   "description": "the caller cancels while the first attempt is in flight (it may have been delivered)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "cancel_during_attempt"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.cancel_during_backoff_after_possible_delivery",
+   "description": "cancellation while waiting to retry after a lost connection: the prior unknown outcome is preserved",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.cancel_during_backoff_after_timeout_504",
+   "description": "cancellation while waiting to retry after a daemon TIMEOUT",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 504,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "TIMEOUT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.cancel_during_backoff_after_queue_full",
+   "description": "cancellation while waiting after a definite QUEUE_FULL: nothing was applied, not unknown",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "cancel_during_backoff"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.backoff_error_after_possible_delivery",
+   "description": "the backoff wait itself fails after a possibly delivered attempt",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "backoff_error"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.backoff_error_after_queue_full",
+   "description": "the backoff wait fails after a definite QUEUE_FULL",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 503,
+     "headers": {
+      "retry-after": "0"
+     },
+     "body": {
+      "error": {
+       "code": "QUEUE_FULL",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "backoff_error"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "TransportError",
+    "continuity_stopped": false
+   }
+  },
+  {
+   "id": "natural.cancel_in_flight_on_retry",
+   "description": "cancellation during the second attempt after a lost first attempt",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "transport_error_after_send",
+     "detail": "connection_lost"
+    },
+    {
+     "kind": "cancel_during_attempt"
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 2,
+    "outcome": "UnknownOutcome",
+    "continuity_stopped": false
+   }
+  }
+ ]
+}

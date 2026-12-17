@@ -1,0 +1,827 @@
+{
+ "format": "kaiwen-sdk-retry/1",
+ "description": "quota-and-definite-errors.json",
+ "config": {
+  "max_attempts": 3,
+  "max_retry_after_ms": 10000,
+  "timeout_ms": 100
+ },
+ "cases": [
+  {
+   "id": "never.quota_exceeded_never_retried",
+   "description": "QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "never.event_quota_exceeded_never_retried",
+   "description": "EVENT_QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "EVENT_QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "EVENT_QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "never.conflict_never_retried",
+   "description": "CONFLICT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "CONFLICT"
+   }
+  },
+  {
+   "id": "never.forbidden_never_retried",
+   "description": "FORBIDDEN is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 403,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "FORBIDDEN"
+   }
+  },
+  {
+   "id": "never.invalid_argument_never_retried",
+   "description": "INVALID_ARGUMENT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "INVALID_ARGUMENT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "INVALID_ARGUMENT"
+   }
+  },
+  {
+   "id": "key.quota_exceeded_never_retried",
+   "description": "QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "key.event_quota_exceeded_never_retried",
+   "description": "EVENT_QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "EVENT_QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "EVENT_QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "key.conflict_never_retried",
+   "description": "CONFLICT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "CONFLICT"
+   }
+  },
+  {
+   "id": "key.forbidden_never_retried",
+   "description": "FORBIDDEN is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 403,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "FORBIDDEN"
+   }
+  },
+  {
+   "id": "key.invalid_argument_never_retried",
+   "description": "INVALID_ARGUMENT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "INVALID_ARGUMENT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "INVALID_ARGUMENT"
+   }
+  },
+  {
+   "id": "safe.quota_exceeded_never_retried",
+   "description": "QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "safe.event_quota_exceeded_never_retried",
+   "description": "EVENT_QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "EVENT_QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "EVENT_QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "safe.conflict_never_retried",
+   "description": "CONFLICT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "CONFLICT"
+   }
+  },
+  {
+   "id": "safe.forbidden_never_retried",
+   "description": "FORBIDDEN is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 403,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "FORBIDDEN"
+   }
+  },
+  {
+   "id": "safe.invalid_argument_never_retried",
+   "description": "INVALID_ARGUMENT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "INVALID_ARGUMENT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "INVALID_ARGUMENT"
+   }
+  },
+  {
+   "id": "natural.quota_exceeded_never_retried",
+   "description": "QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "natural.event_quota_exceeded_never_retried",
+   "description": "EVENT_QUOTA_EXCEEDED is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 429,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "EVENT_QUOTA_EXCEEDED",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "EVENT_QUOTA_EXCEEDED"
+   }
+  },
+  {
+   "id": "natural.conflict_never_retried",
+   "description": "CONFLICT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "CONFLICT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "CONFLICT"
+   }
+  },
+  {
+   "id": "natural.forbidden_never_retried",
+   "description": "FORBIDDEN is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 403,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "FORBIDDEN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "FORBIDDEN"
+   }
+  },
+  {
+   "id": "natural.invalid_argument_never_retried",
+   "description": "INVALID_ARGUMENT is never retried automatically and is a definite error (the write was not applied)",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 400,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "INVALID_ARGUMENT",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "INVALID_ARGUMENT"
+   }
+  },
+  {
+   "id": "never.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error: the write was not applied",
+   "operation": "create_checkpoint",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
+  },
+  {
+   "id": "key.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error: the write was not applied",
+   "operation": "create_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
+  },
+  {
+   "id": "safe.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error: a read, nothing was returned",
+   "operation": "get_memory",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
+  },
+  {
+   "id": "natural.sharing_policy_unknown_never_retried",
+   "description": "SHARING_POLICY_UNKNOWN (409, after_change) is never retried automatically and is a definite error: the write was not applied",
+   "operation": "submit_events",
+   "mode": "call",
+   "steps": [
+    {
+     "kind": "http",
+     "status": 409,
+     "headers": {
+      "retry-after": "1"
+     },
+     "body": {
+      "error": {
+       "code": "SHARING_POLICY_UNKNOWN",
+       "message": "synthetic"
+      }
+     }
+    },
+    {
+     "kind": "http",
+     "status": 200,
+     "body": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "attempts_sent": 1,
+    "outcome": "Error",
+    "continuity_stopped": false,
+    "code": "SHARING_POLICY_UNKNOWN"
+   }
+  }
+ ]
+}
