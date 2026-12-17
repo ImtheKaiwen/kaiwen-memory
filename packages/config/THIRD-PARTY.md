@@ -18,12 +18,12 @@ Transitive dependencies are recorded in `pnpm-lock.yaml`.
 | clsx | 2.1.1 | MIT | ui | runtime |
 | tailwind-merge | 3.7.3 | MIT | ui | runtime |
 | class-variance-authority | 0.7.1 | Apache-2.0 | ui | runtime |
-| vite | 7.3.8 | MIT | web | build (same Vite major as vitest 3.2.7) |
+| vite | 7.3.8 | MIT | web | build (vitest 4.1.12 accepts Vite 6, 7 or 8; kept at 7.3.8) |
 | @vitejs/plugin-react | 5.2.0 | MIT | web, config | build |
 | tailwindcss | 4.3.5 | MIT | web | build |
 | @tailwindcss/vite | 4.3.5 | MIT | web | build |
 | typescript | 5.9.3 | Apache-2.0 | all | dev (same as the SDK) |
-| vitest | 3.2.7 | MIT | all | dev (same as the SDK) |
+| vitest | 4.1.12 | MIT | all | dev (same as the SDK; 3.2.7 → 4.1.12 on 2026-12-17, security remediation under the Founder's scoped A2: tinypool advisories GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr, @vitest/mocker GHSA-82fw-gwwq-j7x9, GHSA-qxg6-89mg-rqv8 and GHSA-xp26-3454-mjgp; details in sdks/typescript/THIRD-PARTY.md) |
 | jsdom | 29.1.1 | MIT | all | dev (jsdom 31 needs Node >= 22.22) |
 | @testing-library/react | 16.3.3 | MIT | all | dev |
 | @testing-library/dom | 10.4.2 | MIT | all | dev (peer of the above) |
