@@ -11,6 +11,10 @@ export function createVitestConfig(overrides = {}) {
       plugins: [react()],
       test: {
         environment: 'jsdom',
+        // Vitest 4 runs jsdom suites through the Vite module runner (vite-node is gone) and transforms large ESM
+        // dependencies (lucide-react, recharts, shiki) file by file on first import. Pre-bundling them with the client
+        // dependency optimizer keeps a cold lazy route import within the test wait limits instead of raising them.
+        deps: { optimizer: { client: { enabled: true } } },
         setupFiles: [setup],
         globals: false,
         passWithNoTests: true,
