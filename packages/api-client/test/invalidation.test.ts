@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { QueryClient } from '@tanstack/react-query';
 import {
@@ -5,7 +7,11 @@ import {
   InMemoryDraftStore,
   createInvalidationController,
   createQueryClient,
+  QUERY_GC_TIME_MS,
+  QUERY_STALE_TIME_MS,
+  RETRYABLE_READ_ERRORS,
   detectVaultReplacement,
+  discardReasonForError,
   queryKeys,
   shouldRetryRead,
   type DraftBinding,
@@ -141,22 +147,108 @@ describe('drafts (in memory only)', () => {
   });
 });
 
-describe('retry policy', () => {
+describe('retry policy (derived from the generated error catalogue)', () => {
   const err = (status: number, code = 'X') => new ApiCallError({ code, message: 'm', status });
-  it('retries transient read failures at most twice and never unknown or client errors', () => {
+  const catalogue = JSON.parse(
+    readFileSync(join(__dirname, '../../../contracts/api-catalogue.json'), 'utf8'),
+  ) as { errors: { code: string; status: number; retry: string }[] };
+  const byCode = (code: string) => catalogue.errors.find((e) => e.code === code)!;
+
+  it('retries a read only for a code the contract marks `later` or `if_idempotent`, with its own status', () => {
     expect(shouldRetryRead(0, err(503, 'QUEUE_FULL'))).toBe(true);
     expect(shouldRetryRead(1, err(429, 'RATE_LIMITED'))).toBe(true);
-    expect(shouldRetryRead(2, err(503))).toBe(false);
-    expect(shouldRetryRead(0, err(400, 'INVALID_ARGUMENT'))).toBe(false);
-    expect(shouldRetryRead(0, err(409, 'CONFLICT'))).toBe(false);
-    expect(shouldRetryRead(0, err(503, 'DAEMON_UNAVAILABLE'))).toBe(false);
-    expect(shouldRetryRead(0, new Error('boom'))).toBe(false);
+    expect(shouldRetryRead(0, err(408, 'REQUEST_TIMEOUT'))).toBe(true);
+    expect(shouldRetryRead(0, err(504, 'TIMEOUT'))).toBe(true); // if_idempotent: a read is idempotent
+    expect(shouldRetryRead(0, err(500, 'INTERNAL'))).toBe(true);
   });
 
-  it('never retries writes and bounds the cache', () => {
+  it('the allowlist is exactly what the catalogue says (no hand-copied list)', () => {
+    const expected = catalogue.errors
+      .filter(
+        (e) =>
+          (e.retry === 'later' || e.retry === 'if_idempotent') &&
+          discardReasonForError(e.code) === undefined,
+      )
+      .map((e) => `${e.code}:${e.status}`)
+      .sort();
+    expect([...RETRYABLE_READ_ERRORS].map(([c, st]) => `${c}:${st}`).sort()).toEqual(expected);
+    expect(expected.length).toBeGreaterThan(0);
+  });
+
+  it('every catalogued code decides by its rule: retried iff later/if_idempotent, not privacy, not a quota', () => {
+    for (const e of catalogue.errors) {
+      const should =
+        (e.retry === 'later' || e.retry === 'if_idempotent') &&
+        discardReasonForError(e.code) === undefined &&
+        e.code !== 'QUOTA_EXCEEDED' &&
+        e.code !== 'EVENT_QUOTA_EXCEEDED';
+      expect(shouldRetryRead(0, err(e.status, e.code)), `${e.code} (${e.retry})`).toBe(should);
+    }
+  });
+
+  it('an unknown code is never retried, whatever the status', () => {
+    for (const status of [408, 429, 500, 502, 503, 504])
+      expect(shouldRetryRead(0, err(status, 'SOME_FUTURE_CODE')), String(status)).toBe(false);
+    expect(shouldRetryRead(0, err(503, 'X'))).toBe(false);
+  });
+
+  it('a known code with the wrong status is never retried', () => {
+    const queueFull = byCode('QUEUE_FULL');
+    expect(shouldRetryRead(0, err(queueFull.status, 'QUEUE_FULL'))).toBe(true);
+    expect(shouldRetryRead(0, err(queueFull.status === 503 ? 502 : 503, 'QUEUE_FULL'))).toBe(false);
+    expect(shouldRetryRead(0, err(200, 'RATE_LIMITED'))).toBe(false);
+  });
+
+  it('quotas, privacy answers, client conditions and malformed errors are never retried', () => {
+    expect(shouldRetryRead(0, err(429, 'QUOTA_EXCEEDED'))).toBe(false);
+    expect(shouldRetryRead(0, err(429, 'EVENT_QUOTA_EXCEEDED'))).toBe(false);
+    expect(shouldRetryRead(0, err(409, 'REDACTION_PENDING'))).toBe(false); // `later`, but a privacy answer
+    expect(shouldRetryRead(0, err(503, 'REDACTION_PENDING'))).toBe(false);
+    expect(shouldRetryRead(0, err(503, 'DAEMON_UNAVAILABLE'))).toBe(false);
+    expect(shouldRetryRead(0, err(400, 'INVALID_ARGUMENT'))).toBe(false);
+    expect(shouldRetryRead(0, err(409, 'CONFLICT'))).toBe(false);
+    expect(shouldRetryRead(0, new Error('boom'))).toBe(false);
+    expect(shouldRetryRead(0, undefined)).toBe(false);
+    expect(shouldRetryRead(0, { code: 'QUEUE_FULL', status: 503 })).toBe(false); // not an ApiCallError
+    expect(shouldRetryRead(0, new ApiCallError({ code: '', message: 'm', status: 503 }))).toBe(
+      false,
+    );
+    expect(
+      shouldRetryRead(
+        0,
+        new ApiCallError({ code: undefined as unknown as string, message: 'm', status: 503 }),
+      ),
+    ).toBe(false);
+  });
+
+  it('is bounded: at most two retries', () => {
+    expect(shouldRetryRead(0, err(503, 'QUEUE_FULL'))).toBe(true);
+    expect(shouldRetryRead(1, err(503, 'QUEUE_FULL'))).toBe(true);
+    expect(shouldRetryRead(2, err(503, 'QUEUE_FULL'))).toBe(false);
+    expect(shouldRetryRead(10, err(503, 'QUEUE_FULL'))).toBe(false);
+  });
+
+  it('never retries writes', () => {
+    expect(createQueryClient().getDefaultOptions().mutations?.retry).toBe(false);
+  });
+});
+
+describe('time settings are not privacy bounds', () => {
+  it('staleTime is a refetch threshold: expired data stays in the cache and is not evicted', async () => {
+    const qc = createQueryClient();
+    qc.setQueryData(queryKeys.workspace('wsA').memory('m1'), { title: 'synthetic A' });
+    await new Promise((r) => setTimeout(r, 20));
+    const q = qc.getQueryCache().find({ queryKey: queryKeys.workspace('wsA').memory('m1') })!;
+    expect(q.isStaleByTime(1)).toBe(true); // older than any staleTime, yet still there
+    expect(qc.getQueryData(queryKeys.workspace('wsA').memory('m1'))).toEqual({
+      title: 'synthetic A',
+    });
+  });
+
+  it('the defaults are positive freshness and garbage-collection windows, nothing more', () => {
     const o = createQueryClient().getDefaultOptions();
-    expect(o.mutations?.retry).toBe(false);
-    expect(o.queries?.gcTime).toBeLessThanOrEqual(10 * 60_000);
-    expect(o.queries?.staleTime).toBeGreaterThan(0);
+    expect(o.queries?.staleTime).toBe(QUERY_STALE_TIME_MS);
+    expect(o.queries?.gcTime).toBe(QUERY_GC_TIME_MS);
+    expect(o.queries?.refetchOnWindowFocus).toBe(false);
   });
 });

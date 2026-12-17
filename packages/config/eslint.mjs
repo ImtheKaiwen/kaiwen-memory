@@ -30,7 +30,9 @@ export function createConfig({ layer, react = true }) {
       rules: {
         '@typescript-eslint/consistent-type-imports': 'error',
         '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
-        'no-restricted-imports': [
+        // the core rule is replaced by the TypeScript one, which understands `allowTypeImports`
+        'no-restricted-imports': 'off',
+        '@typescript-eslint/no-restricted-imports': [
           'error',
           {
             patterns: [
@@ -43,6 +45,16 @@ export function createConfig({ layer, react = true }) {
                 message:
                   'Base UI is the only primitive foundation (no Radix; cmdk depends on Radix).',
               },
+              ...(layer === 'config'
+                ? []
+                : [
+                    {
+                      group: [`${NS}memory`, `${NS}memory/*`],
+                      allowTypeImports: true,
+                      message:
+                        'The TypeScript SDK runtime is Node-only: browser packages may import its TYPES only (`import type`).',
+                    },
+                  ]),
             ].filter((p) => p.group.length > 0),
           },
         ],

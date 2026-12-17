@@ -20,6 +20,8 @@ export function createVitestConfig(overrides = {}) {
         passWithNoTests: true,
         css: false,
         restoreMocks: true,
+        // several packages run their jsdom suites at once; lazy route chunks can take seconds to transform
+        testTimeout: 20_000,
       },
     }),
     defineConfig(overrides),

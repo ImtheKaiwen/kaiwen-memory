@@ -88,6 +88,20 @@ Added: official `collapsible` (separate component; no dependency).
 | src/index.ts | W | Central export point; every package imports from `@kaiwen-technologies/ui`. |
 | test/* | n/a | Behaviour, axe (light and dark), token contrast, string-extraction tests. |
 
+### 2.4 Showcase (`packages/app/src/preview`, route `/preview`)
+
+The showcase is internal (not a product page), synthetic data only, and not part of production builds. Its strings live in `packages/i18n/src/catalogs/preview-{en,tr}.ts`, registered by the page itself, so neither the code nor the strings reach `apps/web/dist` (verified by `pnpm run fe:check-bundle`, which fails on any showcase marker, chunk name or catalogue string).
+
+| File | Class | Decision |
+| --- | --- | --- |
+| PreviewPage.tsx | C | Page frame for the showcase (header controls: theme, language, palette) built from official Select, Button and StatusIndicator. Justified: a showcase has no official equivalent. |
+| Section.tsx | W | Section heading wrapper (heading focus target for the palette's navigation commands). |
+| PrimitivesSection.tsx | B | Official Field, InputGroup, ButtonGroup, ToggleGroup, Kbd, Alert, Spinner and Empty used directly (new). |
+| FormSections.tsx, OverlaySections.tsx, StateSections.tsx | W | Compose official primitives and the composites above (forms with validation, dialogs, sheets, menus, tabs, accordion, toast, standard states). |
+| DataSections.tsx | B | Official Table plus the Data Table pattern (server-side pagination over 10 000 synthetic rows) and the TanStack Virtual list. |
+| SystemSections.tsx | W | Palette and shortcut registry demo, formatting, keyboard notes, responsive layout and cache demos. |
+| data.ts | C | Deterministic synthetic data generator. |
+
 ## 3. Coverage matrix for upcoming needs
 
 > Superseded on 2026-12-16 by the final per-entry status in section 6 (most items marked "later" below were adopted in the second adoption). Kept as the record of the 2026-12-15 analysis.

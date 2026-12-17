@@ -67,7 +67,7 @@ describe('synthetic connection', () => {
       readFileSync(join(__dirname, '../../../contracts/api-catalogue.json'), 'utf8'),
     ) as { versions: { contract: { value: string } } };
     expect(SYNTHETIC_CONNECTION).toMatchObject({
-      contractVersion: catalogue.versions.contract.value,
+      expectedContractVersion: catalogue.versions.contract.value,
     });
   });
 });

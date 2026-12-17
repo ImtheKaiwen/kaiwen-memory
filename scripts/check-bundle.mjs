@@ -11,6 +11,8 @@ const dist = join(root, 'apps', 'web', 'dist');
 export const SHOWCASE_MARKERS = [
   'data-section-heading', // every showcase section heading
   'kaiwen-showcase-sentinel', // constant exported by the showcase page
+  'Everything on this page is synthetic', // showcase catalogue (English); lazily registered with the page
+  'Bu sayfadaki her şey sentetik', // showcase catalogue (Turkish)
 ];
 /** Chunk or asset file names that belong to the showcase. */
 export const SHOWCASE_FILE_PATTERN = /preview|showcase/i;

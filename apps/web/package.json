@@ -15,7 +15,8 @@
   "dependencies": {
     "@kaiwen-technologies/app": "workspace:*",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "@kaiwen-technologies/platform": "workspace:*"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "catalog:",

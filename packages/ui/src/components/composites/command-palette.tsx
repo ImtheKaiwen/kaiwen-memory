@@ -111,6 +111,12 @@ function CommandPaletteBody({
     return [...map.entries()];
   }, [results]);
 
+  const activeId = activeItem?.id;
+  React.useEffect(() => {
+    if (activeId === undefined) return;
+    document.getElementById(`${uid}-opt-${activeId}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [uid, activeId]);
+
   function move(delta: number) {
     if (enabled.length === 0) return;
     setActive((a) => (Math.min(a, enabled.length - 1) + delta + enabled.length) % enabled.length);
@@ -123,6 +129,8 @@ function CommandPaletteBody({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // an input-method composition (e.g. CJK) uses Enter and the arrows itself
+    if (e.nativeEvent.isComposing) return;
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
