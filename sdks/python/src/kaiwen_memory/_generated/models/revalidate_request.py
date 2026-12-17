@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Self, TypeVar, cast
+
+from attrs import define as _attrs_define
+
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="RevalidateRequest")
+
+
+@_attrs_define
+class RevalidateRequest:
+    """
+    Attributes:
+        expected_revision (int):
+        message (None | str | Unset):
+    """
+
+    expected_revision: int
+    message: None | str | Unset = UNSET
+
+    def to_dict(self) -> dict[str, Any]:
+        expected_revision = self.expected_revision
+
+        message: None | str | Unset
+        if isinstance(self.message, Unset):
+            message = UNSET
+        else:
+            message = self.message
+
+        field_dict: dict[str, Any] = {}
+
+        field_dict.update(
+            {
+                "expected_revision": expected_revision,
+            }
+        )
+        if message is not UNSET:
+            field_dict["message"] = message
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        d = dict(src_dict)
+        expected_revision = d.pop("expected_revision")
+
+        def _parse_message(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        message = _parse_message(d.pop("message", UNSET))
+
+        revalidate_request = cls(
+            expected_revision=expected_revision,
+            message=message,
+        )
+
+        return revalidate_request

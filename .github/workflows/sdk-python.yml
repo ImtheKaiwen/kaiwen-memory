@@ -1,0 +1,68 @@
+name: sdk-python
+
+# Python SDK (sdks/python): generated-contract drift, unit/mock tests, real-daemon conformance,
+# wheel build and install smoke test, on every supported interpreter from the
+# runner tool cache (no setup-python: only actions/checkout is allow-listed). Synthetic data only.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-py-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  python:
+    name: sdk python ${{ matrix.python }} (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python ${{ matrix.python }} from the runner tool cache
+        run: |
+          PY=$(ls -d /opt/hostedtoolcache/Python/${{ matrix.python }}.*/x64 2>/dev/null | sort -V | tail -1)
+          if [ -z "$PY" ]; then echo "::error::Python ${{ matrix.python }} is not in the runner tool cache"; exit 1; fi
+          "$PY/bin/python3" -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Install (pinned constraints)
+        run: |
+          python --version
+          python -m pip install -c constraints-dev.txt -e . pytest build
+      - name: Generator (pinned, separate venv) and contract drift
+        run: |
+          python -m venv "$RUNNER_TEMP/gen"
+          "$RUNNER_TEMP/gen/bin/pip" install -r generator.lock.txt
+          python scripts/check_generated.py --tool "$RUNNER_TEMP/gen/bin/openapi-python-client"
+      - name: Derived tables are current (catalogue table, async resources)
+        run: |
+          python scripts/gen_catalogue_table.py --check
+          python scripts/gen_async_resources.py --check
+      - name: Unit and mock tests (incl. shared retry fixtures)
+        run: python -m pytest -m "not daemon and not packaging"
+      - name: Build the daemon under test
+        working-directory: .
+        run: cargo build -p memory-cli --bin kaiwen-memory --locked
+      - name: Real-daemon conformance
+        run: python -m pytest -m daemon
+        env:
+          KAIWEN_MEMORY_BIN: ${{ github.workspace }}/target/debug/kaiwen-memory
+      - name: Wheel build and install smoke test
+        run: python -m pytest -m packaging
