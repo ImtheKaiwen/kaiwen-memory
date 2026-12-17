@@ -2,4 +2,3 @@ node_modules
 dist
 coverage
 *.md
-packages/ui/src/components/ui

@@ -12,6 +12,7 @@
     "fe:format": "prettier --config packages/config/prettier.json --ignore-path packages/config/prettierignore --check apps packages",
     "fe:test": "pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" run test",
     "fe:build": "pnpm --filter @kaiwen-technologies/web run build",
+    "fe:check-bundle": "pnpm run fe:build && node scripts/check-bundle.mjs",
     "fe:dev": "pnpm --filter @kaiwen-technologies/web run dev"
   },
   "devDependencies": {

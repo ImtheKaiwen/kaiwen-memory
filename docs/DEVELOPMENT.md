@@ -22,6 +22,10 @@ M1 implemented `crates/memory-core`, `memory-storage`, `memory-protocol`, `memor
 | UI | shared React/shadcn frontend |
 | Decisions | docs/adr/; current status in CURRENT-STATE |
 
+### Frontend component instructions (shadcn-first)
+
+Before writing UI code, follow the permanent order in [UI-AND-UX](UI-AND-UX.md#component-policy-shadcn-first-permanent): existing shared shadcn component, official base-vega item, official block or documented pattern, thin composition, custom only with a documented justification in [ui/COMPONENT-COVERAGE.md](ui/COMPONENT-COVERAGE.md). Fetch the current item from `https://ui.shadcn.com/r/styles/base-vega/<name>.json` (do not rely on remembered lists), transcribe it into `packages/ui/src/components/ui` with a provenance header (registry URL, item, retrieval date), export it from `packages/ui/src/index.ts`, add it to the audit and `packages/config/THIRD-PARTY.md`, and add behaviour and axe tests. Do not run a bulk registry install, do not add Radix or cmdk, and review any new npm dependency (npm and GitHub identity, exact version, licence, lifecycle scripts, pinned, lockfile frozen-installable) before adding it. Frontend checks: `pnpm run fe:typecheck`, `fe:lint`, `fe:test`, `fe:build`, `fe:check-bundle`.
+
 Generated artifacts must be reproducible; never manually patch generated SDKs. Changes to a contract require compatibility review, regeneration and tests. Do not duplicate business logic in Tauri or JS. Keep adapters small. Use versioned migrations and test old vault upgrades. *Update 2026-12-16:* the repository has Rust crates, SDK workspaces and a frontend workspace (the latter on candidate branches, not merged).
 
 ## CI

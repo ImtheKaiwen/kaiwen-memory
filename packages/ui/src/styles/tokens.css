@@ -1,0 +1,147 @@
+/*
+ * Design tokens (WP-06G). Neutral shadcn baseline, light and dark. No brand colours, logo or fonts:
+ * the final visual identity is a separate decision. Every value is replaceable here without touching components.
+ * Colours use OKLCH. Status colours always come with a subtle background and must be shown with an icon and text.
+ */
+:root {
+  color-scheme: light;
+
+  /* core */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.505 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+
+  /* chart series (official shadcn neutral theme values, used by the Chart component) */
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+
+  /* surface levels (page < raised < overlay) */
+  --surface-0: oklch(1 0 0);
+  --surface-1: oklch(0.985 0 0);
+  --surface-2: oklch(0.97 0 0);
+  --surface-3: oklch(0.94 0 0);
+
+  /* status: text/icon colour + subtle background; always paired with icon and text */
+  --success: oklch(0.42 0.11 150);
+  --success-subtle: oklch(0.96 0.04 150);
+  --warning: oklch(0.45 0.1 75);
+  --warning-subtle: oklch(0.97 0.05 85);
+  --info: oklch(0.44 0.13 250);
+  --info-subtle: oklch(0.96 0.03 250);
+  --danger: oklch(0.5 0.2 27);
+  --danger-subtle: oklch(0.96 0.03 25);
+
+  /* typography and spacing scales are the Tailwind v4 defaults, declared explicitly in index.css (`@theme`) */
+
+  /* radius */
+  --radius: 0.625rem;
+
+  /* typography: system font stack only, no external fonts */
+  --font-family:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    'Noto Sans', sans-serif;
+  --font-family-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* shadows */
+  --elevation-sm: 0 1px 2px 0 oklch(0 0 0 / 0.05);
+  --elevation-md: 0 4px 8px -2px oklch(0 0 0 / 0.1), 0 2px 4px -2px oklch(0 0 0 / 0.06);
+  --elevation-lg: 0 12px 24px -6px oklch(0 0 0 / 0.14), 0 4px 8px -4px oklch(0 0 0 / 0.08);
+
+  /* motion */
+  --duration-fast: 100ms;
+  --duration-normal: 200ms;
+  --duration-slow: 350ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* z-index scale */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-dropdown: 50;
+  --z-overlay: 60;
+  --z-modal: 70;
+  --z-toast: 80;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.145 0 0);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.62 0 0);
+
+  /* chart series (official shadcn neutral theme values, used by the Chart component) */
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+
+  --surface-0: oklch(0.145 0 0);
+  --surface-1: oklch(0.18 0 0);
+  --surface-2: oklch(0.205 0 0);
+  --surface-3: oklch(0.269 0 0);
+
+  --success: oklch(0.8 0.15 150);
+  --success-subtle: oklch(0.27 0.06 150);
+  --warning: oklch(0.85 0.14 85);
+  --warning-subtle: oklch(0.29 0.06 80);
+  --info: oklch(0.8 0.12 250);
+  --info-subtle: oklch(0.27 0.06 250);
+  --danger: oklch(0.78 0.15 22);
+  --danger-subtle: oklch(0.28 0.07 22);
+
+  --elevation-sm: 0 1px 2px 0 oklch(0 0 0 / 0.4);
+  --elevation-md: 0 4px 8px -2px oklch(0 0 0 / 0.5);
+  --elevation-lg: 0 12px 24px -6px oklch(0 0 0 / 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-normal: 0ms;
+    --duration-slow: 0ms;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
