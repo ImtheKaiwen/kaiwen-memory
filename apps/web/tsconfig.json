@@ -1,0 +1,7 @@
+{
+  "extends": "@kaiwen-technologies/config/tsconfig.react.json",
+  "compilerOptions": {
+    "types": ["vite/client", "@testing-library/jest-dom/vitest"]
+  },
+  "include": ["src", "test", "*.ts"]
+}

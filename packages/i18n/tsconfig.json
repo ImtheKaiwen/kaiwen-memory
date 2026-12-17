@@ -1,0 +1,4 @@
+{
+  "extends": "@kaiwen-technologies/config/tsconfig.react.json",
+  "include": ["src", "test", "*.ts"]
+}
