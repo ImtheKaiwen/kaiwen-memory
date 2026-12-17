@@ -254,3 +254,14 @@ Provenance header, import paths, lucide icons for `IconPlaceholder` (with `data-
 * **Chart (2026-12-17).** `chart.tsx` differs from the registry file only in the `cn` import path, the removed `"use client"` directive, prettier formatting and the provenance header. The registry item does not ship the `--chart-1..5` colour variables; they were added to `tokens.css` (light and dark) and mapped as `--color-chart-1..5` in `index.css` with the official shadcn neutral theme values. The tests use a local `ResizeObserver` shim because jsdom has no layout.
 * **`ChartStyle` is a CSS sink (upstream behaviour).** `ChartStyle` writes the `ChartContainer` `id` and every `config` key and colour into a `<style>` element without escaping. Config keys, colours and ids must be developer-controlled constants; never build a chart config from memory content, user input or daemon data without mapping it to fixed keys first. The showcase uses static keys and `var(--chart-N)` values only.
 * **Content Security Policy.** Besides the Code Block inline `style` attributes (section 8), `ChartStyle` emits a `<style>` element. A future CSP must allow it (a nonce or `style-src 'unsafe-inline'`); a nonce-only policy without passing the nonce would drop the `--color-*` variables and the charts would lose their colours. No CSP is configured yet.
+
+## 10. Mandatory WP-06I product acceptance criteria (Founder decision, 2026-12-17)
+
+The design system is accepted for internal development with the two documented compatibility exceptions (`command`, `sonner`). No further general component expansion or redesign is authorized. Before any product screen that uses these components is accepted, WP-06I must meet:
+
+1. **Visible keyboard focus for charts.** A chart that can receive keyboard focus shows a visible focus indicator (the official `outline-hidden` on the chart surface must not leave keyboard users without one).
+2. **Accessible chart colour contrast.** Series colours and their adjacent backgrounds meet WCAG 2.2 non-text contrast in light and dark themes, and series are not distinguished by shade alone.
+3. **Textual or tabular alternatives for chart data.** Every product chart offers its data as text or as a table.
+4. **Real screen-reader verification** of the applicable product screens before their product acceptance.
+
+These are product-level changes; none of them is implemented in WP-06G or WP-06H.
